@@ -396,7 +396,9 @@ fn forgetting_the_message_takes_its_correction_along() {
 fn without_the_switch_nothing_is_kept() {
     let desk = Desk::new();
     let mut command = command(desk.root.path(), &desk.writer);
-    command.env("PSYCHE_ADAPTATION", "off");
+    command
+        .env("PSYCHE_ADAPTATION", "off")
+        .env("PSYCHE_CONTACTS", "off");
     let mut rpc = Rpc::open(command, "books");
     let seq = rpc.say("The totals are hard to read.");
     for request in [

@@ -41,6 +41,8 @@ const ASKED_CHARS: usize = 200;
 pub const NOTE: &str = "pieria.commitments";
 const OPEN: &str = "A commitment to the person that is still open. The report posts by itself when it is due, so keep to it and do not say that it was sent. The person can cancel it in plain words, as in \"cancel the reminder\"";
 const NOTE_CHARS: usize = 4_000;
+/// How long a report that came since the last message is still news.
+const NEWS_MS: u64 = 7 * 24 * 60 * 60_000;
 /// Another process can add work, so look again even without a local wake.
 const POLL_MS: u64 = 15_000;
 const TEXT_CHARS: usize = 4_000;
@@ -111,6 +113,27 @@ impl Policy {
                 .utc_offset_min
                 .is_none_or(|n| (-1440..=1440).contains(&n)))
         .then_some(policy)
+    }
+
+    /// Keep what an agent promised for a clear time, and nothing else. No agent
+    /// speaks first, so the limits of a contact have nothing to limit.
+    pub fn promises_only() -> Self {
+        Self {
+            cap: NonZeroUsize::MIN,
+            window_ms: NonZeroU64::MIN.saturating_add(24 * 60 * 60_000 - 1),
+            first_gap_ms: NonZeroU64::MIN.saturating_add(60 * 60_000 - 1),
+            quiet: None,
+            utc_offset_min: None,
+            check_ins: false,
+            decision: Deciding::default(),
+            proactivity: Proactivity::default(),
+            draft_bytes: 0,
+        }
+    }
+
+    /// Whether an agent may ever speak first.
+    pub fn check_ins(&self) -> bool {
+        self.check_ins
     }
 
     /// Bytes one draft may read and produce. Zero allows none.
@@ -198,11 +221,231 @@ struct SavedPromise {
     /// The conversation it was made in, if the agent said it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     session: Option<String>,
+    /// The host's name for the place it was made in, where the report belongs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Posted {
     promise: String,
+}
+
+/// What became of a promised report.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    /// There is proof that it reached the person.
+    #[default]
+    Arrived,
+    /// It was sent, and nobody can tell whether it arrived. It is not sent again.
+    Unsure,
+    /// It certainly did not arrive, and sending it again is useless.
+    Failed,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedReport {
+    promise: String,
+    #[serde(default)]
+    outcome: Outcome,
+    /// The conversation that the person can answer it in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session: Option<String>,
+}
+
+/// A report in the room, with the row that says so.
+struct Told {
+    seq: u64,
+    at: At,
+    outcome: Outcome,
+    session: Option<String>,
+}
+
+/// A promise that is still open, for the host that delivers its report.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Promised {
+    pub promise: String,
+    pub agent: String,
+    pub due_ms: u64,
+    /// The words as they may be shown now.
+    pub text: String,
+    /// The agent said it in a conversation.
+    pub spoken: bool,
+    /// The conversation it was made in, if the agent said it.
+    pub session: Option<String>,
+    /// The place given to [`Room::with_origin`] when it was made.
+    pub origin: Option<String>,
+    /// Whether it may also alert the person now.
+    pub notify: bool,
+}
+
+/// What the host did with a [`Notice`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// The person has it. A report is recorded only after this.
+    Yes,
+    /// Not now. Offer a report again after this many milliseconds.
+    Later(u64),
+    /// Nobody reads the notices any more.
+    Gone,
+}
+
+/// The promises of a room and what became of each.
+#[derive(Default)]
+struct Ledger {
+    /// Texts that no longer stand for anything.
+    stale: BTreeSet<u64>,
+    promises: BTreeMap<String, SavedPromise>,
+    /// The row behind each promise.
+    accepted: BTreeMap<String, u64>,
+    posted: BTreeMap<String, Told>,
+    /// Called off for good. The same words never book them again.
+    cancelled: BTreeSet<String>,
+}
+
+const DAMAGED: &str = "Contact records are damaged.";
+
+fn read<'a, T: Deserialize<'a>>(text: &'a str) -> Result<T, &'static str> {
+    serde_json::from_str(text).map_err(|_| DAMAGED)
+}
+
+impl Ledger {
+    fn take(&mut self, row: &psys_types::Record) -> Result<(), &'static str> {
+        let text = &row.proposal.body.0;
+        match row.proposal.kind.as_str() {
+            PROMISE => {
+                let promise: SavedPromise = read(text)?;
+                self.accepted.insert(promise.promise.clone(), row.seq);
+                self.promises.insert(promise.promise.clone(), promise);
+            }
+            REPORT => {
+                let report: SavedReport = read(text)?;
+                let told = Told {
+                    seq: row.seq,
+                    at: row.proposal.at,
+                    outcome: report.outcome,
+                    session: report.session,
+                };
+                self.posted.entry(report.promise).or_insert(told);
+            }
+            CANCEL => {
+                let name = read::<Posted>(text)?.promise;
+                self.promises.remove(&name);
+                self.stale.extend(self.accepted.remove(&name));
+                self.cancelled.insert(name);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn open(&self) -> impl Iterator<Item = &SavedPromise> {
+        let posted = |p: &&SavedPromise| !self.posted.contains_key(&p.promise);
+        self.promises.values().filter(posted)
+    }
+
+    fn view(&self, log: &Log, preference: Preference) -> Vec<Promised> {
+        let mut open: Vec<_> = self.open().map(|p| promised(log, p, preference)).collect();
+        open.sort_by_key(|p| p.due_ms);
+        open
+    }
+
+    /// The row that closes a promise, or `None` if it is closed already.
+    fn report(&self, promise: &str, session: Option<&str>, outcome: Outcome) -> Option<Row> {
+        self.open().find(|p| p.promise == promise)?;
+        let row = SavedReport {
+            promise: promise.into(),
+            outcome,
+            session: session.map(Into::into),
+        };
+        Some(Row::new(REPORT, &row))
+    }
+}
+
+/// A promise stays due even if the person has excluded some of its words
+/// since. Leave those out, or all of them if the filter is unavailable.
+fn permitted(log: &Log, text: &str) -> String {
+    log.host
+        .permitted(text)
+        .unwrap_or_else(|| "The text of this report is unavailable.".into())
+}
+
+fn promised(log: &Log, p: &SavedPromise, preference: Preference) -> Promised {
+    Promised {
+        promise: p.promise.clone(),
+        agent: p.agent.clone(),
+        due_ms: p.due,
+        text: permitted(log, &p.text),
+        spoken: p.spoken,
+        session: p.session.clone(),
+        origin: p.origin.clone(),
+        // The person was promised this very hour. Quiet hours and a wish for
+        // distance hold back only what nobody promised.
+        notify: preference != Preference::NotificationsOff,
+    }
+}
+
+/// The promises of one person without any conversation, for a host that
+/// delivers reports while none is open.
+pub struct Promises(Log);
+
+impl Promises {
+    /// `owner` is any agent of the product and person.
+    pub fn new(store: Store, host: Arc<dyn Host>, owner: &Owner) -> Self {
+        Self(Log {
+            store,
+            host,
+            owner: room_of(owner),
+        })
+    }
+
+    pub async fn start(&self) -> Result<(), &'static str> {
+        self.0.start().await
+    }
+
+    async fn load(&self) -> Result<(u64, Ledger, Preference), &'static str> {
+        let (mut ledger, mut preference) = (Ledger::default(), Preference::Open);
+        let saved = self.0.read().await?;
+        for row in &saved.rows {
+            if row.proposal.kind == PREFERENCE {
+                preference = read::<SavedPreference>(&row.proposal.body.0)?.preference;
+            }
+            ledger.take(row)?;
+        }
+        Ok((saved.latest, ledger, preference))
+    }
+
+    /// Every promise whose report is not in the room, soonest first.
+    pub async fn open(&self) -> Result<Vec<Promised>, &'static str> {
+        let (_, ledger, preference) = self.load().await?;
+        Ok(ledger.view(&self.0, preference))
+    }
+
+    /// Record what became of a report. Doing it again changes nothing. The agent
+    /// reads about it beside the next message of `session`.
+    pub async fn reported(
+        &self,
+        promise: &str,
+        session: Option<&str>,
+        outcome: Outcome,
+    ) -> Result<(), &'static str> {
+        for _ in 0..ATTEMPTS {
+            let (latest, ledger, _) = self.load().await?;
+            let Some(row) = ledger.report(promise, session, outcome) else {
+                return Ok(());
+            };
+            if self.0.append(latest, vec![row]).await?.is_some() {
+                return Ok(());
+            }
+        }
+        Err(BUSY)
+    }
+}
+
+/// One room for each person, whichever agent asks.
+fn room_of(agent: &Owner) -> Owner {
+    Owner::new(agent.product(), agent.person(), "room").expect("fixed agent")
 }
 
 struct Waiting {
@@ -223,12 +466,7 @@ struct Book {
     waiting: BTreeMap<u64, Waiting>,
     /// Texts that will never be sent.
     stale: BTreeSet<u64>,
-    promises: BTreeMap<String, SavedPromise>,
-    /// The row behind each promise.
-    accepted: BTreeMap<String, u64>,
-    posted: BTreeSet<String>,
-    /// Called off for good. The same words never book them again.
-    cancelled: BTreeSet<String>,
+    ledger: Ledger,
 }
 
 /// Something for the person, unprompted. The host shows it.
@@ -246,6 +484,8 @@ pub enum Notice {
         text: String,
         /// Whether it may also alert the person now.
         notify: bool,
+        /// The place given to [`Room::with_origin`] when it was made.
+        origin: Option<String>,
     },
     /// A check-in that will never be sent, and why.
     Dropped {
@@ -313,6 +553,8 @@ pub struct Room {
     agent: Owner,
     talk: Arc<dyn Conversation>,
     key: SessionKey,
+    /// The host's name for where this conversation takes place.
+    origin: Option<String>,
     policy: Policy,
     judges: Arc<dyn Judges>,
     /// Refusals the person has yet to see.
@@ -330,12 +572,13 @@ impl Room {
         policy: Policy,
     ) -> Self {
         let agent = key.owner.clone();
-        let owner = Owner::new(agent.product(), agent.person(), "room").expect("fixed agent");
+        let owner = room_of(&agent);
         Self {
             log: Log { store, host, owner },
             agent,
             talk,
             key,
+            origin: None,
             policy,
             judges,
             dropped: Mutex::default(),
@@ -347,6 +590,13 @@ impl Room {
     /// stays the person's, and each promise belongs to the agent that made it.
     pub fn with_agent(mut self, agent: Owner) -> Self {
         self.agent = agent;
+        self
+    }
+
+    /// Name the place of this conversation, such as a chat of a messenger. Each
+    /// promise made here carries it, and the host sends the report back there.
+    pub fn with_origin(mut self, origin: Option<String>) -> Self {
+        self.origin = origin;
         self
     }
 
@@ -381,10 +631,6 @@ impl Room {
 
     /// Replay the room through the same rules that admit a new contact.
     async fn load(&self) -> Result<Book, &'static str> {
-        const DAMAGED: &str = "Contact records are damaged.";
-        fn read<'a, T: Deserialize<'a>>(text: &'a str) -> Result<T, &'static str> {
-            serde_json::from_str(text).map_err(|_| DAMAGED)
-        }
         let saved = self.log.read().await?;
         let mut room = Book {
             latest: saved.latest,
@@ -397,10 +643,7 @@ impl Room {
             preferred: At(0),
             waiting: BTreeMap::new(),
             stale: BTreeSet::new(),
-            promises: BTreeMap::new(),
-            accepted: BTreeMap::new(),
-            posted: BTreeSet::new(),
-            cancelled: BTreeSet::new(),
+            ledger: Ledger::default(),
         };
         for row in saved.rows {
             let (text, at) = (&row.proposal.body.0, row.proposal.at);
@@ -457,23 +700,10 @@ impl Room {
                         room.stale.insert(seq);
                     }
                 }
-                PROMISE => {
-                    let promise: SavedPromise = read(text)?;
-                    room.accepted.insert(promise.promise.clone(), row.seq);
-                    room.promises.insert(promise.promise.clone(), promise);
-                }
-                REPORT => {
-                    room.posted.insert(read::<Posted>(text)?.promise);
-                }
-                CANCEL => {
-                    let name = read::<Posted>(text)?.promise;
-                    room.promises.remove(&name);
-                    room.stale.extend(room.accepted.remove(&name));
-                    room.cancelled.insert(name);
-                }
-                _ => {}
+                _ => room.ledger.take(&row)?,
             }
         }
+        room.stale.append(&mut room.ledger.stale);
         Ok(room)
     }
 
@@ -517,15 +747,12 @@ impl Room {
         Ok(View {
             preference: room.preference,
             waiting: room.waiting.len() as u64,
-            promised: room
-                .promises
-                .keys()
-                .filter(|name| !room.posted.contains(*name))
-                .count() as u64,
+            promised: room.ledger.open().count() as u64,
             reports: room
+                .ledger
                 .posted
-                .iter()
-                .filter_map(|name| room.promises.get(name))
+                .keys()
+                .filter_map(|name| room.ledger.promises.get(name))
                 .map(|p| ReportView {
                     promise: p.promise.clone(),
                     agent: p.agent.clone(),
@@ -536,23 +763,80 @@ impl Room {
         })
     }
 
+    /// Every promise whose report is not in the room, soonest first.
+    pub async fn promised(&self) -> Result<Vec<Promised>, &'static str> {
+        let room = self.load().await?;
+        Ok(room.ledger.view(&self.log, room.preference))
+    }
+
+    /// Record what became of a report. See [`Promises::reported`].
+    pub async fn reported(
+        &self,
+        promise: &str,
+        session: Option<&str>,
+        outcome: Outcome,
+    ) -> Result<(), &'static str> {
+        self.commit(|room| Ok((room.ledger.report(promise, session, outcome), ())))
+            .await
+    }
+
+    /// Reports that came to this conversation and that the agent has not read
+    /// about here. The person's message may answer one of them.
+    fn news(&self, ledger: &Ledger) -> Result<Vec<Note>, String> {
+        let here = |told: &&Told| {
+            told.session.as_ref() == Some(&self.key.name)
+                && self.now().0.saturating_sub(told.at.0) < NEWS_MS
+        };
+        if !ledger.posted.values().any(|told| here(&told)) {
+            return Ok(vec![]);
+        }
+        let known: BTreeSet<_> = self
+            .talk
+            .notes()?
+            .into_iter()
+            .flat_map(|(_, note)| note.from)
+            .map(|source| source.id)
+            .collect();
+        let mut news: Vec<_> = ledger
+            .posted
+            .iter()
+            .filter(|(_, told)| here(told) && !known.contains(&record(told.seq).id))
+            .filter_map(|(name, told)| Some((told, ledger.promises.get(name)?)))
+            .collect();
+        news.sort_by_key(|(told, _)| told.seq);
+        let notes = news.into_iter().map(|(told, promise)| {
+            let report: String = self.shown(&promise.text).chars().take(REPORT_CHARS).collect();
+            let (at, due) = (self.clock(told.at), self.clock(At(promise.due)));
+            let text = match told.outcome {
+                Outcome::Arrived => format!("The report you promised was posted to the person in this conversation by itself ({at}). Their message may answer it: {report}"),
+                Outcome::Unsure => format!("The report you promised for {due} was sent to the person once, and nobody can tell whether it arrived. It is not sent again. Mention it in your answer: {report}"),
+                Outcome::Failed => format!("The report you promised for {due} could not be delivered. The person has not seen it. Tell them in your answer: {report}"),
+            };
+            Note {
+                text,
+                from: vec![record(told.seq), record(ledger.accepted[&promise.promise])],
+                seen: Seen::ModelOnly,
+            }
+        });
+        Ok(notes.collect())
+    }
+
     /// Promised reports of this agent that are not in the room yet, soonest
     /// first. Each cites the message it stands beside, so it is said again there.
     async fn owed(&self) -> Result<Vec<Note>, String> {
-        let room = self.load().await?;
-        let mut open: Vec<_> = room
-            .promises
-            .values()
-            .filter(|p| p.agent == self.agent.agent() && !room.posted.contains(&p.promise))
+        let ledger = self.load().await?.ledger;
+        let mut notes = self.news(&ledger)?;
+        let mut open: Vec<_> = ledger
+            .open()
+            .filter(|p| p.agent == self.agent.agent())
             .collect();
         if open.is_empty() {
-            return Ok(vec![]);
+            return Ok(notes);
         }
         open.sort_by_key(|p| p.due);
         let beside = self.talk.latest()?;
         let now = self.now();
         let mut left = NOTE_CHARS;
-        let mut notes = vec![];
         for promise in open {
             let report: String = self
                 .shown(&promise.text)
@@ -570,7 +854,7 @@ impl Room {
                 break;
             };
             left = rest;
-            let accepted = record(room.accepted[&promise.promise]);
+            let accepted = record(ledger.accepted[&promise.promise]);
             notes.push(Note {
                 text,
                 from: [accepted].into_iter().chain(beside.clone()).collect(),
@@ -661,13 +945,8 @@ impl Room {
         Ok(text.into())
     }
 
-    /// A promise stays due even if the person has excluded some of its words
-    /// since. Leave those out, or all of them if the filter is unavailable.
     fn shown(&self, text: &str) -> String {
-        self.log
-            .host
-            .permitted(text)
-            .unwrap_or_else(|| "The text of this report is unavailable.".into())
+        permitted(&self.log, text)
     }
 
     /// Accept an obligation. It posts at `due` even if the judge is away.
@@ -679,9 +958,11 @@ impl Room {
             text: self.checked(text)?,
             spoken: false,
             session: None,
+            origin: self.origin.clone(),
         };
-        self.commit(|room| match room.promises.get(&saved.promise) {
-            Some(old) if *old == saved => Ok((None, ())),
+        let terms = |p: &SavedPromise| (p.agent.clone(), p.due, p.text.clone(), p.spoken);
+        self.commit(|room| match room.ledger.promises.get(&saved.promise) {
+            Some(old) if terms(old) == terms(&saved) => Ok((None, ())),
             Some(_) => Err("This promise already exists with other terms."),
             None => Ok((Some(Row::new(PROMISE, &saved)), ())),
         })
@@ -724,13 +1005,14 @@ impl Room {
                 text,
                 spoken: true,
                 session: Some(self.key.name.clone()),
+                origin: self.origin.clone(),
             };
             let new = self
                 .commit(|room| {
                     // Saying it again for the same time is one promise. Another
                     // matter at that time is another.
-                    let known = room.cancelled.contains(&saved.promise)
-                        || room.promises.values().any(|p| {
+                    let known = room.ledger.cancelled.contains(&saved.promise)
+                        || room.ledger.promises.values().any(|p| {
                             p.promise == saved.promise
                                 || (p.agent == saved.agent
                                     && p.due.abs_diff(saved.due) < 60_000
@@ -756,13 +1038,13 @@ impl Room {
     /// Cancel a promise that is not posted yet, so that it never is.
     pub async fn cancel(&self, promise: &str) -> Result<View, &'static str> {
         self.commit(|room| {
-            if room.cancelled.contains(promise) {
+            if room.ledger.cancelled.contains(promise) {
                 return Ok((None, ()));
             }
-            if !room.promises.contains_key(promise) {
+            if !room.ledger.promises.contains_key(promise) {
                 return Err("No such promise.");
             }
-            if room.posted.contains(promise) {
+            if room.ledger.posted.contains_key(promise) {
                 return Err("This report is already in the room.");
             }
             let row = Posted {
@@ -781,16 +1063,15 @@ impl Room {
         let answered = self.talk.answered();
         let answered = answered.map_err(|_| "Cannot read this conversation.")?;
         let answered = answered.unwrap_or_default();
-        let room = self.load().await?;
+        let ledger = self.load().await?.ledger;
         let here = |p: &SavedPromise| p.session.as_ref() == Some(&self.key.name);
-        let open = room.promises.values().filter(|p| {
+        let open = ledger.open().filter(|p| {
             let said = p.text.lines().next().unwrap_or_default();
             p.spoken
                 && p.agent == self.agent.agent()
-                && !room.posted.contains(&p.promise)
                 && (named || (here(p) && answered.contains(said)))
         });
-        let latest = open.max_by_key(|p| (here(p), room.accepted[&p.promise]));
+        let latest = open.max_by_key(|p| (here(p), ledger.accepted[&p.promise]));
         if let Some(promise) = latest {
             self.cancel(&promise.promise).await?;
         }
@@ -998,20 +1279,21 @@ impl Room {
 
     /// Present at most one thing. `cleared` carries the judge's answer for a
     /// check-in across a second look at the room, for the same conversation.
-    async fn step(&self, cleared: &mut Option<(u64, u64)>) -> Result<Next, &'static str> {
+    /// `put_off` names reports that the host put off, and until when.
+    async fn step(
+        &self,
+        cleared: &mut Option<(u64, u64)>,
+        put_off: &BTreeMap<String, u64>,
+    ) -> Result<Next, &'static str> {
         // An answer holds for this look only. A check-in postponed now is judged
         // again when it next fits.
         let approved = cleared.take();
         let now = self.now();
         let mut room = self.settled().await?;
         let quiet = self.quiet_at(now);
-        let due = room
-            .promises
-            .values()
-            .filter(|p| !room.posted.contains(&p.promise) && p.due <= now.0)
-            .min_by_key(|p| p.due)
-            .cloned();
-        if let Some(p) = due {
+        let from = |p: &SavedPromise| put_off.get(&p.promise).map_or(p.due, |at| p.due.max(*at));
+        let next = room.ledger.open().filter(|p| from(p) <= now.0);
+        if let Some(p) = next.min_by_key(|p| p.due).cloned() {
             let report = initiative::Report {
                 owner: self.member(&p.agent)?,
                 promise: p.promise.clone(),
@@ -1019,32 +1301,11 @@ impl Room {
                 text: p.text.clone(),
             };
             if room.book.post_report(&report, now) {
-                let row = Row::new(
-                    REPORT,
-                    &Posted {
-                        promise: p.promise.clone(),
-                    },
-                );
-                if self.log.append(room.latest, vec![row]).await?.is_none() {
-                    return Ok(Next::Again);
-                }
-                return Ok(Next::Show(Notice::Report {
-                    promise: p.promise,
-                    agent: p.agent,
-                    due_ms: p.due,
-                    text: self.shown(&p.text),
-                    // The person was promised this very hour. Quiet hours and a
-                    // wish for distance hold back only what nobody promised.
-                    notify: room.preference != Preference::NotificationsOff,
-                }));
+                let report = promised(&self.log, &p, room.preference);
+                return Ok(Next::Report(report));
             }
         }
-        let later = room
-            .promises
-            .values()
-            .filter(|p| !room.posted.contains(&p.promise) && p.due > now.0)
-            .map(|p| p.due)
-            .min();
+        let later = room.ledger.open().map(from).filter(|at| *at > now.0).min();
         let sleep = |until: Option<u64>| {
             let at = until.into_iter().chain(later).min().unwrap_or(u64::MAX);
             Next::Sleep(at.saturating_sub(now.0).min(POLL_MS))
@@ -1145,28 +1406,56 @@ impl Room {
     }
 
     /// Runs beside an open conversation until it is cancelled or `show` returns
-    /// false because nobody reads the notices. A row commits before its notice,
-    /// so a crash can lose one, never repeat it.
-    pub async fn run<'a>(&self, cancel: &Cancel, show: impl Fn(Notice) -> BoxFuture<'a, bool>) {
-        let mut cleared = None;
+    /// [`Shown::Gone`]. A check-in commits before its notice, so a crash can lose
+    /// one, never repeat it. A promised report commits only after `show` returned
+    /// [`Shown::Yes`], so none is lost. A host that must not repeat one keeps a
+    /// ledger of deliveries and answers from it.
+    pub async fn run<'a>(&self, cancel: &Cancel, show: impl Fn(Notice) -> BoxFuture<'a, Shown>) {
+        let (mut cleared, mut put_off) = (None, BTreeMap::new());
         while !cancel.is_cancelled() {
             let woken = self.wake.token();
-            let next = self.step(&mut cleared).await;
+            let next = self.step(&mut cleared, &put_off).await;
             let dropped = {
                 let mut dropped = self.dropped.lock().unwrap_or_else(PoisonError::into_inner);
                 std::mem::take(&mut *dropped)
             };
             for notice in dropped {
-                if !show(notice).await {
+                if show(notice).await == Shown::Gone {
                     return;
                 }
             }
             let wait = match next {
                 Ok(Next::Again) => continue,
                 Ok(Next::Show(notice)) => {
-                    if !show(notice).await {
+                    if show(notice).await == Shown::Gone {
                         return;
                     }
+                    continue;
+                }
+                Ok(Next::Report(p)) => {
+                    let promise = p.promise.clone();
+                    let notice = Notice::Report {
+                        promise: p.promise,
+                        agent: p.agent,
+                        due_ms: p.due_ms,
+                        text: p.text,
+                        notify: p.notify,
+                        origin: p.origin,
+                    };
+                    let here = Some(self.key.name.as_str());
+                    let wait = match show(notice).await {
+                        Shown::Gone => return,
+                        Shown::Later(ms) => ms,
+                        Shown::Yes => match self.reported(&promise, here, Outcome::Arrived).await {
+                            Ok(()) => continue,
+                            Err(cause) => {
+                                let line = format!("cannot record a report ({cause})");
+                                self.log.host.report(&line);
+                                POLL_MS
+                            }
+                        },
+                    };
+                    put_off.insert(promise, self.now().0.saturating_add(wait.max(10)));
                     continue;
                 }
                 Ok(Next::Sleep(ms)) => ms,
@@ -1210,6 +1499,7 @@ impl Plug<Heard> for Commitments {
 enum Next {
     Again,
     Show(Notice),
+    Report(Promised),
     Sleep(u64),
 }
 

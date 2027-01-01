@@ -114,8 +114,23 @@ The gateway lets go of it after 10 quiet minutes, or as `--idle-minutes N` says.
 
 Send `/help` for the commands. A message sent during work redirects it at once,
 `/follow TEXT` waits until the work is done and `/stop` ends it. Permission questions have
-buttons. A long action arrives as a file, so read it before you allow it. The
-gateway reads text only, not pictures or voice messages.
+buttons. A long action arrives as a file, so read it before you allow it.
+
+Send pictures, documents, voice messages, audio or video to give them to the model,
+with or without words below them. An album arrives as one message. A file can have
+45 MiB, and Telegram itself hands a bot at most 20 MB unless you run your own server.
+Models read the same kinds of files as with `psyche run --file`, so none takes video
+yet. If a file cannot be loaded or the model cannot read it, the bot says so and
+nothing is sent. The session keeps the file, and the copy from Telegram is deleted.
+
+If the agent promises to report back at a clear time, the report comes to the
+same chat or topic, also when the session has closed or the gateway was restarted
+meanwhile. Write `/sethome` in a private chat, a group or a topic to make it the home
+chat. Reports that were promised outside Telegram, such as in `psyche chat`, then
+come there while the gateway runs. You can answer a report right away: the agent of
+that chat knows what it said. If the connection breaks while a report is on its
+way, Telegram cannot say whether it arrived. It is not sent twice, and the agent
+mentions it in its next answer. See [promises](#corrections-and-contacts).
 
 Ctrl+C stops the gateway and the work in progress. `--base-url` selects your own
 [Bot API server](https://core.telegram.org/bots/api#using-a-local-bot-api-server).
@@ -323,7 +338,7 @@ behavior parts, check-ins and spaces it runs. Psyche Core then starts exactly th
 - **Check-ins.** At its time, each declared check-in becomes one line in the agent's own voice,
   which waits like any other check-in until Lachesis judges whether to say it. Times that
   passed while Psyche was closed owe one line, not several. Without `PSYCHE_CONTACTS`
-  only the declared check-ins are on. With it, your policy applies, quiet hours included.
+  only the declared check-ins and the agent's own promises are on. With it, your policy applies, quiet hours included.
   A one-shot `run` has none.
 - **Spaces.** Each space has its own records, switch and withdrawal policy, and one can stop
   without the others. `PSYCHE_SPACES=harbor=off,attic=on` switches single spaces, and
@@ -715,8 +730,9 @@ Take the number from `/history`. The kind is `method`, `tone`, `greeting`, `pers
 separate approval. Delegated workers never receive corrections or the agent's
 name, voice and specialty.
 
-`PSYCHE_CONTACTS` lets the host send promised reports and check-ins and show
-temporary drafts. Pass a JSON object:
+Promised reports are on without a setting. Agents never speak first unless
+`PSYCHE_CONTACTS` allows check-ins or temporary drafts. `PSYCHE_CONTACTS=off` turns
+promises off too. Otherwise pass a JSON object:
 
 ```sh
 export PSYCHE_CONTACTS='{"cap":1,"window_ms":86400000,"first_gap_ms":3600000,
@@ -764,14 +780,16 @@ If the agent itself promises something for a clear time, as in "I'll report back
 3 pm", the report is booked once without a question. "Don't remind me" or "알려주지
 마" cancels it. A promise without a clear time books nothing, and neither does
 a one-shot `run`. Reports ignore quiet hours and limits. Only `notifications_off` shows
-them silently.
+them silently. Psyche says when it has booked one and where it will arrive: in the
+chat of a messenger where it was promised, in the [home chat](#work-from-telegram),
+or in an open conversation. If none is open, the next one shows it.
 
 A promised report that is still open also stands beside each new message, so the
 agent keeps to it. Beside a message, corrections come first, then open promises,
 then what the engines recall. If `PSYCHE_CONTEXT_WINDOW` leaves too little room,
 only the last of the recalled notes are left out.
 
-Contacts are delivered while a `chat` or `rpc` session is open. In chat, use
+Check-ins are delivered while a `chat` or `rpc` session is open. In chat, use
 `/contacts` to read the state and `/contacts stopped` to end check-ins. See the
 [protocol](PROTOCOL.md#contacts) for host requests.
 

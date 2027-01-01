@@ -44,6 +44,13 @@ fn digest(name: &str) -> String {
 
 impl Files {
     pub fn new(parts: &[Part<'_>]) -> Self {
+        let files = Self::default();
+        files.expect(parts);
+        files
+    }
+
+    /// The next message holds these parts.
+    pub fn expect(&self, parts: &[Part<'_>]) {
         let mut hashes = Vec::new();
         for part in parts {
             if let Part::File(path) = part {
@@ -62,22 +69,17 @@ impl Files {
                 hashes,
                 combined: parts.len() > 1,
             });
-        Self(Arc::new(Mutex::new(Index {
-            instructions: if next.is_some() {
-                parts
-                    .iter()
-                    .filter_map(|part| match part {
-                        Part::Typed(text) => Some(*text),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            } else {
-                String::new()
-            },
-            next,
-            ..Index::default()
-        })))
+        let mut files = self.0.lock().unwrap();
+        files.instructions = if next.is_some() {
+            let typed = parts.iter().filter_map(|part| match part {
+                Part::Typed(text) => Some(*text),
+                _ => None,
+            });
+            typed.collect::<Vec<_>>().join("\n")
+        } else {
+            String::new()
+        };
+        files.next = next;
     }
 
     pub fn attachment_instructions(&self) -> Option<String> {

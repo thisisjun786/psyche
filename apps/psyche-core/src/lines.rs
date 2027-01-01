@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Interactive line input and terminal output for the public protocol.
 use crate::protocol::{
-    Event, MapAction, Outcome, QuestionReason, Request, Role, SkillView, When, WorkMode, WorkPart,
-    provider_title,
+    Arrives, Event, MapAction, Outcome, QuestionReason, Request, Role, SkillView, When, WorkMode,
+    WorkPart, provider_title,
 };
 use std::fmt;
 use std::io::{self, Write};
@@ -23,6 +23,7 @@ pub fn command(line: &str, id: u64, run: Option<&str>) -> Result<Request, &'stat
         return Ok(slashless(line, id).unwrap_or_else(|| Request::Prompt {
             id,
             text: line.into(),
+            files: Vec::new(),
         }));
     }
 
@@ -45,6 +46,7 @@ pub fn command(line: &str, id: u64, run: Option<&str>) -> Result<Request, &'stat
                     When::Follow
                 },
                 text: args.into(),
+files: Vec::new(),
             })
         }
         "/yes" | "/no" => {
@@ -759,6 +761,16 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
             )?;
         }
         Event::CheckIn { agent, text } => writeln!(out, "{}: {}", Safe(agent), Safe(text))?,
+        Event::PromiseBooked {
+            due_ms,
+            text,
+            arrives,
+            ..
+        } => {
+            for line in booked_lines(*due_ms, text, *arrives) {
+                writeln!(out, "{}", Safe(&line))?;
+            }
+        }
         Event::Report { agent, text, .. } => {
             writeln!(out, "Report from {}: {}", Safe(agent), Safe(text))?;
         }
@@ -784,6 +796,30 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
         Event::Held { reason, .. } => writeln!(out, "Not presented ({})", Safe(reason))?,
     }
     out.flush()
+}
+
+/// What the person reads when a promise is booked: what and when, and where.
+pub fn booked_lines(due_ms: u64, text: &str, arrives: Arrives) -> [String; 2] {
+    let offset = psys_record::utc_offset_min(psys_types::At(due_ms));
+    let zone = jiff::tz::Offset::from_seconds(offset.unwrap_or(0) * 60);
+    let time = jiff::Timestamp::from_millisecond(i64::try_from(due_ms).unwrap_or(i64::MAX));
+    let when = match (time, zone) {
+        (Ok(time), Ok(zone)) => zone
+            .to_datetime(time)
+            .strftime("%Y-%m-%d %H:%M")
+            .to_string(),
+        _ => "later".into(),
+    };
+    let zone = if offset.is_some() { "" } else { " UTC" };
+    let said = text.lines().next().unwrap_or_default();
+    let place = match arrives {
+        Arrives::Origin => "It comes to this chat.",
+        Arrives::Home => "It comes to your Telegram home chat.",
+        Arrives::Conversation => {
+            "It comes to an open conversation, or to the next one you open. To get it on Telegram, run psyche telegram and send /sethome in the chat you want."
+        }
+    };
+    [format!("Booked for {when}{zone}: {said}"), place.into()]
 }
 
 #[cfg(test)]
@@ -932,7 +968,14 @@ mod tests {
             assert_eq!(slashless(line, 2), None, "{line}");
         }
         let text = "fwiw it works".to_owned();
-        assert_eq!(command(&text, 2, None), Ok(Request::Prompt { id: 2, text }));
+        assert_eq!(
+            command(&text, 2, None),
+            Ok(Request::Prompt {
+                id: 2,
+                text,
+                files: Vec::new()
+            })
+        );
         // Work that is going on is never sent through a door.
         assert!(command("fw why?", 2, Some("r")).is_err());
         assert!(matches!(
@@ -1054,7 +1097,8 @@ mod tests {
             command("  hello  \r\n", 1, None),
             Ok(Request::Prompt {
                 id: 1,
-                text: "  hello  ".into()
+                text: "  hello  ".into(),
+                files: Vec::new(),
             })
         );
         let active = Some("r1");
@@ -1079,7 +1123,8 @@ mod tests {
                     id: 2,
                     run: "r1".into(),
                     when,
-                    text: "do it".into()
+                    text: "do it".into(),
+                    files: Vec::new(),
                 })
             );
         }

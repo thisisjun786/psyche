@@ -121,7 +121,8 @@
         "crates/storage/",
         "crates/seat-pg/",
         "crates/recall-pg/",
-        "crates/capture-pg/"
+        "crates/capture-pg/",
+        "crates/ingest-pg/"
       ],
       "ignore_paths": []
     },
@@ -163,7 +164,8 @@
         "crates/surface/",
         "crates/surface-browser/",
         "crates/capture/",
-        "crates/capture-pg/"
+        "crates/capture-pg/",
+        "crates/connector-runner/"
       ],
       "ignore_paths": []
     },
@@ -190,7 +192,10 @@
         "crates/channel-telegram/",
         "crates/channel-mail/",
         "crates/backend/src/channel.rs",
-        "crates/backend/src/delivery.rs"
+        "crates/backend/src/delivery.rs",
+        "crates/ingest/",
+        "crates/ingest-pg/",
+        "crates/connector-runner/"
       ],
       "ignore_paths": []
     },
@@ -4916,7 +4921,7 @@
         "유일한 원본을 뷰 스키마에만 적어 복원하며 다시 만들 때 사라지는 구현",
         "스키마만 만들고 실제 대화·수집·캡처가 쓰고 읽는 길을 잇지 않는 구현"
       ],
-      "current_gap": "세션 원문은 `crates/record/`의 파일 저널에 있다. `psyche_capture`는 `crates/capture-pg/`에 있고 백업과 복원까지 된다. 기록하는 프로그램과 나머지 두 스키마는 아직 없다.",
+      "current_gap": "`psyche_capture`와 `psyche_ingest`는 백업과 복원까지 된다. 코어는 둘 다 아직 열지 않는다. 세션 원문은 `crates/record/`의 파일에 있고 `psyche_session`은 없다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -4935,7 +4940,8 @@
         "crates/record/",
         "crates/capture/",
         "crates/capture-pg/",
-        "apps/psyche-core/"
+        "apps/psyche-core/",
+        "crates/ingest-pg/"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -6298,7 +6304,7 @@
         "플러그인에 프시케의 환경 변수를 통째로 넘기거나 `stderr`를 기록에 남기는 구현",
         "실사용 전에 플러그인 장터·자동 설치·버전 관리부터 만드는 구현"
       ],
-      "current_gap": "대화 계약과 텔레그램·메일 발송이 `crates/channel*`에, 전달 장부가 `crates/backend`에 있다. 메일은 코어 설정에 없고, 수집과 플러그인 실행기도 없다.",
+      "current_gap": "대화 계약과 텔레그램·메일 발송은 `crates/channel*`, 전달 장부는 `crates/backend`, 수집 계약과 실행기는 `crates/ingest*`·`crates/connector-runner`에 있다. 메일 설정, 서비스별 수집기와 코어 연결은 없다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -6333,7 +6339,10 @@
         "crates/tools/",
         "crates/seat-pg/",
         "crates/storage/",
-        "apps/psyche-core/"
+        "apps/psyche-core/",
+        "crates/ingest/",
+        "crates/ingest-pg/",
+        "crates/connector-runner/"
       ],
       "ignore_paths": [],
       "done_when": [

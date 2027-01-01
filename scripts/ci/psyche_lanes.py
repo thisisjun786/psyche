@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -78,6 +79,7 @@ RUST_KITS_STORAGE_PREFIXES: tuple[str, ...] = (
 
 TOOLBOX_PREFIXES: tuple[str, ...] = (
     "crates/method/",
+    "crates/packs/",
     *WIDE_PATHS,
 )
 
@@ -199,8 +201,8 @@ def _needs_rust_workspace(path: str) -> bool:
         return False
     if _matches_prefix(path, STANDALONE_KIT_PREFIXES):
         return False
-    # Toolbox runs skill scripts (JS/TS) and crates/method/tests/shipped.rs, which reads them; SKILL.md files may be include_str!'d by crates/method tests.
-    if path.startswith("crates/method/skills/") and not path.endswith(".md"):
+    # Toolbox runs skill scripts (JS/TS) and the tests that read them. A pack compiles the SKILL.md files and some scripts in.
+    if re.match(r"crates/packs/[^/]+/skills/", path) and not path.endswith(".md"):
         return False
     return True
 

@@ -537,8 +537,11 @@ pub(crate) fn world_time(value: &str) -> Result<u64, &'static str> {
 }
 
 fn skill_instructions(name: &str) -> Result<String, &'static str> {
-    let skill = psys_method::Library::default()
-        .on_request("conversation", name)
+    let product = crate::pieria::Product::load().map_err(
+        |_| "cannot read the product whose packs hold the skill. Leave out --skill to see why",
+    )?;
+    let skill = psys_method::Library::new(&product.packs)
+        .and_then(|library| library.on_request("conversation", name))
         .map_err(|_| "unknown or unavailable Larnax skill")?;
     let name = &skill.summary().name;
     let layer = skill.layer();
@@ -1001,7 +1004,9 @@ mod tests {
     #[test]
     fn skills_append_pinned_instructions_in_order_without_granting_tools() {
         let expected = |name: &str| {
-            let skill = psys_method::Library::default()
+            let packs = crate::packs::choose(&["coding".into()]).unwrap();
+            let skill = psys_method::Library::new(&packs)
+                .unwrap()
                 .select("conversation", name)
                 .unwrap();
             format!(

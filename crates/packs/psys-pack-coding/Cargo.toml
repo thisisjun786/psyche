@@ -1,0 +1,18 @@
+[package]
+name = "psys-pack-coding"
+description = "The coding pack for Psyche: skills and work kits for building, checking and running software"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "llm", "skills", "workflow"]
+categories = ["development-tools"]
+publish = true
+
+[dependencies]
+psys-method.workspace = true
+
+[dev-dependencies]
+psys-types = { path = "../../types" }

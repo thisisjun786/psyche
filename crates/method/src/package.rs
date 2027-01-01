@@ -9,7 +9,7 @@ use serde_norway::Value;
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::harness::Bundled;
+use crate::pack::Skill;
 use crate::{Error, Hash};
 
 /// The entire prompt-facing index entry.
@@ -83,28 +83,24 @@ pub struct Package {
 }
 
 impl Package {
-    pub(crate) fn builtin(name: &str, bytes: &'static [u8]) -> Self {
-        let files = [("SKILL.md".into(), Asset(Source::Builtin(bytes)))].into();
-        Self::index(name, files).expect("bundled skill must have valid front matter")
+    /// A catalog skill of a pack. Its name must match its page.
+    pub(crate) fn released(skill: &Skill) -> Result<Self, Error> {
+        Self::index(skill.name, builtin(skill))
     }
 
     // This private path accepts only a release selected by the host from
     // the on_request list. It never publishes the package to a catalog.
-    pub(crate) fn requested(skill: &Bundled) -> Result<Draft, Error> {
+    pub(crate) fn requested(skill: &Skill) -> Result<Draft, Error> {
         let (summary, _) = header(Cursor::new(skill.page), true)?;
         if summary.name != skill.name {
             return Err(Error::Invalid("skill name"));
         }
-        let files = [("SKILL.md", skill.page)];
-        let files = files.iter().chain(skill.files);
         let package = Self {
             summary,
             folder: skill.name.into(),
             document: "SKILL.md",
             preferred_uppercase: false,
-            files: files
-                .map(|(path, bytes)| ((*path).into(), Asset(Source::Builtin(bytes))))
-                .collect(),
+            files: builtin(skill),
         };
         Arc::new(package).read_draft(true)
     }
@@ -213,6 +209,14 @@ impl Draft {
         }
         self.package.files.get(path).ok_or(Error::Missing)?.read()
     }
+}
+
+fn builtin(skill: &Skill) -> BTreeMap<String, Asset> {
+    let page = [("SKILL.md", skill.page)];
+    page.iter()
+        .chain(skill.files)
+        .map(|(path, bytes)| ((*path).into(), Asset(Source::Builtin(bytes))))
+        .collect()
 }
 
 pub(crate) fn normalize(name: &str) -> String {

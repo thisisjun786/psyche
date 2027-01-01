@@ -207,8 +207,8 @@ the first word of a message, in any case: `dwsw why is startup slow?`. A bare
 way, such as `du -sh .`. During work such a message goes to that work as it is.
 
 Behind the doors, `/skill devkit` holds an index of playbooks and
-`/skill devkit/bug-fix` opens one in full. All of them come with the program and
-need no other files.
+`/skill devkit/bug-fix` opens one in full. All of them come with the program, in the
+coding pack, and need no other files.
 
 `psyche run` takes the skill names with `--skill`, such as `--skill dw`, and
 leaves the mode to `--mode`. It does not open a single playbook such as
@@ -216,7 +216,7 @@ leaves the mode to `--mode`. It does not open a single playbook such as
 
 A project can add its own skills to the working folder, each in a folder with
 the skill's name. They load only when you name them. One with the name of a
-bundled skill replaces it in that folder, and `/skills` and the reply mark it
+skill of a pack replaces it in that folder, and `/skills` and the reply mark it
 `(project)`. It can never end plan mode. Links within the folder work. A link
 out of it and a file over 64 KiB are skipped.
 
@@ -388,6 +388,11 @@ PSYCHE_PRESET=companion psyche chat --engines pieria,moirai,clotho --session tou
 PSYCHE_PRESET=companion PSYCHE_WORLD=off psyche run "Read the meeting notes."
 PSYCHE_PRODUCT=crates/contract/example PSYCHE_AGENT=mara psyche run "Who are you?"
 ```
+
+The skills, doors and kits come from the [packs](../../crates/contract/README.md#packs-of-methods)
+a product names. The coding agent uses `coding`, and the companion uses `coding` and `general`.
+A product of your own gets none until it says so, for example with `packs: [coding]`. A pack
+that does not exist stops startup and is named.
 
 Set `PSYCHE_PRODUCT` to a trusted [contract folder](../../crates/contract/README.md).
 The binary unpacks the built-in files privately and uses the same folder

@@ -134,7 +134,7 @@ When the agent responsible for a goal hands a task to a worker, it specifies the
 
 ### Decide which kits to prepare first
 
-Check the [kit directory](kits/) for the current manifests. The rows below describe the checks and boundaries to aim for. A manifest alone does not prove that every execution path works.
+Check the `kits/` folder of the [coding](../packs/psys-pack-coding/kits/) and [general](../packs/psys-pack-general/kits/) packs for the current manifests. The rows below describe the checks and boundaries to aim for. A manifest alone does not prove that every execution path works.
 
 | Kit and status | Result to delegate | Evidence to check | False success |
 |---|---|---|---|
@@ -142,10 +142,10 @@ Check the [kit directory](kits/) for the current manifests. The rows below descr
 | Research, existing | A conclusion with sources and alternatives | Cited passages, dates, counterexamples, and reproducible calculations | The link opens but does not support the claim. |
 | Image, existing | Candidates and a selection that meet the brief | Files, specifications, coverage of each subject, and separate visual review | Resolution matches but composition fails. |
 | Transcription, existing | Speech linked to source times | Time ranges, gaps, speakers, and audio checks of unclear passages | An entire passage of speech is missing. |
-| [Operations](kits/operations/manifest.yaml), existing | A verified state change in a specified environment | Before and after state, user actions, effects on other services, and recovery | A different device changed or only the status indicator looks healthy. |
-| [Browser and computer](kits/browser/manifest.yaml), existing | A value, a choice or a filled draft that stops before submission | Complete lists, details opened, and a receipt read after the change | The click worked but nothing was saved, or a lost answer led to a second order. |
-| [Timetable](kits/timetable/manifest.yaml), existing but unavailable | Planned trains in a time window from one reviewed workbook | The kept workbook searched again, its effective period, and separate results for no train and for an unreadable file | A changed column reads as no trains. |
-| [Design map](kits/design-map/manifest.yaml), existing | Decisions agreed with an owner, recorded in the feed and on the cards | The map check on the branch, open gates, and a comparison of each entry with what the owner said | The dialogue ended but its decision is only in the chat. |
+| [Operations](../packs/psys-pack-coding/kits/operations/manifest.yaml), existing | A verified state change in a specified environment | Before and after state, user actions, effects on other services, and recovery | A different device changed or only the status indicator looks healthy. |
+| [Browser and computer](../packs/psys-pack-general/kits/browser/manifest.yaml), existing | A value, a choice or a filled draft that stops before submission | Complete lists, details opened, and a receipt read after the change | The click worked but nothing was saved, or a lost answer led to a second order. |
+| [Timetable](../packs/psys-pack-general/kits/timetable/manifest.yaml), existing but unavailable | Planned trains in a time window from one reviewed workbook | The kept workbook searched again, its effective period, and separate results for no train and for an unreadable file | A changed column reads as no trains. |
+| [Design map](../packs/psys-pack-coding/kits/design-map/manifest.yaml), existing | Decisions agreed with an owner, recorded in the feed and on the cards | The map check on the branch, open gates, and a comparison of each entry with what the owner said | The dialogue ended but its decision is only in the chat. |
 | Reconciliation, candidate | Per-source lists and differences | Periods, rows, units, totals, gaps, duplicates, and offsetting errors | Comparing totals alone hides two errors that cancel out. |
 | Media production, candidate | A final video with the required sound and picture preserved | Source identities, video stream, audio quality, sync, actual playback, and file list | The file plays but contains the wrong revision. |
 
@@ -165,10 +165,10 @@ These three tasks can share kits. A kit that can produce the report with the sam
 
 ### What belongs in one kit version
 
-Review the skills, executable code, manifest, and sample configuration together against the [work kit format](kits/README.md).
+Review the skills, executable code, manifest, and sample configuration together against the [work kit format](KITS.md).
 
 - **Entry and references.** Distinguish skills to load immediately, list for selection, allow only on request, or exclude. Kits can share tools.
-- **Execution conditions.** Declare tools, device requirements, recipients and permitted fields, secret names, billed calls, budgets, and steps that ask first. Keep actual secrets and personal settings out.
+- **Execution conditions.** Declare tools, device requirements, recipients and permitted fields, secret names, billed calls and budgets. What needs an approval is the core's to say. Keep actual secrets and personal settings out.
 - **Checks and results.** Separate returned material, checks the core can rerun, and qualities that need judgment. Check that valid examples pass and deliberately invalid ones fail.
 - **Source and version.** Record the version released and the one used in the run. Keep the run on its pinned version. If you cannot reproduce an older version, its result cannot prove the new one works.
 

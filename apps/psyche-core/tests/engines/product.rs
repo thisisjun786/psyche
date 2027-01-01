@@ -32,7 +32,9 @@ fn harbor(folder: &Path, version: &str, pilot: Option<&str>) {
     fs::create_dir_all(folder.join("agents")).unwrap();
     fs::write(
         folder.join("product.yaml"),
-        format!("format: unstable-1\nname: Harbor\nmade_for: {version}\n"),
+        format!(
+            "format: unstable-1\nname: Harbor\nmade_for: {version}\npacks: [coding, general]\n"
+        ),
     )
     .unwrap();
     if let Some(agent) = pilot {
@@ -662,7 +664,9 @@ fn different_products_register_independent_conversation_and_goal_procedures() {
         harbor(&folder, VERSION, Some(&agent));
         fs::write(
             folder.join("product.yaml"),
-            format!("format: unstable-1\nname: {name}\nmade_for: {VERSION}\n"),
+            format!(
+                "format: unstable-1\nname: {name}\nmade_for: {VERSION}\npacks: [coding, general]\n"
+            ),
         )
         .unwrap();
         let gateway = Gateway::new(vec![answer(), answer(), answer()]);

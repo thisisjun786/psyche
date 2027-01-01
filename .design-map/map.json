@@ -133,7 +133,9 @@
       "alias": "Themis (Gaia · L2 Method)",
       "role": "일하는 방법을 담는 모듈(옛 이름 라르낙스). 스킬·작업 키트·시나리오를 검증한 판본으로 고정해 준다. 기본은 비어 있고 단계 실행과 목표 완료는 맡지 않는다",
       "live_paths": [
-        "crates/method/"
+        "crates/method/",
+        "crates/packs/psys-pack-coding/",
+        "crates/packs/psys-pack-general/"
       ],
       "ignore_paths": []
     },
@@ -5402,7 +5404,7 @@
         "0007",
         "0013"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "코딩 제품은 코딩 팩만, 생활 비서는 일반 팩만 넣는다. 아무것도 넣지 않으면 방법은 비어 있다.",
       "must_keep": [
@@ -5416,7 +5418,7 @@
         "팩을 켜면 승인 규칙이나 도구 권한까지 조용히 바뀌는 구현",
         "팩을 나누면서 지금 쓰는 스킬이 예고 없이 사라지는 구현"
       ],
-      "current_gap": "방법은 모두 `psys-method` 안에 있다. 키트 8종의 형식에 `ask_first`가 남아 있고 `packs:` 설정은 없다.",
+      "current_gap": "방법은 두 팩에 있고 제품이 `packs:`로 고른다. 시나리오 3개는 일반 팩에만 있고 코딩 팩에는 아직 없다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -5427,9 +5429,11 @@
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
         "crates/method/",
+        "crates/packs/",
         "crates/contract/",
-        "crates/kit/",
-        "apps/psyche-core/"
+        "apps/psyche-core/",
+        "crates/second-core/",
+        "crates/psyche-system/"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -5438,7 +5442,12 @@
         "없는 팩 이름을 적으면 시작할 때 그 이름이 나온다 (test)",
         "키트를 열어도 승인 규칙과 도구 권한이 바뀌지 않는다 (test)"
       ],
-      "issues": []
+      "issues": [],
+      "proof": {
+        "commit": "e0401bff772ce09549d3f1071e3c2fee99266478",
+        "checked_at": "2027-01-01",
+        "evidence": "Method, pack, contract, contexts and workflow tests passed: none without a pack, the same 24 names with coding, an unknown pack named, no change to tools or approvals."
+      }
     },
     {
       "id": "riya/core-routed-gateway",

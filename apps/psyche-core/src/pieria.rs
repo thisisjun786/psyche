@@ -8,6 +8,7 @@ use psys_contract::{
 };
 use psys_method::{
     Error as MethodError,
+    pack::Packs,
     start::{Procedure, Registration},
 };
 use psys_outlets::outlets::Plugs;
@@ -146,6 +147,8 @@ impl Approvals {
 pub(crate) struct Product {
     pub owner: Owner,
     pub agent: AgentEntry,
+    /// Where its methods come from.
+    pub packs: Packs,
     /// Its way of speaking with its personality and first preferences.
     voice: String,
     /// What the product declares for the core that runs it.
@@ -303,8 +306,9 @@ impl Product {
         let version = env!("CARGO_PKG_VERSION").parse().expect("Cargo version");
         let contract =
             Contract::for_startup(folder, &version).map_err(|error| config(&error.to_string()))?;
+        let packs = crate::packs::choose(&contract.packs)?;
         for agent in &contract.agents {
-            check_names(agent, &contract.mcp_servers)?;
+            check_names(&packs, agent, &contract.mcp_servers)?;
         }
         let people = (contract.agents.iter())
             .map(|agent| {
@@ -349,6 +353,7 @@ impl Product {
             owner,
             voice: start(&agent),
             agent,
+            packs,
             core,
             world,
             feelings,
@@ -641,9 +646,9 @@ impl Product {
         };
 
         workflow_of(workflow, goal)
-            .pin(&self.agent.capabilities, tools)
+            .pin(&self.packs, &self.agent.capabilities, tools)
             .map(Option::unwrap_or_default)
-            .map_err(|error| refused(&self.agent.id, &error))
+            .map_err(|error| refused(&self.packs, &self.agent.id, &error))
     }
 
     /// `village` is whether one is switched on. Its setting belongs to it alone.
@@ -681,8 +686,8 @@ impl Product {
             .collect();
         let (body, kit_tools) = if let Some(kit) = &self.agent.worker {
             match kit_of(kit)
-                .pin(&self.agent.capabilities, &available)
-                .map_err(|error| refused(&self.agent.id, &error))?
+                .pin(&self.packs, &self.agent.capabilities, &available)
+                .map_err(|error| refused(&self.packs, &self.agent.id, &error))?
             {
                 Some(body) => (body, Some(kit.tools.clone())),
                 // An unavailable kit must never fall back to a broader grant.
@@ -730,7 +735,16 @@ fn kit_of(kit: &WorkKit) -> Registration<'_> {
     }
 }
 
-fn refused(agent: &str, error: &MethodError) -> Failure {
+fn refused(packs: &Packs, agent: &str, error: &MethodError) -> Failure {
+    let left_out = match error {
+        MethodError::Unknown("kit" | "worker kind without instructions", kind) => {
+            crate::packs::left_out(packs, kind)
+        }
+        _ => None,
+    };
+    if let Some(why) = left_out {
+        return config(&format!("agent {agent}: {why}"));
+    }
     config(&match error {
         MethodError::Unknown(..) => format!("agent {agent}: {error}"),
         _ => format!("agent {agent}: invalid Larnax procedure"),
@@ -740,6 +754,7 @@ fn refused(agent: &str, error: &MethodError) -> Failure {
 /// Refuse a tool, method or kit that does not exist. One that exists and is
 /// missing in this session only turns its procedure off.
 fn check_names(
+    packs: &Packs,
     agent: &AgentEntry,
     servers: &std::collections::BTreeMap<String, psys_contract::ToolServer>,
 ) -> Result<(), Failure> {
@@ -762,6 +777,11 @@ fn check_names(
             known.join(", ")
         )));
     }
+    // With instructions of its own this worker would start without the kit's text.
+    let worker = agent.worker.as_ref();
+    if let Some(why) = worker.and_then(|kit| crate::packs::left_out(packs, &kit.kind)) {
+        return Err(config(&format!("agent {}: {why}", agent.id)));
+    }
     let conversation = agent.conversation.iter().map(|w| workflow_of(w, false));
     let goal = agent.goal.iter().map(|w| workflow_of(w, true));
     for registration in conversation
@@ -769,8 +789,8 @@ fn check_names(
         .chain(agent.worker.iter().map(kit_of))
     {
         registration
-            .check()
-            .map_err(|error| refused(&agent.id, &error))?;
+            .check(packs)
+            .map_err(|error| refused(packs, &agent.id, &error))?;
     }
     Ok(())
 }
@@ -1095,11 +1115,14 @@ mod tests {
     #[test]
     fn unknown_tools_and_methods_are_named_and_known_ones_pass() {
         let agent = companion().agent;
-        check_names(&agent, &Default::default()).unwrap();
+        let coding = crate::packs::choose(&["coding".into()]).unwrap();
+        check_names(&coding, &agent, &Default::default()).unwrap();
         let refused = |change: fn(&mut AgentEntry)| {
             let mut agent = agent.clone();
             change(&mut agent);
-            check_names(&agent, &Default::default()).unwrap_err().1
+            check_names(&coding, &agent, &Default::default())
+                .unwrap_err()
+                .1
         };
         let tool = refused(|a| a.tools = Some(["read", "shel"].map(Into::into).into()));
         assert!(
@@ -1116,7 +1139,27 @@ mod tests {
                 .map(Into::into)
                 .into(),
         );
-        check_names(&agent, &Default::default()).unwrap();
+        check_names(&coding, &agent, &Default::default()).unwrap();
+
+        // The same agent in a product that left the pack out.
+        let none = Packs::default();
+        let why = |agent: &AgentEntry| {
+            let error = check_names(&none, agent, &Default::default());
+            error.unwrap_err().1
+        };
+        let text = "agent core: the kit \"code\" is in the pack \"coding\". \
+                    Add coding to packs in product.yaml";
+        assert_eq!(why(&agent), text);
+        // Its own instructions must not stand in for the missing text.
+        agent.goal = None;
+        check_names(&none, &agent, &Default::default()).unwrap();
+        agent.worker = Some(WorkKit {
+            kind: "code".into(),
+            capability: "coding".into(),
+            tools: vec!["read".into()],
+            instructions: "Be quick.".into(),
+        });
+        assert_eq!(why(&agent), text);
     }
 
     #[test]

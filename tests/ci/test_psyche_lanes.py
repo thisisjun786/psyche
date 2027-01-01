@@ -36,8 +36,8 @@ from scripts.ci import psyche_lanes
         (["scripts/ci/check_doc_paths.py", "tests/ci/test_psyche_lanes.py"], False, False, False, False, False, False),
         ([".github/ci-stages.yml", ".github/psyche-crossings.txt"], False, False, False, False, False, False),
         ([".github/workflows/verify-card.yml"], False, False, False, False, False, True),
-        (["crates/method/skills/browser-record/SKILL.md"], True, False, False, False, True, False),
-        (["crates/method/skills/follow-playbook/scripts/watch-pr.ts"], False, False, False, False, True, False),
+        (["crates/packs/psys-pack-general/skills/browser-record/SKILL.md"], True, False, False, False, True, False),
+        (["crates/packs/psys-pack-coding/skills/follow-playbook/scripts/watch-pr.ts"], False, False, False, False, True, False),
         (["crates/method/src/lib.rs"], True, False, False, False, True, False),
         (["crates/embed/src/lib.rs"], True, False, False, False, False, False),
         (["crates/behavior/src/lib.rs"], True, False, False, False, False, False),
@@ -203,7 +203,7 @@ def test_every_live_workspace_member_selects_its_direct_lanes():
         assert decision.rust_kits_storage == (member in storage), member
         assert not decision.rust_kits_icarus, member
         assert decision.postgres == (member in direct_db), member
-        assert decision.toolbox == (member == "crates/method"), member
+        assert decision.toolbox == (member == "crates/method" or member.startswith("crates/packs/")), member
 
 
 @pytest.mark.parametrize("path", [

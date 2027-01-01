@@ -1350,6 +1350,13 @@ fn a_child_result_names_its_session_only_where_a_later_call_can_continue_it() {
         assert_eq!(results[2], "no word");
         let late = text(&format!("read (late) Done\nslow{}", hint("late", "\n\n")));
         assert!(blocks().any(|block| *block == late), "{request:?}");
+        // Whoever reads the journal line by line gets the same words.
+        let by_line = psys_outlets::replay::results(&items);
+        let mut lines: Vec<_> = by_line.into_iter().collect();
+        lines.sort_unstable();
+        let lines: Vec<_> = lines.into_iter().map(|(_, text)| text).collect();
+        assert_eq!(lines[..3], results[..3]);
+        assert_eq!(lines[3], format!("slow{}", hint("late", "\n\n")));
     }
 }
 
@@ -1615,6 +1622,7 @@ fn a_large_result_recorded_in_part_names_what_was_left_out() {
     let mut summary = shorten(late - 1);
     summary.views = vec![(late, 6..8)];
     summary.anchors.open_calls.push("a".into());
+    let narrowed = psys_outlets::replay::narrowed(&items, &summary);
     push(&mut items, Entry::Shortened(summary));
     let request = seen(&items);
     assert!(
@@ -1622,6 +1630,11 @@ fn a_large_result_recorded_in_part_names_what_was_left_out() {
             && !request.contains("6789")
     );
     assert!(request.contains(&format!("[{} more bytes", left(8))));
+    let [Some(narrowed)] = &narrowed[..] else {
+        panic!("no result");
+    };
+    let quoted = format!("{narrowed:?}");
+    assert!(request.contains(quoted.trim_matches('"')), "{narrowed}");
 }
 
 #[test]

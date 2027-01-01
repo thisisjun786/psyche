@@ -362,6 +362,15 @@ impl Sessions {
             })
             .collect())
     }
+    /// The lines as they were recorded, with what only a provider reads. Use it
+    /// to make a request again, and [`trace`](Self::trace) to show anything.
+    ///
+    /// # Errors
+    /// If the journal is missing or damaged.
+    pub fn recorded(&self, key: &SessionKey) -> Result<Vec<Item>, StoreError> {
+        self.items(key)
+    }
+
     /// Whether the original of a file that this session names is still there.
     #[must_use]
     pub fn holds(&self, key: &SessionKey, file: &FileRef) -> bool {

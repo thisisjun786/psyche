@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The steps of a session, from its journal. The words stay in the journal. A
 //! step has their address and short facts about them.
-use crate::Batch;
+use crate::{Batch, export::Found, print::hex, sha256};
 use psys_outlets::corpus::{
     Address, Called, Episode, EpisodeKind, Lineage, Module, Observation, Origin, Original, Outcome,
     Reaction, Reference, Signal, Step, StepKind, Target,
 };
+use psys_outlets::{
+    replay::{complete, ends_attempt, kept, narrowed, replay, results},
+    wire::{Dialect, encode},
+};
 use psys_types::{
-    Block, ChildHow, Delivery, Entry, FileRef, How, Item, Json, QuestionId, QuestionWhy, Receipt,
-    Reset, RunId, SessionKey, SourceRef, Stop,
+    Block, ChildHow, Delivery, Entry, FileRef, How, Item, Json, Owner, QuestionId, QuestionWhy,
+    Receipt, Request, Reset, RunId, SessionKey, Shortened, SourceRef, Stop, events::Event,
 };
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The episode of a session and the stream of its steps, which have one name.
 /// `seat` is the ledger of the folder that the journal is in, because another
@@ -32,28 +36,41 @@ pub fn episode_id(seat: &str, key: &SessionKey) -> String {
 /// The session that a source such as `line/{session}/{seq}/{part}` belongs to.
 #[must_use]
 pub fn session_of(seat: &str, source: &str) -> Option<String> {
+    key_of(source).map(|key| episode_id(seat, &key))
+}
+
+/// The same session by its key.
+#[must_use]
+pub fn key_of(source: &str) -> Option<SessionKey> {
     let rest = source.strip_prefix("line/")?;
     let (rest, _part) = rest.rsplit_once('/')?;
     let (identity, _seq) = rest.rsplit_once('/')?;
     let identity: Value = serde_json::from_str(identity).ok()?;
-    let part = |name: &str| identity.get(name)?.as_str().map(str::to_owned);
-    let parts = [
-        seat.to_owned(),
-        part("product")?,
-        part("person")?,
-        part("agent")?,
-        part("name")?,
-    ];
-    Some(format!("session/{}", json!(parts)))
+    let part = |name: &str| identity.get(name)?.as_str();
+    Some(SessionKey {
+        owner: Owner::new(part("product")?, part("person")?, part("agent")?)?,
+        name: part("name")?.into(),
+    })
+}
+
+/// The name of the session that [`episode_id`] gave this episode, if it is one
+/// of this ledger.
+#[must_use]
+pub fn name_of(seat: &str, episode: &str) -> Option<String> {
+    let parts = episode.strip_prefix("session/")?;
+    let [of, _, _, _, name]: [String; 5] = serde_json::from_str(parts).ok()?;
+    (of == seat).then_some(name)
 }
 
 /// What a source of this name points to. Names are unique within one ledger, so
 /// the address begins with that of `seat`.
-pub(crate) fn original(source: &SourceRef, seat: &str) -> Target {
+#[must_use]
+pub fn original(source: &SourceRef, seat: &str) -> Target {
     let store = match source.id.split(['/', ':']).next() {
         Some("line" | "run") => Original::Session,
         Some("record") => Original::Record,
         Some("capture" | "screen") => Original::Capture,
+        Some("git") => Original::Git,
         _ => Original::Ingest,
     };
     let id = format!("{seat}/{}", source.id);
@@ -114,10 +131,125 @@ pub struct Pages<'a> {
     rest: std::slice::Iter<'a, Item>,
     after: u64,
     limit: usize,
-    /// The tool of each call so far.
-    tools: HashMap<String, String>,
+    so_far: SoFar,
     /// Where each question so far was asked, by its run and id.
     questions: HashMap<(RunId, QuestionId), Address>,
+}
+
+/// What a step says about the lines before it.
+#[derive(Default)]
+struct SoFar {
+    /// The tool of each call.
+    tools: HashMap<String, String>,
+    /// How many calls of the last answer have no result.
+    open: usize,
+    /// The calls whose result the model was told to wait for.
+    deferred: HashSet<String>,
+    /// Whether the model writes, so that what comes now waits.
+    answering: bool,
+    /// Results that came after all, and that the model has not read.
+    waiting: Vec<u64>,
+    /// Those that it reads before the next step.
+    brought: Vec<u64>,
+}
+
+impl SoFar {
+    /// Go past this line as [`replay`] does.
+    fn pass(&mut self, item: &Item) {
+        if !silent(&item.event) {
+            self.brought.clear();
+        }
+        match &item.event {
+            Entry::Loop(Event::Ready { .. }) => {
+                if self.open == 0 {
+                    self.brought.append(&mut self.waiting);
+                }
+                self.answering = true;
+            }
+            event if ends_attempt(event) => self.answering = false,
+            _ => {}
+        }
+        match &item.event {
+            Entry::Answer { answer, .. } if complete(answer) => {
+                let calls = answer.blocks.iter();
+                self.open = calls.filter(|b| matches!(b, Block::Call { .. })).count();
+            }
+            Entry::LateTool { id, .. } => {
+                self.deferred.remove(id);
+                self.waiting.push(item.seq);
+            }
+            Entry::ChildSettled(child) if self.deferred.remove(&child.call_id) => {
+                self.waiting.push(item.seq);
+            }
+            Entry::Pending { id } => {
+                self.deferred.insert(id.clone());
+                self.open = self.open.saturating_sub(1);
+            }
+            Entry::ToolResult { .. } | Entry::ChildSettled(_) => {
+                self.open = self.open.saturating_sub(1);
+            }
+            _ => {}
+        }
+        if !self.answering && self.open == 0 {
+            self.brought.append(&mut self.waiting);
+        }
+    }
+}
+
+/// Bookkeeping of the run. What it is about has a step of its own.
+fn silent(event: &Entry) -> bool {
+    matches!(
+        event,
+        Entry::Loop(_) | Entry::Withdrawn { .. } | Entry::RebuildProgress { .. }
+    )
+}
+
+/// The words at each address of a conversation, by the line and part that
+/// [`Session::source`] gets. A result is there as the model read it.
+#[must_use]
+pub fn words(items: &[Item]) -> Vec<(&Item, usize, String)> {
+    let mut results = results(items);
+    let mut all = Vec::new();
+    for item in items {
+        let mut add = |part, text: &str| all.push((item, part, text.to_owned()));
+        match &item.event {
+            Entry::Opened(opening) if opening.tail.is_empty() => add(0, &opening.fixed),
+            Entry::Opened(opening) => add(0, &format!("{}\n\n{}", opening.fixed, opening.tail)),
+            Entry::Words(message) => add(0, &message.text),
+            Entry::Note(_, note) => add(0, &note.text),
+            Entry::Answer { answer, .. } => {
+                for (part, block) in answer.blocks.iter().enumerate() {
+                    match block {
+                        Block::Text(text) => add(part, text),
+                        Block::Call { args, .. } => add(part, &args.0),
+                        _ => {}
+                    }
+                }
+            }
+            Entry::ToolResult { text, .. } | Entry::LateTool { text, .. } => {
+                add(0, results.remove(&item.seq).as_ref().unwrap_or(text));
+            }
+            Entry::ChildSettled(child) => {
+                add(
+                    0,
+                    results.remove(&item.seq).as_ref().unwrap_or(&child.result),
+                );
+            }
+            Entry::Question { call, .. } => add(0, &call.args),
+            Entry::Shortened(shortened) => {
+                add(0, &shortened.summary);
+                let less = narrowed(items, shortened);
+                let notes = shortened.notes.iter().map(|note| Some(note.text.clone()));
+                for (part, text) in (1..).zip(less.into_iter().chain(notes)) {
+                    if let Some(text) = text {
+                        add(part, &text);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    all
 }
 
 impl Iterator for Pages<'_> {
@@ -136,7 +268,7 @@ impl Iterator for Pages<'_> {
                 Entry::Answer { answer, .. } => {
                     for block in &answer.blocks {
                         if let Block::Call { id, tool, .. } = block {
-                            self.tools.insert(id.clone(), tool.clone());
+                            self.so_far.tools.insert(id.clone(), tool.clone());
                         }
                     }
                 }
@@ -147,6 +279,7 @@ impl Iterator for Pages<'_> {
                 _ => {}
             }
             if item.seq <= self.after {
+                self.so_far.pass(item);
                 continue;
             }
             if let Entry::QuestionClosed { id, yes } = &item.event {
@@ -164,7 +297,8 @@ impl Iterator for Pages<'_> {
                     at: item.at,
                 });
             }
-            steps.extend(session.step(item, &self.tools));
+            steps.extend(session.step(item, &self.so_far));
+            self.so_far.pass(item);
         }
         if steps.is_empty() {
             return None;
@@ -207,7 +341,7 @@ impl Session<'_> {
             rest: self.items.iter(),
             after: after.unwrap_or(0).max(self.inherited),
             limit,
-            tools: HashMap::new(),
+            so_far: SoFar::default(),
             questions: HashMap::new(),
         }
     }
@@ -220,7 +354,17 @@ impl Session<'_> {
         }
     }
 
-    fn step(&self, item: &Item, tools: &HashMap<String, String>) -> Option<Step> {
+    /// The lines up to the cut of a summary that the model still reads in full.
+    fn beside(&self, item: &Item, summary: &Shortened) -> Vec<u64> {
+        let end = self.items.partition_point(|one| one.seq < item.seq);
+        let before = &self.items[..end];
+        let mut lines: Vec<_> = kept(before, summary).into_iter().collect();
+        lines.sort_unstable();
+        lines
+    }
+
+    fn step(&self, item: &Item, so_far: &SoFar) -> Option<Step> {
+        let tools = &so_far.tools;
         let here = |role, part| refer(role, original(&(self.source)(item, part), self.seat));
         let from = |sources: &[SourceRef]| -> Vec<Reference> {
             let made = sources.iter().map(|source| original(source, self.seat));
@@ -244,10 +388,23 @@ impl Session<'_> {
                     Delivery::Boundary => "boundary",
                     Delivery::FollowUp => "follow_up",
                 };
-                let body = json!({"chars": message.text.chars().count(), "delivery": delivery});
+                let body = json!({
+                    "chars": message.text.chars().count(), "delivery": delivery,
+                    "message": message.id.0,
+                });
                 let mut refs = vec![here("words", 0)];
                 refs.extend(files(&message.files));
                 (StepKind::Words, Outcome::Done, body, refs)
+            }
+            // The model reads words here. They can have waited since an earlier turn.
+            Entry::Placed(message) => {
+                let body = json!({"stage": "placed", "message": message.0});
+                (StepKind::Stage, Outcome::Done, body, Vec::new())
+            }
+            // The model reads that the result comes later.
+            Entry::Pending { id } => {
+                let body = json!({"stage": "pending", "tool": tools.get(id), "call": id});
+                (StepKind::Stage, Outcome::Done, body, Vec::new())
             }
             Entry::Note(plug, note) => {
                 let body = json!({
@@ -263,12 +420,13 @@ impl Session<'_> {
                 answer,
             } => {
                 let mut refs = Vec::new();
-                let mut calls = Vec::new();
+                let (mut calls, mut ids) = (Vec::new(), Vec::new());
                 for (part, block) in answer.blocks.iter().enumerate() {
                     match block {
                         Block::Text(_) => refs.push(here("answer", part)),
-                        Block::Call { tool, .. } => {
+                        Block::Call { tool, id, .. } => {
                             calls.push(tool);
+                            ids.push(id);
                             refs.push(here("call", part));
                         }
                         _ => {}
@@ -280,10 +438,13 @@ impl Session<'_> {
                     Some(Stop::Done | Stop::Calls) => Outcome::Done,
                     None => Outcome::Unknown,
                 };
-                let body = json!({
-                    "request": request, "attempt": attempt, "calls": calls,
+                let mut body = json!({
+                    "request": request, "attempt": attempt, "calls": calls, "call_ids": ids,
                     "stop": answer.native_stop,
                 });
+                if self.inherited > 0 {
+                    body["inherited"] = self.inherited.into();
+                }
                 (StepKind::Answer, outcome, body, refs)
             }
             Entry::Used(receipt) => {
@@ -337,8 +498,15 @@ impl Session<'_> {
                 let body = json!({
                     "through": shortened.cut, "reason": shortened.reason,
                     "chars": shortened.summary.chars().count(),
+                    "kept": self.beside(item, shortened),
+                    "narrowed": shortened.views.iter().map(|(seq, _)| seq).collect::<Vec<_>>(),
                 });
                 let mut refs = vec![here("summary", 0)];
+                // From then on the model reads less of these results.
+                let views = shortened.views.len();
+                refs.extend((1..=views).map(|part| here("narrowed", part)));
+                let notes = (views + 1..).take(shortened.notes.len());
+                refs.extend(notes.map(|part| here("note", part)));
                 refs.extend(from(&shortened.from));
                 (StepKind::Compaction, Outcome::Done, body, refs)
             }
@@ -358,8 +526,10 @@ impl Session<'_> {
                 (StepKind::Stage, Outcome::Done, body, Vec::new())
             }
             Entry::ChildStarted(child) => {
-                let body =
-                    json!({"stage": "delegated", "episode": episode_id(self.seat, &child.child)});
+                let body = json!({
+                    "stage": "delegated", "episode": episode_id(self.seat, &child.child),
+                    "call": child.call_id,
+                });
                 (StepKind::Stage, Outcome::Done, body, Vec::new())
             }
             Entry::ChildSettled(child) => {
@@ -384,13 +554,14 @@ impl Session<'_> {
                 let body = json!({"stage": "ended", "why": why});
                 (StepKind::Stage, Outcome::Done, body, Vec::new())
             }
-            // Bookkeeping of the run. What it is about has a step of its own.
-            Entry::Loop(_)
-            | Entry::Placed(_)
-            | Entry::Pending { .. }
-            | Entry::Withdrawn { .. }
-            | Entry::RebuildProgress { .. } => return None,
+            Entry::Loop(_) | Entry::Withdrawn { .. } | Entry::RebuildProgress { .. } => {
+                return None;
+            }
         };
+        let mut body = body;
+        if !so_far.brought.is_empty() {
+            body["brought"] = json!(so_far.brought);
+        }
         Some(Step {
             address: self.address(item),
             module: Module::Icarus,
@@ -402,6 +573,66 @@ impl Session<'_> {
             refs,
             at: item.at,
         })
+    }
+}
+
+/// How a host sends the requests of a session.
+pub struct Sender<'a> {
+    /// What it sends for this session ([`psys_outlets::wire::affinity`]).
+    pub affinity: &'a str,
+    /// Those that the connection may have spoken.
+    pub dialects: &'a [Dialect<'a>],
+    /// What the host adds to a request on its way.
+    pub guide: &'a (dyn Fn(&mut Request) + Sync),
+}
+
+/// The front of the request behind the receipt in line `seq`, made again from
+/// the journal as it was recorded. A host answers
+/// [`Originals::prompt`](crate::export::Originals::prompt) with it.
+///
+/// - [`Found::Text`] has the front with the hash of the receipt. Without one it
+///   is the request that the journal tells today, which then fails that check.
+/// - [`Found::Gone`] means that a message of this conversation was deleted since.
+/// - [`Found::Here`] means that the line has no request that a journal can tell,
+///   such as a summary that was made beside the conversation.
+#[must_use]
+pub fn front(key: &SessionKey, items: &[Item], seq: u64, sender: &Sender<'_>) -> Found {
+    let at = items.iter().position(|item| item.seq == seq);
+    let Some((at, Entry::Used(receipt))) = at.map(|at| (at, &items[at].event)) else {
+        return Found::Here;
+    };
+    if receipt.beside() || receipt.front_len == 0 {
+        return Found::Here;
+    }
+    let used = |item: &Item| matches!(item.event, Entry::Used(_));
+    let first = items[..at]
+        .iter()
+        .rposition(used)
+        .map_or(1, |last| last + 1);
+    let mut today = None;
+    // What was said while the model wrote stands before its receipt and was not
+    // in the request.
+    for end in (first..=at).rev() {
+        let Ok((format, mut request, _)) = replay(key, &items[..end]) else {
+            continue;
+        };
+        (sender.guide)(&mut request);
+        for dialect in sender.dialects {
+            let Ok(wire) = encode(&request, format, sender.affinity, None, *dialect) else {
+                continue;
+            };
+            let front = wire.plain.get(..receipt.front_len);
+            if let Some(front) = front.filter(|front| sha256(front) == receipt.front) {
+                return Found::Text(String::from_utf8_lossy(front).into_owned());
+            }
+            today.get_or_insert(wire.plain);
+        }
+    }
+    let deleted = |item: &Item| matches!(item.event, Entry::Withdrawn { .. });
+    match today {
+        _ if items.iter().any(deleted) => Found::Gone,
+        Some(plain) => Found::Text(String::from_utf8_lossy(&plain).into_owned()),
+        None => Found::Here,
     }
 }
 
@@ -449,6 +680,7 @@ pub(crate) fn model(receipt: &Receipt) -> (Called, Outcome, Value) {
         "ended_ms": receipt.ended_ms, "input": receipt.plain, "cache_read": receipt.read,
         "cache_write": receipt.written, "output": receipt.output, "cost_usd": receipt.cost_usd,
         "http_status": receipt.http_status, "reset": reset,
+        "front_len": receipt.front_len, "front": hex(&receipt.front),
     });
     (called, outcome, body)
 }

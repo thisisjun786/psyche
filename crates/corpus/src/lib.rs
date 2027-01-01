@@ -9,13 +9,18 @@
 //! - [`Store`] is where they go. `psys-corpus-pg` keeps them in PostgreSQL.
 //! - [`export`] chooses what to take out. An original that was deleted or changed
 //!   since is simply not there.
+//! - [`dataset`] writes that as files that a training program reads.
+//! - [`replay`] runs what was collected again without leaving this computer.
 mod collect;
+pub mod dataset;
 pub mod export;
 pub mod journal;
 mod print;
+pub mod replay;
 pub mod seat;
 mod store;
+pub mod terms;
 
 pub use collect::{Collector, Health, Worker};
-pub use print::{fingerprint, sha256, step_id};
+pub use print::{fingerprint, hex, sha256, step_id};
 pub use store::{Batch, Fault, Kept, Reached, Store};

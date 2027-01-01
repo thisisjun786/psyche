@@ -152,7 +152,8 @@ impl Drop for WorkerRun {
 /// delays and stops the run when a required engine cannot go on. A worker that fails or is
 /// stopped leaves the others alone, also those of the same engine.
 pub struct Background {
-    pub wake: watch::Sender<()>,
+    /// Shared, so that what only rings it can hold it weakly and never keeps the run open.
+    pub wake: Arc<watch::Sender<()>>,
     pub cancel: Cancel,
     pub wait: bool,
     /// A model that cannot answer never stops the conversation. The worker
@@ -171,7 +172,7 @@ pub struct Background {
 impl Background {
     pub fn new(wait: bool, engines: Engines, report: Report) -> Self {
         Self {
-            wake: watch::channel(()).0,
+            wake: Arc::new(watch::channel(()).0),
             cancel: Cancel::default(),
             wait,
             outlive_outage: false,

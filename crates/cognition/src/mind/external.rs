@@ -21,6 +21,8 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
+pub mod documents;
+
 /// The record of the quoted words, so that each claim has its line to point at.
 const ORIGINAL: &str = "mind_original";
 // A file seat reads its whole file for every page.
@@ -73,6 +75,7 @@ enum Told {
     Kept(Kept),
     Claim(Claim),
     Verdict(Verdict),
+    Drawn(documents::Drawn),
 }
 
 impl Told {
@@ -81,6 +84,8 @@ impl Told {
         let (kind, key) = (row.proposal.kind.as_str(), &row.key.0);
         let told = if kind == ORIGINAL {
             serde_json::from_str(text).map(Self::Kept)
+        } else if kind == documents::DRAWN {
+            serde_json::from_str(text).map(Self::Drawn)
         } else if kind == kind::CLAIM && key.starts_with("form/external/") {
             serde_json::from_str(text).map(Self::Claim)
         } else if kind == kind::VERDICT && key.starts_with("external/") {
@@ -108,6 +113,9 @@ struct State {
     receipt: u64,
     fallen: u64,
     done: HashSet<String>,
+    /// The last version of a document that was read, and what stands of each by its number.
+    read: u64,
+    drawn: BTreeMap<u64, (u64, documents::Drawn)>,
     /// By the version, with the number of each record. The last one counts.
     kept: BTreeMap<String, Vec<(u64, Kept)>>,
     /// The claims with the same words from the same original, in the order they were written.
@@ -122,6 +130,8 @@ struct State {
 
 impl State {
     fn take(&mut self, news: News) {
+        let read = news.done.iter().filter_map(|key| documents::read_by(key));
+        self.read = read.max().unwrap_or_default().max(self.read);
         self.done.extend(news.done);
         for (seq, key, told) in news.told {
             self.add(seq, key, told);
@@ -130,6 +140,7 @@ impl State {
             return;
         }
         let stands = |seq: &u64| !news.gone.contains(seq);
+        self.drawn.retain(|_, (seq, _)| stands(seq));
         self.kept.retain(|_, rows| {
             rows.retain(|(seq, _)| stands(seq));
             !rows.is_empty()
@@ -151,6 +162,9 @@ impl State {
 
     fn add(&mut self, seq: u64, key: String, told: Told) {
         match told {
+            Told::Drawn(drawn) => {
+                self.drawn.insert(drawn.edition.number, (seq, drawn));
+            }
             Told::Kept(kept) => {
                 let rows = self.kept.entry(kept.source.id.clone()).or_default();
                 rows.push((seq, kept));

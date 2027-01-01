@@ -12,6 +12,8 @@ use psys_outlets::{
 };
 use std::path::PathBuf;
 
+mod documents;
+
 #[allow(dead_code)]
 mod seat {
     include!("../../moirai/seat.rs");

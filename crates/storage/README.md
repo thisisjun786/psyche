@@ -215,7 +215,9 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
    `seat.with_withdrawal_log(move |id, seat, root| log.withdraw(id, seat, root))`
    with a clone of the ledger to each writer. Call `Ledger::enroll` before the
    first capture. On restart use `Ledger::open` with the retained checkpoint.
-   A damaged or stale ledger blocks recovery. A logged withdrawal survives a
+   A damaged or stale ledger blocks recovery. The next use repairs the one event
+   that a crash or a full disk interrupted. It drops a line that was cut short and
+   keeps a whole one. A logged withdrawal survives a
    lost database acknowledgement.
 2. Register the host’s other tables with `Plan::new` in foreign key order. Supply
    schema-qualified lowercase names and roles for conversations, permissions,

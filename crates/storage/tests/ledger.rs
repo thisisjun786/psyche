@@ -210,6 +210,68 @@ fn a_synced_log_repairs_only_proven_ancestors_after_an_interruption() {
     assert!(Ledger::open_tracked(&dir.0, &checkpoint).is_err());
 }
 
+/// Where a crash or a full disk can stop an append, with and without a host checkpoint.
+#[test]
+fn an_append_that_was_cut_short_is_dropped_and_a_finished_one_is_kept() {
+    for tracked in [false, true] {
+        let (dir, host) = (Temp::new(), Temp::new());
+        let checkpoint = host.0.join("checkpoint");
+        let log = match tracked {
+            true => Ledger::create_tracked(&dir.0, &checkpoint).unwrap(),
+            false => Ledger::create(&dir.0).unwrap(),
+        };
+        let first = log.checkpoint().unwrap();
+        let open = || match tracked {
+            true => Ledger::open_tracked(&dir.0, &checkpoint),
+            false => Ledger::open(&dir.0, first),
+        };
+        let (file, witness) = (dir.0.join("recovery.log"), dir.0.join("recovery.head"));
+        let heads = |head: &[u8]| {
+            fs::write(&witness, head).unwrap();
+            if tracked {
+                fs::write(&checkpoint, head).unwrap();
+            }
+        };
+        log.begin("mail", 1).unwrap();
+        let (before, old) = (fs::read(&file).unwrap(), fs::read(&witness).unwrap());
+        log.record("mail", 1, Stage::Failed).unwrap();
+        let (after, new) = (fs::read(&file).unwrap(), fs::read(&witness).unwrap());
+
+        for end in [before.len() + 1, before.len() + 70, after.len() - 1] {
+            // Cut before anything confirmed the line, for a new and for a live program.
+            for live in [false, true] {
+                fs::write(&file, &before).unwrap();
+                heads(&old);
+                let running = open().unwrap();
+                fs::write(&file, &after[..end]).unwrap();
+                let log = if live { running } else { open().unwrap() };
+                let standing = log.standing("mail").unwrap();
+                assert_eq!(standing, Some((1, Stage::Dispatching)));
+                assert_eq!(fs::read(&file).unwrap(), before);
+                log.record("mail", 1, Stage::Failed).unwrap();
+                assert_eq!(fs::read(&file).unwrap(), after);
+            }
+            // The same cut in a line that had been confirmed is damage.
+            fs::write(&file, &after[..end]).unwrap();
+            heads(&new);
+            assert!(matches!(open(), Err(Error::Ledger)));
+            assert_eq!(fs::read(&file).unwrap(), &after[..end]);
+        }
+
+        // The line is whole, and the program ended before the heads moved.
+        fs::write(&file, &after).unwrap();
+        heads(&old);
+        let log = open().unwrap();
+        assert_eq!(log.standing("mail").unwrap(), Some((1, Stage::Failed)));
+        assert_eq!(fs::read(&witness).unwrap(), new);
+        log.begin("mail", 2).unwrap();
+        // Two behind is no interruption of one append.
+        heads(&old);
+        assert!(matches!(open(), Err(Error::Ledger)));
+        assert_eq!(fs::read(&witness).unwrap(), old);
+    }
+}
+
 #[test]
 fn first_enrollment_can_resume_only_before_any_event() {
     let dir = Temp::new();

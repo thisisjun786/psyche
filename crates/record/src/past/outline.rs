@@ -46,7 +46,10 @@ impl Journal {
         self.items.retain_mut(|item| {
             match &mut item.event {
                 Entry::Placed(_) | Entry::Pending { .. } | Entry::Withdrawn { .. } => {}
-                Entry::Words(m) => m.text = String::new(),
+                Entry::Words(m) => {
+                    m.text = String::new();
+                    m.files = vec![];
+                }
                 Entry::Note(_, note) => note.text = String::new(),
                 Entry::ToolResult { text, .. } | Entry::LateTool { text, .. } => {
                     *text = String::new();
@@ -75,7 +78,7 @@ impl Journal {
                         match block {
                             Block::Text(text) | Block::Result { text, .. } => *text = String::new(),
                             Block::Call { args, .. } => args.0 = String::new(),
-                            Block::Image { base64, .. } => *base64 = String::new(),
+                            Block::Media { data, .. } => *data = None,
                             Block::Opaque { raw, .. } => raw.0 = String::new(),
                         }
                     }

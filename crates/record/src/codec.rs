@@ -57,10 +57,14 @@ pub(super) fn encode(item: &Item) -> Result<Value, StoreError> {
     let (kind, data) = match &item.event {
         Entry::Opened(o) => ("opened", opening(o)),
         Entry::Loop(event) => ("loop", crate::events::encode(event)),
-        Entry::Words(m) => (
-            "words",
-            json!({"id":m.id.0,"text":m.text,"delivery":match m.delivery {Delivery::Immediate=>"immediate",Delivery::Boundary=>"boundary",Delivery::FollowUp=>"follow_up"}}),
-        ),
+        Entry::Words(m) => {
+            let mut data = json!({"id":m.id.0,"text":m.text,"delivery":match m.delivery {Delivery::Immediate=>"immediate",Delivery::Boundary=>"boundary",Delivery::FollowUp=>"follow_up"}});
+            // Words alone keep the form they had before files.
+            if !m.files.is_empty() {
+                data["files"] = m.files.iter().map(encode_file).collect();
+            }
+            ("words", data)
+        }
         Entry::Placed(id) => ("placed", json!({"id":id.0})),
         Entry::Pending { id } => ("pending", json!({"id":id})),
         Entry::Note(plug, n) => ("note", json!({"plug":plug,"note":encode_note(n)})),
@@ -170,6 +174,15 @@ pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
                 "boundary" => Delivery::Boundary,
                 "follow_up" => Delivery::FollowUp,
                 _ => return Err(BAD),
+            },
+            files: match d.get("files") {
+                None => vec![],
+                Some(files) => files
+                    .as_array()
+                    .ok_or(BAD)?
+                    .iter()
+                    .map(decode_file)
+                    .collect::<Result<_, _>>()?,
             },
         }),
         "placed" => Entry::Placed(MessageId(get(d, "id")?)),

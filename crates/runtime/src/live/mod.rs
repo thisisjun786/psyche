@@ -14,6 +14,7 @@ mod forget;
 mod guards;
 pub use guards::WorkGuards;
 mod journal;
+mod media;
 pub use forget::{SessionSeat, forget_message};
 use journal::Journal;
 mod model;
@@ -40,6 +41,7 @@ pub use events::{Event, EventKind, Reason};
 use psys_outlets::{
     BoxFuture, Store,
     commit::{Commit, RecordReader},
+    media::Attachment,
     model::Model,
     store::{Opened, StoreError, Writer},
 };
@@ -86,6 +88,9 @@ pub enum Error {
     Busy,
     Invalid(&'static str),
     Failure(String),
+    /// Attached files cannot go along. Nothing was recorded, and the text says
+    /// why to the person who attached them.
+    Files(String),
 }
 impl From<StoreError> for Error {
     fn from(e: StoreError) -> Self {
@@ -121,7 +126,7 @@ impl std::fmt::Display for Error {
             Self::Closed => f.write_str("The session is closed."),
             Self::Busy => f.write_str("The session is still working."),
             Self::Invalid(reason) => write!(f, "The session cannot continue because of {reason}."),
-            Self::Failure(text) => f.write_str(text),
+            Self::Failure(text) | Self::Files(text) => f.write_str(text),
             Self::Store(StoreError::Taken) => f.write_str("Another writer holds the session."),
             Self::Store(StoreError::Damaged { seq }) => {
                 write!(f, "The session journal is damaged at entry {seq}.")
@@ -729,7 +734,7 @@ impl StopSignal {
 enum Command {
     Resume(Reply<Status>),
     Worker(Module, bool, Reply<u32>),
-    Say(String, Delivery, Reply<MessageId>),
+    Say(String, Vec<Attachment>, Delivery, Reply<MessageId>),
     Answer(QuestionId, Decision, Reply<Status>),
     Stop(Arc<StopSignal>, Reply<Stopped>),
     StopChild(String, Reply<Status>),
@@ -876,7 +881,21 @@ impl Live {
         text: impl Into<String>,
         delivery: Delivery,
     ) -> Result<MessageId, Error> {
-        self.request(|reply| Command::Say(text.into(), delivery, reply))
+        self.say_with(text, vec![], delivery).await
+    }
+    /// Say something about files. If the current model cannot read one of
+    /// them, or a request could not hold them, nothing is saved or recorded
+    /// and `Error::Files` names the reason for the person.
+    ///
+    /// # Errors
+    /// Also fails as [`Self::say`] does.
+    pub async fn say_with(
+        &self,
+        text: impl Into<String>,
+        files: Vec<Attachment>,
+        delivery: Delivery,
+    ) -> Result<MessageId, Error> {
+        self.request(|reply| Command::Say(text.into(), files, delivery, reply))
             .await
     }
     pub async fn answer(&self, id: QuestionId, decision: Decision) -> Result<Status, Error> {

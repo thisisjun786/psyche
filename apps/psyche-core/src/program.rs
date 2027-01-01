@@ -6,6 +6,7 @@ use crate::listing::{self, Row};
 use crate::protocol::{Event, Request};
 use crate::session::{self, Input, Mode};
 use crate::{config, input};
+use psys_outlets::media::Attachment;
 use std::io::{self, BufRead, Write};
 use std::path::Path;
 use std::sync::mpsc::{self, SyncSender};
@@ -70,6 +71,8 @@ pub struct Folder {
     /// Run tools as the host account, without confinement. Also per invocation.
     pub unconfined: bool,
     pub(crate) files: psys_kit::forget::Files,
+    /// Documents, pictures and recordings of the first message.
+    pub attachments: Vec<Attachment>,
 }
 
 impl Folder {
@@ -87,6 +90,7 @@ impl Folder {
             child_allow: Vec::new(),
             unconfined: options.unconfined,
             files: Default::default(),
+            attachments: Vec::new(),
         })
     }
 }
@@ -267,8 +271,9 @@ pub fn execute(
         } => (Mode::Run { jsonl, allow }, options, input, false),
     };
     let dir = folder(options.sessions.take())?;
-    let mut first = match input::first_message(&parts, cwd, &mut stdin) {
-        Ok(first) => first,
+    let (mut first, attachments) = match input::first_message(&parts, cwd, &mut stdin) {
+        Ok(Some(first)) => (Some(first.text), first.files),
+        Ok(None) => (None, Vec::new()),
         Err(error) => {
             writeln!(err, "psyche: {error}")?;
             return Err(Failure::new(Exit::Usage, "cannot read first message"));
@@ -309,6 +314,7 @@ pub fn execute(
     };
     let mut folder = Folder::at(cwd, guides.clone(), &options)?;
     folder.files = input::files(&parts);
+    folder.attachments = attachments;
     if let Mode::Run { allow, .. } = &mode {
         folder.child_allow.clone_from(allow);
         folder.unconfined |= allow.iter().any(|name| name == "all");

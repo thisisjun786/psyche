@@ -5,6 +5,7 @@ use super::*;
 use crate::{
     Sessions,
     erase::{Codes, Copies, Snapshot, scope},
+    files::{Vault, named},
     sessions::Temporary,
 };
 use psys_outlets::store::Purge;
@@ -117,6 +118,14 @@ impl Journal {
         key: &SessionKey,
         fallen: HashSet<String>,
     ) -> Result<Vec<Json>, StoreError> {
+        // No message can bring a new original from here on, so the journals
+        // read below name all that stay.
+        let vault = Vault::beside(&self.path);
+        let sweep = match &self.directory {
+            Some(_) => vault.sweep()?,
+            None => None,
+        };
+        let mut live = HashSet::new();
         let mut main = read(&self.path, key)?;
         if main.lines.len() as u64 != self.after {
             return Err(StoreError::Taken);
@@ -153,7 +162,12 @@ impl Journal {
         let mut pending = Vec::new();
         for ((path, mut snapshot), copies) in siblings {
             let before = snapshot.lines.clone();
-            if !snapshot.rewrite(&copies, false)? {
+            let rewritten = snapshot.rewrite(&copies, false)?;
+            if let Some(sweep) = &sweep {
+                live.extend(named(&snapshot.lines)?);
+                sweep.spare_tails(&path, &mut live)?;
+            }
+            if !rewritten {
                 Self::check_tails(&path, &copies)?;
                 continue;
             }
@@ -171,11 +185,20 @@ impl Journal {
             pending.push((store, snapshot));
         }
         let changed = main.rewrite(copies, true)?;
+        if let Some(sweep) = &sweep {
+            live.extend(named(&main.lines)?);
+            sweep.spare_tails(&self.path, &mut live)?;
+            sweep.announce()?;
+        }
         for (store, snapshot) in pending {
             store.0.lock().map_err(unsure)?.replace(&snapshot)?;
         }
         if changed {
             self.replace(&main)?;
+        }
+        // Every record is clean and synced. Only now may an original go.
+        if let Some(sweep) = sweep {
+            sweep.finish(&live)?;
         }
         Ok(main.lines)
     }
@@ -183,7 +206,7 @@ impl Journal {
     // A saved tail can be the only evidence of a completed action. Never
     // overwrite that evidence or report success over a recoverable copy.
     fn check_tails(path: &Path, copies: &Copies) -> Result<(), StoreError> {
-        for (_, path) in Self::tails(path).map_err(unsure)? {
+        for (_, path) in tails(path).map_err(unsure)? {
             check_regular(&path)?;
             let raw = fs::read(path).map_err(unsure)?;
             if copies.copied_json(&String::from_utf8_lossy(&raw)) {

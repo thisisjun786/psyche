@@ -140,11 +140,25 @@ pub enum Delivery {
     FollowUp,
 }
 
+/// A file that came with a message. The journal holds only this reference, and
+/// the session store keeps the original under its hash.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct FileRef {
+    /// Lowercase hex SHA-256 of the original.
+    pub sha256: String,
+    pub size: u64,
+    pub mime: String,
+    /// The name a person knows it by. It is never used as a path.
+    pub name: String,
+}
+
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct Message {
     pub id: MessageId,
     pub delivery: Delivery,
     pub text: String,
+    /// Withdrawn together with the text.
+    pub files: alloc::vec::Vec<FileRef>,
 }
 
 #[cfg(test)]

@@ -129,7 +129,9 @@ Optional engines for chat and run:
   --engines none               Disable all three optional engines
 
 INPUT for chat and run combines these parts in command-line order:
-  --file PATH                  Include file contents (repeatable)
+  --file PATH                  Include file contents (repeatable). A PDF, picture
+                               or recording goes along as a file if the model
+                               can read it
   --stdin                      Include standard input once
   [--] TEXT                    Include one quoted argument. Use -- before a
                                leading dash and put that argument last.

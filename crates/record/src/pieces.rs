@@ -2,7 +2,7 @@
 //! Lossless model values inside a record. The enclosing reader supplies the sequence.
 
 use psys_outlets::store::StoreError;
-use psys_types::{Answer, Block, Format, Json, Receipt, Reset, Stop, Tool};
+use psys_types::{Answer, Block, FileRef, Format, Json, Receipt, Reset, Stop, Tool};
 use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
 
@@ -20,10 +20,38 @@ fn raw(v: &Value, key: &str) -> Result<Json, StoreError> {
     Ok(Json(text.to_owned()))
 }
 
+pub(super) fn encode_file(file: &FileRef) -> Value {
+    json!({
+        "sha256": file.sha256, "size": file.size, "mime": file.mime, "name": file.name
+    })
+}
+
+pub(super) fn decode_file(v: &Value) -> Result<FileRef, StoreError> {
+    let file = FileRef {
+        sha256: field(v, "sha256")?,
+        size: field(v, "size")?,
+        mime: field(v, "mime")?,
+        name: field(v, "name")?,
+    };
+    // The hash becomes a file name, so nothing else may stand there.
+    if crate::files::is_hash(&file.sha256) {
+        Ok(file)
+    } else {
+        Err(DAMAGED)
+    }
+}
+
 pub(super) fn encode_block(x: &Block) -> Value {
     match x {
         Block::Text(text) => json!({"kind": "text", "text": text}),
-        Block::Image { mime, base64 } => json!({"kind": "image", "mime": mime, "base64": base64}),
+        // An inline picture has no original to refer to. Only old records do this.
+        Block::Media {
+            file,
+            data: Some(base64),
+        } if file.sha256.is_empty() => {
+            json!({"kind": "image", "mime": file.mime, "base64": &**base64})
+        }
+        Block::Media { file, .. } => json!({"kind": "media", "file": encode_file(file)}),
         Block::Call {
             id,
             item_id,
@@ -48,9 +76,10 @@ pub(super) fn encode_block(x: &Block) -> Value {
 pub(super) fn decode_block(v: &Value) -> Result<Block, StoreError> {
     Ok(match field::<&str>(v, "kind")? {
         "text" => Block::Text(field(v, "text")?),
-        "image" => Block::Image {
-            mime: field(v, "mime")?,
-            base64: field(v, "base64")?,
+        "image" => Block::inline_image(field::<String>(v, "mime")?, field::<String>(v, "base64")?),
+        "media" => Block::Media {
+            file: decode_file(v.get("file").ok_or(DAMAGED)?)?,
+            data: None,
         },
         "call" => Block::Call {
             id: field(v, "id")?,
@@ -221,9 +250,15 @@ mod tests {
         let mut answer = Answer {
             blocks: vec![
                 Block::Text("first\nsecond".into()),
-                Block::Image {
-                    mime: "image/png".into(),
-                    base64: "/w==".into(),
+                Block::inline_image("image/png", "/w=="),
+                Block::Media {
+                    file: FileRef {
+                        sha256: "0a".repeat(32),
+                        size: 7,
+                        mime: "application/pdf".into(),
+                        name: "보고서.pdf".into(),
+                    },
+                    data: None,
                 },
                 Block::Opaque {
                     provider: Format::Messages.name().into(),

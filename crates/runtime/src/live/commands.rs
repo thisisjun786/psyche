@@ -16,8 +16,10 @@ impl Driver {
     pub(super) async fn say(
         &mut self,
         text: String,
+        files: Vec<Attachment>,
         delivery: Delivery,
     ) -> Result<MessageId, Error> {
+        self.check_files(&files)?;
         if !self.children.unconfirmed.is_empty() {
             self.children.unconfirmed.clear();
             self.active = true;
@@ -80,7 +82,23 @@ impl Driver {
             }
         }
         let id = MessageId(self.session.read().len() as u64 + 1);
-        let words = Entry::Words(Message { id, text, delivery });
+        let (files, hold) = match self.session.files() {
+            Some(store) if !files.is_empty() => {
+                // The journal is untouched, so a full disk ends only this message.
+                let (files, hold) = store
+                    .put(files)
+                    .await
+                    .map_err(|_| Error::Files("Could not save the attached files.".into()))?;
+                (files, Some(hold))
+            }
+            _ => (vec![], None),
+        };
+        let words = Entry::Words(Message {
+            id,
+            text,
+            delivery,
+            files,
+        });
         if self.active {
             self.transition(Input::Said { id, delivery }, vec![words])
                 .await?;
@@ -94,6 +112,9 @@ impl Driver {
                 return Err(error);
             }
             self.active = true;
+        }
+        if let Some(hold) = hold {
+            hold.commit();
         }
         Ok(id)
     }
@@ -111,13 +132,13 @@ impl Driver {
                 let _ = reply.send(result.clone());
                 result?;
             }
-            Command::Say(_, _, r) if self.deferred.is_some() => respond(r, Err(Error::Busy))?,
+            Command::Say(_, _, _, r) if self.deferred.is_some() => respond(r, Err(Error::Busy))?,
             Command::Answer(_, _, r) if self.deferred.is_some() => respond(r, Err(Error::Busy))?,
             Command::Worker(part, success, reply) => {
                 respond(reply, self.worker_progress(part, success).await)?;
             }
-            Command::Say(text, delivery, r) => {
-                respond(r, self.say(text, delivery).await)?;
+            Command::Say(text, files, delivery, r) => {
+                respond(r, self.say(text, files, delivery).await)?;
             }
             Command::Answer(id, d, r) => {
                 respond(r, self.decide(id, d).await)?;

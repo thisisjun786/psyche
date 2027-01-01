@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Project a durable journal into the next request without running any outlets.
+use crate::media;
 use psys_types::*;
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -84,14 +85,20 @@ impl Conversation {
     fn deliver(&mut self, late: &mut Vec<String>) {
         for message in late.drain(..) {
             self.flush();
-            self.words(&message);
+            self.words(&message, &[]);
         }
     }
 
-    fn words(&mut self, text: &str) {
+    fn words(&mut self, text: &str, files: &[FileRef]) {
         if self.has_words || matches!(self.user.first(), Some(Block::Result { .. })) {
             self.flush();
         }
+        // Files go before the words about them, as providers advise. Only the
+        // sender fills in their contents.
+        self.user.extend(files.iter().map(|file| Block::Media {
+            file: file.clone(),
+            data: None,
+        }));
         self.user.push(Block::Text(text.to_owned()));
         self.has_words = true;
     }
@@ -325,6 +332,34 @@ fn settled(end: &ChildSettled, start: Option<&Started>) -> String {
     text
 }
 
+/// A summary can only describe a file, so name the ones it took out of the
+/// request and the entry that holds each.
+fn summarized_files(items: &[Item], cut: u64) -> Option<Block> {
+    let mut arrived = HashMap::new();
+    let mut lines = String::new();
+    for item in items.iter().take_while(|item| item.seq <= cut) {
+        match &item.event {
+            Entry::Words(words) if !words.files.is_empty() => {
+                arrived.insert(words.id, (item.seq, &words.files));
+            }
+            Entry::Placed(id) => {
+                let Some((seq, files)) = arrived.remove(id) else {
+                    continue;
+                };
+                for file in files {
+                    lines.push_str(&format!("\n- {} · entry {seq}", media::describe(file)));
+                }
+            }
+            _ => {}
+        }
+    }
+    (!lines.is_empty()).then(|| {
+        Block::Text(format!(
+            "Files of the summarized messages. They are not attached any more.{lines}"
+        ))
+    })
+}
+
 fn conversation(
     items: &[Item],
     tools: &[Tool],
@@ -348,6 +383,7 @@ fn conversation(
         }
         keep = retained(items, s)?;
         c.user.push(Block::Text(s.summary.clone()));
+        c.user.extend(summarized_files(items, s.cut));
         for note in &s.notes {
             c.note(note, fallen);
         }
@@ -495,7 +531,7 @@ fn conversation(
                 }
             }
             Entry::Words(words) => {
-                if arrivals.insert(words.id, Some(&words.text)).is_some() {
+                if arrivals.insert(words.id, Some(words)).is_some() {
                     return Err(invalid("duplicate message identifier"));
                 }
             }
@@ -503,12 +539,12 @@ fn conversation(
                 return Err(invalid("words or notes before all tool results"));
             }
             Entry::Placed(id) => {
-                let text = arrivals
+                let words = arrivals
                     .get_mut(id)
                     .and_then(Option::take)
                     .ok_or_else(|| invalid("placement without unplaced words"))?;
                 if include {
-                    c.words(text);
+                    c.words(&words.text, &words.files);
                 }
             }
             Entry::Note(_, note) if include => c.note(note, fallen),

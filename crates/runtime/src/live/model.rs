@@ -276,6 +276,7 @@ impl Driver {
             health: self.app.health.clone(),
             model,
             request,
+            files: self.session.files(),
             format,
             reset,
             number,

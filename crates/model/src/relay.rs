@@ -354,7 +354,10 @@ impl From<Block> for BlockData {
     fn from(block: Block) -> Self {
         match block {
             Block::Text(text) => Self::Text(text),
-            Block::Image { mime, base64 } => Self::Image { mime, base64 },
+            Block::Media { file, data } => Self::Image {
+                mime: file.mime,
+                base64: data.as_deref().unwrap_or_default().to_owned(),
+            },
             Block::Call {
                 item_id,
                 id,
@@ -384,7 +387,7 @@ impl From<BlockData> for Block {
     fn from(block: BlockData) -> Self {
         match block {
             BlockData::Text(text) => Self::Text(text),
-            BlockData::Image { mime, base64 } => Self::Image { mime, base64 },
+            BlockData::Image { mime, base64 } => Self::inline_image(mime, base64),
             BlockData::Call {
                 item_id,
                 id,

@@ -1790,11 +1790,18 @@ impl Backend for App {
         if !active && let Some(text) = map_note {
             notes.push((crate::map::NOTE, text));
         }
-        let delayed = if !active && (update.is_some() || !notes.is_empty()) {
-            first.take()
+        // The files of this message are refused or saved by the open session.
+        let attachments = if with_words {
+            std::mem::take(&mut folder.attachments)
         } else {
-            None
+            Vec::new()
         };
+        let delayed =
+            if !attachments.is_empty() || !active && (update.is_some() || !notes.is_empty()) {
+                first.take()
+            } else {
+                None
+            };
         let live = rt
             .block_on(
                 app.open_with_health(key.clone(), opening, how, first, |health| {
@@ -1888,7 +1895,7 @@ impl Backend for App {
                 .map_err(|e| runtime_failure(e, &hidden))?;
         }
         if let Some((words, delivery)) = delayed {
-            rt.block_on(live.say(words, delivery))
+            rt.block_on(live.say_with(words, attachments, delivery))
                 .map_err(|e| runtime_failure(e, &hidden))?;
         }
         if let Some(name) = options.name {
@@ -1930,7 +1937,7 @@ impl Backend for App {
             },
             interrupted,
         )
-        .map(|bridge| bridge.with_files(folder.files, requested, erase))
+        .map(|bridge| bridge.with_files(folder.files, requested, erase, folder.attachments))
     }
 }
 

@@ -207,7 +207,12 @@ impl Journal {
 
     fn words(&mut self, text: String, delivery: Delivery) -> MessageId {
         let id = MessageId(prompts(&self.items()).len() as u64 + 1);
-        self.append(Entry::Words(Message { id, delivery, text }));
+        self.append(Entry::Words(Message {
+            id,
+            delivery,
+            text,
+            files: vec![],
+        }));
         id
     }
 

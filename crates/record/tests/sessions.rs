@@ -221,6 +221,7 @@ async fn write_conversation(s: &mut Session<FileStore>, opening: Opening) {
                 id: MessageId(1),
                 text: "original".into(),
                 delivery: Delivery::Immediate,
+                files: vec![],
             }),
             Entry::Placed(MessageId(1)),
             note("private", 1, Seen::ModelOnly),
@@ -820,6 +821,7 @@ async fn say(s: &mut Session<FileStore>, id: u64, text: &str) -> u64 {
                 id: MessageId(id),
                 delivery: Delivery::Immediate,
                 text: text.into(),
+                files: vec![],
             }),
             Entry::Placed(MessageId(id)),
         ])

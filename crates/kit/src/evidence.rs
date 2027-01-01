@@ -195,6 +195,7 @@ mod tests {
                 id: MessageId(seq),
                 delivery: Delivery::Boundary,
                 text: text.into(),
+                files: vec![],
             }),
         )
     }

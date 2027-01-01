@@ -1020,6 +1020,28 @@ digits, hyphens or underscores.
 in argument order, separated by newlines. Use `--jsonl` for streamed events.
 `--file` accepts absolute paths and paths relative to the working directory.
 
+Text files join the message. A picture, PDF or recording is attached instead,
+and the message gets a line such as `[attached: plan.pdf]`. `chat` sends
+attachments with your first message. The files of one message can hold up to
+45 MiB, or less on some routes. If the model cannot read a file, the run stops
+before anything is recorded and names models that can. No route takes video.
+
+| Route | Reads |
+| --- | --- |
+| Claude API | PNG, JPEG, GIF, WebP, PDF |
+| OpenAI API | The same. GPT-6.3 Astra also reads WAV, MP3, M4A and Ogg |
+| Gemini over Chat Completions | PNG, JPEG, WebP, WAV |
+| xAI API | PNG, JPEG, WebP |
+| ChatGPT over HTTP, and the `claude`, `grok` and `agy` clients | Pictures |
+| Any other route or model | Text only |
+
+Longer conversations send the newest files that fit and describe the rest.
+After a change to a model that cannot read a past file, the conversation goes
+on with `[plan.pdf · PDF · unsupported by this model]` in its place. The page
+limit of a PDF and the length limit of a recording are the provider's own and
+are not checked before sending. If one refuses a file for that reason, open the
+session in `chat` and use `/forget` on that message to go on.
+
 Reads in the folder need no approval. `--allow write,shell` permits those tools to pass
 the caller's permission check. `--allow all` covers every tool. Both grants
 expire when this invocation ends. They cover new acts and one recovery

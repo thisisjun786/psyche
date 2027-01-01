@@ -2,18 +2,9 @@
 //! Writes down what a send used if no engine step does so.
 use super::Wall;
 use psys_model::Clock;
-use psys_outlets::{
-    Owner,
-    model::{Format, Wire},
-    receipt::{Outcome, Receipts},
-    usage::Measurement,
-};
+use psys_outlets::{Owner, model::Wire, usage::Measurement};
 use psys_runtime::drive::receipts::{Attempt, FileReceipts, Outlet};
-use psys_types::At;
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
-};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A name no other send of this product has, in this process or another.
 pub(super) fn step(kind: &str) -> String {
@@ -45,22 +36,4 @@ pub(crate) fn keep(
     if receipts.append(owner, &attempt).is_err() {
         crate::report()(&format!("missing 1 usage receipt of {engine}"));
     }
-}
-
-/// Keeps every send of a judge that has a service of its own.
-pub(super) fn judgments(receipts: Arc<FileReceipts>, owner: Owner) -> Receipts {
-    Arc::new(move |sent| {
-        let used = Measurement {
-            rejected: sent.outcome == Outcome::Refused,
-            model: sent.requested_model.clone(),
-            format: Format::Responses,
-            sent: At(sent.sent_ms),
-            first_piece: None,
-            ended: At(sent.ended_ms),
-            usage: sent.usage(),
-            cost_usd: sent.cost_usd,
-            retry_reason: None,
-        };
-        keep(&receipts, &owner, ("pieria", step("judgment")), used);
-    })
 }

@@ -9,12 +9,9 @@ use psys::{
     program,
 };
 use psys_mock_gateway::{MockGateway, Reply, Request};
-use psys_outlets::judgment::JudgmentScope;
+use psys_outlets::{capability::Lane, judgment::JudgmentScope, receipt::LaneReceipt};
 use psys_runtime::{
-    drive::{
-        receipts::{Attempt, FileReceipts},
-        seat::FileSeat,
-    },
+    drive::{receipts::FileLanes, seat::FileSeat},
     judgment::JudgmentReceipt,
 };
 use psys_session_journal::Sessions;
@@ -247,13 +244,9 @@ fn remember(root: &Path, session: &str, fact: &str) {
 /// How many judgments answered by `account` have a lasting receipt.
 fn kept(root: &Path, account: &str) -> usize {
     let owner = Owner::new("psyche", "local", "core").unwrap();
-    let report = FileReceipts::at(root.join("sessions"))
-        .read(&owner)
-        .unwrap();
-    let judged = |one: &&Attempt| {
-        one.step.starts_with("judgment/") && one.receipt.account.as_deref() == Some(account)
-    };
-    report.attempts.iter().filter(judged).count()
+    let report = FileLanes::at(root.join("sessions")).read(&owner).unwrap();
+    let judged = |one: &&LaneReceipt| one.lane == Lane::Decision && one.account == account;
+    report.sends.iter().filter(judged).count()
 }
 
 #[test]

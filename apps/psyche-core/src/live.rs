@@ -1331,7 +1331,7 @@ impl Backend for App {
         let recalled = witness.clone().map(crate::corpus::recall::Recall);
         let judgments = dedicated.map(|gateway| {
             Arc::new(judgments::route(
-                gateway,
+                (gateway, crate::accessory::receipts(dir, &key.owner)),
                 &key,
                 &tiers,
                 self.judgments.clone(),
@@ -1377,7 +1377,11 @@ impl Backend for App {
             .unwrap_or_default();
         let (judge, pass_judge) = judgments::judge(
             judgments.clone(),
-            (&tiers, &opening),
+            (
+                &tiers,
+                &opening,
+                crate::accessory::receipts(dir, &key.owner),
+            ),
             seat.clone(),
             key.owner.clone(),
             witness,

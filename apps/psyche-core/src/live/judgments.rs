@@ -5,20 +5,20 @@ use psys_cognition::mind::recall::TypedJudge;
 pub(crate) use psys_kit::judgments::{CONFIDENCE, Judge};
 use psys_kit::judgments::{Route, Witness};
 use psys_model::judgment::{FailoverJudge, JudgmentGateway};
+use psys_outlets::receipt::Receipts;
 
 const OUTAGE: &str = "The judgment server (PSYCHE_JUDGMENT_URL) failed three times in a row. \
      The conversation goes on without it, and nothing is said unprompted \
      until it answers again.";
 
 pub(super) fn route(
-    gateway: JudgmentGateway,
+    (gateway, receipts): (JudgmentGateway, Receipts),
     key: &SessionKey,
     tiers: &tiers::Tiers,
     observer: Option<Arc<dyn JudgmentObserver>>,
     seat: Arc<dyn Commit>,
     witness: Option<Arc<Witness>>,
 ) -> Route {
-    let receipts = books::judgments(tiers.receipts.clone(), key.owner.clone());
     Route::new(
         Arc::new(gateway.reporting("judgment".into(), Arc::new(Wall), receipts)),
         key,
@@ -60,7 +60,7 @@ pub(super) fn attach(route: &Arc<Route>, engine: Mind) -> Mind {
 /// Pass answers before the background model and is returned as well.
 pub(super) fn judge(
     dedicated: Option<Arc<Route>>,
-    (tiers, opening): (&tiers::Tiers, &Opening),
+    (tiers, opening, receipts): (&tiers::Tiers, &Opening, Receipts),
     seat: Arc<dyn Commit>,
     owner: psys_types::Owner,
     witness: Option<Arc<Witness>>,
@@ -70,7 +70,6 @@ pub(super) fn judge(
     }
     let usual = tiers.judge(&owner, &opening.model, opening.max_output);
     let pass = crate::stencil::pass();
-    let receipts = books::judgments(tiers.receipts.clone(), owner.clone());
     let pass = pass.and_then(|pass| pass.judge(usual.clone(), tiers.meter.clone(), receipts));
     let judge = Judge::Model {
         judge: match &pass {

@@ -6,13 +6,23 @@ smallest core: the Core Slot, and Icarus with its journal. Turn on each module y
 want and write your own core on top of it. It is an alpha: any `0.0.1-alpha` release may
 change the contract, so pin the exact version.
 
+**From crates.io.** `0.0.1-alpha.1` has no features and brings the modules it has. It uses the
+[older names](#older-names), and the other parts of this page come with the next release. Cargo
+refuses a feature with this version.
+
 ```toml
 [dependencies]
-psyche-system = { version = "=0.0.1-alpha.1", features = ["behavior", "cognition", "model", "tools"] }
+psyche-system = "=0.0.1-alpha.1"
 ```
 
-`0.0.1-alpha.1` on crates.io has no such features and brings everything. From the next
-release on, `full` does that.
+**From this repository, and from the next release on.** Name each part that you want. This is
+what the rest of this page describes. `Cargo.lock` keeps the commit that you tested.
+
+```toml
+[dependencies.psyche-system]
+git = "https://github.com/thisisjun786/psyche"
+features = ["behavior", "cognition", "model", "tools"]
+```
 
 ## Always there
 
@@ -32,6 +42,7 @@ module, and the two halves of Tethys and Theia stand below theirs.
 
 | Feature | Path | What it adds |
 | --- | --- | --- |
+| `host` | `outlets::host` | Drives one session over the public JSONL pipe, for a core that speaks it itself |
 | `tools` | `tools`, and in `kit` the modules `slots`, `code_mode`, `outline` and the binding of workers | The file, shell and web tools of Icarus, their list for a model and the protocol of `psyche-worker`. Also the client of external tool servers |
 | `harness` | `daedalus` | **Daedalus** keeps the steps of a goal, what comes next and what proves it |
 | `git-sync` | `git_sync` | Keeps branches in step with another Git host and merges there on exact checks |
@@ -49,7 +60,8 @@ module, and the two halves of Tethys and Theia stand below theirs.
 | `surface-browser` | `theia::surface_browser` | Browser pages over the DevTools protocol. Brings `surface` |
 | `surface-desktop` | `theia::surface_desktop` | The windows of a Mac, through a signed app of the product. Brings `surface` |
 | `capture` | `theia::capture` | The originals of what was on a screen or heard, and the contract of their store. Brings `connector-runner` |
-| `fleet` | `phoebe` | **Phoebe**: a hub, the workers that connect to it, and the leases of their jobs |
+| `fleet` | `phoebe` | **Phoebe**: a hub, the workers that connect to it, and the leases of their jobs. Brings `fleet-ledger` |
+| `fleet-ledger` | `phoebe::{ledger, records, key}` | Only the records of Phoebe's jobs and the rules for them, for a core with a store of its own. No server, no worker and no SQLite |
 | `channel` | `tethys::channel`, `backend::channel`, `backend::delivery` | **Tethys**: the contract for the messengers and mail an agent talks through, and the ledger of deliveries |
 | `channel-telegram`, `channel-mail` | `tethys::channel_telegram`, `tethys::channel_mail` | Telegram, and mail that is sent over SMTP and looked up in the Sent folder. Each brings `channel` |
 | `ingest` | `tethys::ingest` | The half of Tethys that reads messages in and never sends. Brings `connector-runner` |
@@ -69,7 +81,23 @@ stands at the top, and it brings `storage` and the contract it serves. `pg` turn
 | `capture-pg` | `capture_pg` | The originals of captures | `storage`, `capture` |
 | `corpus-pg` | `corpus_pg` | What is collected to teach models | `storage`, `corpus` |
 | `recall-pg` | `recall_pg` | The search index of memories | `storage`, `cognition` |
-| `fleet-pg` | `fleet_pg` | The ledger of Phoebe's hub | `storage`, `fleet` |
+| `fleet-pg` | `fleet_pg` | The ledger of Phoebe's hub. Add `fleet` to run the hub itself | `storage`, `fleet-ledger` |
+
+`ingest-pg`, `capture-pg` and `recall-pg` take a connection pool. `mnemosyne::pg` makes it and
+names its types, so a core needs no PostgreSQL package of its own:
+
+```rust,ignore
+use psyche_system::{
+    capture_pg::PgCapture,
+    mnemosyne::pg::{Config, pool},
+    recall_pg::PgView,
+};
+
+let config: Config = "host=/run/postgresql user=harbor dbname=harbor".parse()?;
+let pool = pool(&config, 4)?;
+let captures = PgCapture::open(pool.clone(), &owner, files).await?;
+let memories = PgView::new(pool, dims).await?;
+```
 
 ### Older names
 

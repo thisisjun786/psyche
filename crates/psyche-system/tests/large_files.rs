@@ -4,7 +4,6 @@
 #[path = "../../storage/tests/common/s3.rs"]
 mod s3;
 
-use deadpool_postgres::{Manager, Pool};
 use psyche_system::{
     capture_pg::PgCapture,
     ingest_pg::PgIngest,
@@ -15,6 +14,7 @@ use psyche_system::{
             Bucket, LargeFiles, Reading, Sha256,
             catalog::{About, Catalog, Holder, Kind, pieces},
         },
+        pg::{Config, pool},
         recovery::Plan,
         schema,
     },
@@ -36,7 +36,7 @@ use std::{
     sync::Arc,
     time::{Duration, SystemTime},
 };
-use tokio_postgres::{Client, Config, NoTls};
+use tokio_postgres::{Client, NoTls};
 
 const SIZE: usize = (8 << 20) + 1;
 
@@ -106,8 +106,10 @@ async fn five(config: &Config, folder: &Path, files: Arc<LargeFiles>, film: &[u8
     Forge::prepare(&db).await.unwrap();
     let catalog = Catalog::open(config.clone(), files.clone()).await.unwrap();
     let catalog = Arc::new(catalog);
-    let pool = Pool::builder(Manager::new(config.clone(), NoTls)).build();
-    let (pool, ann) = (pool.unwrap(), Owner::new("harbor", "ann", "mara").unwrap());
+    let (pool, ann) = (
+        pool(config, 4).unwrap(),
+        Owner::new("harbor", "ann", "mara").unwrap(),
+    );
 
     let talks = Originals::new(catalog.clone(), "journal");
     let attached = Attachment {

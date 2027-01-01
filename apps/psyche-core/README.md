@@ -299,6 +299,12 @@ waits until you decide with `retry`, `abandon` or `ended`. `psyche fleet stop` s
 `stopping` until every process of the job is confirmed to be gone. `psyche fleet --help` lists
 the other commands, including `rotate` and `revoke`.
 
+A job that waits for a computer you revoked shows `needs_node`. Give it to another one with
+`psyche fleet reassign ID --node NODE`, or to any fitting one without `--node`. A job shows
+`needs_check` if its computer cannot tell whether the program ended, for example after a crash on a
+Mac. `psyche worker unconfirmed` names it there. End what is left and run `psyche worker ended JOB`
+there or `psyche fleet ended ID` at the hub. The computer then takes work again.
+
 Conversations and memory stay on the computer where you started them. Agents cannot hand work to other computers yet. The [guide of the shared
 package](../../crates/fleet/README.md) explains the rules and their limits.
 
@@ -1265,7 +1271,8 @@ runs and no tool is offered. `ingest` and `capture` need the
   `profile`, `window` and `args` change that, and `connect` uses one that already runs.
 
 Accounts and the device are read while a conversation is open, every 300 and 60 seconds unless
-`every_seconds` says otherwise. Of several open conversations one reads. A program that fails or
+`every_seconds` says otherwise. Of several open conversations one reads, and `psyche originals
+collect` waits for a round that is under way. A program that fails or
 hangs is named once and tried again in the next round, and the conversation goes on.
 
 ```sh

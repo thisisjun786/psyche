@@ -76,7 +76,6 @@ psys-corpus-pg.workspace = true
 psys-embed.workspace = true
 psys-permission.workspace = true
 psys-runtime.workspace = true
-deadpool-postgres = "0.15.0"
 tokio-postgres = "0.7.18"
 psys-recall-pg.workspace = true
 psys-session-journal-pg.workspace = true

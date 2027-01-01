@@ -202,6 +202,7 @@ impl Desk<'_> {
             Command::Assign(work) => self.assign(work).await,
             Command::Stop { job } => self.stop(job).await,
             Command::Decide { job, decision } => self.decide(job, decision).await,
+            Command::Reassign { job, node } => self.reassign(job, node.as_deref()).await,
             Command::Forget { job } => {
                 if self.rows.get(Kind::Gone, job).await?.is_some() {
                     return Ok(Reply::Done);
@@ -218,9 +219,21 @@ impl Desk<'_> {
             Command::Sweep => self.sweep().await,
             Command::Wake => {
                 let until = self.now.saturating_add(self.policy.lease);
+                let nodes = self.rows.list(Kind::Node, false).await?;
+                let nodes: Result<Vec<Node>, _> = nodes.iter().map(|body| read(body)).collect();
+                let mut gone = nodes?;
+                gone.retain(|node| node.revoked_at.is_some());
                 for mut job in self.jobs(true).await? {
-                    if job.phase == Phase::Running && job.lease_until < until {
+                    let held = job.phase == Phase::Running && job.lease_until < until;
+                    if held {
                         job.lease_until = until;
+                    }
+                    // An earlier version removed nodes without a word about it.
+                    let stranded = job
+                        .only()
+                        .is_some_and(|only| gone.iter().any(|n| n.id == only));
+                    if held || stranded != job.stranded {
+                        job.stranded = stranded;
                         self.save(&job).await?;
                     }
                 }
@@ -440,8 +453,13 @@ impl Desk<'_> {
                 node.previous = None;
                 node.rotate = false;
                 for mut job in self.jobs(true).await? {
-                    if job.phase == Phase::Running && holder(&job) == Some(id) {
+                    let held = job.phase == Phase::Running && holder(&job) == Some(id);
+                    if held {
                         self.lapse(&mut job).await?;
+                    }
+                    let stranded = job.only() == Some(id);
+                    job.stranded |= stranded;
+                    if held || stranded {
                         self.save(&job).await?;
                     }
                 }
@@ -533,11 +551,12 @@ impl Desk<'_> {
             return Err(Refusal::ReusedId.into());
         }
         if let Some(node) = &work.node {
-            let worker = self.node(node).await?;
-            self.compatible(&worker, &work.id)?;
+            self.fits(node, &work.id).await?;
         }
         let mut job = Job {
             work: work.clone(),
+            target: None,
+            stranded: false,
             phase: Phase::Queued,
             epoch: 0,
             lease_until: 0,
@@ -552,6 +571,36 @@ impl Desk<'_> {
         };
         self.note(&mut job, 0, Event::Assigned).await?;
         self.save(&job).await?;
+        Ok(Reply::Job(Box::new(job)))
+    }
+
+    /// Whether a job may name this node as the only one.
+    async fn fits(&mut self, node: &str, job: &str) -> Result<(), Error> {
+        let node = self.node(node).await?;
+        if node.revoked_at.is_some() {
+            return Err(Refusal::Revoked.into());
+        }
+        Ok(self.compatible(&node, job)?)
+    }
+
+    async fn reassign(&mut self, id: &str, node: Option<&str>) -> Result<Reply, Error> {
+        let mut job = self.job(id).await?;
+        let waits = matches!(job.phase, Phase::Queued | Phase::Unknown) && job.stop_at.is_none();
+        if !waits {
+            return Err(Refusal::State.into());
+        }
+        if let Some(node) = node {
+            self.fits(node, id).await?;
+        }
+        if job.stranded || job.only() != node {
+            job.stranded = false;
+            job.target = Some(node.map_or(Target::Any, |node| Target::Node(node.into())));
+            let epoch = job.epoch;
+            let node = node.map(str::to_owned);
+            self.note(&mut job, epoch, Event::Reassigned { node })
+                .await?;
+            self.save(&job).await?;
+        }
         Ok(Reply::Job(Box::new(job)))
     }
 
@@ -592,8 +641,9 @@ impl Desk<'_> {
         // Stale runs can keep a stop open after the job went back to the queue.
         let allowed = allowed
             || (*decision == Decision::Ended
-                && (job.phase == Phase::Queued || job.phase.settled())
-                && job.stopping());
+                && ((job.phase == Phase::Queued || job.phase.settled()) && job.stopping()
+                    // Its worker asks for exactly this answer.
+                    || job.loose().any(|(_, run)| run.unconfirmed.is_some())));
         if !allowed {
             return Err(Refusal::State.into());
         }
@@ -613,7 +663,14 @@ impl Desk<'_> {
                 job.result = Some(result.clone());
             }
             Decision::Ended => {
-                job.runs.values_mut().for_each(|run| run.ended = true);
+                // A holder that is well speaks for itself.
+                let well = job.phase == Phase::Running && !job.unconfirmed();
+                let checked = job.runs.iter_mut();
+                let checked = checked.filter(|(n, _)| !(well && **n == epoch));
+                checked.for_each(|(_, run)| run.ended = true);
+                if job.phase == Phase::Running && !well {
+                    job.phase = Phase::Unknown;
+                }
                 self.stopped(&mut job).await?;
             }
             // Only the stop is given up. The job has its result already.
@@ -694,6 +751,17 @@ impl Desk<'_> {
                             self.renew(&mut job, &node.id).await?;
                         }
                     }
+                    let run = job.runs.get_mut(&held.epoch);
+                    if let Some(run) = run.filter(|run| run.node == node.id) {
+                        if run.ended {
+                            if held.unconfirmed.is_some() {
+                                orders.ended.push((held.job.clone(), held.epoch));
+                            }
+                        } else if first && run.unconfirmed != held.unconfirmed {
+                            run.unconfirmed.clone_from(&held.unconfirmed);
+                            self.save(&job).await?;
+                        }
+                    }
                 }
                 Err(Error::Refused(Refusal::NoSuchJob)) => {}
                 Err(error) => return Err(error),
@@ -734,6 +802,8 @@ impl Desk<'_> {
         let known = |held: &Held| held.job == job.work.id && held.epoch == job.epoch;
         first
             && holds(job, job.epoch, node)
+            // Unless the owner has sent it elsewhere since.
+            && job.only().is_none_or(|only| only == node)
             && !poll.held.iter().any(known)
             && job.runs[&job.epoch].reports == 0
             && job.acts.values().all(|act| act.epoch != job.epoch)
@@ -746,9 +816,7 @@ impl Desk<'_> {
             _ => false,
         };
         let has = |(name, value): (&String, &String)| node.labels.get(name) == Some(value);
-        waiting
-            && job.work.node.as_ref().is_none_or(|only| *only == node.id)
-            && job.work.needs.iter().all(has)
+        waiting && job.only().is_none_or(|only| only == node.id) && job.work.needs.iter().all(has)
     }
 
     async fn claim(&mut self, job: &mut Job, node: &str) -> Result<(), Error> {
@@ -762,6 +830,7 @@ impl Desk<'_> {
                 claimed_at: self.now,
                 reports: 0,
                 ended: false,
+                unconfirmed: None,
             },
         );
         let (epoch, node) = (job.epoch, node.to_owned());

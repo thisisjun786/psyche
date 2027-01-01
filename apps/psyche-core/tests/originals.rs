@@ -694,6 +694,76 @@ fn a_program_that_hangs_or_floods_ends_whole_and_the_conversation_goes_on() {
 
 #[test]
 #[ignore = "requires a disposable local PostgreSQL with database creation rights"]
+fn a_conversation_and_two_commands_read_an_account_one_after_the_other() {
+    drop(support::binary());
+    let here = Computer::new("turns");
+    here.psyche(&["migrate"]);
+    // Writes down each round, and whether another one was under way. Then it fails.
+    let (rounds, inside) = (here.at("rounds"), here.at("inside"));
+    let script = format!(
+        "mkdir {inside} && echo alone >> {rounds} || echo together >> {rounds}; \
+         sleep 1; rmdir {inside}; exit 1",
+        inside = inside.display(),
+        rounds = rounds.display(),
+    );
+    here.connect(
+        "home",
+        &json!({"ingest":{"accounts":[{"connector":"chat","account":"jo","every_seconds":600,
+            "program":{"path":"/bin/sh","args":["-c",script]}}]}}),
+    );
+    let begun = |count: usize| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while fs::read_to_string(&rounds)
+            .unwrap_or_default()
+            .lines()
+            .count()
+            < count
+        {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let (gateway, _, _) = model();
+    let rpc = here.talk(&gateway, "talk");
+    begun(1);
+    let collect = || {
+        let mut command = here.command(&["originals", "collect"]);
+        let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        command.spawn().unwrap()
+    };
+    let commands = [collect(), collect()];
+    let said = commands.map(|one| {
+        let output = one.wait_with_output().unwrap();
+        assert!(!output.status.success());
+        let line = String::from_utf8(output.stdout).unwrap();
+        assert!(line.contains(r#""error""#), "{line}");
+        String::from_utf8(output.stderr).unwrap()
+    });
+    assert!(
+        said.iter().any(|said| said.contains("waiting for it")),
+        "{said:?}"
+    );
+    assert_eq!(fs::read_to_string(&rounds).unwrap(), "alone\n".repeat(3));
+    rpc.finish(0);
+
+    // Without a lock nothing is read, and the line says so.
+    let locks = fs::read_dir(here.at("home/sessions")).unwrap();
+    let locks = locks.map(|file| file.unwrap().path());
+    let named = |path: &std::path::PathBuf| {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        name.starts_with("originals-") && name.ends_with(".lock")
+    };
+    let lock = locks.into_iter().find(named).unwrap();
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+    let output = collect().wait_with_output().unwrap();
+    let line = String::from_utf8(output.stdout).unwrap();
+    assert!(line.contains("cannot lock"), "{line}");
+    assert_eq!(fs::read_to_string(&rounds).unwrap().lines().count(), 3);
+}
+
+#[test]
+#[ignore = "requires a disposable local PostgreSQL with database creation rights"]
 fn without_settings_no_store_opens_and_no_tool_is_offered() {
     drop(support::binary());
     let here = Computer::new("unset");

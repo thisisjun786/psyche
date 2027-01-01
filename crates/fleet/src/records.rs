@@ -165,6 +165,12 @@ pub enum Shown {
     Moving,
     /// Nobody knows how far it came, and repeating it could do harm.
     NeedsDecision,
+    /// The only computer that may take it was removed. It waits until somebody
+    /// names another one with [`Command::Reassign`].
+    NeedsNode,
+    /// Its computer cannot tell whether the run has ended. Look there, end what
+    /// is left and say so with [`Decision::Ended`].
+    NeedsCheck,
     /// Asked to stop. Something may still be at work.
     Stopping,
     Succeeded,
@@ -200,8 +206,12 @@ pub struct Run {
     pub claimed_at: u64,
     /// The highest report number that arrived. A repeated one is ignored.
     pub reports: u64,
-    /// The worker confirmed that this run and all it started have ended.
+    /// The worker, or a person who looked there, confirmed that this run and
+    /// all it started have ended.
     pub ended: bool,
+    /// Why the worker cannot tell whether it has ended. Only a person can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unconfirmed: Option<String>,
 }
 
 /// An act outside, recorded before it starts ([0004]).
@@ -238,10 +248,27 @@ pub struct Late {
     pub result: Value,
 }
 
+/// Where the owner sent a job after it was assigned.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Target {
+    /// Any computer with the right labels.
+    Any,
+    Node(String),
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Job {
+    /// As the host assigned it. It stays the same, so that the host can repeat
+    /// the assignment after a lost answer.
     #[serde(flatten)]
     pub work: NewJob,
+    /// Replaces [`NewJob::node`] once the owner chose again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<Target>,
+    /// The only computer that may take it was removed for good.
+    #[serde(default)]
+    pub stranded: bool,
     pub phase: Phase,
     /// The latest fencing token. It only rises. 0 means never handed out.
     pub epoch: u64,
@@ -260,6 +287,23 @@ pub struct Job {
 }
 
 impl Job {
+    /// The only node that may take it, if there is one.
+    #[must_use]
+    pub fn only(&self) -> Option<&str> {
+        match &self.target {
+            None => self.work.node.as_deref(),
+            Some(Target::Any) => None,
+            Some(Target::Node(node)) => Some(node),
+        }
+    }
+
+    /// Whether the present run waits for a person to look at its computer.
+    #[must_use]
+    pub fn unconfirmed(&self) -> bool {
+        let run = self.runs.get(&self.epoch);
+        run.is_some_and(|run| !run.ended && run.unconfirmed.is_some())
+    }
+
     /// Whether another worker may start over without anybody checking first.
     #[must_use]
     pub fn repeatable(&self, policy: &Policy) -> bool {
@@ -299,10 +343,13 @@ impl Job {
             Phase::Failed => Shown::Failed,
             Phase::Stopped => Shown::Stopped,
             Phase::Abandoned => Shown::Abandoned,
+            Phase::Queued if self.stranded => Shown::NeedsNode,
             Phase::Queued => Shown::Queued,
+            Phase::Running if self.unconfirmed() => Shown::NeedsCheck,
             Phase::Running => Shown::Running,
-            Phase::Unknown if self.repeatable(policy) => Shown::Moving,
-            Phase::Unknown => Shown::NeedsDecision,
+            Phase::Unknown if !self.repeatable(policy) => Shown::NeedsDecision,
+            Phase::Unknown if self.stranded => Shown::NeedsNode,
+            Phase::Unknown => Shown::Moving,
         }
     }
 }
@@ -374,6 +421,10 @@ pub enum Event {
     Decided {
         decision: Decision,
     },
+    /// The owner chose another node, or any fitting one.
+    Reassigned {
+        node: Option<String>,
+    },
 }
 
 /// What the owner found out about a job that nobody could settle.
@@ -385,6 +436,8 @@ pub enum Decision {
     /// It did happen, with this result.
     Done { result: Value },
     /// Every machine that held it was checked, and nothing of it runs there.
+    /// A worker that could not tell this by itself hears of it and goes on. A
+    /// run that is still at work elsewhere stays as it is.
     Ended,
     /// Give up. This does not claim that anything has ended. A job that has its
     /// result keeps it, and only its open stop is given up.
@@ -416,6 +469,9 @@ pub struct Held {
     pub epoch: u64,
     /// The worker is ending it or has already ended it.
     pub ending: bool,
+    /// Why the worker cannot tell whether it has ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unconfirmed: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -443,6 +499,10 @@ pub struct Orders {
     pub offers: Vec<Offer>,
     /// End these runs and confirm it, also if they never arrived.
     pub stops: Vec<(String, u64)>,
+    /// A person looked at this computer and found that nothing of these runs is
+    /// left, which the worker could not tell.
+    #[serde(default)]
+    pub ended: Vec<(String, u64)>,
     /// Make a new key.
     pub rotate: bool,
 }
@@ -450,7 +510,7 @@ pub struct Orders {
 impl Orders {
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.offers.is_empty() && self.stops.is_empty() && !self.rotate
+        self.offers.is_empty() && self.stops.is_empty() && self.ended.is_empty() && !self.rotate
     }
 }
 
@@ -535,6 +595,11 @@ pub enum Command {
     Decide {
         job: String,
         decision: Decision,
+    },
+    /// Let another node take a job that nobody holds, or any fitting one.
+    Reassign {
+        job: String,
+        node: Option<String>,
     },
     /// Drop a job that is not open any more. Its ID stays taken.
     Forget {

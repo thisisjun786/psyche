@@ -15,7 +15,6 @@ use psys_outlets::{
 };
 use psys_session_journal::Sessions;
 use psys_types::{At, Block, Entry, Item, Note, SessionKey, SourceRef, Stop};
-use std::time::Duration;
 
 /// How much of the conversation the judge reads.
 const LINES: usize = 12;
@@ -34,7 +33,7 @@ impl Host for Desk {
     }
 
     fn sleep(&self, ms: u64) -> BoxFuture<'_, ()> {
-        Box::pin(tokio::time::sleep(Duration::from_millis(ms)))
+        Box::pin(Wall.sleep(ms))
     }
 
     fn permitted(&self, text: &str) -> Option<String> {

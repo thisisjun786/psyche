@@ -180,6 +180,30 @@ fn a_place_that_joins_later_brings_no_news_by_joining() {
     work(seat, &board(seat, &home), &never);
 }
 
+/// A program that names the versions of a folder in a new way gives the folder a new place.
+#[test]
+fn a_new_way_to_name_versions_brings_no_news_of_what_was_read() {
+    let place = place();
+    let seat = &place.1;
+    let old = Arc::new(Desk::default());
+    let never = |_: &Value| panic!("nothing changed");
+    work(seat, &board(seat, &old), &never);
+    old.write("ferry", MONDAY);
+    work(seat, &board(seat, &old), &|_| grasped(json!([])));
+
+    let new = Arc::new(Desk(Mutex::default(), "words"));
+    // The same file. Its version has another name than the one that was pinned.
+    new.write("ferry", BERTH);
+    work(seat, &board(seat, &new), &never);
+    assert_eq!(block(reader(seat).pinned()).unwrap().len(), 1);
+    new.write("ferry", TUESDAY);
+    let read = work(seat, &board(seat, &new), &|_| grasped(json!([])));
+    assert_eq!(read.len(), 1);
+    assert!(work(seat, &board(seat, &new), &never).is_empty());
+    let pinned = block(reader(seat).pinned()).unwrap();
+    assert_eq!((pinned.len(), pinned[1].number), (2, 2));
+}
+
 #[test]
 fn each_step_rings_for_whoever_reads_the_board() {
     let place = place();

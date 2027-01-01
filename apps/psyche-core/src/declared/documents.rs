@@ -62,19 +62,10 @@ fn digest(parts: &[&str]) -> String {
 /// Only Markdown has emphasis. In plain text and data `*` is what the person wrote.
 fn words(kind: &str, text: &str) -> String {
     let text = text.trim_start_matches('\u{feff}');
-    if let Some(between) = [("csv", ','), ("tsv", '\t')]
-        .into_iter()
-        .find_map(|(is, between)| (is == kind).then_some(between))
-    {
-        let row = |line: &str| {
-            let cells: Vec<_> = line.split(between).map(str::trim).collect();
-            cells.join(&between.to_string())
-        };
-        let rows: Vec<_> = text
-            .lines()
-            .filter(|line| !line.trim().is_empty())
-            .collect();
-        return rows.into_iter().map(row).collect::<Vec<_>>().join("\n");
+    // Every sign of a table may be part of a value. Only the line ends are layout.
+    if ["csv", "tsv"].contains(&kind) {
+        let rows: Vec<_> = text.trim_end_matches(['\r', '\n']).lines().collect();
+        return rows.join("\n");
     }
     let markdown = MARKDOWN.contains(&kind);
     const MARKS: [char; 9] = [
@@ -114,8 +105,20 @@ fn words(kind: &str, text: &str) -> String {
         }
         words.extend(row());
     }
-    let words = words.join(" ").replace(", ", ",");
+    let words = spaced(&words.join(" "));
     if markdown { unmarked(&words) } else { words }
+}
+
+/// The text without spaces behind commas, except before a number: `1, 200` is not `1,200`.
+fn spaced(text: &str) -> String {
+    let mut parts = text.split(", ");
+    let mut whole = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let number = part.starts_with(|c: char| c.is_ascii_digit());
+        whole.push_str(if number { ", " } else { "," });
+        whole.push_str(part);
+    }
+    whole
 }
 
 /// The text without the marks of emphasis and code around words. A mark counts only as one of a
@@ -465,7 +468,9 @@ mod tests {
             ("txt", "*a*", "a", false),
             ("csv", "rate,2*3", "rate,23", false),
             ("csv", "a,1\nb,2", "a,1,b,2", false),
-            ("csv", "a,1\r\nb, 2\r\n", "a,1\nb,2", true),
+            ("csv", "a,1\r\nb,2\r\n", "a,1\nb,2", true),
+            ("csv", "a,\"York, NY\"", "a,\"York,NY\"", false),
+            ("md", "1, 200", "1,200", false),
             ("csv", "- ,1", ",1", false),
             ("tsv", "a\t\t3", "a\t3\t", false),
         ] {

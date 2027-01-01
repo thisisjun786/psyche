@@ -278,6 +278,13 @@ impl Shelf {
         Some(self.pinned.get(id)?.last_key_value()?.1)
     }
 
+    /// The version that this place had when it was last pinned.
+    fn last_from(&self, id: &str, place: &str) -> Option<&String> {
+        let mut versions = self.pinned.get(id)?.values().rev();
+        let last = versions.find(|pinned| pinned.place == place)?;
+        Some(&last.digest)
+    }
+
     /// The quotes that hold as of the last version that was read before `number`.
     fn standing(&self, id: &str, number: u64) -> Vec<String> {
         let mut standing = Vec::<String>::new();
@@ -496,7 +503,8 @@ impl Board {
             return Ok(Some(Todo::Ready(step, vec![proposal])));
         };
         let changed = |(id, version): &(&String, &String)| {
-            let known = seen.state.last(id).map(|pinned| &pinned.digest);
+            // Another place may name versions in another way.
+            let known = seen.state.last_from(id, &place);
             known.or_else(|| baseline.get(*id)) != Some(*version)
         };
         let changed: Vec<_> = there.iter().filter(changed).collect();

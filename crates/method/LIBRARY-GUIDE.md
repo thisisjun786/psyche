@@ -168,7 +168,7 @@ These three tasks can share kits. A kit that can produce the report with the sam
 Review the skills, executable code, manifest, and sample configuration together against the [work kit format](KITS.md).
 
 - **Entry and references.** Distinguish skills to load immediately, list for selection, allow only on request, or exclude. Kits can share tools.
-- **Execution conditions.** Declare tools, device requirements, recipients and permitted fields, secret names, billed calls and budgets. What needs an approval is the core's to say. Keep actual secrets and personal settings out.
+- **Execution conditions.** Declare tools, device requirements, recipients and permitted fields, secret names and billed calls. A kit need not state a budget. What needs an approval is the core's to say. Keep actual secrets and personal settings out.
 - **Checks and results.** Separate returned material, checks the core can rerun, and qualities that need judgment. Check that valid examples pass and deliberately invalid ones fail.
 - **Source and version.** Record the version released and the one used in the run. Keep the run on its pinned version. If you cannot reproduce an older version, its result cannot prove the new one works.
 
@@ -196,7 +196,7 @@ Name the card for the result the user wants. **Use one card when only the items 
 | Personal scenario | Owner-confirmed combination, versions of permitted actions, input sources, order and conditions, and criteria for questions, stops, and completion | New privileges, arbitrary code, or unreviewed actions |
 | Current run | Selected version and actual inputs, current permissions, progress, verification time, result location, and wait and restart conditions | Approval that automatically carries over to the next run |
 
-In Scenario Studio, natural language, the app, and the SDK address the same definition. Preview the result and side effects with sample inputs before saving. Identify unknown actions, incompatible units, and unbounded loops at the step that needs a correction. Store only versions the owner registers and approves directly. Models cannot create or edit personal scenarios on their own. Reopening the approved version must show the same steps, connections, and result.
+In Scenario Studio, natural language, the app, and the SDK address the same definition. Preview the result and side effects with sample inputs before saving. Identify unknown actions, incompatible units, and steps that wait for one another at the step that needs a correction. Store only versions the owner registers and approves directly. Models cannot create or edit personal scenarios on their own. Reopening the approved version must show the same steps, connections, and result.
 
 ### Card 1 · Compare prices
 

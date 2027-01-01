@@ -10,7 +10,8 @@ pub struct Manifest {
     pub outbound: BTreeSet<String>,
     pub writes: Vec<Write>,
     pub secrets: Vec<String>,
-    pub spend_limit: SpendLimit,
+    /// What the author says about a budget. Nothing here enforces it.
+    pub spend_limit: Option<SpendLimit>,
     pub paid_tools: Vec<PaidTool>,
     pub checks: Checks,
     pub artifacts: Vec<String>,
@@ -34,10 +35,11 @@ pub struct Context {
     pub tiers: Tiers,
 }
 
-/// The pages added to an open conversation, within `budget` characters.
+/// The pages added to an open conversation, all of them in full.
 #[derive(Debug)]
 pub struct Opening {
-    pub budget: u64,
+    /// The size the author aims for, in characters. A longer text is no fault.
+    pub budget: Option<u64>,
     pub include: Vec<String>,
 }
 
@@ -67,7 +69,7 @@ fn context(v: &Value) -> Parsed<Context> {
     fields(v, &["about", "tools", "opening", "run"], &["tiers"])?;
     let (tools, opening) = (&v["tools"], &v["opening"]);
     fields(tools, &["needs"], &["also"])?;
-    fields(opening, &["budget", "include"], &[])?;
+    fields(opening, &["include"], &["budget"])?;
     let needs = list(&tools["needs"], name)?;
     let also = tools.get("also").map(|t| list(t, name)).transpose()?;
     let also = also.unwrap_or_default();
@@ -92,7 +94,7 @@ fn context(v: &Value) -> Parsed<Context> {
         needs,
         also,
         opening: Opening {
-            budget: positive(&opening["budget"])?,
+            budget: opening.get("budget").map(number).transpose()?,
             include: pages(&opening["include"])?,
         },
         run: pages(&v["run"])?,
@@ -142,7 +144,8 @@ choices!(SpendLimit { None => "none", Budget => "budget" });
 pub struct PaidTool {
     pub tool: String,
     pub service: String,
-    pub price: Price,
+    /// Unknown if the author names none. Zero is free.
+    pub price: Option<Price>,
 }
 #[derive(Debug)]
 pub enum Price {
@@ -242,22 +245,24 @@ fn machine(v: &Value) -> Parsed<Machine> {
     })
 }
 
+fn price(v: &Value) -> Parsed<Price> {
+    fields(v, &[], &["per_call", "per_gpu_minute"])?;
+    match (v.get("per_call"), v.get("per_gpu_minute")) {
+        (Some(n), None) => Ok(Price::PerCall(number(n)?)),
+        (None, Some(n)) => Ok(Price::PerGpuMinute(number(n)?)),
+        _ => Err(Invalid("price")),
+    }
+}
+
 fn paid_tool(v: &Value) -> Parsed<PaidTool> {
-    fields(v, &["tool", "service", "kind", "price"], &[])?;
+    fields(v, &["tool", "service", "kind"], &["price"])?;
     if string(&v["kind"])? != "metered" {
         return Err(Invalid("paid tool kind"));
     }
-    let price = &v["price"];
-    fields(price, &[], &["per_call", "per_gpu_minute"])?;
-    let price = match (price.get("per_call"), price.get("per_gpu_minute")) {
-        (Some(n), None) => Price::PerCall(positive(n)?),
-        (None, Some(n)) => Price::PerGpuMinute(positive(n)?),
-        _ => return Err(Invalid("price")),
-    };
     Ok(PaidTool {
         tool: name(&v["tool"])?,
         service: name(&v["service"])?,
-        price,
+        price: v.get("price").map(price).transpose()?,
     })
 }
 
@@ -313,13 +318,12 @@ impl Manifest {
                 "machine",
                 "outbound",
                 "secrets",
-                "spend_limit",
                 "paid_tools",
                 "checks",
                 "result",
                 "origin",
             ],
-            &["writes", "unavailable", "context"],
+            &["writes", "unavailable", "context", "spend_limit"],
         )?;
         let kind = name(&v["kind"])?;
         if kind != folder {
@@ -340,12 +344,9 @@ impl Manifest {
             })
             .transpose()?;
         let skills = Skills::read(&v["skills"])?;
-        let spend_limit = SpendLimit::read(&v["spend_limit"])?;
+        let spend_limit = v.get("spend_limit").map(SpendLimit::read).transpose()?;
         let paid_tools = list(&v["paid_tools"], paid_tool)?;
         unique(paid_tools.iter().map(|p| &p.tool))?;
-        if (spend_limit == SpendLimit::None) != paid_tools.is_empty() {
-            return Err(Invalid("spend limit"));
-        }
         let checks = &v["checks"];
         fields(checks, &["proof", "judged"], &[])?;
         let checks = Checks {

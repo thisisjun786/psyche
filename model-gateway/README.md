@@ -392,6 +392,8 @@ work included.
   authority in `RIYA_HUB_CA`. A public address is always refused.
 - **`psyche hub revoke ID`** ends a token and its running calls within a second. Other
   workers go on. `psyche hub status` lists the tokens and what each one used.
+- **No limit on model tokens** applies unless you add `--budget TOKENS` to `psyche hub token`.
+  Everything a worker uses is counted either way.
 - **A broken connection** never repeats a call by itself. The worker asks the hub what
   happened. If the answer had begun, the outcome stays unknown and is reported.
 

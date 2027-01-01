@@ -69,11 +69,21 @@ impl Words {
     }
 
     pub fn up_to(&mut self, most: u64, name: &str, usual: u64) -> Result<u64, Failure> {
+        Ok(self.within(most, name)?.unwrap_or(usual))
+    }
+
+    /// A limit that holds only if somebody sets it.
+    pub fn cap(&mut self, name: &str) -> Result<Option<u64>, Failure> {
+        self.within(u64::MAX, name)
+    }
+
+    fn within(&mut self, most: u64, name: &str) -> Result<Option<u64>, Failure> {
         let Some(value) = self.one(name)? else {
-            return Ok(usual);
+            return Ok(None);
         };
         let number = value.parse().ok().filter(|n| (1..=most).contains(n));
-        number.ok_or_else(|| usage(format!("{name} needs a positive number")))
+        let number = number.ok_or_else(|| usage(format!("{name} needs a positive number")))?;
+        Ok(Some(number))
     }
 
     /// Nothing may be left over.

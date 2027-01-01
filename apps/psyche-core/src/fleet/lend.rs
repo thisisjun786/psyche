@@ -55,9 +55,28 @@ pub struct Loan {
     pub models: Vec<String>,
     /// Named as in `PSYCHE_HUB`, such as `research` or `claude/work`.
     pub accounts: Vec<String>,
-    /// For each run of the job.
-    pub max_tokens: u64,
+    /// The most tokens of each run, if the owner set a cap.
+    #[serde(default, with = "cap")]
+    pub max_tokens: Option<u64>,
     pub max_concurrent: usize,
+}
+
+/// An earlier worker drops a loan whose `max_tokens` is missing or no number, and
+/// then runs the job without models. It never reads the value, since only the hub
+/// counts tokens. So no cap is written as the largest number and read back as none.
+mod cap {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    const NONE: u64 = u64::MAX;
+
+    #[expect(clippy::ref_option, reason = "serde passes the field by reference")]
+    pub fn serialize<S: Serializer>(cap: &Option<u64>, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_u64(cap.unwrap_or(NONE))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Option<u64>, D::Error> {
+        Ok(Option::<u64>::deserialize(from)?.filter(|most| *most != NONE))
+    }
 }
 
 impl Loan {
@@ -433,7 +452,7 @@ mod tests {
         let loan = Loan {
             models: vec!["m".into()],
             accounts: vec!["a".into()],
-            max_tokens: 1,
+            max_tokens: Some(1),
             max_concurrent: 1,
         };
         // A job without models looks as it always did.
@@ -442,6 +461,33 @@ mod tests {
         assert_eq!(Loan::of(&lent), Some(loan));
         lent[FIELD]["more"] = json!(1);
         assert_eq!(Loan::of(&lent), None);
+    }
+
+    #[test]
+    fn a_loan_without_a_cap_reaches_an_earlier_worker_and_stays_without_one() {
+        /// What a worker of an earlier version reads.
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        #[expect(dead_code, reason = "only its shape matters")]
+        struct Earlier {
+            models: Vec<String>,
+            accounts: Vec<String>,
+            max_tokens: u64,
+            max_concurrent: usize,
+        }
+        let loan = |max_tokens| Loan {
+            models: vec!["m".into()],
+            accounts: vec!["a".into()],
+            max_tokens,
+            max_concurrent: 1,
+        };
+        for cap in [None, Some(500_000)] {
+            let sent = json!(loan(cap)).to_string();
+            serde_json::from_str::<Earlier>(&sent).unwrap();
+            assert_eq!(serde_json::from_str::<Loan>(&sent).unwrap(), loan(cap));
+        }
+        let bare = json!({"models":["m"],"accounts":["a"],"max_concurrent":1});
+        assert_eq!(Loan::deserialize(bare).unwrap(), loan(None));
     }
 
     #[test]

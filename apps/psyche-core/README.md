@@ -281,13 +281,14 @@ start the hub, and name what each job may use:
 # On the first computer, with PSYCHE_HUB set. It also prints the accounts it lends.
 psyche fleet serve --listen 192.168.1.10:7433
 psyche fleet assign --id fix-1 --node builder --dir /srv/project \
-  --model deepseek-flash-latest --account research --budget 500000 \
+  --model deepseek-flash-latest --account research \
   -- psyche run "Fix the failing test."
 ```
 
 `psyche` on the worker then finds its gateway, format and model by itself. The first `--model` is
 the main one and the second the background model. Without `--model` and `--account` a job gets no
-access. `psyche fleet job ID` shows the `model_tokens` of each run.
+access. `psyche fleet job ID` shows the `model_tokens` of each run. Nothing limits them unless you
+add `--budget TOKENS`, which then holds for each run.
 
 The access belongs to one run. It ends with the run, after 168 hours, or as soon as you stop the
 job or `revoke` the computer. `rotate` also ends it when the new key arrives: a running job goes
@@ -478,7 +479,7 @@ follows the documents in the folder of the conversation. Without such a space no
   `tsv` or `html`, the first 64 KB of each and 1,000 files at most. What lay there before is the
   starting point and no news. A deleted file is not reported. Your exclusions apply.
 - **The quick look.** The [background model](#model-settings) reads each changed document
-  once and notes what it is about, 100 times a day at most. While nothing changes, no model is called.
+  once and notes what it is about. While nothing changes, no model is called.
 - **The long look.** A question that needs more thinking goes to CoralBricks as a delayed batch, which
   answers within hours for less. `PSYCHE_RESEARCH_MODEL` chooses its
   model or `off`. Without a CoralBricks key there is none. Nothing waits for it.

@@ -162,7 +162,18 @@ fn a_worker_answers_through_the_hub_and_never_through_a_proxy() {
 
     let status = text(&hub.command().arg("status").output().unwrap().stdout);
     assert!(status.contains("build/r1"), "{status}");
-    assert!(status.contains("17 of 1000000 tokens"), "{status}");
+    assert!(status.contains("  17 tokens  "), "{status}");
+    // Only a cap that the owner sets shows one.
+    let capped = ["token", "--worker", "gpu", "--run", "r1", "--budget", "50"];
+    let capped = hub
+        .command()
+        .args(capped)
+        .args(["--model", "fixture", "--account", "research"])
+        .output()
+        .unwrap();
+    assert!(capped.status.success());
+    let both = text(&hub.command().arg("status").output().unwrap().stdout);
+    assert!(both.contains("  0 of 50 tokens  "), "{both}");
     let id = status.split_whitespace().next().unwrap();
     let revoked = hub.command().args(["revoke", id]).output().unwrap();
     assert!(revoked.status.success());

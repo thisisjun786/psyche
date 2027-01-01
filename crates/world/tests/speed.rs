@@ -256,7 +256,6 @@ fn board(seat: &Seat, documents: u64) -> (Board, Arc<Folder>) {
     let watch = Observer::new(space.clone(), owner(), shared.clone(), still).unwrap();
     let profile = CallProfile::new("scripted", "low");
     let board = Board::new(space, owner(), shared, watch, folder.clone(), profile).unwrap();
-    let board = board.with_per_day(usize::MAX);
     settle(seat, &board);
     for n in 0..documents {
         folder.0.lock().unwrap().insert(id(n), "v1".into());

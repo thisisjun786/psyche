@@ -26,8 +26,10 @@ pub struct Grant {
     pub models: Vec<String>,
     /// API key routes by name, subscription accounts as `provider/account`.
     pub accounts: Vec<String>,
-    /// Tokens of model usage, prompt and answer together.
-    pub max_tokens: u64,
+    /// The most tokens of model usage, prompt and answer together, if the owner set a cap.
+    /// Without one nothing is reserved or refused for tokens. The ledger counts them either way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u64>,
     pub max_concurrent: usize,
     pub expires_at_ms: u64,
 }
@@ -140,7 +142,7 @@ impl Grants {
         if grant.models.is_empty() || grant.accounts.is_empty() {
             return invalid("name at least one model and one account");
         }
-        if grant.max_tokens == 0 || grant.max_concurrent == 0 {
+        if grant.max_tokens == Some(0) || grant.max_concurrent == 0 {
             return invalid("budget and concurrency must be at least 1");
         }
         let now = now_ms();
@@ -230,7 +232,7 @@ mod tests {
             run: "r1".into(),
             models: vec!["m".into()],
             accounts: vec!["a".into()],
-            max_tokens: 10,
+            max_tokens: None,
             max_concurrent: 1,
             expires_at_ms,
         }
@@ -256,6 +258,27 @@ mod tests {
             }
         }
         assert!(grants.find("psyhub_other").is_none());
+    }
+
+    #[test]
+    fn a_grant_stored_with_a_cap_keeps_it_and_a_new_one_has_none() {
+        let home = tempfile::tempdir().unwrap();
+        let grants = Grants::open(home.path()).unwrap();
+        let end = now_ms() + 60_000;
+        // As every earlier version wrote it.
+        let id = TokenId::of("earlier");
+        let earlier = format!(
+            r#"{{"grant":{{"worker":"build","run":"r1","models":["m"],"accounts":["a"],"max_tokens":1000000,"max_concurrent":4,"expires_at_ms":{end}}},"revoked":false}}"#
+        );
+        fs::write(grants.file(&id), earlier).unwrap();
+        let (_, found) = grants.find("earlier").unwrap();
+        assert_eq!(found.max_tokens, Some(1_000_000));
+
+        let open = grants.issue(grant(end)).unwrap();
+        assert_eq!(grants.find(&open.token).unwrap().1.max_tokens, None);
+        let mut nothing = grant(end);
+        nothing.max_tokens = Some(0);
+        assert!(grants.issue(nothing).is_err());
     }
 
     #[test]

@@ -89,8 +89,7 @@ fn board(seat: &Seat, desk: &Arc<Desk>) -> Board {
     let shared: Arc<dyn Commit> = Arc::new(seat.clone());
     let watch = Observer::new(lab(), owner(), shared.clone(), Arc::new(Nothing)).unwrap();
     let profile = CallProfile::new("value", "none");
-    let board = Board::new(lab(), owner(), shared, watch, desk.clone(), profile).unwrap();
-    board.with_per_day(usize::MAX)
+    Board::new(lab(), owner(), shared, watch, desk.clone(), profile).unwrap()
 }
 
 fn reader(seat: &Seat) -> Reader {
@@ -116,6 +115,25 @@ fn settle(seat: &Seat, board: &Board, reply: &dyn Fn(&Value) -> Value) -> Vec<Va
 fn text(words: &BTreeSet<usize>) -> String {
     let words: Vec<_> = words.iter().map(|n| WORDS[*n]).collect();
     words.join(" ")
+}
+
+#[test]
+fn more_than_a_hundred_entries_are_taken_in_one_day() {
+    let (seat, desk) = (seat(), Arc::new(Desk::default()));
+    let board = board(&seat, &desk);
+    settle(&seat, &board, &|_| panic!("nothing was there"));
+    for n in 0..250 {
+        desk.write(&format!("d{n}"), WORDS[n % WORDS.len()]);
+    }
+    let asked = settle(
+        &seat,
+        &board,
+        &|_| json!({"topic":"t","gist":"g","facts":[],"research":null}),
+    );
+    assert_eq!(asked.len(), 250);
+    let pinned = block(reader(&seat).pinned()).unwrap();
+    assert_eq!(pinned.len(), 250);
+    assert!(pinned.iter().all(|one| one.grasp.is_some()));
 }
 
 proptest! {

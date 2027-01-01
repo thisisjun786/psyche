@@ -142,11 +142,9 @@ fn proof_never_accepts_a_judgment_or_command() {
 #[test]
 fn spending_and_plugin_provenance_are_consistent() {
     for (from, to) in [
-        ("budget", "none"),
         ("metered", "free"),
         ("per_call", "per_token"),
         ("10000", "-1"),
-        ("10000", "0"),
         ("10000", "1, per_gpu_minute: 2"),
         ("image.judge", "gpu.rent"),
         ("service: judges", "service: judges, extra: true"),
@@ -156,14 +154,6 @@ fn spending_and_plugin_provenance_are_consistent() {
             "{to}"
         );
     }
-    let code = include_str!("../../../packs/psys-pack-coding/kits/code/manifest.yaml");
-    assert!(
-        Manifest::parse(
-            "code",
-            &code.replace("spend_limit: none", "spend_limit: budget")
-        )
-        .is_err()
-    );
     let pin = "abcde12345".repeat(4);
     let plugin = changed(
         IMAGE,
@@ -182,6 +172,21 @@ fn spending_and_plugin_provenance_are_consistent() {
     ] {
         assert!(Manifest::parse("image", &changed(&plugin, from, to)).is_err());
     }
+}
+
+#[test]
+fn a_kit_need_not_state_a_spend_limit_or_a_price() {
+    let read = |text: &str| Manifest::parse("image", text).unwrap();
+    assert_eq!(read(IMAGE).spend_limit, Some(SpendLimit::Budget));
+    let none = changed(IMAGE, "spend_limit: budget", "spend_limit: none");
+    assert_eq!(read(&none).spend_limit, Some(SpendLimit::None));
+    let open = changed(IMAGE, "spend_limit: budget\n", "");
+    assert_eq!(read(&open).spend_limit, None);
+    let free = read(&changed(&open, "per_call: 10000", "per_call: 0"));
+    assert!(matches!(free.paid_tools[1].price, Some(Price::PerCall(0))));
+    let unpriced = read(&changed(&open, ", price: {per_call: 10000}", ""));
+    assert!(unpriced.paid_tools[1].price.is_none());
+    assert!(Manifest::parse("image", &changed(IMAGE, "budget", "some")).is_err());
 }
 
 fn catalog() -> Catalog<'static> {
@@ -324,6 +329,15 @@ fn effects_match_the_entire_referenced_release() {
         );
     let read = |s: &str| Scenario::parse("compare-household-goods", s, &catalog);
     assert!(read(&text).unwrap().effects.charges);
+    // What a kit pays for decides, and not whether it states a limit.
+    let open = changed(IMAGE, "spend_limit: budget\n", "");
+    let open = [Manifest::parse("image", &open).unwrap()];
+    let unstated = Catalog {
+        kits: &open,
+        ..catalog
+    };
+    let scenario = Scenario::parse("compare-household-goods", &text, &unstated);
+    assert!(scenario.unwrap().effects.charges);
     for (from, to) in [
         ("upload, ", ""),
         ("upload, ", "upload, upload, "),
@@ -368,7 +382,7 @@ fn a_kit_context_is_optional_and_exact() {
         ("about: Look", long.as_str()),
         ("run: medium", "run: strong"),
         ("tiers: {", "tiers: {extra: low, "),
-        ("budget: 400", "budget: 0"),
+        ("budget: 400", "budget: much"),
         ("include: [working.md]", "include: []"),
         ("needs: [read,", "needs: [grep,"),
         ("  run: [working.md]\n", ""),

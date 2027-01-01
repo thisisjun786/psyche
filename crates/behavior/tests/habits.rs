@@ -960,3 +960,75 @@ fn a_noticed_correction_becomes_a_rule_only_after_a_second_case_and_a_yes() {
         assert_eq!(three.standing().await, [words]);
     });
 }
+
+/// A judge that sees nothing until `back` is set.
+fn late(back: &Arc<AtomicBool>, sees: Script) -> Script {
+    let back = back.clone();
+    Script::new(move |q| match back.load(Ordering::SeqCst) {
+        true => sees.answer(q),
+        false => Err(FallbackReason::Unconfigured),
+    })
+}
+
+#[test]
+fn a_message_that_waited_never_ends_a_rule_from_a_later_one() {
+    block(async {
+        let desk = Desk::new();
+        let back = Arc::new(AtomicBool::new(false));
+        let (pnpm, bun) = ("From now on, use pnpm", "From now on, use bun");
+        // Each of the two rules out the other.
+        let sees = Script::reading(
+            &["From now on, use pnpm", "From now on, use bun"],
+            &[],
+            &[
+                ("From now on, use pnpm", "From now on, use bun"),
+                ("From now on, use bun", "From now on, use pnpm"),
+            ],
+        );
+        let here = Person::at(&desk, "one", &late(&back, sees)).await;
+        here.tell(pnpm).await;
+        here.tell(bun).await;
+        back.store(true, Ordering::SeqCst);
+        here.habits.after_turn(&Cancel::default()).await.unwrap();
+        assert_eq!(here.standing().await, [bun]);
+    });
+}
+
+#[test]
+fn every_message_waits_however_long_the_judge_is_away() {
+    block(async {
+        let desk = Desk::new();
+        let back = Arc::new(AtomicBool::new(false));
+        let sees = Script::reading(&[], &["또 표 썼네"], &[]);
+        let here = Person::at(&desk, "one", &late(&back, sees)).await;
+        here.tell("또 표 썼네").await;
+        for file in 0..20 {
+            here.tell(&format!("파일 {file} 봐줘")).await;
+        }
+        assert_eq!(here.habits.list().await.unwrap().heard.waiting, 21);
+        back.store(true, Ordering::SeqCst);
+        here.habits.after_turn(&Cancel::default()).await.unwrap();
+        assert_eq!(here.standing().await, ["또 표 썼네"]);
+    });
+}
+
+#[test]
+fn a_plain_correction_stays_if_its_longer_form_cannot_be_kept() {
+    block(async {
+        let desk = Desk::new();
+        // Only the two sentences joined into one line are excluded.
+        desk.clock
+            .excluded
+            .lock()
+            .unwrap()
+            .push("commas. Keep".into());
+        let judge = Script::reading(&["From now on, use commas", "Keep answers short"], &[], &[]);
+        let here = Person::at(&desk, "one", &judge).await;
+        here.say("From now on, use commas! Keep answers short.")
+            .await;
+        let before = here.standing().await;
+        assert_eq!(before.len(), 1, "{before:?}");
+        here.habits.after_turn(&Cancel::default()).await.unwrap();
+        assert_eq!(here.standing().await, before);
+    });
+}

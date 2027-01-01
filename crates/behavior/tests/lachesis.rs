@@ -1433,11 +1433,11 @@ fn a_judge_recognizes_a_promise_and_a_cancellation_in_other_words() {
             let booked = room.keep_word((answer, At(NOON)), "빌드 봐줘", &from).await;
             booked.unwrap()
         };
+        // What came before a promise cannot call it off.
+        room.heard("그 얘긴 없던 걸로").await.unwrap();
         // A fixed rule takes none of these. The judge takes the one promise.
         assert_eq!(keep("5분 뒤에 다시 볼게요.", "one/a").await, 0);
         assert_eq!(keep("기차는 20분 뒤에 떠나요.", "one/b").await, 0);
-        // What came before a promise cannot call it off.
-        room.heard("그 얘긴 없던 걸로").await.unwrap();
         assert!(here.engine.after_turn(&Cancel::default()).await.unwrap());
         assert_eq!(open().await, 1);
         // The same answer, read again, asks nobody and books nothing.
@@ -1458,5 +1458,43 @@ fn a_judge_recognizes_a_promise_and_a_cancellation_in_other_words() {
         room.heard("아 됐어 취소해").await.unwrap();
         assert!(!here.engine.after_turn(&Cancel::default()).await.unwrap());
         assert_eq!(open().await, 0);
+    });
+}
+
+#[test]
+fn a_cancellation_in_other_words_counts_before_the_judge_has_read_the_promise() {
+    block(async {
+        let desk = Desk::new();
+        let judge = Script::new(|q| {
+            let off = q.prompt.contains("call this promise");
+            let yes = match off {
+                true => q.prompt.contains("그 얘긴 없던 걸로"),
+                false => q.prompt.contains("다시 볼게요"),
+            };
+            Ok(match &q.primitive {
+                Primitive::Choice { .. } => pick(2),
+                _ => Judgment::Noul {
+                    yes: f32::from(u8::from(yes)),
+                },
+            })
+        });
+        let here = Agent::open(&desk, "one", &judge, settings("ada", None)).await;
+        let room = here.engine.room.as_ref().unwrap();
+        let keep = |answer: &'static str, id: &'static str| async move {
+            let from = [line(id)];
+            let booked = room.keep_word((answer, At(NOON)), "빌드 봐줘", &from).await;
+            assert_eq!(booked.unwrap(), 0);
+        };
+        keep("5분 뒤에 다시 볼게요.", "one/a").await;
+        assert!(here.engine.after_turn(&Cancel::default()).await.unwrap());
+        // It means the latest promise, not the one that is booked, and a
+        // statement that is no promise does not stand in its way.
+        keep("30분 뒤에 다시 볼게요.", "one/b").await;
+        keep("기차는 50분 뒤에 떠나요.", "one/c").await;
+        room.heard("그 얘긴 없던 걸로").await.unwrap();
+        assert!(!here.engine.after_turn(&Cancel::default()).await.unwrap());
+        assert_eq!(room.view().await.unwrap().promised, 1);
+        here.engine.after_turn(&Cancel::default()).await.unwrap();
+        assert_eq!(room.view().await.unwrap().promised, 1);
     });
 }

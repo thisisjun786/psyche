@@ -104,18 +104,23 @@ pub(super) fn convert(
 }
 
 /// Whether every program of a shell command only prints what is stored, as in
-/// `cd app && rg -n "a|b" src | head`. Any other program may have done
-/// something worth remembering, so doubt keeps the result.
+/// `cd app && rg -n "a|b" src | head`. Any other program, and one that writes
+/// to a file, may have done something worth remembering, so doubt keeps the
+/// result.
 fn only_looks(args: &str) -> bool {
     const PROGRAMS: [&str; 23] = [
         "bat", "cat", "cd", "cut", "du", "fd", "file", "find", "grep", "egrep", "fgrep", "head",
         "less", "ls", "pwd", "rg", "sed", "sort", "stat", "tail", "tree", "uniq", "wc",
     ];
     /// With these, `find` and `fd` act on what they find.
-    const ACTS: [&str; 9] = [
+    const ACTS: [&str; 13] = [
         "-delete",
         "-exec",
         "-execdir",
+        "-fls",
+        "-fprint",
+        "-fprint0",
+        "-fprintf",
         "-ok",
         "-okdir",
         "-x",
@@ -141,21 +146,39 @@ fn only_looks(args: &str) -> bool {
             (Some(_), _) => last.push('_'),
             (None, '"' | '\'') => quote = Some(c),
             (None, '|' | ';' | '&' | '\n') => programs.push(String::new()),
+            (None, '>') => last.push_str(" > "),
             (None, _) => last.push(c),
         }
     }
     let mut looked = false;
     for program in &programs {
+        let mut words = Vec::new();
+        let mut writes = false;
+        for word in program.split_whitespace() {
+            if word == ">" {
+                writes = true;
+            } else if !std::mem::take(&mut writes) {
+                words.push(word);
+            } else if word != "/dev/null" {
+                return false;
+            }
+        }
         // `2>&1` leaves a bare number behind.
-        let mut words = program.split_whitespace();
-        let Some(name) = words.next().filter(|word| *word != "1") else {
+        let Some((&name, words)) = words.split_first().filter(|(word, _)| **word != "1") else {
             continue;
         };
-        let acts = words.any(|word| match name {
-            "find" | "fd" => ACTS.contains(&word),
-            "sed" => word.starts_with("-i") || word.starts_with("--in-place"),
+        let short = |word: &str, flag| {
+            word.strip_prefix('-')
+                .is_some_and(|flags| !flags.starts_with('-') && flags.contains(flag))
+        };
+        let acts = match name {
+            "find" | "fd" => words.iter().any(|word| ACTS.contains(word)),
+            "sed" => (words.iter()).any(|w| w.starts_with("-i") || w.starts_with("--in-place")),
+            "sort" | "tree" => (words.iter()).any(|w| short(w, 'o') || w.starts_with("--output")),
+            // The second file is the one it writes.
+            "uniq" => words.iter().filter(|word| !word.starts_with('-')).count() > 1,
             _ => false,
-        });
+        };
         if acts || !PROGRAMS.contains(&name) {
             return false;
         }
@@ -365,6 +388,15 @@ mod tests {
             ("sed -i s/a/b/ src/lib.rs", false),
             ("grep -rl old src | xargs sed s/old/new/", false),
             ("cargo test && cat report.txt", false),
+            ("rg TODO src &> /dev/null; ls >/dev/null 2>&1", true),
+            ("rg 'a -> b' src | sort -u | uniq -c", true),
+            ("cat a.md b.md > all.md", false),
+            ("cat notes.md >>\"$OUT\"", false),
+            ("cat <<EOF > plan.md\ncd\nEOF", false),
+            ("sort -uo names.txt names.txt", false),
+            ("sort --output=names.txt names.txt", false),
+            ("uniq names.txt unique.txt", false),
+            ("find . -name '*.rs' -fprint files.txt", false),
             ("cat $(make report)", false),
             ("cd app", false),
             ("", false),

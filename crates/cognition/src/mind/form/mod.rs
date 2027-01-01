@@ -10,6 +10,7 @@ mod source;
 mod tests;
 
 use super::claim::{Claim, Moment};
+use batch::MAX_NEW_LINES;
 pub(crate) use batch::grouped_chunks;
 pub use batch::{Chunk, chunks};
 use psys_types::{CallProfile, Json, Owner};
@@ -68,7 +69,8 @@ impl Chunk<'_> {
         if reply.as_object().is_none_or(|o| o.len() != 1) {
             return Err(Error::Unreadable);
         }
-        if items.len() > self.claim_limit() {
+        // `limit` in the input asks for fewer. The schema allows this many.
+        if items.len() > MAX_NEW_LINES {
             return Err(Error::TooManyClaims);
         }
         let mut claims = Vec::new();

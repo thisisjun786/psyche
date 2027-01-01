@@ -1132,8 +1132,6 @@ impl Habits {
                 offered,
             });
         }
-        let old = unread.len().saturating_sub(LESSONS);
-        unread.drain(..old);
         Ok(())
     }
 
@@ -1339,15 +1337,13 @@ impl Habits {
         book: &Book,
         cancel: &Cancel,
     ) -> Result<bool, &'static str> {
-        // What the message itself brought is no earlier rule.
-        let earlier = |rule: &&SavedCorrection| {
-            let said = book.newest(rule).map(|(_, from)| from);
-            said.is_none_or(|from| from.id != one.source.id)
-                && book
-                    .evaluate(&self.key, self.repetitions, &one.place, rule)
+        let mut rules: Vec<_> = (book.rules())
+            .filter(|rule| self.before(one, book, rule))
+            .filter(|rule| {
+                book.evaluate(&self.key, self.repetitions, &one.place, rule)
                     .apply
-        };
-        let mut rules: Vec<_> = book.rules().filter(earlier).collect();
+            })
+            .collect();
         // The latest ones, if there are too many for one request.
         rules.drain(..rules.len().saturating_sub(CANDIDATE_LIMIT));
         let texts: Vec<_> = rules.iter().map(|rule| book.wording(rule)).collect();
@@ -1390,7 +1386,8 @@ impl Habits {
         }
         let mut replaces = false;
         for (rule, _) in rules.iter().zip(&found.ends).filter(|(_, ends)| **ends) {
-            if book.rule(&rule.rule).is_some() {
+            // The person may have said it again while the judge was reading.
+            if book.rule(&rule.rule).is_some() && self.before(one, &book, rule) {
                 let approved = book.words(rule).is_some_and(|words| words.version > 0);
                 replaces |= approved || book.lasts(rule);
                 self.decide(&rule.rule, Decision::Withdraw, None).await?;
@@ -1414,20 +1411,34 @@ impl Habits {
         let change = kept.join(". ");
         // What takes the place of a lasting rule lasts as well.
         let lasts = replaces || found.sentences.contains(&Some(Reaches::Later));
-        if let Some((seq, c, _)) = plain {
-            if wording::key(&c.change) == wording::key(&change) {
-                return Ok(true);
-            }
-            self.log.retire(*seq).await?;
+        if plain.is_some_and(|(_, c, _)| wording::key(&c.change) == wording::key(&change)) {
+            return Ok(true);
         }
         if !change.is_empty() {
             let by = if lasts { By::Lasting } else { By::Noticed };
             if let Err(cause) = self.take(one.source.clone(), &change, by).await {
                 let line = format!("a correction in the conversation was not kept ({cause})");
                 self.log.host.report(&line);
+                // The plain wording stays, since nothing took its place.
+                return Ok(true);
             }
         }
+        if let Some((seq, ..)) = plain {
+            self.log.retire(*seq).await?;
+        }
         Ok(true)
+    }
+
+    /// Whether the person last asked for this rule before the message `one`.
+    /// Neither that message nor one that still waits behind it counts.
+    fn before(&self, one: &Unread, book: &Book, rule: &SavedCorrection) -> bool {
+        let Some((_, from)) = book.newest(rule) else {
+            return true;
+        };
+        let unread = lock(&self.unread);
+        let at = unread.iter().position(|other| other.source == one.source);
+        let later = &unread[at.map_or(0, |at| at + 1)..];
+        from.id != one.source.id && later.iter().all(|other| other.source.id != from.id)
     }
 
     /// Count a correction said in other words with the earlier one. Only two

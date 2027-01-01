@@ -3,14 +3,14 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 93 items — 대담 필요 1 · 겉핥기 0 · 구현 중 19 · 구현 전 5 · 검증됨 69
+- **Totals:** 93 items — 대담 필요 1 · 겉핥기 0 · 구현 중 17 · 구현 전 5 · 검증됨 71
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | P0 | 0 | 7 | 2 | 32 | 41 |
-| P1 | 0 | 10 | 1 | 37 | 48 |
+| P1 | 0 | 8 | 1 | 39 | 48 |
 | P2 | 0 | 2 | 2 | 0 | 4 |
 
 ## Status by Milestone
@@ -19,7 +19,7 @@
 | --- | ---: | ---: | --- |
 | 0.0.1 · First release | 65 / 77 | 12 | 프시케가 단독으로 실행되는 첫 버전 |
 | 0.0.2 · Second release | 0 / 1 | 1 | 여러 서버의 자동 배치와 원격 승인 전달을 잇는 버전 |
-| 0.1.0 · Next | 4 / 11 | 7 | 0.0.1 다음에 나오는 버전 |
+| 0.1.0 · Next | 6 / 11 | 5 | 0.0.1 다음에 나오는 버전 |
 | Later | 0 / 4 | 4 | 하고 싶지만 아직 버전을 정하지 않은 일 |
 | Rolling | 0 / 0 | 0 | 끝나는 시점 없이 계속하는 유지 관리 |
 
@@ -170,8 +170,8 @@
 | `larnax/agent-skills-layers` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | Agent Skills 계층 · 지연 로딩 · 검증 후 활성화 | 공식·에이전트·사용자·팀 스킬을 같은 형식으로 다루되 목록에는 이름과 설명만 올리고, 에이전트가 새로 쓴 스킬은 검증 통과 후에만 활성화한다. |
 | `larnax/design-map-integration` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | design-map 완전 흡수 · 대담·설계 지도·공통 검증 키트 | 사용자와 설계를 대담하면 라르낙스 공식 스킬이 결정을 설계 지도와 결정 피드에 남긴다. 지도 검사와 공통 CI도 외부 레포 없이 프시케 안에서 돈다. |
 | `larnax/context-kit-composition` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 한 제품 안의 일상·비개발·코딩 맥락 조합과 전환 | LINA에게 저녁 약속을 상의하다가 보고서를 맡기고 바로 코드 수정을 부탁한다. 작업에 맞게 도구와 행동이 바뀌고 앞선 맥락은 서로 방해하지 않는다. |
-| `larnax/skipped-step` | P1 | 대담 완료 | `in_progress` | 0.1.0 · Next | 건너뛴 단계를 숨기지 않기 | 검수 단계를 건너뛴 보고서가 오면 무엇을 왜 건너뛰었는지 먼저 보이고, 꼭 필요한 단계면 수락되지 않는다. |
-| `larnax/handed-output` | P1 | 대담 완료 | `in_progress` | 0.1.0 · Next | 다음 단계가 받을 결과물의 형식 | 조사 단계가 넘긴 표에 출처 칸이 비어 있으면 글쓰기 단계가 시작되기 전에 어느 칸인지 알려 준다. |
+| `larnax/skipped-step` | P1 | 대담 완료 | `verified` | 0.1.0 · Next | 건너뛴 단계를 숨기지 않기 | 검수 단계를 건너뛴 보고서가 오면 무엇을 왜 건너뛰었는지 먼저 보이고, 꼭 필요한 단계면 수락되지 않는다. |
+| `larnax/handed-output` | P1 | 대담 완료 | `verified` | 0.1.0 · Next | 다음 단계가 받을 결과물의 형식 | 조사 단계가 넘긴 표에 출처 칸이 비어 있으면 글쓰기 단계가 시작되기 전에 어느 칸인지 알려 준다. |
 | `larnax/scenario-studio` | P1 | 대담 완료 | `verified` | 0.1.0 · Next | 코드 없이 만드는 시나리오 스튜디오 | "매주 금요일 거래처 메일을 정리해 나에게 보내 줘"를 대화로 만들고, 시험해 본 뒤 켜고 끈다. |
 | `larnax/official-packs` | P1 | 대담 완료 | `verified` | 0.1.0 · Next | 골라 넣는 공식 팩 | 코딩 제품은 코딩 팩만, 생활 비서는 일반 팩만 넣는다. 아무것도 넣지 않으면 방법은 비어 있다. |
 

@@ -767,6 +767,35 @@ fn the_one_memory_that_fits_stays_alone_even_beside_the_others() {
 }
 
 #[test]
+fn a_timeline_leaves_out_the_steps_that_were_ruled_out() {
+    let view = super::pages::history("silver arch");
+    let o = owner("a");
+    for (fits, shown) in [
+        (&["first", "second", "third", "last"][..], 4),
+        (&["second", "third"][..], 2),
+    ] {
+        let reader = Reader::new(move |prompt| {
+            let passage = prompt.split("Passage: ").nth(1).unwrap();
+            yes(match axis(prompt) {
+                RELEVANCE | GROUNDING if fits.iter().any(|word| passage.contains(word)) => 0.95,
+                _ => 0.02,
+            })
+        });
+        let mut q = Query::new(&o, "silver arch", Moment(100));
+        let judge = bind(&q, reader);
+        q.judge = Some(&judge);
+        let found = run(recall(&view, &q)).unwrap();
+        assert_eq!(found.ranking.judge, Some(Status::Complete));
+        let note = found.note.unwrap().text;
+        assert_eq!(note.matches("History — ").count(), shown, "{note}");
+        for word in ["first", "second", "third", "last"] {
+            let told = note.contains(&format!("silver arch {word}"));
+            assert_eq!(told, fits.contains(&word), "{word}: {note}");
+        }
+    }
+}
+
+#[test]
 fn doubt_about_one_memory_keeps_it_and_still_leaves_out_the_others() {
     let view = load(vec![line(1, "red bud"), line(2, "red rose")], vec![]);
     let o = owner("a");

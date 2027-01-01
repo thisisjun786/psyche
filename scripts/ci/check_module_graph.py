@@ -31,6 +31,7 @@ EXPECTED_MODULES = frozenset({
     "contracts",
     "method-engine",
     "umbrella",
+    "capture",
 })
 
 _SCRIPT_SCANS = (

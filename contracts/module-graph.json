@@ -41,9 +41,6 @@
       "path": "crates/cognition",
       "allowed_dependencies": [
         "contracts"
-      ],
-      "additional_paths": [
-        "crates/embed"
       ]
     },
     "world-engine": {
@@ -61,6 +58,12 @@
       "allowed_dependencies": [
         "contracts",
         "icarus"
+      ]
+    },
+    "capture": {
+      "path": "crates/capture",
+      "allowed_dependencies": [
+        "contracts"
       ]
     },
     "fleet": {
@@ -110,6 +113,7 @@
     "icarus": {
       "path": "crates/runtime",
       "additional_paths": [
+        "crates/embed",
         "crates/loop",
         "crates/model",
         "crates/model-relay",
@@ -130,10 +134,12 @@
     "postgres-seat": {
       "path": "crates/seat-pg",
       "additional_paths": [
-        "crates/recall-pg"
+        "crates/recall-pg",
+        "crates/capture-pg"
       ],
       "allowed_dependencies": [
         "contracts",
+        "capture",
         "cognition-engine",
         "icarus",
         "storage-engine",
@@ -146,6 +152,7 @@
       "allowed_dev_dependencies": ["mock-gateway"],
       "allowed_dependencies": [
         "contracts",
+        "capture",
         "storage-engine",
         "behavior-engine",
         "cognition-engine",

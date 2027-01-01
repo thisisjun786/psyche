@@ -8,7 +8,7 @@ For a change to that original store, follow `.agents/skills/store-migration/SKIL
 
 | Task | Path |
 | --- | --- |
-| Tables of the seat and of recall | `crates/storage/migrations/`, installed by `crates/storage/src/schema.rs` |
+| Tables of the seat, of recall and of [captures](../capture-pg/README.md) | `crates/storage/migrations/`, installed by `crates/storage/src/schema.rs` |
 | Tables that a product registers | `crates/storage/src/products.rs` |
 | Withdrawal and the checkpoint after it | `crates/storage/migrations/withdraw.sql`, `crates/storage/src/wal.rs` |
 | Blobs by SHA-256 in a folder or S3 | `crates/storage/src/large_files.rs`, [docs/store.md](../../docs/store.md) |

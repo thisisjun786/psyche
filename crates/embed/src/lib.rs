@@ -8,11 +8,7 @@ mod inference;
 pub use cache::fetch;
 use catalog::{Kind, lookup};
 use inference::{Engine, Input};
-use psys_cognition::mind::{
-    ports::{Embed, Judge, PortError, Use},
-    recall::Passage,
-};
-use psys_outlets::{BoxFuture, Cancel, Ranked, Rerank, rerank::ordered};
+use psys_outlets::{BoxFuture, Cancel, Embed, PortError, Ranked, Rerank, Use, rerank::ordered};
 use std::{path::Path, sync::Arc};
 
 const DIMS: usize = 384;
@@ -67,45 +63,6 @@ impl LocalJudge {
     }
 }
 
-impl Judge for LocalJudge {
-    fn score<'a>(
-        &'a self,
-        question: &'a str,
-        texts: &'a [String],
-        cancel: &'a Cancel,
-    ) -> BoxFuture<'a, Result<Vec<f32>, PortError>> {
-        Box::pin(async move {
-            let rows = self
-                .0
-                .run(Input::Pair(question.into()), texts, cancel)
-                .await?;
-            Ok(rows.into_iter().flatten().collect())
-        })
-    }
-
-    fn reads(&self, question: &str, passages: &[Passage]) -> bool {
-        let mut texts = passages.iter().map(|passage| &*passage.text);
-        !self.0.model.english || !foreign(question) && !texts.any(foreign)
-    }
-}
-
-/// Whether a text has a letter that English and its names do not use, such as
-/// one of Hangul. Accents, signs and emoji are fine.
-fn foreign(text: &str) -> bool {
-    let latin = |c| matches!(c, '\0'..='\u{24f}' | '\u{1e00}'..='\u{1eff}');
-    text.chars().any(|c| c.is_alphabetic() && !latin(c))
-}
-
-#[test]
-fn only_letters_of_another_script_are_foreign() {
-    for text in ["Where is Zoë's café? 🍊 5 µm, 100 €", ""] {
-        assert!(!foreign(text), "{text}");
-    }
-    for text in ["고양이", "the 고양이 sleeps", "ねこ", "кот", "猫"] {
-        assert!(foreign(text), "{text}");
-    }
-}
-
 impl Rerank for LocalJudge {
     fn name(&self) -> &str {
         self.0.model.id
@@ -116,6 +73,10 @@ impl Rerank for LocalJudge {
         usize::MAX
     }
 
+    fn reads(&self, query: &str, documents: &[String]) -> bool {
+        self.0.model.reads(query, documents)
+    }
+
     fn rerank<'a>(
         &'a self,
         query: &'a str,
@@ -124,8 +85,9 @@ impl Rerank for LocalJudge {
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Result<Vec<Ranked>, PortError>> {
         Box::pin(async move {
-            let scores = self.score(query, documents, cancel).await?;
-            let places = scores.into_iter().enumerate();
+            let pair = Input::Pair(query.into());
+            let rows = self.0.run(pair, documents, cancel).await?;
+            let places = rows.into_iter().flatten().enumerate();
             let places = places.map(|(index, score)| Ranked { index, score });
             let mut ranking = ordered(places.collect(), documents.len(), None)?;
             ranking.truncate(top.unwrap_or(documents.len()));

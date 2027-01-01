@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "psys-capture"
+description = "What was on a screen or heard by a device: the originals, the time they cover and the store that keeps them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "screen", "capture", "context"]
+categories = ["data-structures"]
+publish = true
+
+[dependencies]
+psys-outlets.workspace = true
+psys-types.workspace = true
+thiserror = "2"
+url = "2.5.8"
+
+[dev-dependencies]
+proptest.workspace = true

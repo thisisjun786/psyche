@@ -22,6 +22,11 @@ pub use psys_runtime as icarus;
 pub use psys_storage as mnemosyne;
 pub use psys_world as clotho;
 
+/// What a device sees and hears.
+pub mod theia {
+    pub use psys_capture as capture;
+}
+
 // The stores: the journal of Icarus and the one ledger in PostgreSQL.
 pub use psys_ledger_pg as ledger_pg;
 pub use psys_session_journal as session_journal;

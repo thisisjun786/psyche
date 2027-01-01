@@ -7,6 +7,7 @@ use crate::recall::MemoryStore;
 use psys_cognition::mind::{
     claim::{Claim, Moment, Ref},
     engine::{self, Engine},
+    external::documents::Documents,
     hygiene::{LastRank, Memory, Opening, Retention, Signal},
     page::Page,
     ports::Item,
@@ -24,7 +25,10 @@ use psys_recall_pg::memory::{MemoryBook, Report, Settled};
 use psys_types::{At, Owner, SourceRef, StepKey, Unsure};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -593,6 +597,9 @@ pub(crate) struct Tended {
     pages: Engine,
     past: Arc<dyn Past>,
     hygiene: Option<Arc<Hygiene>>,
+    documents: Option<Documents>,
+    /// Somebody was told that the documents have to wait.
+    waiting: AtomicBool,
     rest: Mutex<Rest>,
 }
 
@@ -608,11 +615,30 @@ impl Tended {
             engine,
             past,
             hygiene,
+            documents: None,
+            waiting: AtomicBool::new(false),
             rest: Mutex::new(Rest {
                 since: started.0,
                 ..Rest::default()
             }),
         }
+    }
+
+    /// Also learns from these documents, after the conversations.
+    pub fn with_documents(mut self, documents: Option<Documents>) -> Self {
+        self.documents = documents;
+        self
+    }
+
+    /// The conversations go on without the documents. Each later look tries them again, and the
+    /// first failure of a conversation is told.
+    fn or_later<T: Default>(&self, result: Result<T, WorkerError>) -> T {
+        result.unwrap_or_else(|WorkerError(cause)| {
+            if !self.waiting.swap(true, Ordering::Relaxed) {
+                crate::report()(&format!("research documents wait to be learned ({cause})"));
+            }
+            T::default()
+        })
     }
 
     fn rest(&self) -> std::sync::MutexGuard<'_, Rest> {
@@ -662,6 +688,9 @@ impl Worker for Tended {
         now: At,
     ) -> BoxFuture<'a, Result<Option<Todo>, WorkerError>> {
         Box::pin(async move {
+            if let Some(documents) = &self.documents {
+                self.or_later(documents.settle(owner, now).await);
+            }
             if let Some(todo) = self.engine.next(owner, now).await? {
                 return Ok(Some(todo));
             }
@@ -670,6 +699,11 @@ impl Worker for Tended {
             {
                 // The records are safe in the seat. The next exchange retries.
                 eprintln!("psyche: memory upkeep is waiting ({})", cause.0);
+            }
+            if let Some(documents) = &self.documents
+                && let Some(todo) = self.or_later(documents.next(owner, now).await)
+            {
+                return Ok(Some(todo));
             }
             self.page(owner, now).await
         })
@@ -686,11 +720,15 @@ impl Worker for Tended {
                 (!rest.done).then(|| At(rest.since.saturating_add(REST_MS)))
             };
             let upkeep = self.hygiene.as_ref().and_then(|h| h.wake_at());
-            Ok(page.into_iter().chain(upkeep).min())
+            let documents = self.documents.as_ref().and_then(Documents::wake_at);
+            Ok(page.into_iter().chain(upkeep).chain(documents).min())
         })
     }
 
     fn read(&self, step: &Step, asked: &[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError> {
+        if Documents::owns(step) {
+            return Documents::read(asked);
+        }
         self.engine.read(step, asked)
     }
 
@@ -699,6 +737,10 @@ impl Worker for Tended {
     }
 
     fn give_up(&self, step: &Step) -> Vec<Proposal> {
+        if Documents::owns(step) {
+            // The next version brings what this one could not.
+            return vec![];
+        }
         self.engine.give_up(step)
     }
 }

@@ -141,13 +141,17 @@ pub enum Ask {
         after: i64,
         limit: Option<i64>,
     },
+    /// The exact version of a document that a memory names as its source.
+    Source {
+        source: String,
+    },
 }
 
 /// The repositories with the database they are in.
 #[derive(Clone)]
 pub struct Service {
     pub forge: Forge,
-    database: Config,
+    pub(super) database: Config,
 }
 
 impl Service {
@@ -224,10 +228,7 @@ impl Service {
             }
             Ask::Read { repo, path, at } => {
                 let found = forge.read(db, &repo, &path, at.as_deref()).await?;
-                let Ok(text) = String::from_utf8(found.bytes) else {
-                    let why = format!("{path} is not text; clone {repo} to use it");
-                    return Err(ForgeError::Invalid(why));
-                };
+                let text = text(found.bytes, &repo, &path)?;
                 json!({ "text": text, "version": found.version, "commit": found.commit })
             }
             Ask::Write {
@@ -345,20 +346,38 @@ impl Service {
                     .versions(db, only, after, limit.unwrap_or(100))
                     .await?;
                 let each = |version: super::Version| {
-                    let (source, revision) = version.source();
-                    json!({ "version": version, "source": { "id": source, "revision": revision } })
+                    let (document, source) = (version.document(), version.source());
+                    json!({ "version": version, "document": document, "source": source })
                 };
                 list.into_iter().map(each).collect()
             }
+            Ask::Source { source } => {
+                let version = forge.version_of(db, &source).await?;
+                caller.may_see(&version.repository)?;
+                let text = match &version.blob {
+                    None => None,
+                    Some(_) => {
+                        let (repo, path) = (&version.repository, &version.path);
+                        let found = forge.read(db, repo, path, Some(&version.commit)).await?;
+                        Some(text(found.bytes, repo, path)?)
+                    }
+                };
+                json!({ "version": version, "text": text })
+            }
         })
     }
+}
+
+fn text(bytes: Vec<u8>, repo: &str, path: &str) -> Result<String> {
+    String::from_utf8(bytes)
+        .map_err(|_| ForgeError::Invalid(format!("{path} is not text; clone {repo} to use it")))
 }
 
 impl Ask {
     /// The repository it is about, if it is about one.
     pub fn repo(&self) -> Option<&str> {
         match self {
-            Self::Repositories {} | Self::Versions { .. } => None,
+            Self::Repositories {} | Self::Versions { .. } | Self::Source { .. } => None,
             Self::Create { repo, .. }
             | Self::Require { repo, .. }
             | Self::Branches { repo }
@@ -399,6 +418,7 @@ impl Ask {
                 | Self::Pull { .. }
                 | Self::Diff { .. }
                 | Self::Versions { .. }
+                | Self::Source { .. }
         )
     }
 }

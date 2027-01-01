@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
+    sync::Arc,
+    time::Duration,
 };
 
 struct Served {
@@ -445,13 +447,27 @@ async fn a_file_is_saved_only_over_the_version_that_was_read() {
 async fn what_is_learned_names_the_version_of_the_document_it_came_from() {
     databases(|db, _, dir| async move {
         let at = Served::new(&db, &dir, None).await;
-        let heard = at.service.connect().await.unwrap();
-        heard.batch_execute("LISTEN psyche_forge_versions").await.unwrap();
+        let rings = Arc::new(tokio::sync::Semaphore::new(0));
+        let (service, ring) = (at.service.clone(), rings.clone());
+        let hearing = tokio::spawn(async move { service.hear(|| ring.add_permits(1)).await });
+        let rung = async || {
+            let heard = tokio::time::timeout(Duration::from_secs(30), rings.acquire());
+            heard.await.expect("nobody rang").unwrap().forget();
+        };
+        // Once at the start, as some may have come before.
+        rung().await;
         let agent = Caller::member("lab");
-        let write = |text: &str, expected: Value| json!({"do": "write", "repo": "research",
-            "path": "tides.md", "text": text, "expected": expected});
+        let write = |text: &str, expected: Value| {
+            json!({"do": "write", "repo": "research",
+            "path": "tides.md", "text": text, "expected": expected})
+        };
         let first = at.done(&agent, write("high at noon", Value::Null)).await;
-        let second = at.done(&agent, write("high at one", first["version"].clone())).await;
+        rung().await;
+        let second = at
+            .done(&agent, write("high at one", first["version"].clone()))
+            .await;
+        rung().await;
+        hearing.abort();
         // Another area is no source of research.
         let desk = json!({"do": "write", "repo": "desk", "path": "tides.md", "text": "x"});
         at.done(&agent, desk).await;
@@ -461,53 +477,54 @@ async fn what_is_learned_names_the_version_of_the_document_it_came_from() {
         assert_eq!(feed.len(), 2);
         assert_eq!(feed[0]["version"]["commit"], first["commit"]);
         assert_eq!(feed[1]["version"]["commit"], second["commit"]);
-        assert_eq!(feed[0]["source"]["id"], feed[1]["source"]["id"]);
+        assert_eq!(feed[0]["document"], "git:research/tides.md");
+        assert_eq!(feed[0]["document"], feed[1]["document"]);
+        assert_ne!(feed[0]["source"], feed[1]["source"]);
         let after = feed[0]["version"]["number"].clone();
-        let rest = at.done(&agent, json!({"do": "versions", "after": after})).await;
+        let rest = at
+            .done(&agent, json!({"do": "versions", "after": after}))
+            .await;
         assert_eq!(rest.as_array().unwrap().len(), 1);
         // Versions of other repositories take no place from those one may see.
         let mut client = at.service.connect().await.unwrap();
         let forge = &at.service.forge;
-        forge.create(&mut client, "papers", Kind::Research, None).await.unwrap();
+        forge
+            .create(&mut client, "papers", Kind::Research, None)
+            .await
+            .unwrap();
         let paper = json!({"do": "write", "repo": "papers", "path": "a.md", "text": "x"});
         at.done(&agent, paper).await;
-        let narrow = Caller { repository: Some("papers".into()), ..agent.clone() };
-        let papers = at.done(&narrow, json!({"do": "versions", "limit": 1})).await;
+        let narrow = Caller {
+            repository: Some("papers".into()),
+            ..agent.clone()
+        };
+        let papers = at
+            .done(&narrow, json!({"do": "versions", "limit": 1}))
+            .await;
         assert_eq!(papers[0]["version"]["repository"], "papers");
 
-        // A memory keeps the ID and revision in `made_from`, as of any source.
-        let id = feed[0]["source"]["id"].as_str().unwrap();
-        let revision = feed[0]["source"]["revision"].as_i64().unwrap();
-        db.batch_execute("INSERT INTO psyche_seat.seats(name,last_record) VALUES ('one',1)")
-            .await
-            .unwrap();
-        db.execute("INSERT INTO psyche_seat.sources VALUES (1,$1,$2,NULL)", &[&id, &revision])
-            .await
-            .unwrap();
-        db.execute(
-            "INSERT INTO psyche_seat.records VALUES
-             (1,1,'mind','{product,owner,agent}','step','note',1,'the tide is at noon',ARRAY[$1],ARRAY[$2::bigint])",
-            &[&id, &revision],
-        )
-        .await
-        .unwrap();
-        let row = db
-            .query_one("SELECT parents[1], revisions[1] FROM psyche_seat.records", &[])
-            .await;
-        let (id, revision): (String, i64) = row.map(|row| (row.get(0), row.get(1))).unwrap();
-        let forge = &at.service.forge;
-        let found = forge
-            .version_of(&db, &id, revision.unsigned_abs())
-            .await
-            .unwrap();
-        assert_eq!(found.commit, first["commit"].as_str().unwrap());
-        let mut reader = at.service.connect().await.unwrap();
-        let text = forge
-            .read(&mut reader, &found.repository, &found.path, Some(&found.commit))
-            .await
-            .unwrap();
-        assert_eq!(text.bytes, b"high at noon");
-        assert!(forge.version_of(&db, "git:research/other", 1).await.is_err());
+        // The name that a memory keeps leads back to the exact words and commit. That a memory
+        // really keeps it is shown with the whole program, in `tests/git.rs` of Psyche Core.
+        for (version, made, text) in [
+            (&feed[0], &first, "high at noon"),
+            (&feed[1], &second, "high at one"),
+        ] {
+            let source = json!({"do": "source", "source": version["source"]});
+            let found = at.done(&agent, source.clone()).await;
+            assert_eq!(
+                (&found["text"], &found["version"]["commit"]),
+                (&json!(text), &made["commit"])
+            );
+            assert!(at.ask(&narrow, source).await.is_err());
+        }
+        for other in [
+            "git:research/other/1@x",
+            "git:research/tides.md",
+            "tides",
+            "",
+        ] {
+            assert!(forge.version_of(&db, other).await.is_err(), "{other}");
+        }
     })
     .await;
 }

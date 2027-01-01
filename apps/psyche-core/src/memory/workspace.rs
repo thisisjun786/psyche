@@ -14,6 +14,10 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
+/// Where documents belong that every project of this installation shares. No project has this
+/// name, see [`project::id`].
+pub(crate) const SHARED: &str = "shared";
+
 /// A session reads its own project's memories, wherever it is resumed from. What comes from
 /// `originals` outside of every conversation says itself where it belongs.
 pub(crate) fn scope(
@@ -24,6 +28,7 @@ pub(crate) fn scope(
     let here = workspace(folder)?;
     let folders = Folders {
         originals,
+        here: Some(here.clone()),
         ..Folders::new(db)
     };
     Some(WorkspaceScope::new(here, Arc::new(folders)))
@@ -39,6 +44,8 @@ fn workspace(folder: &str) -> Option<Workspace> {
 struct Folders {
     db: Sessions,
     originals: Option<Arc<Originals>>,
+    /// Who asks, and so where the shared documents are.
+    here: Option<Workspace>,
     /// The first entry of a journal never changes. Failures are not kept.
     known: Mutex<HashMap<SessionKey, Workspace>>,
 }
@@ -66,6 +73,7 @@ impl Folders {
         Self {
             db: db.clone(),
             originals: None,
+            here: None,
             known: Mutex::default(),
         }
     }
@@ -96,7 +104,10 @@ impl Workspaces for Folders {
                 all.push(match (known, &self.originals) {
                     (None, Some(originals)) => {
                         let named = originals.workspace(owner, line).await?;
-                        named.and_then(Workspace::from_id)
+                        match named {
+                            Some(shared) if shared == SHARED => self.here.clone(),
+                            named => named.and_then(Workspace::from_id),
+                        }
                     }
                     (known, _) => known,
                 });

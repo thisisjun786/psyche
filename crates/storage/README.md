@@ -325,10 +325,11 @@ tests that were removed, skipped or given other expectations, with what the text
 reviewer sees them. It blocks nothing.
 Asking again for a merge that went through returns that merge, so a lost answer is safe to repeat.
 
-**A research document gets a number for each version.** `versions(after)` lists them, and PostgreSQL sends
-`NOTIFY psyche_forge_versions` when there are new ones. `Version::source()` is what a memory names in `made_from`: the
-document and that version. `version_of` leads back to the exact commit. Nothing is ever written back from
-memory.
+**A research document gets a number for each version.** `versions(after)` lists them, and `Service::hear` rings
+when there are new ones (`NOTIFY psyche_forge_versions`). `Version::source()` names one exact version, such as
+`git:research/tides.md/7@COMMIT`, and `Version::document()` the document whatever its version. A memory keeps both in
+`made_from`. `version_of` and the question `source` lead from there back to the exact text and commit. Nothing is ever
+written back from memory. [Atropos](../cognition/README.md#long-documents-in-versions) does the learning.
 
 **One instant for everything.** A repository is a folder that never changes its branches. Each change builds a
 successor that shares the unchanged files, and one row in PostgreSQL names the folder that counts. So

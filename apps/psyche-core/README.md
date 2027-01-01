@@ -857,14 +857,30 @@ conversation, because the conversation is recorded. In the full screen, `/login`
 
 In a new session the model can `delegate` a named task. Each child
 uses its own journal and the parent's model, unless the request names another
-model you configured on the same connection. The child can use file, web and
+one. The model can choose among those in `PSYCHE_CALL_KINDS` and those of every
+subscription signed in on this computer, so a ChatGPT conversation can hand a
+review to `claude-opus-5-6`. A new session lists its choices in the description
+of `delegate` and keeps that list. Psyche reads only settings and local
+sign-in files for it and asks no provider. `connection/model`, such as
+`claude/claude-opus-5-6`, picks one of several connections that have the same
+model. The name of a key's connection ends in a short code for its address, so a
+child never goes on at another address. `PSYCHE_GATEWAY` keeps the conversation
+on one provider, but a child can still use another. All children count in the
+usage of the conversation.
+
+If a model is unknown, signed out, at its limit or does not take the requested
+effort, the child runs on the parent's model. The result then says what was
+requested, why it was not available and which model ran. If a connection fails
+later, only that child fails. The side panel shows a child's model if it is not
+the conversation's own. The child can use file, web and
 shell tools and starts in its granted directory. It cannot delegate, change
 memory or ask for permission. The task must also grant the tool.
 
 Each result names the child's session. The model can pass that name as
 `resume` in a later `delegate` call, and the same child goes on with everything
-it has read. It keeps its folder, tools and model. A child that still works, or
-that belongs to another conversation, cannot be continued.
+it has read. It keeps its folder, tools, model and connection. A child that still
+works, that belongs to another conversation or whose connection is no longer
+available cannot be continued.
 
 The model can also let a child or a command work in the background and go on
 meanwhile. It reads such work with `task_output` and ends it with `task_stop`.

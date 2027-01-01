@@ -199,12 +199,15 @@ async fn open_with(
     parts.child_hands = Some(Arc::new(|_, _| Ok(Arc::new(Dock))));
     parts.child_model = Some(Arc::new(|opening, spec| {
         // Only this one is on offer. Any other name keeps the parent's model.
-        (spec.model.as_deref() == Some("deckhand")).then(|| WorkerModel {
+        let known = spec.model.as_deref() == Some("deckhand");
+        let deckhand = || WorkerModel {
             format: opening.format,
             model: "deckhand".into(),
             effort: spec.effort.clone().unwrap_or_default(),
             thinking: None,
-        })
+            connection: None,
+        };
+        known.then(deckhand).ok_or("model not configured")
     }));
     change(&mut parts);
     let first = Some(("start".to_owned(), Delivery::Immediate));

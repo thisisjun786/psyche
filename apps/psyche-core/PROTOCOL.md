@@ -313,6 +313,8 @@ frame each delegated worker, matched by `call` with the tool call that asked for
 it. `child_activity` names the tool the worker is using, or none while it
 thinks. It is not stored, so `Replay` leaves it out. `session` in `child_ended`
 names the child's own session. Several calls can continue the same one.
+`model` in `child_started` names the child's model if it is not the
+conversation's own.
 `tool_progress` is a look at a command that still runs, sent when it changes and
 at most twice a second. `lines` holds the last one or two lines it printed,
 short and without terminal control. `quiet` counts whole seconds without output
@@ -456,9 +458,10 @@ text names a file to finish. T3 sessions refuse all of these.
 `tools`. Omitting `tools` inherits the parent's file, web and shell catalog.
 An empty array grants no tools. `mode` narrows the worker to reads with
 `read_only` or requires a tool that changes something with `edit`. `role`
-describes its part. `model` and `effort` are hints. Core follows a model that
-the session or `PSYCHE_CALL_KINDS` already uses on the same connection, and
-otherwise keeps the parent's settings. A child cannot delegate, use memory tools
+describes its part. `model` and `effort` are hints. Core follows a model of
+`PSYCHE_CALL_KINDS` or of a subscription signed in on this computer, by its name
+or as `connection/model`. Otherwise it keeps the parent's settings and the
+result ends with a `[model fallback: ...]` line that gives the reason. A child cannot delegate, use memory tools
 or ask for permission. In `chat` and `rpc`, a child can read and answer.
 Writing or running commands requires `run` with `--allow` for both
 `delegate` and the requested tool. Immediate words leave the child running. Stop

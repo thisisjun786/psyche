@@ -1934,7 +1934,7 @@
         "0005",
         "0010"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "LINA나 프시케 코어에 외부 MCP와 수십 개 도구가 붙어도 모든 AI가 짧은 코드 한 번으로 여러 도구를 묶어 안전하게 실행한다.",
       "must_keep": [
@@ -1948,7 +1948,7 @@
         "외부 MCP 도구 수십 개 스키마를 매 턴 고정 접두부에 통째로 쏟아부어 토큰을 낭비하는 구현",
         "특정 모델 전용 기능에 의존하거나 Psyche Core에만 묶어 다른 코어가 못 쓰는 구현"
       ],
-      "current_gap": "외부 MCP 공용 연결과 find_tools, QuickJS 격리 워커 기반 네이티브 run_code가 동작한다. run_code 안에서도 외부 MCP를 코어 허가를 거쳐 부르고, 구조화 결과·동시 호출·세션 한정 보관함을 쓴다. 완료 증거 정리와 실제 외부 서버 실사용 확인이 남았다.",
+      "current_gap": "실제 외부 MCP 서버로는 확인하지 않았다. 실제 모델의 run_code 시범은 #573 이전 안내문으로 했고, 고친 안내문으로는 다시 하지 않았다.",
       "evidence": [],
       "decision_lines": [],
       "target_repo": "thisisjun786/psyche",
@@ -1966,7 +1966,12 @@
         "격리 워커 run_code가 여러 도구 호출을 묶어 실행하며 권한·중단·시간제한·네트워크 차단을 지킨다 (test)",
         "두 번째 코어(second-core)가 Psyche Core 없이 공용 규약만으로 코드모드와 MCP를 켤 수 있다 (test)"
       ],
-      "issues": []
+      "issues": [],
+      "proof": {
+        "commit": "89728c68cb315579c5038090e33ed67871e0f7db",
+        "checked_at": "2027-01-01",
+        "evidence": "mcp, external, script, code_mode, external_programs and independent: 45 tests passed on Linux. The second core also passed without Psyche Core on disk. Local fixture MCP servers, scripted models."
+      }
     },
     {
       "id": "icarus/worker-placement-and-transport",
@@ -2246,7 +2251,7 @@
         "0003",
         "0005"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "여러 에이전트가 동시에 안부를 건네려 해도 약속한 보고는 제때 도착한다. 새 기회를 찾으면 원본을 건드리지 않고 확인한 근거와 임시 초안을 보여 준다.",
       "must_keep": [
@@ -2331,7 +2336,12 @@
       ],
       "issues": [
         324
-      ]
+      ],
+      "proof": {
+        "commit": "89728c68cb315579c5038090e33ed67871e0f7db",
+        "checked_at": "2027-01-01",
+        "evidence": "direct, contacts, online_action, initiative and advice: 47 tests passed on Linux, one live-model test skipped. Scripted judges only. Group turns are tested in the engine, not in a live room."
+      }
     },
     {
       "id": "pieria/behavior-adaptation",

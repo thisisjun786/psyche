@@ -4,6 +4,7 @@ use crate::{
     draw::draft::parse,
     life::VILLAGE,
     space::Reality,
+    stream::{Fold, Seen},
     voices::{Ended, Scene, Spoke},
 };
 use serde_json::Value;
@@ -60,10 +61,47 @@ pub(crate) fn ended(record: &Record) -> Result<Option<Ended>, WorkerError> {
     }))
 }
 
+/// The records of a planned world.
+#[derive(Clone, Default)]
+pub(crate) struct Past {
+    pub records: Vec<Record>,
+    /// Keys of the openings and developments that stand.
+    happened: BTreeSet<String>,
+}
+
+impl Fold for Past {
+    fn add(&mut self, record: Record) -> Result<(), WorkerError> {
+        if matches!(&*record.proposal.kind, "world_open" | "world_event") {
+            self.happened.insert(record.key.0.clone());
+        }
+        self.records.push(record);
+        Ok(())
+    }
+}
+
+/// Until when each character's slots were closed by a gap.
+fn gaps(finished: &BTreeSet<String>) -> Result<BTreeMap<&str, At>, WorkerError> {
+    let mut through = BTreeMap::new();
+    let keys = finished.range("gap/".to_owned()..);
+    for gap in keys.map_while(|key| key.strip_prefix("gap/")) {
+        let fields: Vec<_> = gap.split('/').collect();
+        let read = |at: &str| at.parse::<u64>().ok();
+        let read = match *fields {
+            [id, from, end] if valid_id(id) => read(from).zip(read(end)).map(|at| (id, at)),
+            _ => None,
+        };
+        let Some((id, (_, end))) = read.filter(|(_, (from, end))| from <= end) else {
+            return Err(WorkerError("invalid gap".into()));
+        };
+        let last = through.entry(id).or_insert(At(end));
+        *last = At(end).max(*last);
+    }
+    Ok(through)
+}
+
 pub(crate) struct Due<'a> {
     pub step: Step,
     pub slot: &'a Slot,
-    pub records: Vec<Record>,
     pub gap: Option<(&'a str, At)>,
 }
 
@@ -110,78 +148,15 @@ impl Schedule {
             })
     }
 
-    pub(crate) async fn due(
-        &self,
-        seat: &dyn Commit,
-        now: At,
-    ) -> Result<(Option<Due<'_>>, Option<Ended>), WorkerError> {
-        let mut seen = 0;
-        let mut done = BTreeSet::new();
-        let mut through = BTreeMap::new();
-        loop {
-            let page = seat
-                .done("world", &self.owner, seen, 128)
-                .await
-                .map_err(|e| WorkerError(e.0))?;
-            if page.is_empty() {
-                break;
-            }
-            for (n, key) in page {
-                if n <= seen {
-                    return Err(WorkerError("unordered world progress".into()));
-                }
-                seen = n;
-                if let Some(gap) = key.0.strip_prefix("gap/") {
-                    let mut fields = gap.split('/');
-                    let invalid = || WorkerError("invalid gap".into());
-                    let id = fields
-                        .next()
-                        .filter(|id| valid_id(id))
-                        .ok_or_else(invalid)?;
-                    let from = fields
-                        .next()
-                        .and_then(|v| v.parse::<u64>().ok())
-                        .ok_or_else(invalid)?;
-                    let end = fields
-                        .next()
-                        .and_then(|v| v.parse::<u64>().ok())
-                        .ok_or_else(invalid)?;
-                    if from > end || fields.next().is_some() {
-                        return Err(invalid());
-                    }
-                    through.insert(id.to_owned(), At(end));
-                }
-                done.insert(key.0);
-            }
-        }
-        let mut records = Vec::new();
-        let mut after = 0;
-        while after < seen {
-            let page = seat
-                .read("world", &self.owner, after, 128)
-                .await
-                .map_err(|e| WorkerError(e.0))?;
-            if page.is_empty() {
-                break;
-            }
-            for r in page {
-                if r.seq <= after {
-                    return Err(WorkerError("unordered world records".into()));
-                }
-                after = r.seq;
-                if after <= seen {
-                    records.push(r);
-                }
-            }
-        }
-        let mut last = None;
-        for record in records.iter().rev() {
-            last = ended(record)?;
-            if last.is_some() {
-                break;
-            }
-        }
-        let ended = last;
+    /// The last planned meeting that ended.
+    pub(crate) fn last_ended(records: &[Record]) -> Result<Option<Ended>, WorkerError> {
+        let views = |r: &&Record| r.proposal.kind == "world_views";
+        records.iter().rfind(views).map_or(Ok(None), ended)
+    }
+
+    pub(crate) fn due(&self, seen: &Seen<Past>, now: At) -> Result<Option<Due<'_>>, WorkerError> {
+        let (past, done) = (&seen.state, &seen.finished);
+        let through = gaps(done)?;
         let mut skipped = BTreeSet::new();
         let mut pending = Vec::new();
         for s in &self.slots {
@@ -193,12 +168,7 @@ impl Schedule {
                 continue;
             }
             if done.contains(&s.key) {
-                if matches!(s.phase, Phase::Open | Phase::Beat)
-                    && !records.iter().any(|r| {
-                        r.key.0 == s.key
-                            && matches!(r.proposal.kind.as_str(), "world_open" | "world_event")
-                    })
-                {
+                if matches!(s.phase, Phase::Open | Phase::Beat) && !past.happened.contains(&s.key) {
                     skipped.insert(s.activity);
                 }
             } else if s.at <= now {
@@ -206,7 +176,7 @@ impl Schedule {
             }
         }
         let Some(&slot) = pending.first() else {
-            return Ok((None, ended));
+            return Ok(None);
         };
         let continuing = matches!(slot.phase, Phase::Beat | Phase::Views);
         let gap = if continuing {
@@ -223,14 +193,8 @@ impl Schedule {
             owner: self.owner.clone(),
             key: StepKey(key),
             basis: vec![],
-            seen: Some(seen),
+            seen: Some(seen.last),
         };
-        let due = Due {
-            step,
-            slot,
-            records,
-            gap,
-        };
-        Ok((Some(due), ended))
+        Ok(Some(Due { step, slot, gap }))
     }
 }

@@ -319,6 +319,19 @@ impl Switch {
         let switch = self.clone();
         Arc::new(move |parent, worker| switch.now().tiers.worker_model()(parent, worker))
     }
+
+    /// Another connection for one child, wrapped like the conversation's own.
+    pub fn child_connection(self: &Arc<Self>) -> Arc<psys_runtime::ChildConnections> {
+        let switch = self.clone();
+        Arc::new(move |route| {
+            let tiers = switch.now().tiers.clone();
+            let (gateway, window) = tiers.worker_connection(route, &switch.windows)?;
+            Ok(psys_runtime::ChildConnection {
+                model: (switch.wrap)(gateway),
+                window,
+            })
+        })
+    }
 }
 
 impl Routes for Switch {

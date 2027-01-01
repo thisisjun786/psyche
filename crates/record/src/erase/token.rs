@@ -19,37 +19,30 @@ fn checksum(bytes: &[u8]) -> u64 {
     })
 }
 
-const START: u8 = 1;
-const END: u8 = 2;
-
 /// Where a copy may start and end, for every byte offset of one text. Each
 /// token needs the same word boundaries, so find them once for all of them.
-struct Edges(Vec<u8>);
+pub(super) struct Edges(Vec<bool>);
 
 impl Edges {
-    fn new(text: &str) -> Self {
+    pub(super) fn new(text: &str) -> Self {
         let word = |c: char| c.is_alphanumeric() || c == '_';
-        let mut edges = vec![0; text.len() + 1];
+        let mut edges = vec![false; text.len() + 1];
         let mut before = false;
         for (at, c) in text.char_indices() {
             let after = word(c);
-            if !(before && after) {
-                edges[at] = START | END;
-            }
+            edges[at] = !(before && after);
             before = after;
         }
-        edges[text.len()] = START | END;
-        // A previous replacement is never a new quote.
+        edges[text.len()] = true;
+        // No part of a previous replacement is a new quote.
         for (at, _) in text.match_indices(WITHDRAWN) {
-            for edge in &mut edges[at + 1..at + WITHDRAWN.len()] {
-                *edge &= !START;
-            }
+            edges[at + 1..at + WITHDRAWN.len()].fill(false);
         }
         Self(edges)
     }
 
-    fn allow(&self, start: usize, end: usize) -> bool {
-        self.0[start] & START != 0 && self.0[end] & END != 0
+    pub(super) fn allow(&self, start: usize, end: usize) -> bool {
+        self.0[start] && self.0[end]
     }
 }
 
@@ -127,8 +120,10 @@ fn same_length<'a>(
             }
             // After confirming one copy, the text itself supplies a
             // pattern. Find even overlapping repeats without rehashing.
-            repeats(text, start, size, edges, |start, end| {
-                found(token, start, end);
+            repeats(text, start, size, |start, end| {
+                if edges.allow(start, end) {
+                    found(token, start, end);
+                }
             });
             group.remove(at);
         }
@@ -138,15 +133,21 @@ fn same_length<'a>(
     }
 }
 
+/// Report every copy of `needle`, even one that shares text with the copy
+/// before it. A search that resumes after each match would skip those.
+pub(super) fn overlapping(text: &str, needle: &str, mut found: impl FnMut(usize, usize)) {
+    if needle.is_empty() {
+        return;
+    }
+    if let Some(start) = text.find(needle) {
+        found(start, start + needle.len());
+        repeats(text, start, needle.len(), found);
+    }
+}
+
 // KMP keeps the longest matching prefix after each byte. The table and
 // the borrowed pattern live only for this scan, never in the journal.
-fn repeats(
-    text: &str,
-    start: usize,
-    size: usize,
-    edges: &Edges,
-    mut found: impl FnMut(usize, usize),
-) {
+fn repeats(text: &str, start: usize, size: usize, mut found: impl FnMut(usize, usize)) {
     if start + size == text.len() {
         return;
     }
@@ -162,9 +163,7 @@ fn repeats(
             prefix[i] = matched;
         } else if matched == size {
             let end = start + i + 1;
-            if edges.allow(end - size, end) {
-                found(end - size, end);
-            }
+            found(end - size, end);
             matched = prefix[size - 1];
         }
     }

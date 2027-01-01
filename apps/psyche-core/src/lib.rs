@@ -21,6 +21,7 @@ pub mod doctor;
 mod external;
 pub mod fleet;
 mod forget;
+pub mod git;
 pub mod guides;
 mod hands;
 pub mod hub;
@@ -59,6 +60,7 @@ pub mod telegram;
 mod views;
 mod voice;
 mod windows;
+mod words;
 mod workflow;
 
 /// The kit's reports go to the person as this program's own diagnostics.

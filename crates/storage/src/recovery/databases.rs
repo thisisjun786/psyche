@@ -269,6 +269,13 @@ impl Plan {
                 }
             }
         }
+        if postgres::has_forge_tables(tx).await? {
+            for table in super::FORGE {
+                if !self.tables.iter().any(|t| t.name == table) {
+                    names = format!("{names},{table}");
+                }
+            }
+        }
         if postgres::has_capture_tables(tx).await? {
             for table in super::CAPTURE {
                 if !self.tables.iter().any(|t| t.name == table) {

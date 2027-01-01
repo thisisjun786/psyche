@@ -2,8 +2,8 @@
 //! A checkout and a real bare repository stay in step, and work is merged only
 //! on the checks of its own commit.
 #![cfg(unix)]
-use psys_storage::recovery::forge::landing::*;
-use psys_storage::recovery::forge::sync::*;
+use psys_git_sync::checkout::*;
+use psys_git_sync::landing::*;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};

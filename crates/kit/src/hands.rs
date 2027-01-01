@@ -80,14 +80,15 @@ pub fn classify(name: &str) -> Kind {
     }
 }
 
-/// The kind of one call. Only [`provider_auth`](crate::provider_auth) both
-/// reads and acts, so its arguments decide. By name alone it acts.
+/// The kind of one call. [`provider_auth`](crate::provider_auth) and
+/// [`forge`](crate::forge) both read and act, so their arguments decide. By name
+/// alone they act.
 #[must_use]
 pub fn classify_call(name: &str, args: &str) -> Kind {
-    if name == crate::provider_auth::TOOL {
-        crate::provider_auth::kind(args)
-    } else {
-        classify(name)
+    match name {
+        crate::provider_auth::TOOL => crate::provider_auth::kind(args),
+        crate::forge::TOOL => crate::forge::kind(args),
+        _ => classify(name),
     }
 }
 

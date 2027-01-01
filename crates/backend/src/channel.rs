@@ -3,15 +3,15 @@
 //! into these shapes. Which channels exist, what is said and when belong to the
 //! product.
 use crate::{
-    Error, again,
+    Error,
     delivery::{Deliveries, Delivery, Found, Sent, State},
-    named,
-    store::{Change, Store, clear, list, read},
 };
 use psys_outlets::BoxFuture;
+use psys_outlets::rows::{
+    Change, RowError, RowStore as Store, again, clear, list, named, read, sha256,
+};
 use psys_types::At;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -87,10 +87,6 @@ impl Payload {
     pub fn matches(&self, text: &str) -> bool {
         self.sha256 == sha256(text.as_bytes())
     }
-}
-
-pub(crate) fn sha256(bytes: &[u8]) -> String {
-    base16ct::lower::encode_string(&Sha256::digest(bytes))
 }
 
 /// The product's own store of words.
@@ -291,7 +287,10 @@ impl Channels {
             .receive(cursor.as_deref())
             .await
             .map_err(Error::Channel)?;
-        again!(self.accept_once(store, channel, &batch, Some(from), now))
+        again!(
+            Error,
+            self.accept_once(store, channel, &batch, Some(from), now)
+        )
     }
 
     /// Take in messages that a provider pushed or [`Self::pull`] fetched. They
@@ -307,7 +306,7 @@ impl Channels {
         now: At,
     ) -> Result<usize, Error> {
         channel_name(channel)?;
-        again!(self.accept_once(store, channel, batch, None, now))
+        again!(Error, self.accept_once(store, channel, batch, None, now))
     }
 
     /// `from` is the version of the cursor that the batch was fetched with.
@@ -413,7 +412,7 @@ pub async fn waiting(store: &dyn Store) -> Result<Vec<Inbound>, Error> {
 /// # Errors
 /// Fails if the store does.
 pub async fn handled(store: &dyn Store, channel: &str, id: &str) -> Result<(), Error> {
-    clear(store, &format!("{WAITING}{channel}/{id}")).await
+    Ok(clear(store, &format!("{WAITING}{channel}/{id}")).await?)
 }
 
 /// Drop the IDs of handled messages that came before `before`. A provider that
@@ -441,5 +440,5 @@ pub async fn forget(store: &dyn Store, before: At) -> Result<(), Error> {
         }
         store.commit(changes).await
     };
-    again!(once())
+    Ok(again!(RowError, once())?)
 }

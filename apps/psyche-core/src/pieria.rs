@@ -747,7 +747,11 @@ fn check_names(
     let known: Vec<_> = names(&tools)
         .into_iter()
         .chain(crate::memory::TOOLS)
-        .chain([psys_kit::status::STATUS, psys_kit::persona::PERSONA])
+        .chain([
+            psys_kit::status::STATUS,
+            psys_kit::persona::PERSONA,
+            psys_kit::forge::TOOL,
+        ])
         .collect();
     if let Some((field, name)) = agent.declared_tools().find(|(_, name)| {
         !name.trim().is_empty() && !known.contains(name) && !crate::external::known(name, servers)

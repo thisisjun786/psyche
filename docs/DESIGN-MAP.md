@@ -3,21 +3,21 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 93 items — 대담 필요 1 · 겉핥기 0 · 구현 중 13 · 구현 전 17 · 검증됨 63
+- **Totals:** 93 items — 대담 필요 1 · 겉핥기 0 · 구현 중 12 · 구현 전 16 · 검증됨 65
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | P0 | 0 | 3 | 8 | 30 | 41 |
-| P1 | 0 | 8 | 7 | 33 | 48 |
+| P1 | 0 | 7 | 6 | 35 | 48 |
 | P2 | 0 | 2 | 2 | 0 | 4 |
 
 ## Status by Milestone
 
 | Milestone | Verified / Total | Remaining | Note |
 | --- | ---: | ---: | --- |
-| 0.0.1 · First release | 62 / 77 | 15 | 프시케가 단독으로 실행되는 첫 버전 |
+| 0.0.1 · First release | 64 / 77 | 13 | 프시케가 단독으로 실행되는 첫 버전 |
 | 0.0.2 · Second release | 0 / 1 | 1 | 여러 서버의 자동 배치와 원격 승인 전달을 잇는 버전 |
 | 0.1.0 · Next | 1 / 11 | 10 | 0.0.1 다음에 나오는 버전 |
 | Later | 0 / 4 | 4 | 하고 싶지만 아직 버전을 정하지 않은 일 |
@@ -29,7 +29,7 @@
 
 커널 피에리아의 빈자리. 제품이 자기 코어를 꽂는 규약과 공용 계약, 기록 확정·승인 검증·시계·영수증 같은 안전 바닥을 맡는다
 
-- **Live paths:** `crates/contract/`, `crates/types/`, `crates/outlets/`, `crates/permission/`, `crates/kit/`, `crates/backend/`, `crates/second-core/`, `crates/psyche-system/`
+- **Live paths:** `crates/contract/`, `crates/types/`, `crates/outlets/`, `crates/permission/`, `crates/kit/`, `crates/backend/`, `crates/second-core/`, `crates/psyche-system/`, `crates/git-sync/`
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -46,7 +46,7 @@
 | `core-slot/fleet-auto-placement-and-approval` | P0 | 대담 완료 | `planned` | 0.0.2 · Second release | 워커 자동 배치와 원격 승인 전달 연결 | 그래픽카드가 필요한 일을 맡기면 알맞은 서버가 저절로 받고, 그 서버가 물은 승인은 내 화면에 떠서 답하면 이어진다. |
 | `core-slot/core-contract-five-parts` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 코어 계약 다섯 항목과 공용 부품 경계 | 코딩 도구를 만드는 사람이 규칙과 선호만 켜고 도메인 구역 하나를 등록한다. 동반자 앱은 기분과 마을까지 켠다. 엔진 코드는 둘 다 같다. |
 | `core-slot/acyclic-engine-cuts` | P0 | 대담 완료 | `planned` | 0.1.0 · Next | 모듈 사이 순환과 지름길 끊기 | 제품이 화면 모듈만 빼거나 기억 모듈만 바꿔도 나머지는 고치지 않고 그대로 빌드되고 돌아간다. |
-| `core-slot/forge-adapter` | P1 | 대담 완료 | `planned` | 0.0.1 · First release | 공용 Git 동기화·병합 어댑터 | 다른 코어를 쓰는 제품도 작업 결과를 저장소에 올리고, 검사가 끝난 바로 그 커밋만 합친다. |
+| `core-slot/forge-adapter` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 공용 Git 동기화·병합 어댑터 | 다른 코어를 쓰는 제품도 작업 결과를 저장소에 올리고, 검사가 끝난 바로 그 커밋만 합친다. |
 
 ### 프시케 코어 (Psyche Core) — `module`
 
@@ -152,7 +152,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `mnemosyne/pg-single-backup` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 단일 Postgres 보관 · 동시점 복원 · 원문 최대 보관 | DB·벡터·대용량 파일을 한 시점으로 백업·복원한다. 원문은 기한 없이 두어 몇 년 전 대화도 다시 찾는다. |
 | `mnemosyne/product-db-schema-extension` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 제품이 소유하는 PostgreSQL 스키마 | LINA가 자기 저장소에서 채널 테이블을 추가한다. 따로 설정하지 않아도 백업과 복원에 함께 들어간다. |
-| `mnemosyne/local-git-forge` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 내장 로컬 중앙 Git 서버 | 에이전트가 인터넷 없이 이슈를 열고 변경을 올리면 기계 검사를 거쳐 바로 합쳐진다. 긴 연구 보고서도 같은 서버에 판본별로 쌓인다. |
+| `mnemosyne/local-git-forge` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 내장 로컬 중앙 Git 서버 | 에이전트가 인터넷 없이 이슈를 열고 변경을 올리면 기계 검사를 거쳐 바로 합쳐진다. 긴 연구 보고서도 같은 서버에 판본별로 쌓인다. |
 | `mnemosyne/three-engine-projections` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 정본 원장 하나와 세 엔진의 재구축 스키마 | 백업을 복원하면 기억, 승인한 규칙, 기분, 마을이 같은 시점으로 돌아온다. 이미 보낸 약속 보고는 다시 보내지 않는다. |
 | `mnemosyne/restore-safe-delivery` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 복원해도 두 번 보내지 않는 전달 장부 | 어제 백업으로 되돌려도 이미 보낸 아침 보고는 다시 나가지 않는다. 대화와 승인 카드는 그대로 돌아온다. |
 | `mnemosyne/learning-corpus` | P1 | 대담 완료 | `planned` | 0.0.1 · First release | 학습용 수집 DB (`psyche_corpus`) | 에이전트와 일한 과정과 내 평가가 학습용 DB에 차곡차곡 쌓인다. 수집이 느려지거나 멈춰도 대화는 그대로 이어진다. |

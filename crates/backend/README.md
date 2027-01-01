@@ -10,11 +10,16 @@ uses them unchanged ([0011](../../docs/decisions/0011-one-hub-many-workers.md)).
 | [`channel`](src/channel.rs), [`delivery`](src/delivery.rs), part of **Tethys** | Takes messages in once, sends each once and keeps the proof | Chooses the messengers, the words, and who is told what |
 | [`approval`](src/approval.rs) | Carries one exact act to a person's screens and one answer back | Draws the card, signs people in and pushes |
 
-All three keep their records in a [`Store`](src/store.rs). `FileStore` is a folder
+All three keep their records in a [`Store`](src/store.rs), the contract
+[`outlets::rows`](../outlets/src/rows.rs). `FileStore` is a folder
 for one program on one computer, and `SharedStore` is the same folder for several
 programs that take turns. [`PgStore`](../seat-pg/src/backend.rs) in
 `psys-ledger-pg` keeps them in PostgreSQL, also inside a transaction the product has
 open. For another database a product implements the methods of the trait.
+
+A restored backup is older than what happened after it. Give [`Restored`](src/restored.rs)
+to the store, and the first opening makes sure that nothing is sent, woken or
+permitted for a second time.
 
 ## Clock
 

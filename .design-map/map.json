@@ -2478,7 +2478,7 @@
         "0003",
         "0013"
       ],
-      "status": "verified",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "\"조사만 해 줘\"와 \"끝까지 만들어 줘\"가 처음부터 다른 권한과 멈출 지점을 갖고 출발한다.",
       "must_keep": [
@@ -2492,7 +2492,7 @@
         "하위 작업이 원래 목표와 멈출 조건을 모른 채 지시 한 줄만 받는 구현",
         "도어를 열 때마다 승인 확인을 새로 붙여 평소 코딩을 늦추는 구현"
       ],
-      "current_gap": "도구 실행은 `Reach::place`가 가른다. 확인용 임시 사본이 아직 없어 `dc`는 읽기만 한다. 대화에서 목표를 여는 명령은 없다.",
+      "current_gap": "완료 기준은 시험으로 확인했고 도구 실행도 `Reach::place`가 가른다. 프시케 코어 대화에서 도어를 열 때 봉투를 만드는 연결과 확인용 임시 사본이 남았다.",
       "evidence": [
         "daedalus-goal-tests"
       ],
@@ -2525,12 +2525,7 @@
       ],
       "issues": [
         691
-      ],
-      "proof": {
-        "commit": "267f74bc4d644df3a4ef9b0de8a851e32af5dac2",
-        "checked_at": "2027-01-01",
-        "evidence": "coding.rs opens eight door names and runs five tools each: 0 questions, changes only through dg. hands.rs, envelope.rs, slice.rs, steps.rs and voyage.rs cover limits, restart and swapped evidence."
-      }
+      ]
     },
     {
       "id": "daedalus/map-and-goal-ledger",
@@ -2546,7 +2541,7 @@
         "0005",
         "0013"
       ],
-      "status": "verified",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "큰 목표를 며칠에 걸쳐 진행해도 어떤 카드가 끝났고 무엇이 남았는지 원장 하나로 바로 안다.",
       "must_keep": [
@@ -2559,7 +2554,7 @@
         "증거가 차면 원장이 스스로 목표를 완료로 바꾸는 구현",
         "지도와 원장에 상태를 따로 적어 서로 어긋나는 구현"
       ],
-      "current_gap": "지도 카드는 `DesignMap::cards`로 원장에 넣고 상태는 지도에서만 읽는다. 지도 코드는 아직 `crates/method`에 있고, 대화에서 목표를 여는 명령은 없다.",
+      "current_gap": "완료 기준은 second-core 시험으로 확인했다. 프시케 코어 대화에서 목표를 여는 명령과 지도 코드를 다이달로스로 옮기는 일이 남았다.",
       "evidence": [
         "daedalus-goal-tests"
       ],
@@ -2585,12 +2580,7 @@
       ],
       "issues": [
         692
-      ],
-      "proof": {
-        "commit": "267f74bc4d644df3a4ef9b0de8a851e32af5dac2",
-        "checked_at": "2027-01-01",
-        "evidence": "goal.rs: missing cards are named, a second session reads equal evidence, a proved goal stays open, and a verified card reads the same on the map and the board."
-      }
+      ]
     },
     {
       "id": "daedalus/step-state-machine",
@@ -5287,7 +5277,6 @@
         "모델이 건너뛴 사실을 말해 줄 때만 알 수 있는 구현",
         "건너뛸 수 없는 단계까지 이유만 적으면 통과시키는 구현"
       ],
-      "current_gap": "테미스의 `steps.yaml`이 필수 여부를 정한다. 기본 팩의 방법에는 아직 이 파일이 없다.",
       "evidence": [
         "daedalus-goal-tests"
       ],
@@ -5346,7 +5335,6 @@
         "앞 단계의 긴 대화를 통째로 넘기고 다음 단계가 알아서 찾게 하는 구현",
         "형식만 맞으면 내용 확인 없이 완료로 보는 구현"
       ],
-      "current_gap": "테미스의 `steps.yaml`이 결과물의 이름과 칸을 정한다. 기본 팩의 방법에는 아직 이 파일이 없다.",
       "evidence": [
         "daedalus-goal-tests"
       ],

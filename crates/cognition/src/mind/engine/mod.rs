@@ -74,7 +74,7 @@ impl Profiles {
     }
 }
 
-fn record(seq: u64) -> SourceRef {
+pub(super) fn record(seq: u64) -> SourceRef {
     SourceRef {
         id: format!("record:{seq}"),
         revision: 1,

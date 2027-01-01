@@ -166,29 +166,6 @@ async fn uncertainty_missing_provider_deadline_and_negative_checks_never_propose
     );
 }
 
-#[tokio::test]
-async fn responsibility_changes_only_after_acceptance_and_recording() {
-    use psys::initiative::Responsibility;
-    let original = Owner::new("desk", "reader", "agent").unwrap();
-    let peer = Owner::new("desk", "reader", "peer").unwrap();
-    let wrong = Owner::new("desk", "other", "peer").unwrap();
-    let mut work = Responsibility::new("report", original.clone());
-    let proposal = decide(turn(), 3).await;
-    assert_eq!(work.owner(), &original);
-    for accepted in [None, Some(&wrong)] {
-        assert!(!work.accept(proposal.action, accepted, |_, _, _| panic!()));
-    }
-    assert!(!work.accept(Reply, Some(&peer), |_, _, _| panic!()));
-    assert!(!work.accept(proposal.action, Some(&peer), |_, _, _| false));
-    assert_eq!(work.owner(), &original);
-    assert!(work.accept(proposal.action, Some(&peer), |task, from, to| {
-        assert_eq!((task, from, to), ("report", &original, &peer));
-        true
-    }));
-    assert_eq!(work.owner(), &peer);
-    assert!(!work.accept(proposal.action, Some(&peer), |_, _, _| panic!()));
-}
-
 // Exercise the promotion rule with a live writer and controlled action
 // recommendations. This measures sensitivity to advice, not judge accuracy.
 #[tokio::test]

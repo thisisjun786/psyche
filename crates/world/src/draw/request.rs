@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Modified World runner instructions. Only input changes between private runs of the same kind.
 use super::draft::parse;
-use super::history::{self, source};
+use super::history;
+use crate::stream::source;
 use crate::{Activity, Observation, Phase, Slot};
 use psys_outlets::{
     Json,
@@ -114,7 +115,7 @@ pub(crate) async fn input(
                 .iter()
                 .filter(|r| r.key.0.rsplit_once('/').is_some_and(|(p, _)| p == prefix))
             {
-                basis.push(source(r));
+                basis.push(source(r.seq));
                 if r.proposal.kind == "world_event" {
                     let event: Value = parse(&r.proposal.body.0)?;
                     observations.push(json!({"event":event["event"]}));

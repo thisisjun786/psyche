@@ -88,7 +88,7 @@ pub fn act(input: &Value) -> Value {
                 .into_iter()
                 .collect();
             // A way of speaking that shares the line's date would count as a quote and be dropped.
-            return json!({"spoke": format!("between-{you}-{}-spoke", input["other"].as_str().unwrap()), "told": [], "heard": [],
+            return json!({"spoke": format!("between-{you}-{}-spoke", input["other"].as_str().unwrap()), "told": [], "took": null, "heard": [],
                 "matters": {"held": held, "new": new}});
         };
         let (_, time) = at.rsplit_once(' ').unwrap();

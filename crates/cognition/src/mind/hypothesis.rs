@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A tentative reason can accompany advice. Neither is a claim, and merely
 //! reading a suggestion never extends its lifetime.
-use super::{claim::Kind, engine::kind, ports::Kept, recall::sequence};
+use super::{
+    claim::{Kind, number},
+    engine::{kind, record},
+    ports::Kept,
+    recall::sequence,
+};
 use psys_outlets::{
     At, Json,
     commit::{Proposal, Record},
@@ -44,13 +49,7 @@ impl Method {
     }
 
     fn basis(&self) -> Vec<SourceRef> {
-        self.sources()
-            .iter()
-            .map(|seq| SourceRef {
-                id: format!("record:{seq}"),
-                revision: 1,
-            })
-            .collect()
+        self.sources().iter().copied().map(record).collect()
     }
 
     pub fn proposal(&self, at: At) -> Proposal {
@@ -156,12 +155,7 @@ pub(super) fn evidence(rows: &[Record], suggestions: &[Suggestion]) -> Vec<u64> 
     for row in rows.iter().rev() {
         if row.proposal.kind == kind::CLAIM && needed.remove(&row.seq) {
             ids.push(row.seq);
-            needed.extend(
-                row.proposal
-                    .made_from
-                    .iter()
-                    .filter_map(|r| r.id.strip_prefix("record:")?.parse::<u64>().ok()),
-            );
+            needed.extend(row.proposal.made_from.iter().filter_map(|r| number(&r.id)));
         }
     }
     ids.reverse();

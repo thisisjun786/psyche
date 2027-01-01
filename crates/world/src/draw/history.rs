@@ -1,21 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{draft::parse, request::WINDOW};
+use crate::stream::{number, source};
 use psys_outlets::{At, commit::Record, outlets::SourceRef, run::WorkerError};
 use serde_json::{Value, json};
 
-pub(super) fn source(record: &Record) -> SourceRef {
-    SourceRef {
-        id: format!("record:{}", record.seq),
-        revision: 1,
-    }
-}
-
 pub(super) fn is_record(source: &SourceRef) -> bool {
-    source.revision == 1
-        && source
-            .id
-            .strip_prefix("record:")
-            .is_some_and(|n| n.parse::<u64>().is_ok())
+    source.revision == 1 && number(source).is_some()
 }
 
 fn detail<'a>(r: &Record, body: &'a Value, id: &str) -> Option<&'a str> {
@@ -38,7 +28,7 @@ pub(super) fn day_observation(
         return Ok(None);
     };
     let at = record.proposal.at.0;
-    let src = source(record);
+    let src = source(record.seq);
     let mut item = json!({
         "event_ref":format!("{}@{}", src.id, src.revision),
         "occurred_at":at, "learned_at":at, "how":"witnessed", "detail":text
@@ -83,7 +73,7 @@ pub(super) fn meeting(
             };
             if events.len() < WINDOW {
                 events.push(json!({"at":r.proposal.at.0,"detail":text}));
-                basis.push(source(r));
+                basis.push(source(r.seq));
             }
             if last.is_none()
                 && let Some(updates) = body["peer_updates"].as_array()
@@ -92,7 +82,7 @@ pub(super) fn meeting(
                     .find(|u| u["agent_id"] == id && u["peer_agent_id"] == peer)
             {
                 last = Some(update.clone());
-                basis.push(source(r));
+                basis.push(source(r.seq));
             }
             if events.len() == WINDOW && last.is_some() {
                 break;

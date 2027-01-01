@@ -4,7 +4,7 @@ use crate::{
     draw::draft::parse,
     life::VILLAGE,
     space::Reality,
-    stream::{Fold, Seen},
+    stream::{Fold, Seen, source},
     voices::{Ended, Scene, Spoke},
 };
 use serde_json::Value;
@@ -43,10 +43,7 @@ pub(crate) fn ended(record: &Record) -> Result<Option<Ended>, WorkerError> {
             reality: Reality::Fiction,
             agents: items(&body["witnesses"]).iter().filter_map(text).collect(),
         },
-        record: SourceRef {
-            id: format!("record:{}", record.seq),
-            revision: 1,
-        },
+        record: source(record.seq),
         what: text(&body["summary"]),
         spoke: items(&body["peer_updates"])
             .iter()

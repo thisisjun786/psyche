@@ -159,7 +159,8 @@ pub(super) struct Shelf {
     baseline: BTreeMap<String, Versions>,
     /// When each version was read by a model.
     read: Vec<At>,
-    pub pinned: BTreeMap<(String, u64), Pinned>,
+    /// Every version of each original by its number.
+    pub pinned: BTreeMap<String, BTreeMap<u64, Pinned>>,
     /// By original, version and try.
     pub looked: BTreeMap<(String, u64, u64), Looked>,
 }
@@ -229,18 +230,19 @@ impl Fold for Shelf {
                     grasp: None,
                     answer: None,
                 };
-                self.pinned.insert((pin.id, pin.number), pinned);
+                let versions = self.pinned.entry(pin.id).or_default();
+                versions.insert(pin.number, pinned);
             }
             "space_grasp" => {
                 let about: About = read(seq, body)?;
                 self.read.push(At(about.asked));
-                if let Some(pinned) = self.pinned.get_mut(&(about.id, about.number)) {
+                if let Some(pinned) = self.at(&about.id, about.number) {
                     pinned.grasp = Some((seq, about.grasp));
                 }
             }
             "space_research" => {
                 let stage: Stage = read(seq, body)?;
-                let pinned = self.pinned.get_mut(&(stage.id.clone(), stage.number));
+                let pinned = self.at(&stage.id, stage.number);
                 if let (Some(pinned), Some(text)) = (pinned, stage.text) {
                     pinned.answer = Some((seq, text));
                 }
@@ -261,26 +263,26 @@ impl Fold for Shelf {
 }
 
 impl Shelf {
-    /// Every version of one original, the oldest first.
-    fn of<'a>(&'a self, id: &'a str) -> impl DoubleEndedIterator<Item = &'a Pinned> {
-        let all = (id.to_owned(), 0)..=(id.to_owned(), u64::MAX);
-        self.pinned.range(all).map(|(_, pinned)| pinned)
+    fn at(&mut self, id: &str, number: u64) -> Option<&mut Pinned> {
+        self.pinned.get_mut(id)?.get_mut(&number)
     }
 
-    pub fn newest(&self, pinned: &Pinned) -> bool {
-        self.of(&pinned.id)
-            .next_back()
-            .is_some_and(|last| last.number == pinned.number)
+    /// The last version of every original.
+    pub fn newest(&self) -> impl Iterator<Item = &Pinned> {
+        let last = self.pinned.values().filter_map(BTreeMap::last_key_value);
+        last.map(|(_, pinned)| pinned)
+    }
+
+    fn last(&self, id: &str) -> Option<&Pinned> {
+        Some(self.pinned.get(id)?.last_key_value()?.1)
     }
 
     /// The quotes that hold as of the last version that was read before `number`.
     fn standing(&self, id: &str, number: u64) -> Vec<String> {
         let mut standing = Vec::<String>::new();
-        for (_, grasp) in self
-            .of(id)
-            .take_while(|pinned| pinned.number < number)
-            .filter_map(|pinned| pinned.grasp.as_ref())
-        {
+        let before = self.pinned.get(id).into_iter();
+        let before = before.flat_map(|versions| versions.range(..number));
+        for (_, grasp) in before.filter_map(|(_, pinned)| pinned.grasp.as_ref()) {
             let replaced = grasp.facts.iter().filter_map(|fact| fact.replaces.as_ref());
             let gone: BTreeSet<_> = replaced.chain(&grasp.ended).collect();
             standing.retain(|quote| !gone.contains(quote));
@@ -325,7 +327,9 @@ impl Reader {
     /// # Errors
     /// The seat could not be read.
     pub async fn pinned(&self) -> Result<Vec<Pinned>, WorkerError> {
-        let mut all: Vec<_> = self.seen().await?.state.pinned.values().cloned().collect();
+        let seen = self.seen().await?;
+        let versions = seen.state.pinned.values();
+        let mut all: Vec<_> = versions.flat_map(BTreeMap::values).cloned().collect();
         all.sort_by_key(|pinned| pinned.seq);
         Ok(all)
     }
@@ -502,7 +506,7 @@ impl Board {
             return Ok(Some(Todo::Ready(step, vec![proposal])));
         };
         let changed = |(id, version): &(&String, &String)| {
-            let known = seen.state.of(id).next_back().map(|pinned| &pinned.digest);
+            let known = seen.state.last(id).map(|pinned| &pinned.digest);
             known.or_else(|| baseline.get(*id)) != Some(*version)
         };
         let changed: Vec<_> = there.iter().filter(changed).collect();
@@ -522,7 +526,7 @@ impl Board {
                 + 1;
             let sources = vec![root(id), version(self.space.id(), id, number)];
             // An older file that was put back keeps its old date, but it came after the last one.
-            let last = seen.state.of(id).next_back();
+            let last = seen.state.last(id);
             let back = last.is_some_and(|last| original.at <= last.at);
             let at = if back { now } else { original.at };
             let body = json!({"id":id,"place":place,"number":number,"address":original.address,
@@ -547,8 +551,7 @@ impl Board {
             return Ok(None);
         }
         // A version that was overtaken before anyone read it costs no call.
-        let unread = |pinned: &&Pinned| pinned.grasp.is_none() && shelf.newest(pinned);
-        let open = shelf.pinned.values().filter(unread);
+        let open = shelf.newest().filter(|pinned| pinned.grasp.is_none());
         let Some(pinned) = open.min_by_key(|pinned| pinned.seq) else {
             return Ok(None);
         };

@@ -3,7 +3,7 @@
 //! edition and the observations made before a subject qualified for a page.
 use super::{Engine, error, kind, ledger::Ledger, material::evidence, order::Numbers, record};
 use crate::mind::{
-    claim::{Claim, Kind, Ref},
+    claim::{Claim, Kind, Ref, number},
     ports::Item,
     thought::Material,
 };
@@ -99,11 +99,7 @@ impl Engine {
                 let page = &ledger.rows[i];
                 near.insert(page.seq);
                 for source in &page.proposal.made_from {
-                    let Some(n) = source
-                        .id
-                        .strip_prefix("record:")
-                        .and_then(|id| id.parse().ok())
-                    else {
+                    let Some(n) = number(&source.id) else {
                         continue;
                     };
                     if topic.claims.binary_search(&n).is_ok() {

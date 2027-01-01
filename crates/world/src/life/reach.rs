@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a character has to tell the person who comes back.
 use super::{ask, clock, judge, known, ledger::*, meet};
-use psys_outlets::outlets::{Note, Seen, SourceRef};
+use crate::stream::source;
+use psys_outlets::outlets::{Note, Seen};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
@@ -30,13 +31,7 @@ fn aside(name: &str) -> String {
 fn note(setting: &Setting, now: Ms, text: &str, records: BTreeSet<Seq>) -> Note {
     Note {
         text: ask::as_told(setting, text, now),
-        from: records
-            .into_iter()
-            .map(|seq| SourceRef {
-                id: format!("record:{seq}"),
-                revision: 1,
-            })
-            .collect(),
+        from: records.into_iter().map(source).collect(),
         seen: Seen::ModelOnly,
     }
 }

@@ -146,6 +146,23 @@ pub(crate) fn code_mode(parts: &mut psys_runtime::Parts) -> Result<(), Failure> 
     Ok(())
 }
 
+/// Let children of a door that checks work in a disposable copy.
+pub(crate) fn copying(
+    plain: Arc<ChildHands>,
+    dir: &Path,
+    reach: Reach,
+    copies: psys_kit::copies::Copies,
+) -> Result<Arc<ChildHands>, Failure> {
+    Ok(psys_kit::children::copying(
+        plain,
+        dir,
+        &worker()?,
+        &private()?,
+        reach.child(),
+        copies,
+    )?)
+}
+
 pub(crate) fn children(
     parent: &ChildGrant,
     dir: &Path,

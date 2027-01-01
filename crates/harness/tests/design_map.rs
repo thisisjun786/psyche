@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs, io};
 
-use psys_method::design_map::{
+use psys_harness::design_map::{
     Checkout, Decision, DecisionKind, DesignMap, Dialogue, Error, Format, Issue, Proof, Status,
 };
-use psys_method::kit::{Check, Evidence, Judgment, Scenario};
+use psys_harness::{CardView, Criterion};
 use serde_json::{Value, json};
 
 const DRAFT: &str = "berths/assign-by-draft";
@@ -659,113 +659,61 @@ fn a_record_keeps_private_or_overlong_text_and_unknown_cards_out() {
 }
 
 #[test]
-fn only_this_cards_passed_checks_and_a_real_proof_verify_it() {
+fn only_this_cards_proved_lines_and_a_real_proof_verify_it() {
     let harbor = Harbor::new();
     let map = harbor.load().unwrap();
     let map = map.link_issue(&harbor, DRAFT, 31).unwrap();
-    let scenario = Scenario {
-        domain: "harbor",
-        kind: "design-map",
-    };
-    let done = &map.item(DRAFT).unwrap().done_when;
-    let mut evidence = Evidence {
-        kit_id: DRAFT,
-        scenario,
-        artifacts: BTreeMap::new(),
-        judgments: done
-            .iter()
-            .map(|c| (c.as_str(), Judgment::Passed))
-            .collect(),
+    let lines = map.checks(DRAFT).unwrap();
+    let mut card = CardView {
+        id: DRAFT.into(),
+        lines: lines.into_iter().map(|line| (line, true)).collect(),
     };
     let proof = Proof {
         commit: "4567def".into(),
         checked_at: "2026-02-20".into(),
         evidence: "cargo test -p berths: 14 passed".into(),
     };
-    let next = map.verify(&harbor, DRAFT, &evidence, &proof, None).unwrap();
-    let card = next.item(DRAFT).unwrap();
-    assert_eq!(card.status, Status::Verified);
-    assert_eq!(card.proof.as_ref(), Some(&proof));
-    assert_eq!(card.current_gap, None);
+    let next = map.verify(&harbor, &card, &proof, None).unwrap();
+    let verified = next.item(DRAFT).unwrap();
+    assert_eq!(verified.status, Status::Verified);
+    assert_eq!(verified.proof.as_ref(), Some(&proof));
+    assert_eq!(verified.current_gap, None);
     let limited = map
-        .verify(&harbor, DRAFT, &evidence, &proof, Some("One quay."))
+        .verify(&harbor, &card, &proof, Some("One quay."))
         .unwrap();
     let gap = &limited.item(DRAFT).unwrap().current_gap;
     assert_eq!(gap.as_deref(), Some("One quay."));
 
-    let refused = |evidence: &Evidence<'_>| {
+    let refused = |card: &CardView| {
         matches!(
-            map.verify(&harbor, DRAFT, evidence, &proof, None),
+            map.verify(&harbor, card, &proof, None),
             Err(Error::Unverified(_))
         )
     };
-    evidence.kit_id = LIST;
-    assert!(refused(&evidence));
-    evidence.kit_id = DRAFT;
-    evidence.judgments.insert(&done[1], Judgment::Failed);
-    assert!(refused(&evidence));
-    evidence.judgments.remove(done[1].as_str());
-    assert!(refused(&evidence));
+    // Proof of another card, a line without proof, and a line that is missing.
+    let other = CardView {
+        id: "access/desk-only-moves".into(),
+        ..card.clone()
+    };
+    assert!(refused(&other));
+    card.lines[1].1 = false;
+    assert!(refused(&card));
+    let line = card.lines.remove(1).0;
+    assert!(refused(&card));
+    // The map asks for something else by now.
+    let old = Criterion::read("An older line (test)");
+    card.lines.insert(1, (old, true));
+    assert!(refused(&card));
 
-    evidence.judgments.insert(&done[1], Judgment::Passed);
+    card.lines[1].0 = line;
     let vague = Proof {
         commit: "HEAD".into(),
         ..proof.clone()
     };
     assert!(matches!(
-        map.verify(&harbor, DRAFT, &evidence, &vague, None),
+        map.verify(&harbor, &card, &vague, None),
         Err(Error::Refused(_))
     ));
-}
-
-#[test]
-fn a_file_line_needs_the_file_and_a_test_line_needs_a_judgment() {
-    const TEST: &str = "The draft picks a berth (test)";
-    const FILE: &str = "The berth table is committed (file)";
-    let mut harbor = Harbor::new();
-    let mut raw: Value = serde_json::from_str(&fixture("map.json")).unwrap();
-    let cards = raw["items"].as_array_mut().unwrap();
-    let card = cards.iter_mut().find(|card| card["id"] == DRAFT).unwrap();
-    card["done_when"] = json!([TEST, FILE]);
-    harbor
-        .0
-        .insert(".design-map/map.json".into(), raw.to_string());
-    let map = harbor.load().unwrap();
-    let map = map.link_issue(&harbor, DRAFT, 31).unwrap();
-    assert_eq!(
-        map.checks(DRAFT).unwrap(),
-        [Check::KitJudgment(TEST), Check::NonEmptyArtifact(FILE)]
-    );
-
-    let proof = Proof {
-        commit: "4567def".into(),
-        checked_at: "2026-02-20".into(),
-        evidence: "cargo test -p berths: 14 passed".into(),
-    };
-    let verify = |judged: &[&'static str], files: &[(&'static str, &'static [u8])]| {
-        let evidence = Evidence {
-            kit_id: DRAFT,
-            scenario: Scenario {
-                domain: "harbor",
-                kind: "design-map",
-            },
-            artifacts: files.iter().copied().collect(),
-            judgments: judged.iter().map(|c| (*c, Judgment::Passed)).collect(),
-        };
-        map.verify(&harbor, DRAFT, &evidence, &proof, None)
-    };
-    let table = b"berth,draft".as_slice();
-    let next = verify(&[TEST], &[(FILE, table)]).unwrap();
-    assert_eq!(next.item(DRAFT).unwrap().status, Status::Verified);
-    for refused in [
-        // Saying that the file is there proves nothing, and neither does an empty one.
-        verify(&[TEST, FILE], &[]),
-        verify(&[TEST, FILE], &[(FILE, b"")]),
-        // A file is no test result.
-        verify(&[], &[(TEST, table), (FILE, table)]),
-    ] {
-        assert!(matches!(refused, Err(Error::Unverified(_))));
-    }
 }
 
 #[test]

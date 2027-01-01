@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Journals and ledgers as they are, turned into steps.
 use psys_corpus::{
-    journal::{Session, episode_id, session_of},
+    journal::{Session, episode_id, original, session_of},
     seat::Stream,
 };
 use psys_outlets::corpus::{Step, *};
@@ -192,6 +192,52 @@ fn reading_goes_on_after_the_last_line_and_ends_up_the_same() {
 }
 
 #[test]
+fn a_journal_tells_when_words_were_read_and_what_a_summary_left() {
+    let mut events: Vec<_> = conversation().into_iter().map(|item| item.event).collect();
+    events.truncate(3);
+    events.insert(1, Entry::Placed(MessageId(1)));
+    events.insert(2, Entry::Loop(events::Event::Ready { attempt: 1 }));
+    events.push(Entry::Pending { id: "c1".into() });
+    let note = Note {
+        text: "a secret note".into(),
+        from: Vec::new(),
+        seen: Seen::Everyone,
+    };
+    events.push(Entry::Note("plug".into(), note.clone()));
+    events.push(Entry::Shortened(Shortened {
+        cut: 7,
+        summary: "a secret summary".into(),
+        views: Vec::new(),
+        from: Vec::new(),
+        reason: String::new(),
+        marked: true,
+        anchors: Anchors {
+            open_calls: vec!["c1".into()],
+            ..Anchors::default()
+        },
+        notes: vec![note],
+    }));
+    let (key, items) = (key("talk"), items(events));
+    let batch = session(&key, &items).pages(None, 100).next().unwrap();
+    let steps = &batch.observations[0].steps;
+    let facts = |position: u64| -> serde_json::Value {
+        let mut steps = steps.iter();
+        let step = steps.find(|step| step.address.position == position);
+        serde_json::from_str(&step.unwrap().body.0).unwrap()
+    };
+    assert_eq!(facts(1)["message"], 1);
+    assert_eq!(
+        facts(2),
+        serde_json::json!({"stage": "placed", "message": 1})
+    );
+    assert_eq!(facts(6)["stage"], "pending");
+    assert_eq!(facts(8)["kept"], serde_json::json!([5, 6]));
+    let refs = steps.last().unwrap().refs.iter();
+    let roles: Vec<_> = refs.map(|reference| &*reference.role).collect();
+    assert_eq!(roles, ["summary", "note"]);
+}
+
+#[test]
 fn lines_of_a_fork_stay_steps_of_the_first_conversation() {
     let (key, items) = (key("fork"), conversation());
     let fork = Session {
@@ -207,6 +253,15 @@ fn lines_of_a_fork_stay_steps_of_the_first_conversation() {
         .steps;
     let positions: Vec<_> = steps.iter().map(|step| step.address.position).collect();
     assert_eq!(positions, [7, 8]);
+    // Its answers say that something stands before them.
+    let fork = Session {
+        inherited: 1,
+        ..session(&key, &items)
+    };
+    let batch = fork.pages(None, 100).next().unwrap();
+    let steps = &batch.observations[0].steps;
+    let answer = steps.iter().find(|step| step.kind == StepKind::Answer);
+    assert!(answer.unwrap().body.0.contains(r#""inherited":1"#));
 }
 
 #[test]
@@ -315,4 +370,45 @@ fn a_call_of_an_engine_belongs_to_the_step_it_was_made_for() {
     assert_eq!(asked.episode.id, done.observations[0].episode.id);
     assert_eq!(asked.steps[0].module, Module::Clotho);
     assert_eq!(asked.steps[0].call.as_ref().unwrap().route(), "stencil");
+}
+
+#[test]
+fn an_original_is_named_after_the_store_it_stands_in() {
+    let sources = [
+        ("line/{}/1/0", Original::Session),
+        ("record:1", Original::Record),
+        ("capture:1", Original::Capture),
+        ("git:notes/tides.md/7@0a1b", Original::Git),
+        ("slack:C1/2", Original::Ingest),
+    ];
+    for (id, store) in sources {
+        let source = SourceRef {
+            id: id.into(),
+            revision: 3,
+        };
+        let here = SourceRef {
+            id: format!("seat/{id}"),
+            revision: 3,
+        };
+        assert_eq!(original(&source, "seat"), Target::Original(store, here));
+        assert_eq!(Original::parse(store.name()), Some(store));
+    }
+    // What an engine made from a document in Git says so.
+    let owner = Owner::new("desk", "person", "agent").unwrap();
+    let stream = Stream {
+        seat: "seat",
+        engine: "moirai",
+        owner: &owner,
+    };
+    let document = SourceRef {
+        id: "git:notes/tides.md/7@0a1b".into(),
+        revision: 1,
+    };
+    let records = [record(1, "learn/1", "mind_claim", vec![document])];
+    let batch = stream.finished(&[(1, StepKey("learn/1".into()))], &records, At(5));
+    let made_from = &batch.observations[0].steps[0].refs[1];
+    assert!(matches!(
+        &made_from.target,
+        Target::Original(Original::Git, _)
+    ));
 }

@@ -111,6 +111,25 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
     Ok(Exit::Success)
 }
 
+/// The reranking model of this computer, for the owner to run by hand.
+///
+/// # Errors
+/// Says how to get it if it is not here.
+pub(crate) fn reranker() -> Result<Arc<dyn Rerank>, Failure> {
+    let settings = Settings::read(|name| env::var_os(name))?;
+    let Source::Local(id) = &settings.judge else {
+        return Err(Failure::new(Exit::Config, format!("{JUDGE} is off")));
+    };
+    let mut failed = Vec::new();
+    let model = opened(JUDGE, &settings, &mut failed, |cache| {
+        Ok(Arc::new(Shortlist(LocalJudge::open(cache, id)?)) as _)
+    })?;
+    model.ok_or_else(|| {
+        let why = failed.join("; ");
+        Failure::new(Exit::Config, format!("{why}. Run psyche models fetch"))
+    })
+}
+
 /// Models that a host attaches to Moirai. The default has none. Any provider
 /// works. A durable index of another vector size is left out of the session.
 #[derive(Clone, Default)]

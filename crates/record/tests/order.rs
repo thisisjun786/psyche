@@ -134,6 +134,7 @@ fn started(id: &str) -> Entry {
         grant: grant(),
         carry: None,
         route: None,
+        brief: None,
     })
 }
 fn settled(id: &str) -> Entry {

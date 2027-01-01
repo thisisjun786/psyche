@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The real binary with PostgreSQL: a conversation is collected beside the
 //! ledger, and one that cannot be collected goes on as if nothing happened.
+#[path = "support/database.rs"]
+mod database;
 #[allow(dead_code)]
 mod support;
 
+use database::{connect, database, number};
 use psys_mock_gateway::{MockGateway, Reply, Request};
 use serde_json::json;
 use std::{
@@ -12,7 +15,6 @@ use std::{
     process::{Command, Output},
     time::{Duration, Instant},
 };
-use tokio_postgres::Client;
 
 const CORE: &str = "core:
   engines: {required: [lachesis]}
@@ -56,39 +58,6 @@ fn psyche(home: &Path, gateway: &MockGateway, url: &str) -> Command {
 fn talk(mut command: Command, words: &str) -> Output {
     command.args(["run", "--model", "fixture", "--wait-engines"]);
     command.args(["--session", "talk", words]).output().unwrap()
-}
-
-async fn connect(url: &str) -> Client {
-    let (config, _) = psys_ledger_pg::local_config(url).unwrap();
-    let (db, driver) = config.connect(tokio_postgres::NoTls).await.unwrap();
-    tokio::spawn(driver);
-    db
-}
-
-/// A fresh database for the test, which goes even if the test fails.
-async fn database<F: Future<Output = ()> + Send + 'static>(
-    name: &str,
-    test: impl FnOnce(String) -> F,
-) {
-    let base = std::env::var("PSYCHE_RECOVERY_TEST_URL").expect("disposable local PostgreSQL 18");
-    let admin = connect(&base).await;
-    let name = format!("corpus_{name}_{}", std::process::id());
-    let make = format!("CREATE DATABASE {name}");
-    admin.batch_execute(&make).await.unwrap();
-    let url = match base.contains("://") {
-        true => format!("{base}?dbname={name}"),
-        false => format!("{base} dbname={name}"),
-    };
-    let (config, _) = psys_ledger_pg::local_config(&url).unwrap();
-    psys_ledger_pg::PostgresSeat::prepare(config).await.unwrap();
-    let result = tokio::spawn(test(url)).await;
-    let drop = format!("DROP DATABASE {name} WITH (FORCE)");
-    admin.batch_execute(&drop).await.unwrap();
-    result.unwrap();
-}
-
-async fn number(db: &Client, sql: &str) -> i64 {
-    db.query_one(sql, &[]).await.unwrap().get(0)
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -182,6 +151,107 @@ async fn a_conversation_is_collected_once_and_can_be_rated() {
         let doctor = doctor.arg("doctor").output().unwrap();
         let text = String::from_utf8(doctor.stdout).unwrap();
         assert!(text.contains("behind the conversations"), "{text}");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires PostgreSQL"]
+async fn the_owner_takes_out_files_and_deletes_what_was_collected() {
+    database("files", |url| async move {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        product(home, "");
+        let gateway = gateway();
+        for words in ["Please call me Captain.", "My locker number is 4417."] {
+            let output = talk(psyche(home, &gateway, &url), words);
+            assert!(output.status.success(), "{output:?}");
+        }
+        let corpus = |words: &[&str]| {
+            let mut command = psyche(home, &gateway, &url);
+            // Turning the collection off keeps nobody from what it has.
+            command.env("PSYCHE_CORPUS", "off").arg("corpus");
+            let output = command.args(words).output().unwrap();
+            let text = String::from_utf8_lossy(&output.stdout).into_owned();
+            (output.status.success(), text, output)
+        };
+        let out = home.join("out");
+        let read = |folder: &Path, format: &str| -> String {
+            let split = ["train", "holdout"].map(|split| {
+                fs::read_to_string(folder.join(format!("{split}.{format}.jsonl"))).unwrap()
+            });
+            split.concat()
+        };
+        for format in ["sft", "atif", "dpo", "reranker"] {
+            let (done, said, output) = corpus(&["export", format, out.to_str().unwrap()]);
+            assert!(done, "{output:?}");
+            assert!(said.contains("version 1 has"), "{said}");
+            // Both requests were made again from the journal and had the front
+            // that their receipts tell.
+            if format != "reranker" {
+                assert!(said.contains("2 requests are the ones"), "{said}");
+                assert!(!said.contains(" front"), "{said}");
+            }
+        }
+        let sft = read(&out, "sft");
+        assert!(
+            sft.contains("Please call me Captain.") && sft.contains("DONE"),
+            "{sft}"
+        );
+        assert!(sft.contains("Trusts tide tables"), "{sft}");
+        assert!(read(&out, "atif").contains("ATIF-v2.0"));
+        // Files are never written over.
+        let (done, ..) = corpus(&["export", "sft", out.to_str().unwrap()]);
+        assert!(!done);
+        let db = connect(&url).await;
+        let noted = "SELECT count(*) FROM psyche_corpus.datasets";
+        assert_eq!(number(&db, noted).await, 4);
+
+        // A connection that is not wanted leaves nothing of its turns.
+        let other = home.join("other");
+        let (done, said, _) = corpus(&[
+            "export",
+            "sft",
+            other.to_str().unwrap(),
+            "--route",
+            "elsewhere",
+        ]);
+        assert!(done && said.contains(" route"), "{said}");
+        assert_eq!(read(&other, "sft"), "");
+
+        // What the person deletes in the conversation is in no later file.
+        assert!(sft.contains("4417"));
+        let gone = talk(psyche(home, &gateway, &url), "Forget my locker number");
+        assert!(gone.status.success(), "{gone:?}");
+        let after = home.join("after");
+        let (done, said, _) = corpus(&["export", "atif", after.to_str().unwrap()]);
+        assert!(done && said.contains(" gone"), "{said}");
+        let rest = read(&after, "atif");
+        assert!(rest.contains("Captain") && !rest.contains("4417"), "{rest}");
+
+        // No model is here to order anything again, and nobody is asked instead.
+        let asked = gateway.requests().len();
+        let (done, _, output) = corpus(&["replay"]);
+        assert!(!done);
+        let why = String::from_utf8_lossy(&output.stderr);
+        assert!(why.contains("psyche models fetch"), "{why}");
+        assert_eq!(gateway.requests().len(), asked);
+
+        let steps = "SELECT count(*) FROM psyche_corpus.steps WHERE stream LIKE 'session/%'";
+        let lines = "SELECT count(*) FROM psyche_session.lines";
+        let kept = number(&db, lines).await;
+        assert!(number(&db, steps).await > 0);
+        let (done, said, _) = corpus(&["forget", "talk"]);
+        assert!(done && said.starts_with("Deleted 1 episodes"), "{said}");
+        assert_eq!(number(&db, steps).await, 0);
+        assert_eq!(number(&db, lines).await, kept);
+        let (done, ..) = corpus(&["forget"]);
+        assert!(!done);
+        let (done, ..) = corpus(&["forget", "--all"]);
+        assert!(done);
+        let mine = "SELECT count(*) FROM psyche_corpus.episodes e
+            JOIN psyche_corpus.scopes s ON s.id=e.scope WHERE s.agent='mara'";
+        assert_eq!(number(&db, mine).await, 0);
     })
     .await;
 }

@@ -4,7 +4,10 @@
 //!
 //! Signing gives the right to the bytes, so ask the [`Catalog`](super::catalog::Catalog) first who holds them, and let
 //! it record an upload once it is complete.
-use super::{ADDRESS_LIFE, Bucket, BuiltIn, LargeFiles, Reading, Sha256, TakeError, chunks};
+use super::{
+    ADDRESS_LIFE, Bucket, BuiltIn, LargeFiles, LargeFilesError, Reading, Sha256, StoreError,
+    TRANSFER_LIMIT, TakeError, chunks,
+};
 use axum::{
     Router,
     body::Body,
@@ -14,14 +17,20 @@ use axum::{
     routing::get,
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use futures_util::StreamExt as _;
 use hmac::{Hmac, KeyInit, Mac};
-use std::io::SeekFrom;
+use std::io::{self, SeekFrom};
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
 use url::Url;
+use uuid::Uuid;
+
+/// How long a signed address is good for, in seconds.
+pub const LIFE: u64 = ADDRESS_LIFE.as_secs();
+const CONNECT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// An object that a signed address is for.
 #[derive(Clone, Copy, Debug)]
@@ -65,6 +74,39 @@ impl Transfers {
         Self { files, base, key }
     }
 
+    /// Addresses that end with this process. Ask [`Self::reached`] for their place.
+    #[must_use]
+    pub fn fresh(files: Arc<LargeFiles>) -> Self {
+        let mut key = [0; 32];
+        for half in key.chunks_mut(16) {
+            half.copy_from_slice(Uuid::new_v4().as_bytes());
+        }
+        let base = Url::parse("http://localhost").expect("an address");
+        Self::new(files, base, key)
+    }
+
+    /// The same signatures for a program that reached the host with these headers.
+    /// Only it knows under which name and through which tunnel. `path` is where
+    /// the host mounts [`Self::router`]. `None` without a usable `Host`.
+    #[must_use]
+    pub fn reached(&self, headers: &HeaderMap, path: &str) -> Option<Self> {
+        let text = |name: &str| headers.get(name)?.to_str().ok();
+        // A proxy that ends TLS says so.
+        let scheme = match text("x-forwarded-proto") {
+            Some("https") => "https",
+            _ => "http",
+        };
+        let host = text("host")?;
+        let mut base = Url::parse(&format!("{scheme}://{host}")).ok()?;
+        let plain = base.username().is_empty() && base.path() == "/" && base.query().is_none();
+        base.set_path(path);
+        plain.then(|| Self {
+            files: Arc::clone(&self.files),
+            base,
+            key: self.key,
+        })
+    }
+
     fn signature(&self, method: &str, object: &Object<'_>, until: u64) -> Hmac<sha2::Sha256> {
         let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&self.key)
             .expect("HMAC takes a key of any length");
@@ -100,7 +142,7 @@ impl Transfers {
     pub fn download(&self, object: &Object<'_>) -> Signed {
         let url = self.files.download(object.bucket, &object.sha256);
         Signed {
-            url: url.unwrap_or_else(|| self.sign("GET", object, now() + ADDRESS_LIFE.as_secs())),
+            url: url.unwrap_or_else(|| self.sign("GET", object, now() + LIFE)),
             headers: Vec::new(),
         }
     }
@@ -117,7 +159,7 @@ impl Transfers {
                 headers: upload.headers.into(),
             },
             None => Signed {
-                url: self.sign("PUT", object, now() + ADDRESS_LIFE.as_secs()),
+                url: self.sign("PUT", object, now() + LIFE),
                 headers: vec![("content-type", object.mime.to_owned())],
             },
         }
@@ -126,7 +168,7 @@ impl Transfers {
     /// The routes of the built-in store. Without a signature they answer nothing.
     pub fn router(self: Arc<Self>) -> Router {
         Router::new()
-            .route("/{bucket}/{sha256}", get(send).put(receive))
+            .route("/{bucket}/{sha256}", get(read_out).put(receive))
             .with_state(self)
     }
 
@@ -151,6 +193,67 @@ impl Transfers {
         }
         let store = self.files.streamed().ok_or(StatusCode::NOT_FOUND)?;
         Ok((object, store))
+    }
+}
+
+/// A client for `address`, which can be a tunnel on this computer.
+pub(crate) fn client(address: &Url) -> reqwest::ClientBuilder {
+    let http = crate::http_client::builder()
+        .connect_timeout(CONNECT)
+        .timeout(TRANSFER_LIMIT);
+    let here = match address.host() {
+        Some(url::Host::Ipv4(at)) => at.is_loopback(),
+        Some(url::Host::Ipv6(at)) => at.is_loopback(),
+        Some(url::Host::Domain(name)) => name == "localhost",
+        None => false,
+    };
+    // A proxy for the web cannot reach this computer.
+    if here { http.no_proxy() } else { http }
+}
+
+/// Send a file to a signed address, with the headers that came with it.
+///
+/// # Errors
+/// The store did not take the file.
+pub async fn send(
+    address: Url,
+    headers: impl IntoIterator<Item = (String, String)>,
+    file: File,
+    size: u64,
+) -> Result<(), LargeFilesError> {
+    let http = client(&address).build()?;
+    let mut request = http
+        .put(address)
+        .header(header::CONTENT_LENGTH, size)
+        .body(reqwest::Body::wrap_stream(chunks(file)));
+    for (name, value) in headers {
+        request = request.header(name, value);
+    }
+    match request.send().await?.status() {
+        status if status.is_success() => Ok(()),
+        status => Err(LargeFilesError::Status(status)),
+    }
+}
+
+/// Read an object from a signed address, checked as [`LargeFiles::open`] does.
+///
+/// # Errors
+/// Nothing answers there, or not with an object of this size.
+pub async fn open(address: Url, sha256: &Sha256, size: u64) -> Result<Reading, StoreError> {
+    let http = client(&address).build().map_err(LargeFilesError::from)?;
+    let answer = http.get(address).send().await;
+    let answer = answer.map_err(LargeFilesError::from)?;
+    match answer.status() {
+        StatusCode::OK if answer.content_length().is_some_and(|len| len != size) => {
+            Err(StoreError::Differs(*sha256))
+        }
+        StatusCode::OK => {
+            let bytes = answer.bytes_stream();
+            let bytes = bytes.map(|chunk| chunk.map(Into::into).map_err(io::Error::other));
+            Ok(Reading::new(bytes.boxed(), *sha256, size))
+        }
+        StatusCode::NOT_FOUND => Err(StoreError::Missing(*sha256)),
+        status => Err(LargeFilesError::Status(status).into()),
     }
 }
 
@@ -206,7 +309,7 @@ fn guarded(object: &Object<'_>) -> HeaderMap {
     headers
 }
 
-async fn send(
+async fn read_out(
     State(transfers): State<Arc<Transfers>>,
     method: Method,
     Path(path): Path<(String, String)>,
@@ -342,6 +445,38 @@ mod tests {
         assert_eq!(checked(&other, now() + 60), Ok(5));
         assert_eq!(checked(&other, now() - 1), Err(StatusCode::FORBIDDEN));
         assert_eq!(checked(&transfers, now() + 60), Err(StatusCode::FORBIDDEN));
+    }
+
+    #[test]
+    fn an_address_leads_back_the_way_the_request_came() {
+        let transfers = Transfers::fresh(Arc::new(LargeFiles::built_in("unused".into())));
+        let object = Object {
+            bucket: Bucket::Files,
+            sha256: Sha256([7; 32]),
+            size: 5,
+            mime: "",
+        };
+        let reached = |host: &str, scheme: Option<&str>| {
+            let mut headers = HeaderMap::new();
+            headers.insert("host", host.parse().unwrap());
+            if let Some(scheme) = scheme {
+                headers.insert("x-forwarded-proto", scheme.parse().unwrap());
+            }
+            let found = transfers.reached(&headers, "/large")?;
+            let url = found.download(&object).url;
+            Some(url[..url::Position::AfterPath].replace(&object.sha256.to_string(), "X"))
+        };
+        for (host, scheme, at) in [
+            ("127.0.0.1:7435", None, "http://127.0.0.1:7435"),
+            ("[::1]:7435", Some("http"), "http://[::1]:7435"),
+            ("files.example", Some("https"), "https://files.example"),
+        ] {
+            assert_eq!(reached(host, scheme), Some(format!("{at}/large/files/X")));
+        }
+        for host in ["", "a b", "me@files.example", "files.example/x"] {
+            assert_eq!(reached(host, None), None, "{host}");
+        }
+        assert!(transfers.reached(&HeaderMap::new(), "/large").is_none());
     }
 
     #[test]

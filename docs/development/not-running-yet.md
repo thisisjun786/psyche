@@ -23,7 +23,7 @@ The four server restart tests in `crates/seat-pg/tests/server.rs` need the priva
 
 The archive runs on macOS and ARM64 Linux only when [its workflow](../../.github/workflows/archive.yml) does: every week, and for a pull request that changes how it is built. No release publishes it yet.
 
-The running core does not mount the router for signed large-file addresses, and no worker uses the input cache yet. `crates/storage/tests/large_files.rs` runs both. The S3 tests use a mock bucket, not a real service.
+The tests of large files with an S3-compatible store, in `crates/storage/tests/large_files.rs` and `apps/psyche-core/tests/git/large.rs`, use a mock bucket that checks no signature. Nothing in CI runs against a real S3 service.
 
 ## Themis
 

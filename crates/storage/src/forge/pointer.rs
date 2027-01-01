@@ -77,6 +77,11 @@ impl Pointer {
         (self.form == Form::Own).then_some((sha256, self.size))
     }
 
+    /// The hash of the bytes, in either form.
+    pub fn named(&self) -> Result<Sha256, Error> {
+        self.sha256.parse().map_err(|_| super::invalid())
+    }
+
     /// Where Git LFS looks for the bytes, such as to send them with a push.
     /// `objects` is its folder, `.git/lfs/objects` unless someone moved it.
     pub fn object(&self, objects: &Path) -> PathBuf {

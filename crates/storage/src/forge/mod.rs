@@ -15,10 +15,14 @@ pub(crate) mod backup;
 mod changed_tests;
 #[cfg(unix)]
 mod files;
+#[cfg(unix)]
+pub mod folder;
 mod history;
 #[cfg(unix)]
 mod issues;
 mod large;
+#[cfg(unix)]
+mod lfs;
 #[cfg(unix)]
 mod passes;
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -44,6 +48,8 @@ pub use files::{Change, Entry, Text};
 #[cfg(unix)]
 pub use issues::{Issue, Remark};
 pub use large::Threshold;
+#[cfg(unix)]
+pub use lfs::Hub;
 #[cfg(unix)]
 pub use passes::Caller;
 #[cfg(unix)]
@@ -411,7 +417,7 @@ impl Forge {
         }
         let copy = dest.to_owned();
         area::aside(move || Ok(clone(&area.dir, &copy, &branch)?)).await?;
-        let filled = self.fill(dest).await;
+        let filled = self.fill(repo, dest).await;
         if filled.is_err() {
             // A copy with pointers left in it would look complete.
             fs::remove_dir_all(dest)?;

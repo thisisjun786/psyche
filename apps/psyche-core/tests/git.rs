@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The installed program as the only Git host: a person, an agent, a worker on
 //! another computer, a backup and an optional counterpart elsewhere.
+#[path = "git/large.rs"]
+mod large;
 #[path = "stop_work/rpc.rs"]
 #[expect(dead_code)]
 mod rpc;
@@ -136,7 +138,7 @@ impl Computer {
     }
 
     /// Change files of a working folder and commit them.
-    fn commit(&self, folder: &str, name: &str, text: &str) -> String {
+    fn commit(&self, folder: &str, name: &str, text: impl AsRef<[u8]>) -> String {
         let made = self.made.get() + 1;
         self.made.set(made);
         fs::write(self.at(folder).join(name), text).unwrap();

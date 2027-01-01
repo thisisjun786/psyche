@@ -5,6 +5,9 @@
 //! - `/git/{repository}.git`: what `git clone`, `fetch` and `push` speak
 //! - `/forge/files/{repository}/{path}`: `GET`, `PUT` and `DELETE` with `ETag`
 //! - `POST /forge/ask`: any [`Ask`] as JSON
+//! - `/git/{repository}.git/info/lfs`: where the files behind pointers are, if the
+//!   server keeps [large files](super::Forge::with_large_files). Their bytes are at
+//!   signed addresses under `/large-files`.
 //!
 //! A pass is the password of Git, under any name, or a bearer token.
 #![expect(
@@ -14,9 +17,9 @@
 use super::{
     Ask, Caller, ForgeError, Service,
     area::{aside, branch_name, tip},
-    command, git, invalid, output,
+    command, git, invalid, lfs, output,
 };
-use crate::recovery::Scratch;
+use crate::{large_files::transfer::Transfers, recovery::Scratch};
 use axum::{
     Json, Router,
     body::{Body, Bytes, to_bytes},
@@ -50,14 +53,16 @@ const STALL: Duration = Duration::from_secs(60);
 const CHUNK: usize = 64 * 1024;
 
 #[derive(Clone)]
-struct App {
-    service: Service,
+pub(super) struct App {
+    pub(super) service: Service,
     admit: Option<Admit>,
+    pub(super) transfers: Option<Arc<Transfers>>,
 }
 
 /// `admit` is asked about words that are no pass of the database.
 pub fn router(service: Service, admit: Option<Admit>) -> Router {
-    Router::new()
+    let transfers = service.forge.large.as_ref().map(lfs::transfers);
+    let mut app = Router::new()
         .route("/git/{repo}/info/refs", get(refs))
         .route("/git/{repo}/git-upload-pack", post(fetch))
         .route("/git/{repo}/git-receive-pack", post(push))
@@ -65,9 +70,20 @@ pub fn router(service: Service, admit: Option<Admit>) -> Router {
             "/forge/files/{repo}/{*path}",
             get(read).put(write).delete(delete),
         )
-        .route("/forge/ask", post(ask))
-        .layer(DefaultBodyLimit::max(FILE))
-        .with_state(App { service, admit })
+        .route("/forge/ask", post(ask));
+    if transfers.is_some() {
+        app = app.route("/git/{repo}/info/lfs/objects/batch", post(lfs::batch));
+    }
+    let app = app.layer(DefaultBodyLimit::max(FILE)).with_state(App {
+        service,
+        admit,
+        transfers: transfers.clone(),
+    });
+    match transfers {
+        // A signature stands for the pass here, and the store limits the size.
+        Some(transfers) => app.nest(lfs::SIGNED, transfers.router()),
+        None => app,
+    }
 }
 
 impl IntoResponse for ForgeError {
@@ -120,7 +136,11 @@ impl App {
         other.ok_or_else(stranger)
     }
 
-    async fn reader(&self, headers: &HeaderMap, repo: &str) -> Result<(Caller, String), Response> {
+    pub(super) async fn reader(
+        &self,
+        headers: &HeaderMap,
+        repo: &str,
+    ) -> Result<(Caller, String), Response> {
         let caller = self.caller(headers).await?;
         let repo = repo.strip_suffix(".git").unwrap_or(repo).to_owned();
         caller.may_see(&repo).map_err(IntoResponse::into_response)?;

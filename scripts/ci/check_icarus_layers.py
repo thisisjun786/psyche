@@ -69,7 +69,9 @@ KERNEL = {"psys-runtime", "psys-harness"}
 # proves it. Neither may bring one of these engines along.
 WITHOUT_ENGINES = {"psys-kit", "psys-second-core"}
 # Tests may use these. A normal or build dependency on them is still an error.
-DEV_ONLY = {"psys": {"psys-mock-gateway"}, "psyche-system": {"psys-mock-gateway"}, "psys-kit": {"psys-world"},
+DEV_ONLY = {"psys": {"psys-mock-gateway"}, "psys-kit": {"psys-world"},
+            # Every store of a file meets in one test.
+            "psyche-system": {"psys-mock-gateway", "psys-capture-pg", "psys-ingest-pg"},
             # Their tests deliver through the real ledger.
             "psys-channel-telegram": {"psys-backend", "psys-types"}, "psys-channel-mail": {"psys-backend", "psys-types"},
             # The store knows only rows. Its tests fill them with the real parts.

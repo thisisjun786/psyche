@@ -2179,10 +2179,15 @@ dependencies = [
 name = "psyche-system"
 version = "0.0.1-alpha.1"
 dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "chrono",
+ "deadpool-postgres",
  "futures-util",
  "psys-backend",
  "psys-behavior",
  "psys-capture",
+ "psys-capture-pg",
  "psys-channel",
  "psys-channel-mail",
  "psys-channel-telegram",
@@ -2194,6 +2199,7 @@ dependencies = [
  "psys-git-sync",
  "psys-harness",
  "psys-ingest",
+ "psys-ingest-pg",
  "psys-kit",
  "psys-ledger-pg",
  "psys-method",
@@ -2215,6 +2221,7 @@ dependencies = [
  "sha2 0.11.3",
  "tempfile",
  "tokio",
+ "tokio-postgres",
 ]
 
 [[package]]
@@ -2224,6 +2231,7 @@ dependencies = [
  "axum",
  "base16ct",
  "base64 0.23.1",
+ "chrono",
  "crossterm",
  "deadpool-postgres",
  "jiff",

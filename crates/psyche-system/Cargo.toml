@@ -52,14 +52,21 @@ psys-types.workspace = true
 psys-world.workspace = true
 
 [dev-dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+base64 = "0.23.1"
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+deadpool-postgres = "0.15.0"
 futures-util = "0.3"
+psys-capture-pg = { path = "../capture-pg" }
+psys-ingest-pg = { path = "../ingest-pg" }
 psys-mock-gateway = { path = "../mock-gateway" }
 psys-pack-coding = { path = "../packs/psys-pack-coding" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 tempfile = "3"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+tokio-postgres = "0.7.18"
 
 [[test]]
 name = "packs"

@@ -166,7 +166,7 @@ impl Worktree {
     /// the whole content and its pointer can have been withdrawn.
     fn point(&self, file_name: &str, bytes: impl Read, guard: &Locked) -> Result<()> {
         let staged = self.staged();
-        let pointer = staged.add(bytes)?;
+        let (pointer, _) = staged.add(bytes)?;
         let (sha256, size) = pointer.stored().ok_or_else(super::invalid)?;
         let kept = staged.0.join(sha256.to_string());
         let mut start = Vec::new();
@@ -338,7 +338,9 @@ impl Worktree {
         )?;
         if let Some(large) = &self.forge.large {
             // A long upload must not keep a transaction open.
-            large.bring(&dest, &self.staged()).await?;
+            let staged = self.staged();
+            let find = |pointer: &Pointer| staged.find(&pointer.stored()?.0);
+            large.bring(&self.repo, &dest, find).await?;
         }
         let tx = db.transaction().await?;
         let lock = "SELECT FROM psyche_forge.repositories WHERE name=$1 FOR UPDATE";

@@ -217,7 +217,7 @@
     },
     "umbrella": {
       "path": "crates/psyche-system",
-      "allowed_dev_dependencies": ["mock-gateway"],
+      "allowed_dev_dependencies": ["mock-gateway", "postgres-ingest"],
       "allowed_dependencies": [
         "contracts",
         "capture",

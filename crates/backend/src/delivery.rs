@@ -28,7 +28,7 @@
 use crate::{Error, channel::Outbound};
 use psys_outlets::{
     commit::Unsure,
-    delivery::{Attempts, Stage},
+    delivery::{Attempts, Stage, Standing},
     rows::{Change, RowError, RowStore as Store, again, list, named, read, sha256},
 };
 use psys_types::At;
@@ -130,6 +130,11 @@ impl State {
 
     fn open(&self) -> bool {
         self.end().is_none()
+    }
+
+    /// Ended without a proof that it arrived. One that comes late still counts.
+    fn unproved_end(&self) -> bool {
+        !self.open() && !matches!(self, Self::Delivered(_) | Self::Altered { .. })
     }
 }
 
@@ -332,6 +337,20 @@ impl<'a> Deliveries<'a> {
             let Some((version, mut delivery)) = read::<Delivery>(self.store, &key).await? else {
                 return Err(Error::NoSuch);
             };
+            if delivery.state.unproved_end() {
+                // Nothing is sent from here, so an unreadable ledger changes nothing.
+                let standing = ledger.standing(id).await.ok().flatten();
+                let Some(Standing {
+                    attempt,
+                    stage: Stage::Delivered(proof),
+                }) = standing
+                else {
+                    return Ok(delivery);
+                };
+                delivery.attempts = delivery.attempts.max(attempt);
+                delivery.state = State::Delivered(Receipt::proved(proof, now));
+                return self.save(version, false, delivery, now).await;
+            }
             // Whoever sends it right now records the end.
             if !delivery.state.open() || delivery.state == State::Dispatching {
                 return Ok(delivery);
@@ -680,9 +699,16 @@ impl<'a> Deliveries<'a> {
             }
         }
         self.recover(now).await?;
-        for delivery in &open {
+        if self.store.attempts().is_none() {
+            return Ok(());
+        }
+        // A receipt can also have come for one that was given up or cancelled.
+        let all = list::<Delivery>(self.store, ITEMS).await?;
+        let unproved = |own: &Delivery| own.state.open() || own.state.unproved_end();
+        for (.., delivery) in all.into_iter().filter(|(.., own)| unproved(own)) {
             match self.caught_up(&delivery.id, now).await {
-                Ok(_) | Err(Error::Ledger(_)) => {}
+                Ok(_) => {}
+                Err(Error::Ledger(_)) => break,
                 Err(error) => return Err(error),
             }
         }

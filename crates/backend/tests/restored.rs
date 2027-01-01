@@ -400,3 +400,41 @@ async fn a_ledger_that_cannot_be_read_sends_nothing_and_says_so() {
     channels.deliver(&store, "a", BACKUP).await.unwrap();
     assert_eq!(post.count("a"), 1);
 }
+
+#[tokio::test]
+async fn a_receipt_that_came_after_the_backup_corrects_an_end_in_it() {
+    let store = Rows::default();
+    let (ledger, post, channels) = post(&store);
+    let message = Outbound::text(place(), "Low tide at six");
+    post.answers.store(1, Ordering::SeqCst);
+    for id in ["given up", "cancelled", "silent"] {
+        ledger.enqueue(id, &message, BACKUP).await.unwrap();
+        channels.deliver(&store, id, BACKUP).await.unwrap();
+    }
+    ledger.give_up("given up", BACKUP).await.unwrap();
+    ledger.give_up("silent", BACKUP).await.unwrap();
+    ledger.accept_duplicate("cancelled", BACKUP).await.unwrap();
+    ledger.cancel("cancelled", BACKUP).await.unwrap();
+    for notice in ledger.notices().await.unwrap() {
+        ledger.noted(&notice).await.unwrap();
+    }
+    let backup = store.rows.lock().unwrap().clone();
+    for id in ["given up", "cancelled"] {
+        let late = Sent::Delivered(receipt(id));
+        ledger.settle(id, 1, late, BACKUP).await.unwrap();
+    }
+
+    *store.rows.lock().unwrap() = backup.clone();
+    Restored.settle(&store, RESTORE).await.unwrap();
+    let told = ledger.notices().await.unwrap();
+    let keys: Vec<_> = told.iter().map(|notice| notice.key.as_str()).collect();
+    assert_eq!(keys, ["cancelled#confirmed", "given up#confirmed"]);
+    let silent = ledger.get("silent").await.unwrap().unwrap().state;
+    assert!(matches!(silent, State::Failed { retry_ms: None, .. }));
+
+    // Also without the settling, as soon as somebody wants to deliver it.
+    *store.rows.lock().unwrap() = backup;
+    let sent = channels.deliver(&store, "given up", RESTORE).await.unwrap();
+    assert_eq!(sent.state, State::Delivered(receipt("given up")));
+    assert_eq!(post.count("given up"), 1);
+}

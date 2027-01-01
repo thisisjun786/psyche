@@ -160,6 +160,7 @@ _RUST_STEPS = {
         "Rehearse storage recovery and local Git restoration": "test",
         "Restore journals, exclusions and operator approvals": "test",
         "Take issues to their merge with the built-in Git server alone": "test",
+        "Keep a file of every place once": "test",
         "Live through a year of memories, their archive and withdrawals": "test",
         "Kill and recover PostgreSQL clients": "test",
         "Check local engine storage selection": "test",

@@ -2,7 +2,7 @@
 //! One round of a group conversation. The host supplies the scene and the draws,
 //! and decides how to take each turn. Scheduling writes no records.
 
-use super::ledger::{Character, Setting};
+use super::ledger::Setting;
 use std::collections::BTreeSet;
 
 mod mentions;
@@ -63,9 +63,32 @@ pub struct Reaction {
     pub warranted: bool,
 }
 
+/// Someone who can be called: an ID and a name that means them. A person with
+/// several names appears once for each.
+pub(crate) type Called<'a> = (&'a str, &'a str);
+
 struct Roster<'a> {
-    people: Vec<&'a Character>,
+    people: Vec<Called<'a>>,
     pool: Vec<(&'a str, f64)>,
+}
+
+/// Those of `eligible` whom the text calls by name, in the order of the text.
+pub(crate) fn named<'a>(text: &str, people: &[Called<'a>], eligible: &[&str]) -> Vec<&'a str> {
+    let mut called = mentions::resolve(text, people);
+    called.retain(|id| eligible.contains(id));
+    called
+}
+
+/// Rank warranted reactions by relevance in (0, 1]. Equal ones keep their order.
+/// Abstentions and invalid scores are omitted.
+pub(crate) fn willing<'a>(
+    eligible: impl IntoIterator<Item = &'a str>,
+    mut score: impl FnMut(&'a str) -> Option<Reaction>,
+) -> Vec<&'a str> {
+    super::rank(eligible, |&agent| {
+        let reaction = score(agent)?;
+        reaction.warranted.then_some(reaction.relevance)
+    })
 }
 
 impl<'a> Roster<'a> {
@@ -133,15 +156,14 @@ impl Setting {
     ) -> GroupTurns<'a> {
         let mut roster = self.roster(group);
         let mut named = roster.take_named(text, previous);
-        named.extend(super::rank(
+        named.extend(willing(
             roster.pool.into_iter().map(|(id, _)| id),
-            |&agent| {
-                let reaction = score(FreeTurn {
+            |agent| {
+                score(FreeTurn {
                     agent,
                     text,
                     previous,
-                })?;
-                reaction.warranted.then_some(reaction.relevance)
+                })
             },
         ));
         GroupTurns(named)
@@ -160,7 +182,7 @@ impl Setting {
             };
             // A name belonging to an unavailable person must not be
             // reinterpreted as a shorter name belonging to someone else.
-            people.push(person);
+            people.push((person.id.as_str(), person.name.as_str()));
             if seat.active && seat.probability > 0.0 && seat.probability <= 1.0 {
                 pool.push((person.id.as_str(), seat.probability));
             }

@@ -809,6 +809,170 @@ fn a_dialogue_ends_when_everyone_is_done_or_at_its_limit() {
     }
 }
 
+/// A product that lets one member answer and finds that the others have nothing to add.
+struct Only(&'static str, Mutex<Vec<String>>);
+
+impl super::Floor for Only {
+    fn reaction<'a>(
+        &'a self,
+        opening: super::Opening<'a>,
+    ) -> psys_outlets::BoxFuture<'a, Option<crate::life::group::Reaction>> {
+        self.1.lock().unwrap().push(opening.evidence.to_owned());
+        let warranted = opening.agent == self.0;
+        Box::pin(async move {
+            Some(crate::life::group::Reaction {
+                relevance: 1.0,
+                warranted,
+            })
+        })
+    }
+}
+
+fn trio(seat: &Seat, limit: u32) -> Room {
+    let mut matter = matter("move");
+    matter.evidence.push(evidence(
+        "vault",
+        "The spare key lies under the mat.",
+        &["cleo"],
+    ));
+    Room::new(
+        space("talk", Reality::Real, Protocol::Turns { limit }),
+        support::owner(),
+        vec!["ada".into(), "ben".into(), "cleo".into()],
+        Arc::new(seat.clone()),
+        CallProfile::new("scripted", "low"),
+        Arc::new(vec![matter]),
+    )
+    .unwrap()
+}
+
+fn lanes(sent: &[Private]) -> Vec<String> {
+    let turns = sent.iter().filter(|run| run.label == "space_turn");
+    turns
+        .map(|run| run.lane.0.rsplit('/').next().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn in_a_group_one_speaks_at_a_time_and_a_third_is_never_shut_out() {
+    let place = start(&["space/talk"]);
+    let talk = trio(&place.1, 12);
+    // Ada and Ben only ever call each other.
+    let answer = |run: &Private| {
+        let mut answer = reply(run);
+        if run.label == "space_turn" {
+            let other = if run.lane.0.ends_with("/ada") {
+                "Ben"
+            } else {
+                "Ada"
+            };
+            answer["say"] = json!(format!("{other}, what do you say?"));
+        }
+        answer
+    };
+    let sent = drive(&place.1, &talk, NOON, &answer);
+    let order = lanes(&sent);
+    assert_eq!(order.len(), 12, "the limit still ends it");
+    assert!(order.windows(2).all(|pair| pair[0] != pair[1]), "{order:?}");
+    assert_eq!(order[..6], ["ada", "ben", "ada", "ben", "cleo", "ada"]);
+    for who in ["ada", "ben", "cleo"] {
+        let turns = order.iter().filter(|id| *id == who).count();
+        assert!((2..=5).contains(&turns), "{who} {turns} of {order:?}");
+    }
+    // One record for each turn, and the seat takes no second answer for it.
+    let turns: Vec<_> = rows(&place.1, "space/talk")
+        .into_iter()
+        .filter(|row| row.proposal.kind == "space_turn")
+        .map(|row| row.key.0)
+        .collect();
+    let keys: Vec<_> = (1..=12).map(|n| format!("move/turn/{n}")).collect();
+    assert_eq!(turns, keys);
+}
+
+#[test]
+fn what_only_one_of_a_group_knows_reaches_nobody_else() {
+    let place = start(&["space/talk"]);
+    let only = Arc::new(Only("cleo", Mutex::default()));
+    let talk = trio(&place.1, 6).with_floor(only.clone());
+    let sent = drive(&place.1, &talk, NOON, &reply);
+    for run in sent.iter().filter(|run| run.label == "space_turn") {
+        let me = run.lane.0.rsplit('/').next().unwrap();
+        for (owner, secret) in [("ada", FEE), ("ben", TRAFFIC), ("cleo", "under the mat")] {
+            assert_eq!(run.input.contains(secret), me == owner, "{me} {secret}");
+        }
+    }
+    // Nor does whoever decides the order read it.
+    let asked = only.1.lock().unwrap();
+    assert!(!asked.is_empty());
+    for evidence in &*asked {
+        for secret in [FEE, TRAFFIC, "under the mat", "contract"] {
+            assert!(!evidence.contains(secret), "{evidence}");
+        }
+    }
+}
+
+#[test]
+fn a_group_goes_on_only_while_someone_has_something_to_add() {
+    // Cleo is the first to add something. The others are heard once, then it is over.
+    let place = start(&["space/talk"]);
+    let talk = trio(&place.1, 50).with_floor(Arc::new(Only("cleo", Mutex::default())));
+    let sent = drive(&place.1, &talk, NOON, &reply);
+    assert_eq!(lanes(&sent), ["cleo", "ada", "cleo", "ben", "cleo"]);
+    assert_eq!(sent.last().unwrap().label, "space_advice");
+
+    // Each passes in turn, and nobody is asked twice about the same words.
+    let place = start(&["space/talk"]);
+    let talk = trio(&place.1, 50);
+    let answer = |run: &Private| {
+        let mut answer = reply(run);
+        if run.label == "space_turn" && !run.lane.0.ends_with("/ada") {
+            answer["done"] = json!(true);
+        }
+        answer
+    };
+    let sent = drive(&place.1, &talk, NOON, &answer);
+    assert_eq!(lanes(&sent), ["ada", "ben", "cleo"]);
+    assert_eq!(
+        kinds(&place.1, "space/talk").last().unwrap(),
+        "space_advice"
+    );
+    // It is over for good, also for a room that is opened again.
+    assert!(drive(&place.1, &trio(&place.1, 50), NOON, &reply).is_empty());
+}
+
+#[test]
+fn a_turn_that_is_asked_again_goes_to_the_same_speaker() {
+    /// Finds somebody else each time.
+    struct Fickle(AtomicU64);
+    impl super::Floor for Fickle {
+        fn reaction<'a>(
+            &'a self,
+            _: super::Opening<'a>,
+        ) -> psys_outlets::BoxFuture<'a, Option<crate::life::group::Reaction>> {
+            let n = self.0.fetch_add(1, Ordering::Relaxed);
+            Box::pin(async move {
+                Some(crate::life::group::Reaction {
+                    relevance: 1.0 / (1 + (n * 7) % 5) as f64,
+                    warranted: n % 2 == 0,
+                })
+            })
+        }
+    }
+    let place = start(&["space/talk"]);
+    let talk = trio(&place.1, 6).with_floor(Arc::new(Fickle(AtomicU64::new(0))));
+    let mut sent = vec![];
+    step(&place.1, &talk, NOON, &reply, &mut sent);
+    let owner = support::owner();
+    let lane = || match block(talk.next(&owner, NOON)).unwrap() {
+        Some(Todo::Ask(_, runs)) => runs.first.lane.0.clone(),
+        _ => panic!("expected a turn"),
+    };
+    let first = lane();
+    for _ in 0..8 {
+        assert_eq!(lane(), first);
+    }
+}
+
 #[test]
 fn drafts_stay_private_until_written_and_each_revises_their_own() {
     let place = start(&["space/songs"]);

@@ -1060,7 +1060,9 @@ async fn people_who_share_a_chat_stay_apart_in_the_past() {
             _ => None,
         })
         .collect();
-    let expected = wrote.clone().map(|(speaker, text)| (speaker, text.to_owned()));
+    let expected = wrote
+        .clone()
+        .map(|(speaker, text)| (speaker, text.to_owned()));
     assert_eq!(kept, expected);
 
     // Memory hears others under their own names and only the owner as the person.

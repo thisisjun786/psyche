@@ -631,6 +631,9 @@ fn a_child_works_with_the_kit_its_conversation_opened_for_the_task() {
         child("fresh", "sweep", "edit"),
         answer(),
         answer(),
+        child("later", "sweep", "edit"),
+        answer(),
+        answer(),
     ]);
     // This agent does several kinds of work and opens the kit for each.
     let mut rpc = scene.open(&gateway, "job", true);
@@ -640,12 +643,46 @@ fn a_child_works_with_the_kit_its_conversation_opened_for_the_task() {
     assert!(goal(&mut rpc, begin("quay", "sweep")).0);
     // The kit belonged to the work before this step.
     turn(&mut rpc, "Go on.");
+    // News from another conversation does not take the kit away.
+    let mut other = scene.open(&gateway, "other", true);
+    assert!(goal(&mut other, simple("desk", "dust")).0);
+    other.finish(0);
+    turn(&mut rpc, "And once more.");
     rpc.finish(0);
     let requests = gateway.requests();
-    let given = [1, 4, 7, 10].map(|at| {
+    let given = [1, 4, 7, 10, 13].map(|at| {
         let told = requests[at]["input"].to_string();
         assert!(told.contains("Count the teeth"), "{at}: {told}");
         told.matches(page).count()
     });
-    assert_eq!(given, [0, 1, 0, 1]);
+    assert_eq!(given, [0, 1, 0, 1, 1]);
+}
+
+#[test]
+fn an_open_conversation_hears_what_another_did_to_its_goal() {
+    let scene = Scene::new();
+    let gateway = Gateway::new(vec![answer(), answer(), answer(), answer()]);
+    let mut rpc = scene.open(&gateway, "one", false);
+    assert!(goal(&mut rpc, simple("quay", "sweep")).0);
+    turn(&mut rpc, "Go on.");
+    let mut other = scene.open(&gateway, "two", false);
+    assert!(goal(&mut other, begin("quay", "sweep")).0);
+    turn(&mut rpc, "And now?");
+    assert!(goal(&mut other, json!({"close":{"goal":"quay"}})).0);
+    other.finish(0);
+    turn(&mut rpc, "Anything left?");
+    turn(&mut rpc, "Good night.");
+    rpc.finish(0);
+    let requests = gateway.requests();
+    let heard = |part: &str| -> Vec<usize> {
+        (requests.iter())
+            .map(|request| request["input"].to_string().matches(part).count())
+            .collect()
+    };
+    assert_eq!(heard("- sweep: ready"), [1, 1, 1, 1]);
+    assert_eq!(heard("- sweep: running"), [0, 1, 1, 1]);
+    assert_eq!(
+        heard("No goal is open in this project any more."),
+        [0, 0, 1, 1]
+    );
 }

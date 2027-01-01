@@ -209,9 +209,10 @@ pub(crate) async fn brief(
             if let Some(task) = &mut slice.envelope.task {
                 *task = format!("{task}\n\n{}", spec.task);
             }
-            let begun = items.iter().rposition(
-                |item| matches!(&item.event, Entry::Note(name, _) if name == crate::goals::NOTE),
-            );
+            let begun = items.iter().rposition(|item| {
+                matches!(&item.event, Entry::Note(name, note)
+                    if name == crate::goals::NOTE && crate::goals::acted(&note.text))
+            });
             (slice, opened(begun.unwrap_or(0)), skills)
         }
         None => match envelope(items, reach) {

@@ -421,7 +421,7 @@ is missing. A goal with all its evidence stays open until you accept it. The
 state of a card is the one in the map, and `/goal` shows the same.
 
 You can close a goal at any time. `/goal` then lists what was never delivered,
-and every conversation that worked on it is told to stop. The name of a closed
+and every conversation that worked on it hears so with its next message. The name of a closed
 goal is not used again.
 
 To choose the steps, give a plan as JSON. `method` takes them from a skill that

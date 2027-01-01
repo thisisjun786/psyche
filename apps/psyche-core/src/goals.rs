@@ -101,6 +101,11 @@ pub(crate) fn news(items: &[Item], text: &str) -> bool {
     !last.is_some_and(|last| last.contains(boards.trim_end()))
 }
 
+/// Whether the person did something here, unlike a note of the state alone.
+pub(crate) fn acted(note: &str) -> bool {
+    note.starts_with("The person ")
+}
+
 impl Goals {
     pub fn new(desk: Desk) -> Self {
         Self {

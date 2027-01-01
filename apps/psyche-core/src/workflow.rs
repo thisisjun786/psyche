@@ -12,7 +12,7 @@ use psys_method::pack::Packs;
 use psys_method::{Asset, Layer, Library, Package, Publisher};
 use psys_outlets::envelope::{Reach, Step};
 use psys_runtime::{Error, Live};
-use psys_types::{Door, Note, Seen};
+use psys_types::{Door, Item, Note, Seen};
 use rustix::fs::{Mode, OFlags};
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -181,6 +181,22 @@ impl Workflow {
             reply.text.push_str("\n\nThe model was not told.");
         }
         (reply.ok, reply.text)
+    }
+
+    /// Tell the model what changed about the goals since it last heard of them.
+    /// The person's words go through either way.
+    pub async fn follow_goals(&self, live: &Live, items: &[Item]) {
+        let told = match self.goals.load().await {
+            Ok(Some(text)) if crate::goals::news(items, &text) => {
+                let added = add(live, crate::goals::NOTE, text).await;
+                added.map_err(|e| e.to_string())
+            }
+            Ok(_) => Ok(()),
+            Err(cause) => Err(cause),
+        };
+        if let Err(cause) = told {
+            eprintln!("psyche: The open goals cannot be read. {cause}");
+        }
     }
 
     pub async fn map(&self, live: &Live, action: MapAction) -> (bool, String) {

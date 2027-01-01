@@ -207,9 +207,10 @@ fn odd(name: &str) -> Error {
 pub(super) async fn check_known(db: &Transaction<'_>) -> Result<()> {
     for store in crate::schema::STORES {
         let schema = store.schema;
+        let known = [store.tables, store.local].concat();
         let found = tables(db, &[schema], true).await?;
         for (name, plain) in &found {
-            if !store.tables.contains(&name.as_str()) && !store.local.contains(&name.as_str()) {
+            if !known.contains(&name.as_str()) {
                 return Err(Error::Mismatch(format!("unregistered table {name}")));
             }
             if !plain {
@@ -232,14 +233,14 @@ pub(super) async fn check_known(db: &Transaction<'_>) -> Result<()> {
                 "{schema} is newer than this version"
             )));
         }
-        let missing = store.tables.iter().find(|table| !there(table));
+        let missing = known.iter().find(|table| !there(table));
         if let Some(missing) = missing
             && newest == store.versions()
         {
             return Err(Error::Mismatch(format!("missing table {missing}")));
         }
         if missing.is_some() {
-            check_whole(db, store.tables).await?;
+            check_whole(db, &known).await?;
         }
     }
     Ok(())

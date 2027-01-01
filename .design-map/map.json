@@ -5382,7 +5382,7 @@
         "0010",
         "0013"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "\"매주 금요일 거래처 메일을 정리해 나에게 보내 줘\"를 대화로 만들고, 시험해 본 뒤 켜고 끈다.",
       "must_keep": [
@@ -5397,7 +5397,7 @@
         "합의한 정기 발송까지 매번 다시 물어 쓸모를 없애는 구현",
         "실제로 없는 연결이나 도구를 넣고도 켜지는 구현"
       ],
-      "current_gap": "시나리오 형식과 검사기는 있다. 대화로 만들고 시험하고 켜는 흐름은 없다.",
+      "current_gap": "만들기·시험·켜기·끄기 API는 있다. 보여 줄 화면과 실제 실행 연결은 제품 몫이고, 방법을 바꿀 때의 쌍비교는 pillar/eval-and-trace에서 한다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -5414,7 +5414,8 @@
         "crates/method/",
         "crates/contract/",
         "crates/backend/",
-        "apps/psyche-core/"
+        "apps/psyche-core/",
+        "crates/second-core/"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -5424,7 +5425,14 @@
         "없는 연결을 쓰는 시나리오는 켜지지 않고 무엇이 없는지 알려 준다 (test)",
         "시나리오를 끄면 다음 예약부터 실행되지 않고 다른 시나리오는 계속된다 (test)"
       ],
-      "issues": []
+      "issues": [
+        718
+      ],
+      "proof": {
+        "commit": "f0ab501d9d9d7cc7cc18107209bdab83b325fb92",
+        "checked_at": "2027-01-01",
+        "evidence": "12 studio tests and one second-core test with the shared clock and delivery ledger passed. Five deliberate breaks, one for each done_when line, each failed a test."
+      }
     },
     {
       "id": "larnax/official-packs",

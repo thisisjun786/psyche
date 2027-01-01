@@ -31,6 +31,7 @@ pub mod kit;
 pub mod pack;
 mod package;
 pub mod start;
+pub mod studio;
 use pack::{Open, Packs};
 use package::normalize;
 pub use package::{Asset, Draft, Package, Summary};

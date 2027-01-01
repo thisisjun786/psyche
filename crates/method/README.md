@@ -96,6 +96,26 @@ steps:
 
 A step is required unless it says `optional: true`. It needs only steps above it and names an output or a `done_when` line, since nothing else could prove it. One with `outward: true` also names a `(receipt)` line. A fault is reported with the ID of its step. Themis defines and checks this form. [Daedalus](../harness/README.md) decides whether the next step may start, and the core accepts the work.
 
+## Scenario Studio
+
+[`studio`](src/studio/mod.rs) keeps the scenarios a person makes in conversation: steps without code, what each one waits for, limits, and what proves the end. A product shows them and saves each `Kept` as a row. The studio starts empty and runs nothing.
+
+| Need | Call |
+| --- | --- |
+| Keep a new scenario, or make one from a run that was accepted | `draft`, `from_run` |
+| Name everything to correct: a cycle, a limit, a connection, tool or pack that is not there | `validate` |
+| Show what it would do. Only steps that read or think reach the host's `Probe` | `dry_run` |
+| Turn on the version that was tried, replace it, turn it off | `activate`, `revise`, `retire` |
+| Record that a person agreed to the recipients and content of a regular delivery or a promised report | `agree`, `take_back` |
+| Pin the version to run when the clock fires | `begin` |
+| Ask before each act whether it can go ahead | `clear` |
+
+- **Turning a scenario on approves nothing** ([0002](../../docs/decisions/0002-approve-the-exact-act.md)). Each act follows the product's own rule for its tool, and the studio adds none.
+- Where the product asks before a tool sends, an agreed delivery goes out without a question. Another recipient or other content returns `NeedsApproval`. So does a changed schedule, or a change to the delivery or to a step before it. Where the product asks nothing, an agreement adds no question.
+- The host says what each tool does. The studio hands a probe no tool that writes, sends or acts.
+- A revision waits until it is tried and turned on. The version that is on keeps running until then.
+- The core runs the steps, enforces the limits and keeps the clock. [One test](../second-core/tests/studio.rs) joins it with the shared clock, the delivery ledger and Daedalus.
+
 ## Design map
 
 [`design_map`](src/design_map/mod.rs) reads the `.design-map/` folder of any repository: cards with acceptance criteria, a decision feed and evidence. The host implements `Checkout` to choose which files it may read. `DesignMap::load` returns only a map that passes every check, and each edit returns a new checked map for the host to review and write.

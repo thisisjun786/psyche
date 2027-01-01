@@ -4,6 +4,7 @@
 use super::{meta, verdict};
 use crate::export::{Example, Told, facts};
 use psys_outlets::corpus::{Outcome, Reaction, StepKind};
+use psys_types::PENDING_RESULT;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -143,6 +144,18 @@ fn words<'a>(told: &'a Told, role: &str) -> Option<&'a str> {
 /// A message with its place in the journal.
 type Placed = (u64, Value);
 
+/// What the model has read so far, and what still waits for it.
+#[derive(Default)]
+struct Read<'a> {
+    before: Vec<Placed>,
+    /// Words that arrived while the agent worked, by the number of their message.
+    queued: HashMap<u64, &'a str>,
+    /// Calls that the model was told to wait for.
+    pending: BTreeSet<String>,
+    /// Their results, which the next request brings.
+    late: Vec<Placed>,
+}
+
 /// The turns of a conversation with all that the model had before it, up to the
 /// first one that something is missing from. What follows that one was said with
 /// something in mind that is not here.
@@ -167,13 +180,13 @@ fn turns(example: &Example) -> Vec<Turn<'_>> {
     // A turn that is missing as a whole left no step to find it by.
     let first_gap = example.gaps.iter().flatten().min().copied();
     let verdicts = Verdicts::of(example, &order);
-    let mut before: Vec<Placed> = Vec::new();
+    let mut so_far = Read::default();
     let mut turns = Vec::new();
     for turn in order {
         if first_gap.is_some_and(|gap| gap <= turn) {
             break;
         }
-        let Some(said) = read(&by_turn[&turn], &mut before) else {
+        let Some(said) = so_far.turn(&by_turn[&turn]) else {
             break;
         };
         let asked = said
@@ -187,7 +200,7 @@ fn turns(example: &Example) -> Vec<Turn<'_>> {
         if let Some(last) = last.filter(|_| finished(completion)) {
             let message = |(_, message): &Placed| message.clone();
             let mut all: Vec<_> = system.iter().cloned().collect();
-            all.extend(before.iter().chain(prompt).map(message));
+            all.extend(so_far.before.iter().chain(prompt).map(message));
             turns.push(Turn {
                 example,
                 prompt: all,
@@ -196,53 +209,106 @@ fn turns(example: &Example) -> Vec<Turn<'_>> {
                 last,
             });
         }
-        before.extend(said);
+        so_far.before.extend(said);
     }
     turns
 }
 
-/// The messages of one turn. A summary in it takes the place of what it covers
-/// in `before`. `None` if words are missing that the model had or said.
-fn read(steps: &[&Told], before: &mut Vec<Placed>) -> Option<Vec<Placed>> {
-    let mut said: Vec<Placed> = Vec::new();
-    for told in steps {
-        let step = &told.step;
-        let facts = facts(step);
-        // A picture is not text. Without it the answer makes no sense.
-        let refs = step.refs.iter().zip(&told.words);
-        let mut shown = refs.filter(|(reference, _)| reference.role != "made_from");
-        if shown.any(|(_, words)| words.is_none()) {
-            return None;
-        }
-        let message = match step.kind {
-            StepKind::Words => json!({"role": "user", "content": words(told, "words")?}),
-            // The model reads it between the words of the person.
-            StepKind::Stage => match words(told, "note") {
-                Some(note) => json!({"role": "user", "content": note}),
-                None => continue,
-            },
-            StepKind::Answer => match step.outcome {
-                Outcome::Done => answer(told, &facts)?,
-                // Cut off or refused. The run asks again or ends here.
-                _ => return None,
-            },
-            StepKind::Tool => json!({
-                "role": "tool", "tool_call_id": facts["call"], "name": facts["tool"],
-                "content": words(told, "result")?,
-            }),
-            StepKind::Compaction => {
-                let through = facts["through"].as_u64()?;
-                let summary = json!({"role": "user", "content": words(told, "summary")?});
-                before.retain(|(place, _)| *place > through);
-                said.retain(|(place, _)| *place > through);
-                before.insert(0, (step.address.position, summary));
-                continue;
+impl<'a> Read<'a> {
+    /// The messages of one turn. A summary in it takes the place of what it
+    /// covers. `None` if words are missing that the model had or said.
+    fn turn(&mut self, steps: &[&'a Told]) -> Option<Vec<Placed>> {
+        let mut said: Vec<Placed> = Vec::new();
+        for told in steps {
+            let step = &told.step;
+            let place = step.address.position;
+            let facts = facts(step);
+            // A picture is not text. Without it the answer makes no sense.
+            let refs = step.refs.iter().zip(&told.words);
+            let mut shown = refs.filter(|(reference, _)| reference.role != "made_from");
+            if shown.any(|(_, words)| words.is_none()) {
+                return None;
             }
-            _ => continue,
-        };
-        said.push((step.address.position, message));
+            let call = facts["call"].to_string();
+            let message = match step.kind {
+                StepKind::Words => {
+                    let words = words(told, "words")?;
+                    // Older steps do not say when the model got them.
+                    if let Some(message) = facts["message"].as_u64() {
+                        self.queued.insert(message, words);
+                        continue;
+                    }
+                    user(words)
+                }
+                StepKind::Stage => match facts["stage"].as_str() {
+                    Some("placed") => {
+                        let message = facts["message"].as_u64();
+                        match message.and_then(|message| self.queued.remove(&message)) {
+                            Some(words) => user(words),
+                            None => continue,
+                        }
+                    }
+                    Some("pending") => {
+                        self.pending.insert(call);
+                        result(&facts, PENDING_RESULT)
+                    }
+                    // The model reads it between the words of the person.
+                    _ => match words(told, "note") {
+                        Some(note) => user(note),
+                        None => continue,
+                    },
+                },
+                StepKind::Answer => match step.outcome {
+                    Outcome::Done => {
+                        // What came while the model wrote was not in its request.
+                        let sealed = facts["sealed"].as_u64().unwrap_or(place);
+                        said.extend(self.late.extract_if(.., |(place, _)| *place < sealed));
+                        answer(told, &facts)?
+                    }
+                    // Cut off or refused. The run asks again or ends here.
+                    _ => return None,
+                },
+                StepKind::Tool => {
+                    let words = words(told, "result")?;
+                    if self.pending.remove(&call) {
+                        let tool = facts["tool"].as_str().unwrap_or("tool");
+                        let id = facts["call"].as_str().unwrap_or_default();
+                        let text = format!("{tool} ({id}) {:?}\n{words}", step.outcome);
+                        self.late.push((place, user(&text)));
+                        continue;
+                    }
+                    result(&facts, words)
+                }
+                StepKind::Compaction => {
+                    let through = facts["through"].as_u64()?;
+                    let kept = facts["kept"].as_array();
+                    let stays = |(place, _): &Placed| {
+                        let kept = || kept.is_some_and(|kept| kept.contains(&(*place).into()));
+                        *place > through || kept()
+                    };
+                    self.before.retain(stays);
+                    said.retain(stays);
+                    self.late.retain(stays);
+                    // No line has this place, so the next summary replaces it.
+                    self.before.insert(0, (0, user(words(told, "summary")?)));
+                    continue;
+                }
+                _ => continue,
+            };
+            said.push((place, message));
+        }
+        Some(said)
     }
-    Some(said)
+}
+
+fn user(words: &str) -> Value {
+    json!({"role": "user", "content": words})
+}
+
+fn result(facts: &Value, words: &str) -> Value {
+    json!({
+        "role": "tool", "tool_call_id": facts["call"], "name": facts["tool"], "content": words,
+    })
 }
 
 fn answer(told: &Told, facts: &Value) -> Option<Value> {

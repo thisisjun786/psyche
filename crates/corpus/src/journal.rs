@@ -7,12 +7,12 @@ use psys_outlets::corpus::{
     Reaction, Reference, Signal, Step, StepKind, Target,
 };
 use psys_outlets::{
-    replay::replay,
+    replay::{kept, replay},
     wire::{Dialect, encode},
 };
 use psys_types::{
     Block, ChildHow, Delivery, Entry, FileRef, How, Item, Json, Owner, QuestionId, QuestionWhy,
-    Receipt, Request, Reset, RunId, SessionKey, SourceRef, Stop,
+    Receipt, Request, Reset, RunId, SessionKey, Shortened, SourceRef, Stop, events::Event,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -131,10 +131,18 @@ pub struct Pages<'a> {
     rest: std::slice::Iter<'a, Item>,
     after: u64,
     limit: usize,
-    /// The tool of each call so far.
-    tools: HashMap<String, String>,
+    so_far: SoFar,
     /// Where each question so far was asked, by its run and id.
     questions: HashMap<(RunId, QuestionId), Address>,
+}
+
+/// What a step says about the lines before it.
+#[derive(Default)]
+struct SoFar {
+    /// The tool of each call.
+    tools: HashMap<String, String>,
+    /// The line that closed the input of the latest request.
+    sealed: Option<u64>,
 }
 
 impl Iterator for Pages<'_> {
@@ -153,7 +161,7 @@ impl Iterator for Pages<'_> {
                 Entry::Answer { answer, .. } => {
                     for block in &answer.blocks {
                         if let Block::Call { id, tool, .. } = block {
-                            self.tools.insert(id.clone(), tool.clone());
+                            self.so_far.tools.insert(id.clone(), tool.clone());
                         }
                     }
                 }
@@ -161,6 +169,7 @@ impl Iterator for Pages<'_> {
                     self.questions
                         .insert((item.run, *id), session.address(item));
                 }
+                Entry::Loop(Event::Ready { .. }) => self.so_far.sealed = Some(item.seq),
                 _ => {}
             }
             if item.seq <= self.after {
@@ -181,7 +190,7 @@ impl Iterator for Pages<'_> {
                     at: item.at,
                 });
             }
-            steps.extend(session.step(item, &self.tools));
+            steps.extend(session.step(item, &self.so_far));
         }
         if steps.is_empty() {
             return None;
@@ -224,7 +233,7 @@ impl Session<'_> {
             rest: self.items.iter(),
             after: after.unwrap_or(0).max(self.inherited),
             limit,
-            tools: HashMap::new(),
+            so_far: SoFar::default(),
             questions: HashMap::new(),
         }
     }
@@ -237,7 +246,23 @@ impl Session<'_> {
         }
     }
 
-    fn step(&self, item: &Item, tools: &HashMap<String, String>) -> Option<Step> {
+    /// The lines up to the cut of a summary that the model still reads in full.
+    fn beside(&self, item: &Item, summary: &Shortened) -> Vec<u64> {
+        let end = self.items.partition_point(|one| one.seq < item.seq);
+        let before = &self.items[..end];
+        let mut lines: Vec<_> = kept(before, summary).into_iter().collect();
+        let covered = before.iter().rev().filter(|one| one.seq <= summary.cut);
+        for note in &summary.notes {
+            let same = |one: &&Item| matches!(&one.event, Entry::Note(_, told) if told == note);
+            lines.extend(covered.clone().find(same).map(|one| one.seq));
+        }
+        lines.sort_unstable();
+        lines.dedup();
+        lines
+    }
+
+    fn step(&self, item: &Item, so_far: &SoFar) -> Option<Step> {
+        let tools = &so_far.tools;
         let here = |role, part| refer(role, original(&(self.source)(item, part), self.seat));
         let from = |sources: &[SourceRef]| -> Vec<Reference> {
             let made = sources.iter().map(|source| original(source, self.seat));
@@ -261,10 +286,23 @@ impl Session<'_> {
                     Delivery::Boundary => "boundary",
                     Delivery::FollowUp => "follow_up",
                 };
-                let body = json!({"chars": message.text.chars().count(), "delivery": delivery});
+                let body = json!({
+                    "chars": message.text.chars().count(), "delivery": delivery,
+                    "message": message.id.0,
+                });
                 let mut refs = vec![here("words", 0)];
                 refs.extend(files(&message.files));
                 (StepKind::Words, Outcome::Done, body, refs)
+            }
+            // The model reads words here. They can have waited since an earlier turn.
+            Entry::Placed(message) => {
+                let body = json!({"stage": "placed", "message": message.0});
+                (StepKind::Stage, Outcome::Done, body, Vec::new())
+            }
+            // The model reads that the result comes later.
+            Entry::Pending { id } => {
+                let body = json!({"stage": "pending", "tool": tools.get(id), "call": id});
+                (StepKind::Stage, Outcome::Done, body, Vec::new())
             }
             Entry::Note(plug, note) => {
                 let body = json!({
@@ -300,7 +338,7 @@ impl Session<'_> {
                 };
                 let body = json!({
                     "request": request, "attempt": attempt, "calls": calls, "call_ids": ids,
-                    "stop": answer.native_stop,
+                    "stop": answer.native_stop, "sealed": so_far.sealed,
                 });
                 (StepKind::Answer, outcome, body, refs)
             }
@@ -355,6 +393,7 @@ impl Session<'_> {
                 let body = json!({
                     "through": shortened.cut, "reason": shortened.reason,
                     "chars": shortened.summary.chars().count(),
+                    "kept": self.beside(item, shortened),
                 });
                 let mut refs = vec![here("summary", 0)];
                 refs.extend(from(&shortened.from));
@@ -405,11 +444,9 @@ impl Session<'_> {
                 (StepKind::Stage, Outcome::Done, body, Vec::new())
             }
             // Bookkeeping of the run. What it is about has a step of its own.
-            Entry::Loop(_)
-            | Entry::Placed(_)
-            | Entry::Pending { .. }
-            | Entry::Withdrawn { .. }
-            | Entry::RebuildProgress { .. } => return None,
+            Entry::Loop(_) | Entry::Withdrawn { .. } | Entry::RebuildProgress { .. } => {
+                return None;
+            }
         };
         Some(Step {
             address: self.address(item),

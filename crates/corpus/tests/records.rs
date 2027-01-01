@@ -192,6 +192,50 @@ fn reading_goes_on_after_the_last_line_and_ends_up_the_same() {
 }
 
 #[test]
+fn a_journal_tells_when_words_were_read_and_what_a_summary_left() {
+    let mut events: Vec<_> = conversation().into_iter().map(|item| item.event).collect();
+    events.truncate(3);
+    events.insert(1, Entry::Placed(MessageId(1)));
+    events.insert(2, Entry::Loop(events::Event::Ready { attempt: 1 }));
+    events.push(Entry::Pending { id: "c1".into() });
+    let note = Note {
+        text: "a secret note".into(),
+        from: Vec::new(),
+        seen: Seen::Everyone,
+    };
+    events.push(Entry::Note("plug".into(), note.clone()));
+    events.push(Entry::Shortened(Shortened {
+        cut: 7,
+        summary: "a secret summary".into(),
+        views: Vec::new(),
+        from: Vec::new(),
+        reason: String::new(),
+        marked: true,
+        anchors: Anchors {
+            open_calls: vec!["c1".into()],
+            ..Anchors::default()
+        },
+        notes: vec![note],
+    }));
+    let (key, items) = (key("talk"), items(events));
+    let batch = session(&key, &items).pages(None, 100).next().unwrap();
+    let steps = &batch.observations[0].steps;
+    let facts = |position: u64| -> serde_json::Value {
+        let mut steps = steps.iter();
+        let step = steps.find(|step| step.address.position == position);
+        serde_json::from_str(&step.unwrap().body.0).unwrap()
+    };
+    assert_eq!(facts(1)["message"], 1);
+    assert_eq!(
+        facts(2),
+        serde_json::json!({"stage": "placed", "message": 1})
+    );
+    assert_eq!(facts(5)["sealed"], 3);
+    assert_eq!(facts(6)["stage"], "pending");
+    assert_eq!(facts(8)["kept"], serde_json::json!([5, 6, 7]));
+}
+
+#[test]
 fn lines_of_a_fork_stay_steps_of_the_first_conversation() {
     let (key, items) = (key("fork"), conversation());
     let fork = Session {

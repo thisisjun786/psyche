@@ -440,6 +440,97 @@ async fn a_summary_takes_the_place_of_what_it_covers() {
     assert_eq!(said(&made[2]), ["they began", "two", "second", "three"]);
 }
 
+/// What each message of a prompt and its completion says.
+fn said(line: &Value) -> Vec<&str> {
+    let both = ["prompt", "completion"].map(|part| line[part].as_array().unwrap());
+    let all = both.into_iter().flatten();
+    all.map(|m| m["content"].as_str().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn queued_words_stand_where_the_model_got_them() {
+    let mut talk = Talk::new("queue");
+    let asks = |talk: &mut Talk, message: u64, text: &str| {
+        talk.step(
+            StepKind::Words,
+            json!({"message": message}),
+            vec![words("words", text)],
+        );
+    };
+    let placed = |talk: &mut Talk, message: u64| {
+        talk.step(
+            StepKind::Stage,
+            json!({"stage": "placed", "message": message}),
+            vec![],
+        );
+    };
+    let answers = |talk: &mut Talk, text: &str| {
+        talk.step(
+            StepKind::Answer,
+            json!({"calls": [], "call_ids": []}),
+            vec![words("answer", text)],
+        );
+    };
+    talk.turn = 1;
+    asks(&mut talk, 1, "one");
+    placed(&mut talk, 1);
+    asks(&mut talk, 2, "two");
+    asks(&mut talk, 3, "never read");
+    answers(&mut talk, "first");
+    talk.turn = 2;
+    placed(&mut talk, 2);
+    answers(&mut talk, "second");
+    let made = lines(&bundle(Format::Sft, vec![talk]).await);
+    assert_eq!(said(&made[0]), ["one", "first"]);
+    assert_eq!(said(&made[1]), ["one", "first", "two", "second"]);
+}
+
+#[tokio::test]
+async fn a_summary_leaves_open_work_and_a_late_result_follows_its_request() {
+    let mut talk = Talk::new("open");
+    talk.says("one", "first", USUAL);
+    talk.turn = 2;
+    talk.step(StepKind::Words, json!({}), vec![words("words", "start it")]);
+    let call = json!({"calls": ["build"], "call_ids": ["c1"], "sealed": 4});
+    talk.step(StepKind::Answer, call, vec![words("call", "{}")]);
+    talk.step(
+        StepKind::Stage,
+        json!({"stage": "pending", "tool": "build", "call": "c1"}),
+        vec![],
+    );
+    talk.step(
+        StepKind::Compaction,
+        json!({"through": 6, "kept": [5, 6]}),
+        vec![words("summary", "they began")],
+    );
+    // It comes while the model writes the next answer.
+    talk.step(
+        StepKind::Tool,
+        json!({"tool": "build", "call": "c1"}),
+        vec![words("result", "built")],
+    );
+    talk.step(
+        StepKind::Answer,
+        json!({"calls": [], "call_ids": [], "sealed": 7}),
+        vec![words("answer", "wait")],
+    );
+    talk.turn = 3;
+    talk.step(StepKind::Words, json!({}), vec![words("words", "and now")]);
+    talk.step(
+        StepKind::Answer,
+        json!({"calls": [], "call_ids": [], "sealed": 11}),
+        vec![words("answer", "done")],
+    );
+    let made = lines(&bundle(Format::Sft, vec![talk]).await);
+    let pending = psys_types::PENDING_RESULT;
+    assert_eq!(said(&made[1]), ["they began", "", pending, "wait"]);
+    let late = "build (c1) Done\nbuilt";
+    assert_eq!(
+        said(&made[2]),
+        ["they began", "", pending, "wait", "and now", late, "done"]
+    );
+}
+
 #[tokio::test]
 async fn two_answers_to_one_prompt_become_a_pair() {
     let mut first = Talk::new("first");

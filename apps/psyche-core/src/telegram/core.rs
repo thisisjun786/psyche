@@ -49,6 +49,8 @@ pub struct Launch<'a> {
     /// Settings that must mean the same in every folder.
     pub paths: &'a [(&'static str, PathBuf)],
     pub session: &'a str,
+    /// The name of the chat, for the promises made in it.
+    pub origin: String,
     /// Earlier processes of the same session. Only one can hold its journal.
     pub after: Vec<JoinHandle<()>>,
 }
@@ -63,6 +65,7 @@ impl Core {
             .args(["rpc", "--session", launch.session])
             .current_dir(launch.folder)
             .envs(launch.paths.iter().map(|(name, path)| (name, path)))
+            .env(crate::pieria::reports::ORIGIN, launch.origin)
             // The agent's tools have no use for the bot.
             .env_remove(super::TOKEN)
             .stdin(Stdio::piped())

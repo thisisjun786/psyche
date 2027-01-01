@@ -58,6 +58,7 @@ each request. The runtime supplies `run`, `message` and `permission` identifiers
 {"type":"take_back","id":2,"message":"m1"}
 {"type":"words","id":3,"run":"r1","when":"interrupt","text":"Focus on setup."}
 {"type":"words","id":4,"run":"r1","when":"follow","text":"Then summarize."}
+{"type":"prompt","id":37,"text":"Summarize it.","files":["/work/plan.pdf"]}
 {"type":"stop","id":5,"run":"r1"}
 {"type":"decision","id":6,"run":"r1","act":2,"revision":1,"permission":"p1","allow":false}
 {"type":"status","id":7}
@@ -258,7 +259,8 @@ decision open past the 365 days after which it lapses. Both requests answer with
 
 ### Contacts
 
-These requests need `PSYCHE_CONTACTS`. All agents of a product share one room
+`Promise` and `Contacts` work unless `PSYCHE_CONTACTS` is `off`. `CheckIn` and `Offer`
+need a policy in it that allows them. All agents of a product share one room
 per person. `Contacts` reads it or changes its preference: `open`,
 `notifications_off`, `quiet` or `stopped`. Every value except `open` cancels
 the waiting check-ins for good. A direct request in English or Korean does the
@@ -269,8 +271,13 @@ sets `stopped` and "Don't bother me" sets `quiet`, unless it is already `stopped
 `promise` ID when retrying. From `due_ms` it produces one `report`, whatever
 the limits. Do not notify if `notify` is false, which only `notifications_off`
 causes. A report that the agent promised in its answer for a clear time is booked in
-the same way, once, and the person cancels it in plain words. `reports` in `contacts`
-lists every report in the room, including one lost to a crash before display.
+the same way, once, and the person cancels it in plain words. A `promise_booked`
+event then says what was booked and where it will arrive. `arrives` is `origin` for the
+messenger chat that the session belongs to, `home` for the home chat of `psyche
+telegram`, or `conversation` for an open conversation or else the next one. A
+messenger gateway names its chat in `PSYCHE_ORIGIN`, and a session with an origin
+leaves its reports to that gateway. `report` counts as delivered once it was written to
+the output. `reports` in `contacts` lists every report in the room.
 
 `CheckIn` waits for a suitable moment and then produces one `check_in` with the
 sending agent's own words. The optional `activity` says what the host sees the
@@ -409,6 +416,7 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"decision_question","decision":"5b1e09c4","text":"Which bank to use","options":["confirm","keep_deferred","discard"]}
 {"type":"check_in","agent":"core","text":"How did the review go?"}
 {"type":"check_in_dropped","agent":"core","reason":"judgment_unavailable","text":"How did the review go?"}
+{"type":"promise_booked","promise":"said-1","agent":"core","due_ms":1700000000000,"text":"I'll remind you in 20 minutes.","arrives":"conversation"}
 {"type":"report","promise":"backup-1","agent":"core","due_ms":1700000000000,"text":"The backup finished.","notify":false}
 {"type":"offer","id":22,"agent":"core","path":"plan.txt","original":"Meet on Friday","draft":"Meet on Monday"}
 {"type":"held","id":22,"reason":"limit"}

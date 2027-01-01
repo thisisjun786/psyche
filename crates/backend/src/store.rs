@@ -13,6 +13,7 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
+    time::{Duration, Instant, SystemTime},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,50 +128,24 @@ fn private(options: &mut OpenOptions) -> &mut OpenOptions {
     options
 }
 
+/// Create the folder if it is new, and open the file that its users lock.
+fn lock_file(folder: &Path) -> io::Result<File> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.recursive(true).create(folder)?;
+    private(File::options().create(true).truncate(false).write(true)).open(folder.join("lock"))
+}
+
 impl FileStore {
     /// # Errors
     /// Fails if another program has the folder open or a saved line is unreadable.
     /// A last line that a crash cut short was never confirmed, and is dropped.
     pub fn open(folder: &Path) -> io::Result<Self> {
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder.recursive(true).create(folder)?;
-        let lock = private(File::options().create(true).truncate(false).write(true))
-            .open(folder.join("lock"))?;
+        let lock = lock_file(folder)?;
         lock.try_lock()
             .map_err(|_| io::Error::other("another program has this store open"))?;
-        let path = folder.join("log.jsonl");
-        let saved = match fs::read(&path) {
-            Ok(saved) => saved,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(error) => return Err(error),
-        };
-        let whole = saved.iter().rposition(|b| *b == b'\n').map_or(0, |n| n + 1);
-        let mut rows = BTreeMap::new();
-        for line in saved[..whole].split(|b| *b == b'\n') {
-            if line.is_empty() {
-                continue;
-            }
-            let line: Line = serde_json::from_slice(line)
-                .map_err(|_| io::Error::other("the store holds an unreadable line"))?;
-            for (key, version, body) in line {
-                match body {
-                    Some(body) => rows.insert(key, Row { version, body }),
-                    None => rows.remove(&key),
-                };
-            }
-        }
-        let file = rewrite(&path, &rows)?;
-        sync_folder(&path)?;
-        Ok(Self(Mutex::new(Log {
-            lines: rows.len(),
-            rows,
-            file,
-            path,
-            broken: false,
-            _lock: lock,
-        })))
+        Log::load(folder, lock, true).map(|log| Self(Mutex::new(log)))
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut Log) -> Result<T, Error>) -> Result<T, Error> {
@@ -208,6 +183,60 @@ fn sync_folder(path: &Path) -> io::Result<()> {
 }
 
 impl Log {
+    /// Read the log under its lock. Without `fresh` a log that is whole and short
+    /// is appended to as it stands.
+    fn load(folder: &Path, lock: File, fresh: bool) -> io::Result<Self> {
+        let path = folder.join("log.jsonl");
+        let saved = match fs::read(&path) {
+            Ok(saved) => Some(saved),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        let fresh = fresh || saved.is_none();
+        let saved = saved.unwrap_or_default();
+        let whole = saved.iter().rposition(|b| *b == b'\n').map_or(0, |n| n + 1);
+        let (mut rows, mut lines) = (BTreeMap::new(), 0);
+        for line in saved[..whole].split(|b| *b == b'\n') {
+            if line.is_empty() {
+                continue;
+            }
+            lines += 1;
+            let line: Line = serde_json::from_slice(line)
+                .map_err(|_| io::Error::other("the store holds an unreadable line"))?;
+            for (key, version, body) in line {
+                match body {
+                    Some(body) => rows.insert(key, Row { version, body }),
+                    None => rows.remove(&key),
+                };
+            }
+        }
+        let file = if fresh || whole != saved.len() || lines > 2 * rows.len() + SLACK {
+            let file = rewrite(&path, &rows)?;
+            sync_folder(&path)?;
+            lines = rows.len();
+            file
+        } else {
+            let file = File::options().append(true).open(&path)?;
+            // The program that wrote the last line may have ended before this.
+            file.sync_data()?;
+            file
+        };
+        Ok(Self {
+            lines,
+            rows,
+            file,
+            path,
+            broken: false,
+            _lock: lock,
+        })
+    }
+
+    fn scan(&self, prefix: &str) -> Vec<(String, Row)> {
+        let from = self.rows.range(prefix.to_owned()..);
+        let rows = from.take_while(|(key, _)| key.starts_with(prefix));
+        rows.map(|(key, row)| (key.clone(), row.clone())).collect()
+    }
+
     fn commit(&mut self, changes: Vec<Change>) -> Result<(), Error> {
         let mut line: Line = Vec::with_capacity(changes.len());
         for change in changes {
@@ -256,13 +285,60 @@ impl Store for FileStore {
     }
 
     fn scan<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<Vec<(String, Row)>, Error>> {
-        Box::pin(async move {
-            self.with(|log| {
-                let from = log.rows.range(prefix.to_owned()..);
-                let rows = from.take_while(|(key, _)| key.starts_with(prefix));
-                Ok(rows.map(|(key, row)| (key.clone(), row.clone())).collect())
-            })
-        })
+        Box::pin(async move { self.with(|log| Ok(log.scan(prefix))) })
+    }
+
+    fn commit(&self, changes: Vec<Change>) -> BoxFuture<'_, Result<(), Error>> {
+        Box::pin(async move { self.with(|log| log.commit(changes)) })
+    }
+
+    fn durable(&self) -> bool {
+        true
+    }
+}
+
+/// The same folder for several programs on one computer. Each call opens the log
+/// for itself and lets go of it again, so a commit of one program is there for
+/// the next call of any other.
+pub struct SharedStore(PathBuf);
+
+impl SharedStore {
+    /// How long a call waits for the others.
+    const PATIENCE: Duration = Duration::from_secs(5);
+
+    #[must_use]
+    pub fn at(folder: PathBuf) -> Self {
+        Self(folder)
+    }
+
+    /// Differs once any program has committed something.
+    #[must_use]
+    pub fn stamp(&self) -> Option<(SystemTime, u64)> {
+        let log = fs::metadata(self.0.join("log.jsonl")).ok()?;
+        Some((log.modified().ok()?, log.len()))
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut Log) -> Result<T, Error>) -> Result<T, Error> {
+        let failed = |error: io::Error| Error::Unsure(error.to_string());
+        let lock = lock_file(&self.0).map_err(failed)?;
+        let start = Instant::now();
+        while lock.try_lock().is_err() {
+            if start.elapsed() > Self::PATIENCE {
+                return Err(Error::Unsure("another program holds the store".into()));
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        f(&mut Log::load(&self.0, lock, false).map_err(failed)?)
+    }
+}
+
+impl Store for SharedStore {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Row>, Error>> {
+        Box::pin(async move { self.with(|log| Ok(log.rows.get(key).cloned())) })
+    }
+
+    fn scan<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<Vec<(String, Row)>, Error>> {
+        Box::pin(async move { self.with(|log| Ok(log.scan(prefix))) })
     }
 
     fn commit(&self, changes: Vec<Change>) -> BoxFuture<'_, Result<(), Error>> {
@@ -334,5 +410,32 @@ mod tests {
         drop(store);
         let store = FileStore::open(dir.path()).unwrap();
         assert_eq!(store.get("a").await.unwrap().unwrap().version, count);
+    }
+
+    #[tokio::test]
+    async fn programs_that_share_a_folder_see_each_other_and_never_overwrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let [one, two] = [0, 1].map(|_| SharedStore::at(dir.path().into()));
+        assert_eq!(one.stamp(), None);
+        one.commit(vec![change("a", 0, Some("1"))]).await.unwrap();
+        let before = two.stamp();
+        assert_eq!(two.get("a").await.unwrap().unwrap().body, "1");
+        assert_eq!(two.stamp(), before, "looking changes nothing");
+        two.commit(vec![change("a", 1, Some("22"))]).await.unwrap();
+        assert_ne!(one.stamp(), before);
+        let late = one.commit(vec![change("a", 1, Some("3"))]).await;
+        assert_eq!(late, Err(Error::Conflict));
+
+        let mut log = File::options()
+            .append(true)
+            .open(dir.path().join("log.jsonl"))
+            .unwrap();
+        log.write_all(br#"[["a",3,"half"#).unwrap();
+        one.commit(vec![change("b", 0, Some("1"))]).await.unwrap();
+        assert_eq!(two.get("a").await.unwrap().unwrap().body, "22");
+        assert_eq!(two.scan("").await.unwrap().len(), 2);
+
+        let open = FileStore::open(dir.path()).unwrap();
+        assert_eq!(open.scan("").await.unwrap().len(), 2);
     }
 }

@@ -24,6 +24,7 @@ fn prompt(id: u64) -> Request {
     Request::Prompt {
         id,
         text: "Read the guide.".into(),
+        files: Vec::new(),
     }
 }
 
@@ -33,6 +34,7 @@ fn words(id: u64, run: &str, when: When) -> Request {
         run: run.into(),
         when,
         text: "Focus on setup.".into(),
+        files: Vec::new(),
     }
 }
 

@@ -322,8 +322,12 @@ pub fn execute(
     let mut live = backend.open(&dir, options, start, folder, tx.clone())?;
     let drive = || -> Result<Exit, Failure> {
         if let Some(text) = first {
-            tx.send(Input::Command(Request::Prompt { id: 1, text }))
-                .map_err(|_| Failure::new(Exit::Session, "session disconnected"))?;
+            tx.send(Input::Command(Request::Prompt {
+                id: 1,
+                text,
+                files: Vec::new(),
+            }))
+            .map_err(|_| Failure::new(Exit::Session, "session disconnected"))?;
         }
         if !matches!(mode, Mode::Run { .. }) {
             let rpc = mode == Mode::Rpc;

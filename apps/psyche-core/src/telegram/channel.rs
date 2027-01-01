@@ -70,6 +70,11 @@ impl Sends for Channel {
                     reason: UNREACHABLE.into(),
                     retry_after_ms: Some(RECONNECT_MS),
                 },
+                // The bot was refused, not the message. Its token can come back.
+                Err(error @ Error::Refused(401, _)) => Sent::Refused {
+                    reason: error.to_string(),
+                    retry_after_ms: Some(60_000),
+                },
                 Err(Error::Network(cause)) => Sent::Unknown {
                     reason: cause.into(),
                 },

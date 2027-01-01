@@ -29,6 +29,9 @@ pub struct Core {
     pub talk: Arc<dyn Conversation>,
     pub judges: Arc<dyn Judges>,
     pub key: SessionKey,
+    /// The core's name for the place of this conversation, if its reports should
+    /// come back there. See [`Room::with_origin`].
+    pub origin: Option<String>,
 }
 
 /// The product's choices for one agent.
@@ -61,6 +64,7 @@ impl Lachesis {
             talk,
             judges,
             key,
+            origin,
         } = core;
         let Settings {
             parts,
@@ -98,7 +102,7 @@ impl Lachesis {
         let contacts = contacts.filter(|_| parts.rules_and_intervention);
         let room = contacts.map(|policy| {
             let room = Room::new(store, host, talk, judges, key.clone(), policy);
-            Arc::new(room.with_agent(agent))
+            Arc::new(room.with_agent(agent).with_origin(origin))
         });
         Self {
             habits,

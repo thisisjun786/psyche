@@ -38,12 +38,18 @@ pub enum Request {
     Prompt {
         id: u64,
         text: String,
+        /// Absolute paths of files on this computer that go with the message.
+        /// Core has read them once it answers.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<std::path::PathBuf>,
     },
     Words {
         id: u64,
         run: String,
         when: When,
         text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<std::path::PathBuf>,
     },
     TakeBack {
         id: u64,
@@ -203,6 +209,18 @@ pub enum Request {
     },
 }
 
+/// Where a promised report will come.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Arrives {
+    /// In the chat of the messenger where it was promised.
+    Origin,
+    /// In the home chat of the messenger.
+    Home,
+    /// In a conversation that is open then, or else in the next one.
+    Conversation,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkMode {
@@ -318,10 +336,15 @@ impl Request {
         let token = |s: &str| {
             !s.is_empty() && !s.contains(char::is_whitespace) && !s.contains(char::is_control)
         };
+        let says = |text: &str, files: &[std::path::PathBuf]| {
+            !(text.trim().is_empty() && files.is_empty()) && files.iter().all(|f| f.is_absolute())
+        };
         self.id() != 0
             && match self {
-                Self::Prompt { text, .. } => !text.trim().is_empty(),
-                Self::Words { run, text, .. } => token(run) && !text.trim().is_empty(),
+                Self::Prompt { text, files, .. } => says(text, files),
+                Self::Words {
+                    run, text, files, ..
+                } => token(run) && says(text, files),
                 Self::TakeBack { message, .. } => token(message),
                 Self::Forget { seq, .. } => *seq != 0,
                 Self::ChangeModel {
@@ -999,7 +1022,15 @@ pub enum Event {
         reason: String,
         text: Option<String>,
     },
-    /// A promised report, already kept in the room.
+    /// The agent promised something for a clear time, and it is booked.
+    PromiseBooked {
+        promise: String,
+        agent: String,
+        due_ms: u64,
+        text: String,
+        arrives: Arrives,
+    },
+    /// A promised report. Core counts it as delivered once this line is written.
     Report {
         promise: String,
         agent: String,

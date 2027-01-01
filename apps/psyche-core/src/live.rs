@@ -1496,6 +1496,8 @@ impl Backend for App {
             None
         };
         let working = product.works(matches!(start, Start::Run(_)));
+        let postman = crate::pieria::reports::Postman::new(dir, &key, events.clone());
+        let postman = Arc::new(postman);
         let engine = pieria
             .then(|| -> Result<_, Failure> {
                 let rules = switches.adaptation.is_some() || switches.contacts.is_some();
@@ -1505,6 +1507,7 @@ impl Backend for App {
                     talk: talk.clone(),
                     judges,
                     key: key.clone(),
+                    origin: postman.origin.clone(),
                 };
                 let settings = psys_behavior::lachesis::Settings {
                     parts: product.parts(rules)?,
@@ -1531,6 +1534,7 @@ impl Backend for App {
                 folder: Path::new(&opening.grant.folder).canonicalize()?,
                 may_read: opening.grant.tools.iter().any(|tool| tool == "read"),
                 exclusions: exclusions.clone(),
+                postman: postman.clone(),
             })),
             None => None,
         };
@@ -1834,6 +1838,7 @@ impl Backend for App {
         // A request to stop must cancel waiting contacts before anything runs.
         if let (Some(room), Some((text, _))) = (&contacts, &first)
             && rt.block_on(room.room.heard(text)).map_err(pieria_error)?
+            && room.room.policy().check_ins()
         {
             eprintln!("psyche: waiting check-ins are cancelled. Use /contacts open to allow them");
         }
@@ -1951,6 +1956,7 @@ impl Backend for App {
                 mind: mind.as_ref().map(|(engine, _)| engine.clone()),
                 talk,
                 owner: key.owner.clone(),
+                postman,
             })
         });
         if let Some((engine, models)) = mind {

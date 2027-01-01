@@ -8,18 +8,23 @@ mod api;
 mod channel;
 mod chat;
 mod core;
+mod files;
 mod outbox;
+mod promises;
 mod route;
 mod state;
 mod text;
 
 use crate::{cli::Exit, config, program::Failure, signals};
 use api::{Backoff, Bot, Error, Update, User};
-use chat::Inbound;
+use chat::{Inbound, Sent};
+use promises::Courier;
 use psys_model::keychain::{Entry, KeychainError};
+use psys_types::Owner;
 use route::Scope;
 use serde_json::{Value, json};
 use state::State;
+pub(crate) use state::{Standing, standing};
 use std::{
     collections::{BTreeSet, HashMap},
     io,
@@ -29,8 +34,13 @@ use std::{
 };
 use tokio::{
     signal::unix::{Signal, SignalKind, signal},
-    sync::mpsc::{UnboundedSender, unbounded_channel},
+    sync::{
+        Notify,
+        mpsc::{UnboundedSender, unbounded_channel},
+        watch,
+    },
     task::JoinSet,
+    time::timeout,
 };
 
 pub(crate) const TOKEN: &str = "PSYCHE_TELEGRAM_TOKEN";
@@ -39,6 +49,8 @@ const ALLOW: &str = "PSYCHE_TELEGRAM_ALLOW";
 pub(crate) const ACCOUNT: &str = "telegram";
 /// How long the last messages may take when the gateway stops.
 const FLUSH: Duration = Duration::from_secs(5);
+/// How long a start waits for the records of earlier reports.
+const SETTLE: Duration = Duration::from_secs(10);
 const USAGE: &str =
     "use psyche telegram [--allow-user ID[,ID]] [--idle-minutes N] [--base-url URL]";
 
@@ -70,15 +82,23 @@ struct Gateway {
     /// Where new sessions work.
     folder: PathBuf,
     sessions: PathBuf,
+    /// Files from Telegram on their way to a session.
+    incoming: PathBuf,
     /// The path settings, resolved here because a session may work elsewhere.
     paths: Vec<(&'static str, PathBuf)>,
     /// A quiet session closes, so that another program can open it.
     idle: Duration,
+    /// Telegram has accepted the bot.
+    ready: Notify,
+}
+
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Gateway {
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.state)
     }
 }
 
@@ -166,19 +186,32 @@ pub fn execute(args: &[String]) -> Result<Exit, Failure> {
     let home = std::path::absolute(config::home().map_err(wrong)?)?;
     let state = State::open(&home.join("telegram"))
         .map_err(|error| Failure::new(Exit::Config, error.to_string()))?;
+    let incoming = home.join("telegram/incoming");
+    files::prepare(&incoming)?;
+    let courier = promising()?;
     let gateway = Gateway {
         bot: Arc::new(bot),
         state: Mutex::new(state),
         program: std::env::current_exe()?,
         folder: std::env::current_dir()?,
         sessions: home.join("sessions"),
+        incoming,
         paths: paths(home)?,
         idle: options.idle,
+        ready: Notify::new(),
     };
     let runtime = tokio::runtime::Runtime::new()?;
-    let ended = runtime.block_on(serve(Arc::new(gateway), &options.allowed));
+    let ended = runtime.block_on(serve(Arc::new(gateway), &options.allowed, courier));
     runtime.shutdown_timeout(Duration::from_secs(1));
     ended
+}
+
+/// Whose promises this gateway keeps. `None` if its conversations make none.
+fn promising() -> Result<Option<Owner>, Failure> {
+    let product = crate::contexts::product()?;
+    let engines = product.engines(None)?;
+    let on = engines.iter().any(|name| name == "pieria") && product.switches()?.contacts.is_some();
+    Ok(on.then_some(product.owner))
 }
 
 struct Signals([Signal; 2], Option<Signal>);
@@ -202,21 +235,58 @@ impl Signals {
     }
 }
 
-async fn serve(gateway: Arc<Gateway>, allowed: &BTreeSet<i64>) -> Result<Exit, Failure> {
+async fn serve(
+    gateway: Arc<Gateway>,
+    allowed: &BTreeSet<i64>,
+    owner: Option<Owner>,
+) -> Result<Exit, Failure> {
     let mut signals = Signals::new()?;
-    let mut chats = Chats {
+    let chats = Arc::new(Mutex::new(Chats {
         gateway: gateway.clone(),
         open: HashMap::new(),
         workers: JoinSet::new(),
+    }));
+    let courier = owner.map(|owner| Courier::new(gateway.clone(), chats.clone(), owner));
+    if let Some(courier) = &courier {
+        tokio::select! {
+            exit = signals.next() => return Ok(exit),
+            done = timeout(SETTLE, courier.settle()) => if done.is_err() {
+                gateway.bot.log("the records of promised reports are slow. Going on without them");
+            },
+        }
+    }
+    let (stop, stopped) = watch::channel(false);
+    let reports = async {
+        let Some(courier) = &courier else { return };
+        let mut early = stopped.clone();
+        tokio::select! {
+            () = gateway.ready.notified() => courier.run(stopped).await,
+            _ = early.wait_for(|stop| *stop) => {}
+        }
     };
-    let ended = tokio::select! {
-        exit = signals.next() => Ok(exit),
-        failure = poll(&gateway, allowed, &mut chats) => Err(failure),
+    let mut reports = std::pin::pin!(reports);
+    let mut waiting = true;
+    let mut polling = std::pin::pin!(poll(&gateway, allowed, &chats));
+    let ended = loop {
+        tokio::select! {
+            exit = signals.next() => break Ok(exit),
+            failure = &mut polling => break Err(failure),
+            () = &mut reports, if waiting => waiting = false,
+        }
     };
+    let _ = stop.send(true);
+    if waiting {
+        // A report on its way still gets its receipt.
+        let _ = timeout(FLUSH, reports).await;
+    }
     // Closing their inboxes stops the workers and their processes.
-    chats.open.clear();
+    let mut workers = {
+        let mut chats = lock(&chats);
+        chats.open.clear();
+        std::mem::take(&mut chats.workers)
+    };
     tokio::select! {
-        () = async { while chats.workers.join_next().await.is_some() {} } => {}
+        () = async { while workers.join_next().await.is_some() {} } => {}
         _ = signals.next() => gateway.bot.log("a tool may still be running"),
     }
     ended
@@ -235,7 +305,7 @@ fn refused(error: &Error) -> Failure {
 }
 
 /// Runs until Telegram refuses the bot itself.
-async fn poll(gateway: &Gateway, allowed: &BTreeSet<i64>, chats: &mut Chats) -> Failure {
+async fn poll(gateway: &Gateway, allowed: &BTreeSet<i64>, chats: &Mutex<Chats>) -> Failure {
     let bot = &gateway.bot;
     let mut pause = Backoff::default();
     let me = loop {
@@ -253,6 +323,7 @@ async fn poll(gateway: &Gateway, allowed: &BTreeSet<i64>, chats: &mut Chats) -> 
         return Failure::new(Exit::Failed, "Telegram sent an unreadable answer");
     };
     gateway.state().serve(me.id);
+    gateway.ready.notify_one();
     let menu: Vec<Value> = route::MENU
         .iter()
         .map(|(name, about)| json!({"command": name, "description": about}))
@@ -299,7 +370,7 @@ async fn poll(gateway: &Gateway, allowed: &BTreeSet<i64>, chats: &mut Chats) -> 
         }
         for (_, update) in updates {
             if let Some((scope, message)) = update.and_then(|update| admit(update, allowed, &me)) {
-                chats.deliver(scope, message);
+                lock(chats).deliver(scope, message);
             }
         }
     }
@@ -327,9 +398,23 @@ fn admit(update: Update, allowed: &BTreeSet<i64>, me: &User) -> Option<(Scope, I
         return None;
     }
     let scope = Scope::of(&message)?;
-    let text = route::addressed(&message, scope, me)?;
-    if message.has_media() {
-        return Some((scope, Inbound::Media));
+    let text = route::addressed(&message, scope, me);
+    if let Some(file) = message.file() {
+        // Only one picture of an album has the words that name the bot.
+        let album = message.media_group_id;
+        return (text.is_some() || album.is_some()).then(|| {
+            let sent = Sent {
+                file,
+                addressed: text.is_some(),
+                text: text.unwrap_or_default(),
+                album,
+            };
+            (scope, Inbound::File(sent))
+        });
+    }
+    let text = text?;
+    if message.sticker.is_some() {
+        return Some((scope, Inbound::Sticker));
     }
     (!text.is_empty()).then_some((scope, Inbound::Text(text)))
 }

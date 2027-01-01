@@ -186,6 +186,28 @@ fn a_quick_cancel_reaches_a_promise_that_is_not_booked_yet() {
 }
 
 #[test]
+fn a_spoken_promise_is_kept_without_a_setting_and_no_agent_speaks_first() {
+    let mut desk = Desk::new(9, HOUR);
+    let text = "Sure! I'll remind you in 20 minutes.";
+    let promise = message(&json!({
+        "type":"message","role":"assistant","content":[{"type":"output_text","text":text}]
+    }));
+    desk.writer = Gateway::new([vec![promise], vec![answer(); 5]].concat());
+    let mut command = desk.command("ada");
+    command.env_remove("PSYCHE_CONTACTS");
+    let mut rpc = Rpc::open(command, "ada");
+    rpc.say("Remind me about the tea");
+    let booked = rpc.wait("promise_booked");
+    let text = booked["text"].as_str().unwrap();
+    assert!(text.starts_with("I'll remind you in 20 minutes"), "{text}");
+    assert_eq!(booked["arrives"], "conversation");
+    assert_eq!(room(&mut rpc)["promised"], 1);
+    assert_eq!(check_in(&mut rpc, "Hello")["type"], "held");
+    assert!(rpc.silent("check_in"));
+    rpc.close();
+}
+
+#[test]
 fn a_request_for_quiet_never_loosens_a_stop_sent_at_the_same_time() {
     let desk = Desk::new(9, 1);
     let (mut ada, mut ben) = (desk.open("ada"), desk.open("ben"));

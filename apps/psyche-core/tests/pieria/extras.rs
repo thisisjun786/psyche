@@ -139,7 +139,8 @@ fn a_switch_without_its_engine_asks_for_the_engine() {
             // The engine runs, and the features are off.
             command
                 .env("PSYCHE_ENGINES", "pieria")
-                .env("PSYCHE_ADAPTATION", "off");
+                .env("PSYCHE_ADAPTATION", "off")
+                .env("PSYCHE_CONTACTS", "off");
         } else {
             command
                 .env("PSYCHE_ENGINES", "none")
@@ -150,7 +151,7 @@ fn a_switch_without_its_engine_asks_for_the_engine() {
         let mut rpc = Rpc::open(command, "off");
         for (request, switch) in requests.iter().zip([
             "Unset PSYCHE_ADAPTATION",
-            "Set PSYCHE_CONTACTS",
+            "Unset PSYCHE_CONTACTS",
             "Set PSYCHE_DECISIONS",
         ]) {
             let refused = rpc.ask(request.clone());

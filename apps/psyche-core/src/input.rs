@@ -129,6 +129,50 @@ pub fn first_message(
     Ok(Some(first))
 }
 
+/// A message that comes with files, for a session that is open. Returns what it
+/// says, and what a later request to forget one of the files can name.
+///
+/// # Errors
+/// Names the file and why it cannot go along.
+pub(crate) fn with_files(
+    files: &[std::path::PathBuf],
+    text: String,
+    names: &Files,
+) -> Result<First, String> {
+    let mut parts: Vec<_> = files.iter().cloned().map(Input::File).collect();
+    if !text.trim().is_empty() {
+        parts.push(Input::Text(text));
+    }
+    let mut first = First::default();
+    for (index, part) in parts.iter().enumerate() {
+        if index != 0 {
+            if first.text.len() == MAX_BYTES {
+                return Err(format!("{TOO_LARGE}. Nothing was sent."));
+            }
+            first.text.push('\n');
+        }
+        match part {
+            Input::File(path) => open_input(Path::new("/"), path)
+                .and_then(|file| include(&mut first, path, file))
+                .map_err(|cause| {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    let cause = match cause.kind() {
+                        io::ErrorKind::InvalidData => "this kind of file cannot be read".to_owned(),
+                        _ => cause.to_string(),
+                    };
+                    format!("{}: {cause}. Nothing was sent.", name.escape_debug())
+                })?,
+            Input::Text(text) => {
+                let added = append(&mut first.text, text.as_bytes());
+                added.map_err(|cause| format!("{cause}. Nothing was sent."))?;
+            }
+            Input::Stdin => {}
+        }
+    }
+    names.expect(&named(&parts));
+    Ok(first)
+}
+
 /// Only CLI options can replace or extend the default fixed instructions.
 /// Use once at creation. Resumes reuse the recorded fixed text and tail.
 pub fn instructions(options: &Options, default: &str, folder: &str) -> Instructions {
@@ -157,15 +201,18 @@ pub use psys_kit::assembly::guide_note;
 
 /// What a later request to forget a file can name.
 pub(crate) fn files(parts: &[Input]) -> Files {
-    let parts: Vec<_> = parts
+    Files::new(&named(parts))
+}
+
+fn named(parts: &[Input]) -> Vec<Part<'_>> {
+    parts
         .iter()
         .map(|part| match part {
             Input::Text(text) => Part::Typed(text),
             Input::File(path) => Part::File(path),
             Input::Stdin => Part::Unnamed,
         })
-        .collect();
-    Files::new(&parts)
+        .collect()
 }
 
 /// Supply `psys_kit::assembly::assemble` with one guide per note, outermost first.
@@ -180,6 +227,24 @@ mod tests {
 
     fn first_message(parts: &[Input], cwd: &Path, stdin: impl Read) -> io::Result<Option<String>> {
         super::first_message(parts, cwd, stdin).map(|first| first.map(|first| first.text))
+    }
+
+    #[test]
+    fn a_full_text_file_leaves_no_room_for_words_and_does_not_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("log.txt");
+        let names = Files::new(&[]);
+        for (size, fits) in [
+            (MAX_BYTES - 2, true),
+            (MAX_BYTES - 1, false),
+            (MAX_BYTES, false),
+        ] {
+            fs::write(&path, "x".repeat(size)).unwrap();
+            let read = with_files(std::slice::from_ref(&path), "?".into(), &names);
+            assert_eq!(read.is_ok(), fits, "{size}");
+            let alone = with_files(std::slice::from_ref(&path), String::new(), &names);
+            assert!(alone.is_ok(), "{size}");
+        }
     }
 
     #[test]

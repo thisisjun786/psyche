@@ -9,7 +9,7 @@ use super::{
 use psys_behavior::{
     Definition,
     affect::Shade,
-    contacts::{Notice, Policy, Room},
+    contacts::{Notice, Policy, Room, Shown},
     habits::Reach,
     host::{Conversation, Host, Judges, Moment, Store},
     lachesis::{Core, Lachesis, Settings},
@@ -306,6 +306,7 @@ impl Desk {
             talk: talk.clone(),
             judges: Arc::new(bench),
             key: key(session),
+            origin: None,
         };
         let engine = Lachesis::new(core, settings(role));
         engine.open().await?;
@@ -440,7 +441,7 @@ impl Agent {
         let seen: Mutex<Vec<Notice>> = Mutex::default();
         let run = room.run(&self.clock.rested, |notice| {
             seen.lock().unwrap().push(notice);
-            Box::pin(async { true })
+            Box::pin(async { Shown::Yes })
         });
         tokio::time::timeout(TURN, run)
             .await

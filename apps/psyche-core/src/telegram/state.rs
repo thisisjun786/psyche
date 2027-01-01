@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What must survive a restart: the last update and each chat's session.
+use super::route::Scope;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -28,7 +29,35 @@ struct Saved {
     last_update_id: Option<i64>,
     last_update_ms: u64,
     sessions: BTreeMap<String, Route>,
+    /// Where reports go that were promised outside Telegram.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    home: Option<String>,
 }
+
+/// What other programs can see of the gateway.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Standing {
+    /// A chat is the home chat.
+    pub home: bool,
+    pub running: bool,
+}
+
+/// Look at the state folder of a gateway without holding it.
+pub(crate) fn standing(folder: &Path) -> Standing {
+    let saved = fs::read(folder.join("state.json")).ok();
+    let saved = saved.and_then(|bytes| serde_json::from_slice::<Saved>(&bytes).ok());
+    let running = File::open(folder.join("lock")).is_ok_and(|lock| {
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockShared).is_err()
+    });
+    Standing {
+        home: saved.is_some_and(|saved| saved.home.is_some()),
+        running,
+    }
+}
+
+/// How often a start tries the lock. Another program that only looks holds it
+/// for a moment.
+const TRIES: u32 = 10;
 
 pub struct State {
     path: PathBuf,
@@ -56,8 +85,17 @@ impl State {
             .truncate(false)
             .write(true)
             .open(folder.join("lock"))?;
-        rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
-            .map_err(|_| io::Error::other("another gateway is running with this PSYCHE_HOME"))?;
+        let mut tries = 0;
+        while rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
+            .is_err()
+        {
+            tries += 1;
+            if tries == TRIES {
+                let cause = "another gateway is running with this PSYCHE_HOME";
+                return Err(io::Error::other(cause));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         let path = folder.join("state.json");
         let saved = match fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes)
@@ -123,6 +161,19 @@ impl State {
         self.saved.sessions.insert(scope, route);
         self.save()
     }
+
+    pub fn home(&self) -> Option<Scope> {
+        self.saved.home.as_deref().and_then(Scope::named)
+    }
+
+    pub fn set_home(&mut self, scope: Scope) -> io::Result<()> {
+        let before = self.saved.home.replace(scope.key());
+        let saved = self.save();
+        if saved.is_err() {
+            self.saved.home = before;
+        }
+        saved
+    }
 }
 
 #[cfg(test)]
@@ -144,11 +195,18 @@ mod tests {
         state.received(41).unwrap();
         state.set_route("dm:1".into(), route("a")).unwrap();
         state.set_route("topic:-2:3".into(), route("b")).unwrap();
+        assert_eq!(state.home(), None);
+        let (home, running) = (false, true);
+        assert_eq!(standing(&folder), Standing { home, running });
+        state.set_home(Scope::Topic(-2, 3)).unwrap();
         drop(state);
+        let (home, running) = (true, false);
+        assert_eq!(standing(&folder), Standing { home, running });
 
         let mut state = State::open(&folder).unwrap();
         state.serve(7);
         assert_eq!(state.offset(), Some(42));
+        assert_eq!(state.home(), Some(Scope::Topic(-2, 3)));
         assert_eq!(state.route("dm:1"), Some(route("a")));
         assert_eq!(state.route("topic:-2:3"), Some(route("b")));
         assert_eq!(state.route("topic:-2:4"), None);

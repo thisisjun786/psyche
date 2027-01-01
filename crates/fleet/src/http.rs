@@ -46,6 +46,7 @@ struct Begin {
     job: String,
     epoch: u64,
     act: String,
+    attempt: String,
 }
 #[derive(Serialize, Deserialize)]
 struct Refused {
@@ -177,8 +178,13 @@ async fn poll(State(hub): State<Arc<Hub>>, head: HeaderMap, sent: Body<Poll>) ->
 }
 
 async fn begin(State(hub): State<Arc<Hub>>, head: HeaderMap, sent: Body<Begin>) -> Answer<()> {
-    let Begin { job, epoch, act } = body(sent)?;
-    Link::begin(&*hub, auth(&head)?, job, epoch, act).await?;
+    let Begin {
+        job,
+        epoch,
+        act,
+        attempt,
+    } = body(sent)?;
+    Link::begin(&*hub, auth(&head)?, job, epoch, act, attempt).await?;
     Ok(Json(()))
 }
 
@@ -318,9 +324,15 @@ impl Link for HttpLink {
         job: String,
         epoch: u64,
         act: String,
+        attempt: String,
     ) -> BoxFuture<'_, Result<(), LinkError>> {
         Box::pin(async move {
-            let body = Begin { job, epoch, act };
+            let body = Begin {
+                job,
+                epoch,
+                act,
+                attempt,
+            };
             self.ask("begin", Some(auth), &body, Duration::ZERO).await
         })
     }

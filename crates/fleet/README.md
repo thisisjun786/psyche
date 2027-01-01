@@ -4,13 +4,21 @@
 `psys-fleet` is the core of **Phoebe**, the module that joins computers. It lets a product use several of them. One **hub** decides who holds
 which job. Each **worker** opens the connection to the hub, takes one job at a
 time per slot and hands back results ([0011](../../docs/decisions/0011-one-hub-many-workers.md)).
-The crate depends on no other Psyche package, and any core can use it.
+Any core can use it. Its only Psyche dependency is the
+[product contract](../contract/README.md#rehearse-a-replacement) for checking worker versions.
 [Psyche Core](../../apps/psyche-core/README.md#work-on-several-computers) offers it as
 `psyche fleet` and `psyche worker`. The [second core](../second-core/tests/outpost.rs)
 attaches a worker without Psyche Core.
 
 The network protocol is an alpha, as its path `/fleet/unstable-1/` says. Update the hub
-and its workers together.
+and its workers together. The hub checks a remote worker's version both when a job
+names it and when it asks for work. The worker reports its running version on every poll.
+An unknown or incompatible build can still return results and confirm stops, but gets no
+new work. The hub's own machine needs no version exchange.
+
+`Policy::default()` selects the app, core and worker built and tested in this release.
+A product that replaces one sets `Policy::tested` to the result of its own
+[rehearsal](../contract/README.md#rehearse-a-replacement).
 
 ## Assemble it
 
@@ -115,7 +123,8 @@ them again until the hub answers. A report that arrives twice is counted once.
 
 **A job must be safe to repeat, or say that it is not.** Set `NewJob::outward` for a job
 that is itself an act outside, such as a deploy. For a single act within a job, call `Task::begin`
-before it and `Task::acted` after it. The hub records the act before it starts
+before it and `Task::acted` after it. Only a retry within that call reuses its grant.
+A concurrent call for the same act gets no second grant. The hub records the act before it starts
 ([0004](../../docs/decisions/0004-check-before-retry.md)). Such a job shows `needs_decision`
 instead of moving, and waits for `Hub::decide`. So does a job that was handed out
 `Policy::tries` times without an end.

@@ -397,9 +397,14 @@ themselves. For files of Git LFS, its client has to be installed where they run,
 
 **Another host is optional.** `psyche git link app harbor/app` names a repository on GitHub, and `psyche git sync app`
 brings the main branch in step with the sign-in your `git` already has. It only adds commits there. If both sides have
-new ones, nothing is sent: theirs arrive on `outside/main` for a normal pull request here. `publish` offers a pull
-request there, and `checks` records how GitHub Actions went on its exact commit. An act whose answer was lost is
-looked up before it is tried again. The three lines of a large file go there without its content.
+new ones, nothing is sent. Their commits arrive on `outside/main` for a normal pull request here.
+For a large file, only its three-line pointer goes to the other host. The content stays in the large-file store.
+
+`publish` syncs the branch and offers the resulting commit. `checks` records how GitHub Actions went on that commit.
+If a reply is lost, `publish` looks up the request before trying again. If the request has since been closed,
+you get its link. If GitHub still shows no matching request, check both open and closed requests yourself.
+Only after confirming that no request was created, repeat `publish` with `--confirmed-absent ID`
+using the attempt number in the message.
 
 The repositories are in `PSYCHE_HOME/git`, and their issues in the database, which is the managed one unless
 `PSYCHE_SEAT_POSTGRES` names another. Once [backups](#recover-a-postgresql-installation) are set up, they move to `git` in the live data, a link

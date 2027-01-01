@@ -76,7 +76,7 @@ impl Bench {
             secret: secret.clone(),
             key: key.clone(),
             name: "box".into(),
-            facts: Labels::new(),
+            facts: psys_fleet::hub::facts(),
         };
         let node = psys_fleet::key::fresh_id("node").unwrap();
         self.hub.command(Command::Enroll { node, enroll }).await
@@ -98,12 +98,24 @@ impl Bench {
         held: &[(&str, u64)],
         room: usize,
     ) -> Result<Orders, Error> {
+        self.poll_as(who, held, room, Some(env!("CARGO_PKG_VERSION")))
+            .await
+    }
+
+    async fn poll_as(
+        &self,
+        who: &Machine,
+        held: &[(&str, u64)],
+        room: usize,
+        version: Option<&str>,
+    ) -> Result<Orders, Error> {
         let held = held.iter().map(|(job, epoch)| Held {
             job: job.to_string(),
             epoch: *epoch,
             ending: false,
         });
         let poll = Poll {
+            version: version.map(str::to_owned),
             held: held.collect(),
             room,
             wait: 0,
@@ -152,6 +164,7 @@ impl Bench {
                 job: job.into(),
                 epoch,
                 act: act.into(),
+                attempt: psys_fleet::key::fresh_id("act").unwrap(),
             })
             .await
     }
@@ -180,6 +193,91 @@ fn ended() -> Body {
     Body::Terminated {
         exit: Exit::note("killed"),
     }
+}
+
+#[tokio::test]
+async fn an_untested_worker_gets_neither_named_nor_queued_work() {
+    for version in [
+        None,
+        Some("not-a-version"),
+        Some("0.0.0"),
+        Some("0.0.1-alpha.1+other"),
+    ] {
+        let bench = Bench::new();
+        let token = bench.hub.invite(None, Labels::new(), 10).await.unwrap();
+        let key = Secret::fresh().unwrap().digest();
+        let mut facts = Labels::new();
+        if let Some(version) = version {
+            facts.insert("version".into(), version.into());
+        }
+        let enroll = Enroll {
+            invite: token.invite,
+            secret: token.secret,
+            key: key.clone(),
+            name: "old".into(),
+            facts,
+        };
+        let node = "remote".to_string();
+        bench
+            .hub
+            .command(Command::Enroll {
+                node: node.clone(),
+                enroll,
+            })
+            .await
+            .unwrap();
+        let worker = Machine(Proof {
+            node: node.clone(),
+            key,
+        });
+        let mut pinned = job("pinned");
+        pinned.node = Some(node);
+        assert_eq!(refused(bench.hub.assign(pinned).await), Refusal::Untested);
+        assert!(bench.events().await.is_empty());
+        bench.hub.assign(job("queued")).await.unwrap();
+        assert!(
+            bench
+                .poll_as(&worker, &[], 1, version)
+                .await
+                .unwrap()
+                .offers
+                .is_empty()
+        );
+        let current = bench.machine(&[]).await;
+        assert_eq!(bench.take(&current).await, 1);
+    }
+}
+
+#[tokio::test]
+async fn a_reconnected_older_worker_can_finish_but_gets_no_more_offers() {
+    let bench = Bench::new();
+    let worker = bench.machine(&[]).await;
+    let pinned = |id| NewJob {
+        node: Some(worker.0.node.clone()),
+        ..job(id)
+    };
+    bench.hub.assign(pinned("old")).await.unwrap();
+    let epoch = bench.take(&worker).await;
+    bench.hub.assign(pinned("next")).await.unwrap();
+    let poll = bench.poll_as(&worker, &[], 2, None).await.unwrap();
+    assert!(poll.offers.is_empty(), "no redelivery or new lease");
+    assert_eq!(
+        refused(bench.hub.assign(pinned("later")).await),
+        Refusal::Untested
+    );
+    bench.hub.stop("old").await.unwrap();
+    let poll = bench
+        .poll_as(&worker, &[("old", epoch)], 1, Some("0.0.0"))
+        .await
+        .unwrap();
+    assert_eq!(poll.stops, [("old".into(), epoch)]);
+    assert!(poll.offers.is_empty());
+    bench
+        .report(&worker, "old", epoch, 1, ended())
+        .await
+        .unwrap();
+    assert_eq!(bench.shown("old").await, Shown::Stopped);
+    assert_eq!(bench.take(&worker).await, 1);
 }
 
 #[tokio::test]
@@ -546,6 +644,40 @@ async fn a_removed_machine_keeps_a_stop_open_until_a_person_has_looked() {
     assert_eq!(bench.shown("build").await, Shown::Stopping);
     bench.hub.decide("build", Decision::Ended).await.unwrap();
     assert_eq!(bench.shown("build").await, Shown::Stopped);
+}
+
+#[tokio::test]
+async fn a_begin_retry_survives_a_hub_restart_but_cannot_override_a_stop() {
+    let bench = Bench::new();
+    let worker = bench.machine(&[]).await;
+    bench.hub.assign(job("order")).await.unwrap();
+    let epoch = bench.take(&worker).await;
+    let begin = |attempt: &str| Command::Begin {
+        by: worker.0.clone(),
+        job: "order".into(),
+        epoch,
+        act: "send".into(),
+        attempt: attempt.into(),
+    };
+    bench.hub.command(begin("first")).await.unwrap();
+    let saved = bench.hub.job("order").await.unwrap();
+    drop(bench.hub);
+
+    let ledger = SqliteLedger::open(&bench._dir.path().join("hub.db")).unwrap();
+    let hub = Hub::new(Arc::new(ledger), Policy::default())
+        .with_clock(Arc::new(move || bench.time.load(SeqCst)));
+    hub.wake().await.unwrap();
+    assert_eq!(hub.command(begin("first")).await.unwrap(), Reply::Done);
+    assert_eq!(
+        refused(hub.command(begin("other")).await),
+        Refusal::ActedBefore
+    );
+    assert_eq!(hub.job("order").await.unwrap(), saved);
+    hub.stop("order").await.unwrap();
+    assert_eq!(
+        refused(hub.command(begin("first")).await),
+        Refusal::Stopping
+    );
 }
 
 #[tokio::test]

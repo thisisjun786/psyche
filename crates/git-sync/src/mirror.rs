@@ -3,7 +3,7 @@
 //!
 //! A branch only moves forward, on either side. Commits that someone else put
 //! there are never pushed over: they are brought here for the caller to merge.
-use crate::checkout::{Checkout, PushError, SyncError};
+use crate::checkout::{Checkout, PushError, Pushed, SyncError};
 use crate::journal::{Act, Ending, Journal, JournalError, Kind};
 
 /// Where one branch stands after [`sync`].
@@ -33,6 +33,12 @@ pub enum MirrorError {
     Git(#[from] SyncError),
     #[error(transparent)]
     Journal(#[from] JournalError),
+    /// The remote confirmed this commit. Only the local receipt failed.
+    #[error("sent {commit}, but could not record it: {source}. Reopen the journal and sync again")]
+    Sent {
+        commit: String,
+        source: JournalError,
+    },
 }
 
 /// Bring `branch` of the local repository and of its remote in step.
@@ -41,7 +47,9 @@ pub enum MirrorError {
 /// has it. `place` names the remote in the journal and must carry no login.
 ///
 /// # Errors
-/// Fails if the remote cannot be asked. Nothing was sent then.
+/// [`MirrorError::Sent`] means the push succeeded but its receipt could not
+/// be recorded. Other errors mean this call sent nothing. An uncertain push
+/// returns [`Standing::Unknown`] and stays open for the next sync.
 pub fn sync(
     checkout: &Checkout,
     journal: &mut Journal,
@@ -94,18 +102,29 @@ pub fn sync(
         commit: ours.into(),
     })?;
     match checkout.push_commit(ours, branch, theirs.as_deref()) {
-        Ok(pushed) => {
-            journal.end(id, Ending::Happened)?;
-            Ok(Standing::Sent {
-                before: pushed.before,
-                commit: pushed.commit,
-            })
-        }
+        Ok(pushed) => record_sent(journal, id, pushed),
         // Left open on purpose.
         Err(PushError::Unknown(why)) => Ok(Standing::Unknown(why)),
         Err(error) => {
             journal.end(id, Ending::DidNotHappen)?;
             Ok(Standing::Refused(error.to_string()))
         }
+    }
+}
+
+pub(super) fn record_sent(
+    journal: &mut Journal,
+    id: u64,
+    pushed: Pushed,
+) -> Result<Standing, MirrorError> {
+    match journal.end(id, Ending::Happened) {
+        Ok(()) => Ok(Standing::Sent {
+            before: pushed.before,
+            commit: pushed.commit,
+        }),
+        Err(source) => Err(MirrorError::Sent {
+            commit: pushed.commit,
+            source,
+        }),
     }
 }

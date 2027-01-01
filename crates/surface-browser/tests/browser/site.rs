@@ -15,6 +15,7 @@ const PARTS: &str = r#"<!doctype html><title>Parts</title><table><tr><td>Tea</td
 <p hidden>Not shown</p><canvas width="50" height="50"></canvas>
 <div id="open"></div><div id="closed"></div>
 <iframe src="/inner"></iframe><iframe src="http://localhost:PORT/other"></iframe>
+<div aria-hidden="true"><iframe src="http://localhost:PORT/other?overlay"></iframe></div>
 <script>
   document.getElementById("open").attachShadow({mode: "open"}).innerHTML = "<style>b {color: red}</style><b>Open part</b>";
   document.getElementById("closed").attachShadow({mode: "closed"}).innerHTML = "<button>Closed part</button>";
@@ -49,8 +50,9 @@ const LAYERS: &str = r#"<!doctype html><title>Layers</title>
 <button onclick="veil.remove()">Lift</button>"#;
 
 const HIDDEN: &str = r#"<!doctype html><title>Hidden</title><iframe id="menu" src="/inner"></iframe>
-<div hidden><iframe src="/layers"></iframe></div>
+<div hidden><iframe src="/layers"></iframe><iframe src="http://localhost:PORT/other"></iframe></div>
 <iframe src="/order" style="visibility: hidden"></iframe>
+<iframe src="http://localhost:PORT/other" width="0" height="0"></iframe>
 <button onclick="menu.style.display = 'none'">Hide</button>"#;
 
 pub async fn serve() -> SocketAddr {
@@ -80,7 +82,7 @@ async fn answer(mut stream: TcpStream, port: u16) {
         "/parts" => ("", PARTS.replace("PORT", &port.to_string())),
         "/form" => ("", FORM.into()),
         "/layers" => ("", LAYERS.into()),
-        "/hidden" => ("", HIDDEN.into()),
+        "/hidden" => ("", HIDDEN.replace("PORT", &port.to_string())),
         "/inner" => (
             "",
             "<p>Inner words</p><button onclick='this.textContent=\"Pressed\"'>Inner</button><input aria-label=Inside value=old>"

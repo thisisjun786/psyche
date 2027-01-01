@@ -194,14 +194,14 @@ proptest! {
         // Which machine got each number.
         let mut given = BTreeMap::new();
         let mut retries = 0;
-        for step in steps {
+        for (index, step) in steps.into_iter().enumerate() {
             let before = bench.job();
             let policy = Policy::default();
             match step {
                 Step::Poll(who, held, first) => {
                     let by = bench.machines[who].clone();
                     let held = held.map(|epoch| Held { job: JOB.into(), epoch, ending: false });
-                    let poll = Poll { held: held.into_iter().collect(), room: 1, wait: 0 };
+                    let poll = Poll { version: None, held: held.into_iter().collect(), room: 1, wait: 0 };
                     if let Ok(Applied { reply: Reply::Orders(orders), .. }) =
                         bench.say(Command::Poll { by: by.clone(), poll, first })
                     {
@@ -244,16 +244,19 @@ proptest! {
                 Step::Begin(who, epoch, act) => {
                     let by = bench.machines[who].clone();
                     let node = by.node.clone();
-                    let begun = bench.say(Command::Begin { by, job: JOB.into(), epoch, act: act.into() });
+                    let request = Command::Begin {
+                        by, job: JOB.into(), epoch, act: act.into(), attempt: index.to_string(),
+                    };
+                    let begun = bench.say(request.clone());
                     let after = bench.job();
                     if begun.is_ok() {
                         prop_assert!(speaks(&before, &node, epoch) && before.stop_at.is_none());
-                        // An act that may have happened is never begun by a later run.
-                        let fresh = before.acts.get(act).is_none_or(|old| {
-                            old.state == ActState::NotDone
-                                || (old.state == ActState::Begun && old.epoch == epoch)
-                        });
-                        prop_assert!(fresh);
+                        // A new call cannot repeat an act, even in the same run.
+                        prop_assert!(before.acts.get(act).is_none_or(|old| old.state == ActState::NotDone));
+                        // Retrying the granted call changes nothing.
+                        let again = bench.say(request).unwrap();
+                        prop_assert!(again.receipts.is_empty());
+                        prop_assert_eq!(bench.job(), after);
                     } else {
                         prop_assert_eq!(&after, &before);
                     }
@@ -270,7 +273,7 @@ proptest! {
                     let node = bench.machines[who].node.clone();
                     bench.say(Command::Change { node, change: NodeChange::Revoke }).unwrap();
                     let by = bench.machines[who].clone();
-                    let poll = Poll { held: vec![], room: 1, wait: 0 };
+                    let poll = Poll { version: None, held: vec![], room: 1, wait: 0 };
                     let asked = bench.say(Command::Poll { by, poll, first: true });
                     prop_assert_eq!(asked, Err(Error::Refused(Refusal::Revoked)));
                 }

@@ -68,6 +68,13 @@ struct Merged {
 #[derive(Deserialize)]
 struct Numbered {
     number: u64,
+    head: Option<Head>,
+    body: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Head {
+    sha: String,
 }
 
 /// What a pull request offers.
@@ -82,10 +89,18 @@ pub struct Offer<'a> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum OfferError {
+    #[error("could not generate a pull request identifier: {0}")]
+    Identifier(getrandom::Error),
+    #[error("pull request attempt {id} is still unconfirmed")]
+    Unconfirmed { id: u64 },
+    #[error("no matching pending pull request attempt")]
+    NoPendingAttempt,
     #[error(transparent)]
     Host(#[from] HostError),
     #[error(transparent)]
     Journal(#[from] JournalError),
+    #[error("pull request #{number} was opened, but could not be recorded: {source}")]
+    Opened { number: u64, source: JournalError },
 }
 
 #[derive(Deserialize)]
@@ -166,19 +181,67 @@ impl GitHub {
     /// # Errors
     /// Fails if GitHub does not answer.
     pub async fn pull_of(&self, branch: &str, into: &str) -> Result<Option<u64>, HostError> {
-        let mut url = self.base.clone();
-        url.query_pairs_mut()
-            .append_pair("state", "open")
-            .append_pair("head", &format!("{}:{branch}", self.owner))
-            .append_pair("base", into);
-        let path = format!("pulls?{}", url.query().unwrap_or_default());
+        let path = self.pull_list(branch, into, "open");
         let found: Vec<Numbered> = self.read(&path).await?;
         Ok(found.first().map(|pull| pull.number))
     }
 
+    fn pull_list(&self, branch: &str, into: &str, state: &str) -> String {
+        let mut url = self.base.clone();
+        url.query_pairs_mut()
+            .append_pair("state", state)
+            .append_pair("sort", "created")
+            .append_pair("direction", "asc")
+            .append_pair("head", &format!("{}:{branch}", self.owner))
+            .append_pair("base", into);
+        format!("pulls?{}", url.query().unwrap_or_default())
+    }
+
+    /// The same branch and even the same commit can have several offers.
+    /// Only the marker sent with this POST identifies a new journal entry.
+    async fn recover_pull(
+        &self,
+        act: &Act,
+        marker: Option<&str>,
+    ) -> Result<Option<u64>, HostError> {
+        let path = self.pull_list(
+            &act.branch,
+            act.before.as_deref().unwrap_or_default(),
+            "all",
+        );
+        let mut legacy = None;
+        for page in 1.. {
+            let path = format!("{path}&per_page={PAGE}&page={page}");
+            let pulls: Vec<Numbered> = self.read(&path).await?;
+            let last = pulls.len() < PAGE;
+            for pull in pulls {
+                if let Some(marker) = marker {
+                    if pull
+                        .body
+                        .as_deref()
+                        .is_some_and(|body| body.lines().any(|line| line == marker))
+                    {
+                        return Ok(Some(pull.number));
+                    }
+                } else if pull.head.is_some_and(|head| head.sha == act.commit) {
+                    // Old journals have only the commit. Never guess between matches.
+                    if legacy.is_some() {
+                        return Ok(None);
+                    }
+                    legacy = Some(pull.number);
+                }
+            }
+            if last {
+                break;
+            }
+        }
+        Ok(legacy)
+    }
+
     /// Open a pull request and return its number, or the number of the one that
     /// is open already. GitHub is asked first, so repeating a call whose answer
-    /// was lost never opens a second one.
+    /// was lost never opens a second one. Recovery returns the original
+    /// number even if someone has since closed that pull request.
     ///
     /// # Errors
     /// [`HostError::Unclear`] means that it may have been opened. Call again.
@@ -188,51 +251,73 @@ impl GitHub {
         place: &str,
         offer: &Offer<'_>,
     ) -> Result<u64, OfferError> {
-        let found = self.pull_of(offer.branch, offer.into).await?;
-        for (id, act) in journal.unsettled(place) {
-            if act.kind == Kind::OpenPull
+        self.offer_after(journal, place, offer, None).await
+    }
+
+    /// Like [Self::offer], with the ID of an earlier attempt that the caller
+    /// independently confirmed never opened a pull request. A matching pull
+    /// on the host still takes precedence over that confirmation.
+    ///
+    /// # Errors
+    /// Refuses stale confirmations. Other errors are as for [Self::offer].
+    pub async fn offer_after(
+        &self,
+        journal: &mut Journal,
+        place: &str,
+        offer: &Offer<'_>,
+        confirmed_absent: Option<u64>,
+    ) -> Result<u64, OfferError> {
+        let pending = journal.unsettled(place).into_iter().find(|(_, act)| {
+            act.kind == Kind::OpenPull
                 && act.branch == offer.branch
                 && act.before.as_deref() == Some(offer.into)
-            {
-                let how = match found {
-                    Some(_) => Ending::Happened,
-                    None => Ending::DidNotHappen,
-                };
-                journal.end(id, how)?;
-            }
+        });
+        if let Some(expected) = confirmed_absent
+            && pending.as_ref().map(|(id, _)| *id) != Some(expected)
+        {
+            return Err(OfferError::NoPendingAttempt);
         }
-        if let Some(number) = found {
+        if let Some((id, act)) = pending {
+            if let Some(number) = self.recover_pull(&act, journal.pull_marker(id)).await? {
+                return record_opened(journal, id, number);
+            }
+            // The list can lag the POST. Absence alone cannot authorize a second one.
+            if confirmed_absent.is_none() {
+                return Err(OfferError::Unconfirmed { id });
+            }
+            journal.end(id, Ending::DidNotHappen)?;
+        }
+        if let Some(number) = self.pull_of(offer.branch, offer.into).await? {
             return Ok(number);
         }
-        let id = journal.begin(Act {
+        let mut bytes = [0; 16];
+        getrandom::fill(&mut bytes).map_err(OfferError::Identifier)?;
+        let marker = format!("<!-- psyche-offer:{:032x} -->", u128::from_be_bytes(bytes));
+        let act = Act {
             kind: Kind::OpenPull,
             place: place.into(),
             branch: offer.branch.into(),
             before: Some(offer.into.into()),
             commit: offer.commit.into(),
-        })?;
+        };
+        let id = journal.begin_marked(act.clone(), Some(marker.clone()))?;
         let body = serde_json::json!({
-            "title": offer.title, "body": offer.body, "head": offer.branch, "base": offer.into,
+            "title": offer.title, "body": format!("{}\n\n{marker}", offer.body),
+            "head": offer.branch, "base": offer.into,
         });
         let opened = match self.call(Method::POST, "pulls", Some(body)).await {
             Ok(answer) => answer.json::<Numbered>().await.map_err(unclear),
             Err(error) => Err(error),
         };
         match opened {
-            Ok(pull) => {
-                journal.end(id, Ending::Happened)?;
-                Ok(pull.number)
-            }
+            Ok(pull) => record_opened(journal, id, pull.number),
             Err(refused @ HostError::Refused(_)) => {
                 journal.end(id, Ending::DidNotHappen)?;
                 Err(refused.into())
             }
             // The answer was lost, not necessarily the pull request.
-            Err(lost) => match self.pull_of(offer.branch, offer.into).await {
-                Ok(Some(number)) => {
-                    journal.end(id, Ending::Happened)?;
-                    Ok(number)
-                }
+            Err(lost) => match self.recover_pull(&act, Some(&marker)).await {
+                Ok(Some(number)) => record_opened(journal, id, number),
                 _ => Err(lost.into()),
             },
         }
@@ -260,6 +345,13 @@ impl GitHub {
         }
         Ok(all)
     }
+}
+
+fn record_opened(journal: &mut Journal, id: u64, number: u64) -> Result<u64, OfferError> {
+    journal
+        .end(id, Ending::Happened)
+        .map_err(|source| OfferError::Opened { number, source })?;
+    Ok(number)
 }
 
 fn unclear(error: reqwest::Error) -> HostError {

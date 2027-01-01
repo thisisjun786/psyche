@@ -200,7 +200,8 @@ impl Hub {
     }
 
     /// # Errors
-    /// Fails if the ID names other work or the ledger is unavailable.
+    /// Fails if the ID names other work, the named worker's version is
+    /// untested, or the ledger is unavailable.
     pub async fn assign(&self, work: NewJob) -> Result<Job, Error> {
         self.job_of(Command::Assign(work)).await
     }
@@ -379,6 +380,7 @@ impl Link for Hub {
         job: String,
         epoch: u64,
         act: String,
+        attempt: String,
     ) -> BoxFuture<'_, Result<(), LinkError>> {
         let by = auth.proof();
         Box::pin(async move {
@@ -387,6 +389,7 @@ impl Link for Hub {
                 job,
                 epoch,
                 act,
+                attempt,
             };
             self.command(command).await?;
             Ok(())

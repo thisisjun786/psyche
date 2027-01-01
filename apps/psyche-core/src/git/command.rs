@@ -74,7 +74,7 @@ Usage:
   psyche git unlink REPO
   psyche git sync REPO [BRANCH]...
                                 Bring branches in step with that other host
-  psyche git publish REPO NUMBER  Offer a pull request on GitHub too
+  psyche git publish REPO NUMBER [--confirmed-absent ID]  Offer a pull request on GitHub too
   psyche git checks REPO NUMBER   Record how its checks went there
   psyche git ask JSON           Any single question or order, as on the network
 
@@ -436,11 +436,22 @@ async fn act(action: &str, mut words: Words, out: &mut impl Write) -> Result<Exi
         }
         "publish" | "checks" => {
             let (repo, number) = (words.name()?, number(&mut words)?);
+            let confirmed = if action == "publish" {
+                words
+                    .one("--confirmed-absent")?
+                    .map(|id| {
+                        id.parse()
+                            .map_err(|_| usage("expected a numeric attempt ID"))
+                    })
+                    .transpose()?
+            } else {
+                None
+            };
             words.done()?;
             let (server, caller) = (Server::open().await?, owner().await);
             let mut there = outside::Outside::open(&server, &caller, &repo).await?;
             if action == "publish" {
-                writeln!(out, "{}", there.publish(number).await?)?;
+                writeln!(out, "{}", there.publish(number, confirmed).await?)?;
                 return Ok(Exit::Success);
             }
             let (recorded, waiting) = there.checks(number).await?;

@@ -183,10 +183,11 @@ Each call still sends its query or address off the computer, even when the
 shell is confined. To keep a session offline, leave both tools out of the
 list the host records at the opening and refuse them in its gate.
 
-`web_fetch` sends one GET over https without cookies or credentials. A page in
+`web_fetch` sends one GET over http or https without cookies or credentials. A page in
 another encoding, such as EUC-KR, is read by a byte order mark, its header or
 its own `meta` tag. It
-follows at most five redirects and connects only to public addresses. HTML
+follows at most five redirects and reaches what this computer reaches, also a
+development server on it, unless the job has an outbound policy. HTML
 becomes plain text, other text types stay as they are and binary types are
 refused. One call returns at most 40 KiB of whole lines and names the next
 offset. A single longer line is cut.

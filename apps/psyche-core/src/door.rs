@@ -239,8 +239,7 @@ pub(crate) async fn brief(
             None => return Ok(rules.map(|rules| format!("{}\n\n{rules}", spec.task))),
         },
     };
-    let slice = slice.with(kit, skills).map_err(|e| e.to_string())?;
-    let text = slice.text();
+    let text = slice.with(kit, skills).text();
     Ok(Some(match rules {
         Some(rules) => format!("{}\n\n{rules}\n", text.trim_end()),
         None => text,

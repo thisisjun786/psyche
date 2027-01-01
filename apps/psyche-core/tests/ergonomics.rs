@@ -41,6 +41,7 @@ fn samples() -> Vec<(String, String)> {
 fn configure(command: &mut Command, home: &Path, folder: &Path, gateway: &Gateway) {
     command
         .env_remove("PSYCHE_PRESET")
+        .env_remove("PSYCHE_APPROVALS")
         .current_dir(folder)
         .env("PATH", env::var_os("PATH").unwrap())
         .env("HOME", home)

@@ -77,6 +77,7 @@ const OVER: [&str; 5] = [
     "space_advice",
     "space_revisions",
     "space_missed",
+    // Earlier releases declined a matter on which every member had the same evidence.
     "space_declined",
     "space_gave_up",
 ];
@@ -291,19 +292,13 @@ impl Room {
                 }
                 Missed::Skip { after_ms } => late(after_ms),
             };
-            let fresh = !progress.begun();
-            if fresh && missed {
+            if !progress.begun() && missed {
                 let body = json!({"due":matter.at.0});
                 return Ok(Some(self.note(&seen, &matter, "missed", body, now)));
             }
             let evidence = matter.evidence.iter().map(|item| item.source.clone());
             let gone = self.fallen(evidence.collect()).await?;
             matter.evidence.retain(|item| !gone.contains(&item.source));
-            // Several opinions on the same evidence are one opinion.
-            if fresh && stage == Stage::Opinions && matter.alike(&self.members) {
-                let body = json!({"why":"every member has the same evidence"});
-                return Ok(Some(self.note(&seen, &matter, "declined", body, now)));
-            }
             if !seen.finished.contains("made") {
                 return Ok(Some(self.made(&seen, now)));
             }

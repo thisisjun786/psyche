@@ -12,7 +12,7 @@ mod driver;
 mod events;
 mod forget;
 mod guards;
-pub use guards::WorkGuards;
+pub use guards::{SPINS, WorkGuards};
 mod journal;
 mod media;
 pub use forget::{SessionSeat, forget_message};

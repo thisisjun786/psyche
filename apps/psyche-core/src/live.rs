@@ -512,7 +512,7 @@ fn load_village(
         } else {
             None
         };
-        Ok::<_, &'static str>(Village {
+        Ok::<_, String>(Village {
             worker: engine,
             talk,
         })
@@ -521,12 +521,12 @@ fn load_village(
     let start = std::thread::Builder::new().spawn(move || {
         let _ = send.send(load());
     });
-    let result = start.map_err(|_| "cannot start Clotho").and_then(|_| {
+    let result = start.map_err(|cause| cause.to_string()).and_then(|_| {
         receive
             .recv_timeout(std::time::Duration::from_millis(Opening::LIMIT_MS))
-            .map_err(|_| "Clotho did not start in time")?
+            .map_err(|_| "it did not start in time")?
     });
-    result.map_err(|_| Failure::new(Exit::Session, Module::CRADLE.cause()))
+    result.map_err(|why| Failure(Exit::Session, format!("Clotho cannot start: {why}")))
 }
 
 impl Store for Locked {
@@ -773,13 +773,7 @@ fn settings(
         grant: ChildGrant {
             tools: tools.iter().map(|t| t.name.clone()).collect(),
             folder: folder.path.clone(),
-            limits: Limits {
-                turns: 128,
-                retries: 3,
-                deaths: 3,
-                all_deaths: 10,
-                ms: 300_000,
-            },
+            limits: Limits::OPEN,
         },
         tools,
         shape: None,
@@ -998,10 +992,11 @@ impl Backend for App {
         let product = self.product()?;
         let engines = product.engines(options.engines.as_deref())?;
         let declared = product.declared(options.engines.as_deref())?;
-        let spaces = match &declared {
+        let mut spaces = match &declared {
             Some(declared) => declared.spaces()?,
             None => vec![],
         };
+        let field_on = product.field(options.engines.as_deref())?;
         crate::declared::spaces::check(&spaces, product.people.len())?;
         // A village that is off leaves no word in anything the model or the person is shown.
         let village_on = product.village(options.engines.as_deref())?;
@@ -1118,9 +1113,9 @@ impl Backend for App {
         // A bridge host grants its own fixed tools and never the whole account.
         let bridged = self.bridge_scope.is_some();
         let unconfined = folder.unconfined;
-        let reach = |approvals| match approvals {
-            _ if bridged => Reach::Confined,
-            _ if unconfined => Reach::Full,
+        let approvals = product.approvals;
+        let reach = match approvals {
+            _ if unconfined && !bridged => Reach::Full,
             Approvals::Workspace => Reach::Workspace,
             Approvals::Every => Reach::Confined,
         };
@@ -1150,7 +1145,6 @@ impl Backend for App {
                 }
             };
             let calls = switch::opening(&calls, &model, via)?;
-            let reach = reach(product.approvals_for(items));
             let mut tools = reach.tools();
             if moirai {
                 tools.extend(crate::memory::tools());
@@ -1268,8 +1262,6 @@ impl Backend for App {
             .block_on(Session::open(key.clone(), RunId(1), &gate, store.clone()))
             .map_err(storage)?;
         let items = journal.items().map_err(storage)?.to_vec();
-        let approvals = product.approvals_for(&items);
-        let reach = reach(approvals);
         let addition_bytes = recorded_addition_bytes(journal.read())?;
         folder.files.restore(journal.read()).map_err(storage)?;
         let via = switch::Via::recorded(journal.read());
@@ -1348,32 +1340,18 @@ impl Backend for App {
                     .child_allow
                     .iter()
                     .any(|n| n == "all" || n == "shell"));
+        let workspace = match approvals {
+            Approvals::Every => None,
+            Approvals::Workspace => Some(hands::Workspace::at(Path::new(&opening.grant.folder))?),
+        };
         let gate = match &self.bridge_scope {
-            Some(scope) => scope.gate(&key, plan, allowed),
+            Some(scope) => scope.gate(&key, plan, allowed, workspace),
             None => hands::external_gate(
                 key.clone(),
                 std::mem::take(&mut folder.child_allow),
                 planning.clone(),
                 allowed,
-                match approvals {
-                    Approvals::Every => None,
-                    Approvals::Workspace => {
-                        // Memory takes only the person's exact words of this
-                        // turn and keeps them here, so it needs no question.
-                        // The Git server is on this computer too, and a merge
-                        // has rules of its own. The person set the browser up for
-                        // the agent to use.
-                        let folder = Path::new(&opening.grant.folder);
-                        let [correct, remember] = crate::memory::TOOLS;
-                        let local = [
-                            correct,
-                            remember,
-                            psys_kit::forge::TOOL,
-                            psys_kit::browser::TOOL,
-                        ];
-                        Some(hands::Workspace::at(folder)?.with_local(&local))
-                    }
-                },
+                workspace,
                 external.read_only(),
             ),
         };
@@ -1473,6 +1451,9 @@ impl Backend for App {
         if village_on && declared.is_some() && village.worker.is_none() {
             let why = "the declared space village needs its people in cradle.json";
             return Err(Failure::new(Exit::Config, why));
+        }
+        if field_on {
+            spaces.push(crate::declared::field(Path::new(&opening.grant.folder)));
         }
         let mut kernel = psys_world::space::Kernel::default();
         let mut attached = crate::declared::spaces::Attached::default();
@@ -1794,9 +1775,10 @@ impl Backend for App {
             })),
             None => None,
         };
-        // News needs a space that watches, and a person who wants to be told anything at all.
+        // News needs a space that the product declared, and a person who wants to be told
+        // anything at all. What the field of the coding agent finds goes to the memory alone.
         let news = match engine.as_ref().and_then(|engine| engine.room.clone()) {
-            Some(room) if outlive_outage && !attached.watching.is_empty() => {
+            Some(room) if outlive_outage && !field_on && !attached.watching.is_empty() => {
                 let ground = crate::pieria::notices::Ground {
                     seat: seat.clone(),
                     host: Arc::new(crate::pieria::host::Desk(exclusions.clone())),
@@ -1833,6 +1815,7 @@ impl Backend for App {
         let shelves = shelves.unwrap_or_default();
         let originals = learning
             || !shelves.is_empty()
+            || field_on
             || (declared.as_ref()).is_some_and(|declared| declared.watches());
         let originals = originals.then(|| {
             let seat = seat.clone();
@@ -2182,7 +2165,17 @@ impl Backend for App {
         let app = Icarus::new(parts);
         let models = crate::debug::Models {
             moirai: moirai.then(|| tiers.profile(CallKind::Extract).model),
-            clotho: (village.worker.is_some()).then(|| tiers.profile(CallKind::World).model),
+            // The village comes first. Without one it is the space that watches the work.
+            clotho: match (&village.worker, attached.watching.first()) {
+                (Some((owner, _)), _) => Some((crate::debug::WORLD.into(), owner.clone())),
+                (None, Some((space, owner, _))) => Some((space.engine(), owner.clone())),
+                (None, None) => None,
+            }
+            .map(|(engine, owner)| crate::debug::Clotho {
+                engine,
+                owner,
+                model: tiers.profile(CallKind::World).model,
+            }),
             pieria,
         };
         let mut background = psys_kit::background::Background::new(

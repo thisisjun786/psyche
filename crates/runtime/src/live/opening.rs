@@ -135,7 +135,7 @@ impl Driver {
             .with_arrival(app.arrival());
         let opened = session.read().len() as u64;
         let items = session.items()?.to_vec();
-        let limits = opening.grant.limits.clone();
+        let limits = opening.grant.limits.effective();
         let mut run_id = RunId(1);
         let mut active = false;
         let mut held = None;
@@ -252,10 +252,10 @@ impl Driver {
             session.record_batch(batch).await?;
         }
         let bounds = psys_loop::Limits {
-            // A program proposes calls in turns, but no model answers them. Its
-            // own limit on calls applies instead.
+            // A program proposes calls in turns, but no model answers them, so a
+            // limit on answers says nothing about it.
             turns: match app.script {
-                Some(_) => super::script::TURNS,
+                Some(_) => u64::MAX,
                 None => limits.turns,
             },
             retries: limits.retries,

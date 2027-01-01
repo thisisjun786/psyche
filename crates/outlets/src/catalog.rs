@@ -223,7 +223,7 @@ pub fn parse(name: &str, args: &str) -> Result<Action, String> {
                 || host.is_none_or(|host| host.is_empty() || host.contains(['@', '\\']))
             {
                 return Err(format!(
-                    "provide an https address of at most {MAX_URL} characters without a user name, spaces or unescaped letters"
+                    "provide an http or https address of at most {MAX_URL} characters without a user name, spaces or unescaped letters"
                 ));
             }
             if *offset == 0 {

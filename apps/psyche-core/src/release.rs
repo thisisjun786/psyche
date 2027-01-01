@@ -644,7 +644,7 @@ impl Release<'_> {
         }
         let mut reply = format!(
             "The newer state is kept in {kept}. \
-             Review permissions and schedules before enabling delivery"
+             Run psyche restore inspect to see which permissions and dates changed"
         );
         if !skipped.is_empty() {
             reply.push_str(&format!(

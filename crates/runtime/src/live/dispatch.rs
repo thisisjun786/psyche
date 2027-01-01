@@ -187,7 +187,7 @@ impl Driver {
                     let entries =
                         self.ordered_slots(vec![], Some((a, Outcome::Blocked, &reason)))?;
                     let Act { id, rev, .. } = a;
-                    // A repeat gets the same feedback. Turn limits end the run.
+                    // A repeat gets the same feedback. `spins` ends a run of them.
                     let event = if withheld {
                         Input::PolicyDenied { id, rev }
                     } else {

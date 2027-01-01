@@ -1,24 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the parts do with rows that came back from a backup.
+use crate::clock::Clock;
 #[cfg(feature = "channel")]
 use crate::delivery::Deliveries;
-use crate::{approval, clock::Clock};
 use psys_outlets::{
     BoxFuture,
     rows::{RowError, RowStore, Settle},
 };
 use psys_types::At;
 
-/// Settles the clock, the deliveries and the approvals. Give it to a store that can
+/// Settles the clock and the deliveries. Give it to a store that can
 /// be restored, such as `PgStore` in `psys-ledger-pg`.
 ///
 /// - What was still to be sent may have gone out since the backup. The store's ledger
-///   of attempts tells, and what it does not know becomes
-///   [`State::Uncertain`](crate::delivery::State::Uncertain).
+///   of attempts tells, and what it never saw can go out now. Without such a ledger
+///   each becomes [`State::Uncertain`](crate::delivery::State::Uncertain).
 ///   A build without the feature `channel` refuses such rows, because it cannot tell.
 /// - Schedules go on with their next slot.
-/// - Open questions come back. A given permission goes, because its act may have run.
-///   The core asks again.
+/// - Approvals stay as they were, open or given, so nobody is asked again. The ledger
+///   already keeps a message from going out twice, and a core looks up what became of
+///   an act that it started.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Restored;
 
@@ -40,7 +41,6 @@ impl Settle for Restored {
                 ));
             }
             Clock::new(store).settle_restored(now).await?;
-            approval::settle_restored(store).await?;
             Ok(())
         })
     }

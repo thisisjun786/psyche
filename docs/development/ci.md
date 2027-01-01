@@ -125,7 +125,8 @@ target-specific dependencies. The showroom can depend on the engines it assemble
 | `psys-session-journal` | Also `psys-permission`, `psys-masking` |
 | `psys-runtime` | The contracts, `psys-loop`, `psys-permission`, `psys-session-journal` |
 | `psys-tools` | The contracts, `psys-contract` and `psys-session-journal` |
-| `psys-ledger-pg` | The contracts, `psys-storage`, `psys-fleet` and `psys-backend` |
+| `psys-ledger-pg` | The contracts, `psys-storage`. Its tests also use `psys-backend` |
+| `psys-fleet-pg` | `psys-fleet` and `psys-storage` |
 | `psys-embed` | `psys-outlets` |
 | `psys-recall-pg` | `psys-outlets`, `psys-cognition` and `psys-storage` |
 | `psys-capture-pg` | The contracts, `psys-capture` and `psys-storage` |
@@ -134,7 +135,7 @@ target-specific dependencies. The showroom can depend on the engines it assemble
 | `psys-backend` | The contracts and `psys-permission` |
 | `psys-second-core` | The contracts, `psys-session-journal`, `psys-runtime`, `psys-harness`, `psys-kit`, `psys-backend` and `psys-fleet`. Its tests also use `psys-contract`, `psys-storage` and `psys-git-sync` |
 | `psys`, `psys-mind-cli` | The packages they assemble |
-| `psyche-system` | The contracts, `psys-permission`, `psys-session-journal`, `psys-harness`, `psys-kit`, `psys-backend`, `psys-fleet`, `psys-git-sync`, `psys-ledger-pg` and every module that has code, which it only re-exports. Its tests also use `psys-mock-gateway` |
+| `psyche-system` | The contracts, `psys-permission`, `psys-session-journal`, `psys-harness`, `psys-kit`, `psys-backend`, `psys-fleet`, `psys-fleet-pg`, `psys-git-sync`, `psys-ledger-pg` and every module that has code, which it only re-exports. Its tests also use `psys-mock-gateway` |
 
 `psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`,
 `psys-embed`, `psys-storage`, `psys-method`, `psys-runtime` and `psys-harness` never depend on one

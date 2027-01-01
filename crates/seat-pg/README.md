@@ -79,15 +79,6 @@ that the transaction names. A database with a newer view refuses to open.
 backup. A restored backup therefore never repeats a promise. After a restore
 nothing goes out until the person has confirmed it.
 
-## The hub's ledger
-
-[`fleet`](src/fleet.rs) keeps the ledger of a [hub and its workers](../fleet/README.md) in
-the schema `psyche_fleet` of the same database. `FleetLedger::with_journal` commits
-every transition of a job together with the product's record of it. `apply_in` runs one
-command, such as an assignment, in a transaction the product has open. Both hold the
-hub's row lock until the commit. A backup leaves this schema out, because a restored
-lease could give out a fencing number twice.
-
 ## Schedules, deliveries and approvals
 
 [`backend`](src/backend.rs) keeps the records of [`psys-backend`](../backend/README.md) in

@@ -17,9 +17,13 @@ const MISSES: &str = r"function(hit) {
   const over = hit?.nodeType === 1 ? hit : hit?.parentElement;
   if (!e || !over) return false;
   for (let n = over; n; n = n.assignedSlot ?? n.parentNode ?? n.host) if (n === e) return false;
-  for (let n = e; n && n !== document.body; n = n.assignedSlot ?? n.parentNode ?? n.host) if (n === over) return false;
   const label = over.closest('label');
-  return !(label && (label.control === e || label === e.closest('label')));
+  if (label && (label.control === e || label === e.closest('label'))) return false;
+  // A click on an icon that lets clicks through is for what holds it. One on a control is not.
+  if (e.matches('a,button,input,select,textarea,summary,[tabindex],[onclick],[contenteditable]')
+    || /^(button|link|checkbox|radio|switch|tab|menuitem.*|option|textbox|combobox|slider)$/.test(e.role ?? e.getAttribute('role'))) return true;
+  for (let n = e; n && n !== document.body; n = n.assignedSlot ?? n.parentNode ?? n.host) if (n === over) return false;
+  return true;
 }";
 
 /// Names an element for a person, such as `<div#menu.open>`.
@@ -140,7 +144,7 @@ impl Page {
             return self.close_dialog(*accept, text.as_deref()).await;
         }
         // One act at a time, since the end of an act releases every handle.
-        let _turn = self.turn.lock().await;
+        let _turn = self.shared.turn.lock().await;
         let _handles = Handles(self);
         let open = self.condition.borrow().dialog.clone();
         if let Some(dialog) = open {
@@ -158,7 +162,7 @@ impl Page {
     /// The lease, asked right before input leaves.
     fn may(&self, lease: &Lease, begun: bool) -> Result<(), Error> {
         lease
-            .check(&self.hands)
+            .check(&self.shared.hands)
             .map_err(|why| Error::Yielded { why, begun })
     }
 
@@ -525,20 +529,20 @@ impl Page {
         };
         // In the frame of the element, a frame that was hit counts as the element that holds it.
         // A hit outside of that frame always lies above it.
-        let misses = match self.seen_from(&node.frame, &over).await? {
-            None => true,
+        let above = match self.seen_from(&node.frame, &over).await? {
+            None => self.found(&over).await?,
             Some(beside) => {
                 let beside = self.found(&beside).await?;
                 let element = self.found(node).await?;
                 let arguments = json!([{"objectId": beside}]);
-                self.call_on(element, MISSES, arguments).await? == true
+                if self.call_on(element, MISSES, arguments).await? != true {
+                    return Ok(());
+                }
+                beside
             }
         };
-        if !misses {
-            return Ok(());
-        }
-        let name = self.call_on(self.found(&over).await?, NAME, json!([]));
-        Err(Error::Covered(text(&name.await?)))
+        let name = self.call_on(above, NAME, json!([])).await?;
+        Err(Error::Covered(text(&name)))
     }
 
     /// The element of `frame` that is this node or holds the frame it is in.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Reads one tab. `operate` does the acts.
 use crate::{
-    browser::Link,
+    browser::{Link, Shared},
     read::{Frame, Tree, accessible, closed_parts, cut, frames, tagged},
     wire::{Condition, Fail, text},
 };
@@ -51,9 +51,8 @@ pub const HANDLES: &str = "psyche";
 /// One tab of a browser.
 pub struct Page {
     pub(crate) link: Arc<Link>,
-    pub(crate) hands: Hands,
+    pub(crate) shared: Shared,
     pub(crate) condition: watch::Receiver<Condition>,
-    pub(crate) turn: tokio::sync::Mutex<()>,
     session: String,
     tab: String,
 }
@@ -65,15 +64,14 @@ impl Drop for Page {
 }
 
 impl Page {
-    pub(crate) async fn attach(link: Arc<Link>, tab: &str, hands: Hands) -> Result<Self, Error> {
+    pub(crate) async fn attach(link: Arc<Link>, tab: &str, shared: Shared) -> Result<Self, Error> {
         let target = json!({"targetId": tab, "flatten": true});
         let answer = link.wire.ask("Target.attachToTarget", target).await?;
         let session = text(&answer["sessionId"]);
         let page = Self {
             condition: link.wire.attach(&session),
             link,
-            hands,
-            turn: tokio::sync::Mutex::default(),
+            shared,
             session,
             tab: tab.into(),
         };
@@ -425,7 +423,7 @@ pub fn result(mut answer: Value) -> Result<Value, Fail> {
 
 impl Surface for Page {
     fn hands(&self) -> &Hands {
-        &self.hands
+        &self.shared.hands
     }
 
     fn look<'a>(&'a self, want: &'a Want) -> BoxFuture<'a, Result<Look, Error>> {

@@ -18,6 +18,7 @@ use tokio_tungstenite::{accept_async, tungstenite::Message};
 pub struct State {
     address: String,
     loads: u32,
+    sessions: u32,
     city: String,
     all: bool,
     said: String,
@@ -102,7 +103,10 @@ impl State {
         let value = |value: Value| Some(json!({"result": {"value": value}}));
         match method {
             "Target.createTarget" => Some(json!({"targetId": "T"})),
-            "Target.attachToTarget" => Some(json!({"sessionId": "S"})),
+            "Target.attachToTarget" => {
+                self.sessions += 1;
+                Some(json!({"sessionId": format!("S{}", self.sessions)}))
+            }
             "Page.getFrameTree" => {
                 let loader = format!("LID-{:010}", self.loads);
                 Some(json!({"frameTree": {"frame": {"id": "F", "loaderId": loader}}}))
@@ -111,6 +115,7 @@ impl State {
                 *self = Self {
                     address: params["url"].as_str()?.into(),
                     loads: self.loads + 1,
+                    sessions: self.sessions,
                     city: "Seoul".into(),
                     said: "Nothing yet".into(),
                     cookies: std::mem::take(&mut self.cookies),

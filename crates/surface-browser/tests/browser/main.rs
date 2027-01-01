@@ -411,7 +411,18 @@ async fn a_click_is_refused_where_another_frame_lies_above() {
     let veiled = does(inner.clone()).await;
     assert_eq!(veiled.unwrap_err(), Error::Covered("<div#veil>".into()));
     let below = does(click(find(&layers, "button", "Below"))).await;
-    assert!(matches!(below, Err(Error::Covered(_))), "{below:?}");
+    assert_eq!(below.unwrap_err(), Error::Covered("<iframe.ad>".into()));
+    // A control that lets clicks through is not clicked. An icon in a link passes them on.
+    let inert = does(click(find(&layers, "button", "Inert"))).await;
+    assert_eq!(inert.unwrap_err(), Error::Covered("<div.box>".into()));
+    let icon = layers
+        .elements
+        .iter()
+        .find(|e| e.name == "Disk" && e.role != "link");
+    does(click(icon.unwrap())).await.unwrap();
+    page.wait(&Until::Address("#saved".into()), SOON)
+        .await
+        .unwrap();
     // What is inside a frame does not cover the frame.
     let mut frames = layers.elements.iter().rev();
     let ad = frames.find(|e| e.role == "Iframe").unwrap();
@@ -536,6 +547,32 @@ async fn nothing_changes_once_the_person_takes_over_during_an_act() {
         };
         assert!(!heard[taken..].iter().any(input), "{heard:?}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_views_of_one_tab_take_turns() {
+    let (address, light) = light::serve().await;
+    let browser = Browser::connect(&format!("ws://{address}/session"))
+        .await
+        .unwrap();
+    let page = browser.open().await.unwrap();
+    let same = browser.page(page.tab()).await.unwrap();
+    let lease = page.hands().take("Mara").unwrap();
+    let order = visit(&page, &lease, "http://light/order").await;
+    let types = enter(find(&order, "textbox", "City"), "Jeju", true);
+    light.lock().unwrap().heard.clear();
+    let (one, other) = tokio::join!(page.act(&lease, &types), same.act(&lease, &types));
+    one.unwrap();
+    other.unwrap();
+    look(&page).await;
+    let heard = &light.lock().unwrap().heard;
+    let marks: Vec<&str> = heard
+        .iter()
+        .map(String::as_str)
+        .filter(|command| matches!(*command, "DOM.resolveNode" | "Runtime.releaseObjectGroup"))
+        .collect();
+    let turn = ["DOM.resolveNode", "Runtime.releaseObjectGroup"];
+    assert_eq!(marks, [turn, turn].concat());
 }
 
 /// A person signs in once. It holds after a restart and in another browser.

@@ -44,7 +44,9 @@ const LAYERS: &str = r#"<!doctype html><title>Layers</title>
 <div id="veil" style="position: absolute; inset: 0"></div></div>
 <div style="position: relative"><button>Below</button>
 <iframe class="ad" src="/who" style="position: absolute; left: 0; top: 0"></iframe></div>
-<button style="margin-top: 200px" onclick="veil.remove()">Lift</button>"#;
+<div class="box" style="margin-top: 200px"><button style="pointer-events: none">Inert</button></div>
+<a href='#saved'><span role="img" aria-label="Disk" style="pointer-events: none">D</span></a>
+<button onclick="veil.remove()">Lift</button>"#;
 
 pub async fn serve() -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

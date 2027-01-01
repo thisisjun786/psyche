@@ -24,9 +24,17 @@ pub struct Browser {
 
 pub struct Link {
     pub wire: Wire,
-    /// One pair of hands for each tab, whoever opens it.
-    hands: Mutex<HashMap<String, Hands>>,
+    /// Whoever opens a tab shares these with everyone else who has it.
+    tabs: Mutex<HashMap<String, Shared>>,
     running: tokio::sync::Mutex<Option<Running>>,
+}
+
+/// What all pages of one tab have in common.
+#[derive(Clone, Default)]
+pub struct Shared {
+    pub hands: Hands,
+    /// Held during an act, so that a tab does one at a time.
+    pub turn: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// An open tab.
@@ -76,7 +84,7 @@ impl Browser {
         Self {
             link: Arc::new(Link {
                 wire,
-                hands: Mutex::default(),
+                tabs: Mutex::default(),
                 running: tokio::sync::Mutex::new(running),
             }),
         }
@@ -117,11 +125,8 @@ impl Browser {
     /// # Errors
     /// No such tab is open.
     pub async fn page(&self, tab: &str) -> Result<Page, Error> {
-        let hands = {
-            let mut hands = self.link.hands();
-            hands.entry(tab.into()).or_default().clone()
-        };
-        Page::attach(self.link.clone(), tab, hands).await
+        let shared = self.link.tabs().entry(tab.into()).or_default().clone();
+        Page::attach(self.link.clone(), tab, shared).await
     }
 
     /// Every cookie of the browser.
@@ -174,12 +179,12 @@ impl Browser {
 }
 
 impl Link {
-    fn hands(&self) -> std::sync::MutexGuard<'_, HashMap<String, Hands>> {
-        self.hands.lock().unwrap_or_else(PoisonError::into_inner)
+    fn tabs(&self) -> std::sync::MutexGuard<'_, HashMap<String, Shared>> {
+        self.tabs.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn forget(&self, tab: &str) {
-        self.hands().remove(tab);
+        self.tabs().remove(tab);
     }
 }
 

@@ -77,6 +77,8 @@ struct World {
     /// Someone wrote over these messages there.
     overwritten: Mutex<BTreeSet<String>>,
     words: Mutex<BTreeMap<String, String>>,
+    /// What the product does while the messenger looks.
+    meanwhile: Mutex<Option<fn(&World)>>,
 }
 
 impl World {
@@ -87,6 +89,7 @@ impl World {
             arrived: Mutex::default(),
             overwritten: Mutex::default(),
             words: Mutex::default(),
+            meanwhile: Mutex::default(),
         })
     }
     fn channels(self: &Arc<Self>) -> Channels {
@@ -142,6 +145,9 @@ impl Sends for World {
     }
     fn look_up<'a>(&'a self, id: &'a str, _: &'a Outbound) -> BoxFuture<'a, Found> {
         Box::pin(async move {
+            if let Some(happens) = *self.meanwhile.lock().unwrap() {
+                happens(self);
+            }
             if !*self.can_look.lock().unwrap() {
                 Found::Unknown
             } else if self.count(id) == 0 {
@@ -453,6 +459,29 @@ fn the_ledger_can_refer_to_words_it_never_holds() {
     for wrong in [both, digest, lines] {
         let refused = block(ledger.enqueue("wrong", &wrong, NOW));
         assert!(matches!(refused, Err(Error::Invalid(_))), "{refused:?}");
+    }
+}
+
+#[test]
+fn words_withdrawn_or_changed_during_a_look_up_are_not_sent_again() {
+    let withdraw: fn(&World) = |world| world.words.lock().unwrap().clear();
+    let change: fn(&World) = |world| world.keep("note-1", "Rin asked about nothing");
+    for (happens, cancelled) in [(withdraw, true), (change, false)] {
+        let (store, world) = (Rows::default(), World::new());
+        let (ledger, channels) = (Deliveries::new(&store), world.channels());
+        let words = "Rin asked about the pier";
+        world.keep("note-1", words);
+        let message = Outbound::referring(place(), Payload::of("note-1", words));
+        block(ledger.enqueue("a", &message, NOW)).unwrap();
+        *world.line.lock().unwrap() = Line::LosesMessage;
+        let lost = state(block(channels.deliver(&store, "a", NOW)));
+        assert!(matches!(lost, State::Unknown { .. }));
+        *world.line.lock().unwrap() = Line::Good;
+        *world.meanwhile.lock().unwrap() = Some(happens);
+        let end = state(block(channels.deliver(&store, "a", NOW)));
+        assert_eq!(world.count("a"), 0);
+        assert_eq!(end == State::Cancelled, cancelled);
+        assert_eq!(matches!(end, State::Altered { .. }), !cancelled);
     }
 }
 

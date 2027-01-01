@@ -359,8 +359,9 @@ impl Channels {
     /// If an earlier attempt may have arrived, this looks for it first. It sends
     /// again only when the channel is certain that it did not. Otherwise the
     /// delivery stays [`State::Unknown`]. Words that were withdrawn end it as
-    /// [`State::Cancelled`] and changed ones as [`State::Altered`], both unsent. Dropping this future midway leaves the
-    /// delivery in flight, which [`Deliveries::recover`] turns into unknown.
+    /// [`State::Cancelled`] and changed ones as [`State::Altered`], both unsent.
+    /// Dropping this future midway leaves the delivery in flight, which
+    /// [`Deliveries::recover`] turns into unknown.
     ///
     /// # Errors
     /// Fails if the delivery cannot be sent now, or the store fails.
@@ -375,7 +376,7 @@ impl Channels {
             .senders
             .get(name)
             .ok_or_else(|| Error::NoChannel(name.clone()))?;
-        let words = self.words(&message).await?;
+        let mut words = self.words(&message).await?;
         if matches!(delivery.state, State::Unknown { .. }) {
             let known = match &words {
                 Words::Ready(whole) => whole,
@@ -386,6 +387,8 @@ impl Channels {
             if delivery.state != State::Pending {
                 return Ok(delivery);
             }
+            // They can be withdrawn or changed while the channel looks.
+            words = self.words(&message).await?;
         }
         let message = match words {
             Words::Ready(message) => message,

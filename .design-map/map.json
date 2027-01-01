@@ -2658,12 +2658,17 @@
         "지도와 원장에 상태를 따로 적어 서로 어긋나는 구현"
       ],
       "evidence": [
-        "daedalus-goal-tests"
+        "daedalus-goal-tests",
+        "daedalus-goal-postgres-import"
       ],
       "decision_lines": [
         {
           "name": "지도 검사기의 자리",
           "line": "지도 코드는 다이달로스로 옮긴다. 형식과 결과는 `t3-daedalus` v0.2.2와 맞춘다."
+        },
+        {
+          "name": "목표 읽기와 기록",
+          "line": "목표 조회는 저장소를 읽기만 한다. 목표에 변경을 적기 직전에 다이달로스의 기록 기능을 시작한다."
         }
       ],
       "target_repo": "thisisjun786/psyche",
@@ -2678,15 +2683,16 @@
         "목표에 넣은 카드 중 원장에 없는 것이 있으면 시작 전에 이름을 알려 준다 (test)",
         "모든 증거가 모여도 코어가 수락하기 전에는 목표가 열린 채로 남는다 (test)",
         "세션을 끝내고 다른 세션에서 열어도 진행과 증거가 같다 (test)",
-        "카드의 상태를 바꾸면 지도와 원장이 같은 값을 보여 준다 (test)"
+        "카드의 상태를 바꾸면 지도와 원장이 같은 값을 보여 준다 (test)",
+        "목표를 조회한 일반 대화도 파일에서 PostgreSQL로 옮겨진다 (test)"
       ],
       "issues": [
         692
       ],
       "proof": {
-        "commit": "137ce880de950bed33d5222ad822359369421129",
+        "commit": "b7ce4bc591be766186f18cc98e8d50ec01887073",
         "checked_at": "2027-01-02",
-        "evidence": "goals.rs of Psyche Core in three conversations: a missing card named, only a real run taken as a test, the same progress reopened, open until accepted, one card state on map and ledger."
+        "evidence": "The goal tests cover evidence, reopening, acceptance and card state. A file-backed conversation that reads goals was imported and reopened on PostgreSQL 18."
       }
     },
     {

@@ -404,6 +404,10 @@ fn moirai_notes(root: &Path, session: &str, prompt: &str) -> (Vec<(String, Strin
 
 /// Record each fact as its own memory, each from its own source.
 async fn seed(path: &Path, facts: &[(&str, &str, bool)]) {
+    seed_of("psyche", path, facts).await;
+}
+
+async fn seed_of(product: &str, path: &Path, facts: &[(&str, &str, bool)]) {
     use psys_outlets::{
         At, Json,
         commit::{Claimed, Committed, Proposal, Step, StepKey},
@@ -419,7 +423,7 @@ async fn seed(path: &Path, facts: &[(&str, &str, bool)]) {
         };
         let step = Step {
             engine: "moirai".into(),
-            owner: Owner::new("psyche", "local", "core").unwrap(),
+            owner: Owner::new(product, "local", "core").unwrap(),
             key: StepKey(format!("seed/{line}")),
             basis: vec![source.clone()],
             seen: None,

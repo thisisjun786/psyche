@@ -114,6 +114,9 @@ pub struct Query<'a> {
     /// How the note divides that space.
     pub limits: Limits,
     pub timeout: Duration,
+    /// Until when the scores of a judge count. [`recall`] sets it for the call,
+    /// so that a judge knows what a search has left of `timeout`.
+    pub score_by: Option<Instant>,
     pub cancel: Cancel,
 }
 
@@ -142,6 +145,7 @@ impl<'a> Query<'a> {
             chars: Heard::MAX_CHARS,
             limits: Limits::default(),
             timeout: Duration::from_millis(Heard::LIMIT_MS),
+            score_by: None,
             cancel: Cancel::default(),
         }
     }
@@ -357,9 +361,21 @@ async fn assemble(
             .take(judge.candidate_limit())
             .map(|r| evidence.passage(&r.item))
             .collect::<Vec<_>>();
-        let scoring = judge.score_recall(query, &passages, &sources);
-        let scores = until(deadline - budget / 10, scoring).await;
+        let score_by = deadline - budget / 10;
+        let scored = Query {
+            score_by: Some(score_by),
+            cancel: query.cancel.clone(),
+            ..*query
+        };
+        let reads = judge.reads(query.question, &passages);
+        let scores = if reads {
+            let scoring = judge.score_recall(&scored, &passages, &sources);
+            until(score_by, scoring).await
+        } else {
+            None
+        };
         ranking.judge = Some(match scores {
+            _ if !reads => Status::Skipped,
             None => Status::Late,
             Some(Err(error)) => Status::Failed(error.0),
             Some(Ok(scores))

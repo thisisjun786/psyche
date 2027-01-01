@@ -273,6 +273,40 @@ async fn an_unreadable_journal_keeps_every_original() {
 }
 
 #[tokio::test]
+async fn an_interrupted_line_keeps_its_original_whichever_session_opens_first() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Sessions::at(root.path());
+    drop(create(&db, "other").await);
+    let mut session = create(&db, "main").await;
+    say(&mut session, "The plan.", attachment("plan.pdf", PDF)).await;
+    // The process ends while the line is written, so its mark is still there
+    // and no copy of the line exists yet.
+    let store = session.files().unwrap();
+    drop(store.put(vec![attachment("a.png", PNG)]).await.unwrap());
+    drop((store, session));
+    let plan = files(&db, "main").remove(0).sha256;
+    let owner = folder(root.path()).parent().unwrap().to_owned();
+    let journals = fs::read_dir(&owner).unwrap().map(|e| e.unwrap().path());
+    let journal = journals
+        .filter(|path| path.is_file())
+        .find(|path| fs::read_to_string(path).unwrap().contains(&plan))
+        .unwrap();
+    let whole = fs::read(&journal).unwrap();
+    fs::write(&journal, whole.strip_suffix(b"\n").unwrap()).unwrap();
+
+    for _ in 0..2 {
+        drop(resume(&db, "other").await);
+        assert!(kept(root.path()).contains(&plan));
+    }
+    let main = resume(&db, "main").await;
+    assert!(main.torn());
+    drop(main);
+    drop(resume(&db, "other").await);
+    // Recovery saved the line. What no line names is gone, and so are the marks.
+    assert_eq!(kept(root.path()), [plan]);
+}
+
+#[tokio::test]
 async fn a_lone_journal_offers_no_place_for_files() {
     let dir = tempfile::tempdir().unwrap();
     let gate = Gate::new(Box::new(Deny));

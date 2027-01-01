@@ -493,6 +493,13 @@ pub trait Judge: Send + Sync {
         usize::MAX
     }
 
+    /// Whether this model can compare these texts with the question. Scores of a
+    /// model that does not know their language are worse than none, so without
+    /// it the fused order stands.
+    fn reads(&self, _question: &str, _passages: &[super::recall::Passage]) -> bool {
+        true
+    }
+
     /// Legacy judges receive the question and texts only. Scoped judges can verify
     /// the authenticated query before any recalled text leaves the engine, and
     /// compare an extraction with the words it cites. Recheck `sources` for

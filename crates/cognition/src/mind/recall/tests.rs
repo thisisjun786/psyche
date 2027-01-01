@@ -318,6 +318,43 @@ fn judge_reorders_text_and_invalid_scores_leave_fusion_intact() {
 }
 
 #[test]
+fn a_judge_that_cannot_read_a_memory_leaves_the_fused_order() {
+    /// Would turn every order around.
+    struct English;
+    impl Judge for English {
+        fn score<'a>(
+            &'a self,
+            _: &'a str,
+            texts: &'a [String],
+            _: &'a Cancel,
+        ) -> BoxFuture<'a, Result<Vec<f32>, PortError>> {
+            assert!(texts.iter().all(|text| text.is_ascii()));
+            Box::pin(async { Ok((0_u8..).map(f32::from).take(texts.len()).collect()) })
+        }
+        fn reads(&self, question: &str, passages: &[Passage]) -> bool {
+            question.is_ascii() && passages.iter().all(|passage| passage.text.is_ascii())
+        }
+    }
+    let o = owner("a");
+    for (lines, question, skipped) in [
+        (["빨간 장미를 심었다", "빨간 장미"], "빨간 장미", true),
+        (["red rose", "red 장미"], "red rose", true),
+        (["red rose", "red bud"], "red rose", false),
+    ] {
+        let lines = (1..).zip(lines).map(|(n, text)| line(n, text)).collect();
+        let view = load(lines, vec![]);
+        let mut q = Query::new(&o, question, Moment(0));
+        let plain = run(recall(&view, &q)).unwrap();
+        q.judge = Some(&English);
+        let judged = run(recall(&view, &q)).unwrap();
+        let skip = judged.ranking.judge == Some(Status::Skipped);
+        assert_eq!(skip, skipped, "{question}");
+        assert_eq!(judged.ranking.hits == plain.ranking.hits, skipped);
+        assert!(!skipped || judged.note == plain.note);
+    }
+}
+
+#[test]
 fn trace_follows_indirect_roots_and_only_earlier_versions_across_gaps() {
     let mut page = claim(2, "digest");
     page.evidence.clear();

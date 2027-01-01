@@ -33,6 +33,8 @@ pub enum Status {
     Complete,
     Late,
     Failed(String),
+    /// The judge cannot read these texts, so the fused order stands.
+    Skipped,
 }
 
 #[derive(Clone, Debug, PartialEq)]

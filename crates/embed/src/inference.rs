@@ -39,7 +39,7 @@ impl Engine {
             .with_truncation(Some(TruncationParams {
                 max_length: match model.kind {
                     Kind::Mean => 256,
-                    Kind::Cls | Kind::Judge => 512,
+                    Kind::Cls | Kind::E5 | Kind::Judge => 512,
                 },
                 ..Default::default()
             }))
@@ -101,6 +101,13 @@ impl Engine {
                 format!("Represent this sentence for searching relevant passages: {text}"),
                 true,
             ),
+            Input::Text(purpose) if self.model.kind == Kind::E5 => {
+                let prefix = match purpose {
+                    Use::Asked => "query: ",
+                    Use::Stored => "passage: ",
+                };
+                self.tokenizer.encode_fast(format!("{prefix}{text}"), true)
+            }
             Input::Text(Use::Stored | Use::Asked) => self.tokenizer.encode_fast(text, true),
         }
         .map_err(|_| PortError("tokenization failed".into()))?;
@@ -142,7 +149,7 @@ fn pool(kind: Kind, values: &[f32], tokens: usize) -> Result<Vec<f32>, PortError
     }
     let mut rows = values.as_chunks::<DIMS>().0.iter();
     let mut vector = rows.next().ok_or_else(invalid)?.to_vec();
-    if kind == Kind::Mean {
+    if matches!(kind, Kind::Mean | Kind::E5) {
         for row in rows {
             for (sum, x) in vector.iter_mut().zip(row) {
                 *sum += x;

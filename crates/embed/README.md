@@ -4,10 +4,15 @@
 `psys-embed` implements `psys_cognition::mind::ports::{Embed, Judge}`.
 `LocalJudge` also implements `Rerank`, the contract it shares with the
 [remote rerankers](../model/README.md#embed-rerank-and-image-lanes).
-The defaults are `sentence-transformers/all-MiniLM-L6-v2` and
-`cross-encoder/ms-marco-MiniLM-L6-v2`. Both had the lowest median latency
-in their role in two runs on the same Mac. They also need the least disk
-space. The other models below remain available by ID.
+The defaults are `exp-models/dragonkue-KoEn-E5-Tiny`, an int8 encoder for
+Korean and English, and `cross-encoder/ms-marco-MiniLM-L6-v2`. They need the
+least disk space in their role. The other models below remain available by ID.
+`PREVIOUS_EMBED` names the earlier default, `sentence-transformers/all-MiniLM-L6-v2`.
+
+The default judge was trained on English. `LocalJudge::reads` is false when a
+question or passage has letters outside the Latin script, such as Hangul, and
+recall then keeps its own order. It cannot tell other languages in Latin script
+from English. hs-rerank-1 reads every script.
 
 ## Provision and open
 
@@ -28,7 +33,9 @@ Vectors have 384 dimensions and unit length. Rebuild the index when changing
 models, even at equal dimensions. BGE uses the first token and adds the
 publisher's query instruction for `Use::Asked`. The MiniLM encoders average
 token representations and use the same input format for both purposes.
-MiniLM encoders truncate at 256 tokens and BGE at 512. Judges return raw
+KoEn-E5-Tiny averages as well and puts `query: ` before `Use::Asked` and
+`passage: ` before `Use::Stored`, as it was trained. MiniLM encoders truncate at
+256 tokens, BGE and KoEn-E5-Tiny at 512. Judges return raw
 logits in input order. Higher scores mean greater relevance. Both cap each pair at 512
 tokens including special tokens, trimming the longer side first. This limits
 the usable context of hs-rerank-1, whose publisher supports 8,192 tokens.
@@ -47,6 +54,7 @@ arm64 and Linux x86_64 GNU in a Debian container.
 ```sh
 cache="${TMPDIR:-/tmp}/models"
 cargo run --release --locked -p psys-embed --example fetch -- "$cache" \
+  exp-models/dragonkue-KoEn-E5-Tiny \
   BAAI/bge-small-en-v1.5 \
   sentence-transformers/all-MiniLM-L6-v2 \
   sentence-transformers/all-MiniLM-L12-v2 \
@@ -64,6 +72,7 @@ license is separate from each model license.
 
 | Model | License | MB | Published score | Source |
 | --- | --- | ---: | ---: | --- |
+| [exp-models/dragonkue-KoEn-E5-Tiny](https://huggingface.co/exp-models/dragonkue-KoEn-E5-Tiny) | Apache-2.0 | 41.21 | none compared | [The only int8 export](https://huggingface.co/exp-models/dragonkue-KoEn-E5-Tiny/tree/main/onnx) |
 | [BAAI/bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5) | MIT | 133.80 | 51.68 | [BAAI, Retrieval](https://huggingface.co/BAAI/bge-small-en-v1.5#evaluation) |
 | [sentence-transformers/all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) | Apache-2.0 | 90.87 | 49.54 | [Sentence Transformers, Semantic Search](https://www.sbert.net/_static/html/models_en_sentence_embeddings.html) |
 | [sentence-transformers/all-MiniLM-L12-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L12-v2) | Apache-2.0 | 133.59 | 50.82 | [Sentence Transformers, Semantic Search](https://www.sbert.net/_static/html/models_en_sentence_embeddings.html) |
@@ -71,8 +80,8 @@ license is separate from each model license.
 | [cross-encoder/ms-marco-MiniLM-L6-v2](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2) | Apache-2.0 | 91.72 | 0.654 | [Hindsight, same row](https://huggingface.co/hindsight-ai/hs-rerank-1#evaluation) |
 
 Only compare scores from the same source and row or column. The larger
-MiniLM encoder and hs-rerank-1 scored higher than their respective
-defaults here. BAAI uses a different scoring protocol. These figures come from
+MiniLM encoder scored higher than the small one, and hs-rerank-1 higher than the
+default judge. BAAI uses a different scoring protocol. These figures come from
 the publishers and do not establish the quality of the local ONNX exports.
 
 ## Local measurements
@@ -89,7 +98,8 @@ and agreement between single and repeated scores. Any failure stops the run.
 Times in ms are medians with the observed minimum and maximum in brackets.
 The last column gives the earlier run's medians. Both completed without
 errors. The shared machine varied enough that absolute times should be
-remeasured on the target hardware.
+remeasured on the target hardware. KoEn-E5-Tiny came later and is not in these
+runs.
 
 | Model | One | Eight | Earlier one / eight |
 | --- | ---: | ---: | ---: |

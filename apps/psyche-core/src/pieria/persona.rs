@@ -144,6 +144,8 @@ struct Own {
     seat: Arc<dyn CoreSeat>,
     owner: Owner,
     remembers: bool,
+    /// Mood and closeness stay out of a run that only works.
+    working: bool,
 }
 
 impl Tidying {
@@ -153,12 +155,14 @@ impl Tidying {
         seat: Arc<dyn CoreSeat>,
         owner: Owner,
         remembers: bool,
+        working: bool,
     ) {
         let _ = self.0.set(Own {
             persona,
             seat,
             owner,
             remembers,
+            working,
         });
     }
 }
@@ -189,7 +193,11 @@ impl Own {
         let change: Tidy = serde_json::from_value(value).map_err(|_| INVALID)?;
         let persona = self.persona.as_ref();
         let persona = persona.ok_or("This part of the agent is off.")?;
-        Ok(persona.tidy(change).await?)
+        Ok(if self.working {
+            persona.tidy_at_work(change).await?
+        } else {
+            persona.tidy(change).await?
+        })
     }
 
     /// Erase one remembered statement of this agent. The conversation it came

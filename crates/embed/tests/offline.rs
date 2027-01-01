@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use futures_lite::future::block_on;
-use psys_cognition::mind::ports::{Embed, Judge, Use};
+use psys_cognition::mind::{
+    ports::{Embed, Judge, Use},
+    recall::{Passage, Support},
+};
 use psys_embed::{DEFAULT_EMBED, DEFAULT_JUDGE, Error, LocalEmbed, LocalJudge, fetch};
 use psys_outlets::Cancel;
 use std::path::PathBuf;
@@ -51,4 +54,48 @@ fn defaults_preserve_order_and_respect_cancellation() {
     cancel.cancel();
     assert!(block_on(embed.embed(&texts, Use::Asked, &cancel)).is_err());
     assert!(block_on(judge.score(question, &texts, &cancel)).is_err());
+}
+
+#[test]
+#[ignore = "requires explicitly fetched defaults in PSYCHE_EMBED_CACHE"]
+fn defaults_serve_korean_and_english() {
+    let cache = PathBuf::from(std::env::var_os("PSYCHE_EMBED_CACHE").unwrap());
+    let embed = LocalEmbed::open(&cache, DEFAULT_EMBED).unwrap();
+    let judge = LocalJudge::open(&cache, DEFAULT_JUDGE).unwrap();
+    let cancel = Cancel::default();
+    let stored = [
+        "우리 집 고양이 이름은 보리다.",
+        "지난주에 부산에서 회를 먹었다.",
+        "프로젝트 마감은 다음 주 금요일이다.",
+        "자전거 자물쇠 번호를 바꿨다.",
+        "The spare keys are in the top drawer.",
+        "The evening train leaves from the east side.",
+    ]
+    .map(String::from);
+    let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>();
+    let rows = block_on(embed.embed(&stored, Use::Stored, &cancel)).unwrap();
+    for (question, answer) in [
+        ("반려동물을 뭐라고 불러?", 0),
+        ("여행 가서 무슨 음식을 먹었지?", 1),
+        ("언제까지 일을 끝내야 해?", 2),
+        ("Where did we leave the extra keys?", 4),
+        ("여분 열쇠는 어디에 있어?", 4),
+    ] {
+        let asked = [question.to_owned()];
+        let asked = block_on(embed.embed(&asked, Use::Asked, &cancel)).unwrap();
+        let score = |at: &usize| dot(&rows[*at], &asked[0]);
+        let best = (0..rows.len()).max_by(|a, b| score(a).total_cmp(&score(b)));
+        assert_eq!(best, Some(answer), "{question}");
+    }
+    // A question and a stored text get different words before them.
+    let asked = block_on(embed.embed(&stored[..1], Use::Asked, &cancel)).unwrap();
+    assert!(dot(&asked[0], &rows[0]) < 0.9999);
+
+    let passages = stored.map(|text| Passage {
+        text,
+        support: Support::Itself,
+    });
+    assert!(judge.reads("Where are the keys?", &passages[4..]));
+    assert!(!judge.reads("Where are the keys?", &passages));
+    assert!(!judge.reads("열쇠는 어디에 있어?", &passages[4..]));
 }

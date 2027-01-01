@@ -78,6 +78,29 @@ pub trait Embed: Send + Sync {
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Result<Vec<Vec<f32>>, PortError>>;
 
+    /// Like `embed` for stored text, but hands over each vector with the place
+    /// of its text as soon as it is there. A model that sends the texts in parts
+    /// overrides this, so that a part that fails, or a caller that stops
+    /// waiting, costs only the vectors that are still missing.
+    fn embed_each<'a>(
+        &'a self,
+        texts: &'a [String],
+        cancel: &'a Cancel,
+        ready: &'a mut (dyn FnMut(usize, Vec<f32>) + Send),
+    ) -> BoxFuture<'a, Result<(), PortError>> {
+        Box::pin(async move {
+            let vectors = self.embed(texts, Use::Stored, cancel).await?;
+            // A short answer does not tell which text was skipped.
+            if vectors.len() != texts.len() {
+                return Err(PortError("The embedding model skipped a text".into()));
+            }
+            for (place, vector) in vectors.into_iter().enumerate() {
+                ready(place, vector);
+            }
+            Ok(())
+        })
+    }
+
     fn space(&self) -> Space {
         Space {
             name: self.name().into(),

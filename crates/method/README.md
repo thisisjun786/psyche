@@ -91,7 +91,7 @@ The model chooses. No call sorts a message before the answer, and no tool depend
 | Ask before each act whether it can go ahead | `clear` |
 
 - **Turning a scenario on approves nothing** ([0002](../../docs/decisions/0002-approve-the-exact-act.md)). Each act follows the product's own rule for its tool, and the studio adds none.
-- An agreed delivery goes out without a question. Another recipient or other content returns `NeedsApproval`. So does a changed schedule, or a change to the delivery or to a step before it, in a product that asks about that tool.
+- Where the product asks before a tool sends, an agreed delivery goes out without a question. Another recipient or other content returns `NeedsApproval`. So does a changed schedule, or a change to the delivery or to a step before it. Where the product asks nothing, an agreement adds no question.
 - The host says what each tool does. The studio hands a probe no tool that writes, sends or acts.
 - A revision waits until it is tried and turned on. The version that is on keeps running until then.
 - The core runs the steps, enforces the limits and keeps the clock. [One test](../second-core/tests/studio.rs) joins it with the shared clock, the delivery ledger and Daedalus.

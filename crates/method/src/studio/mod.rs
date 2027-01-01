@@ -402,6 +402,9 @@ impl Studio {
             let (part, name) = (Part::Tool, act.tool.into());
             Refused::Problems(vec![Problem::Missing { part, name }])
         })?;
+        if !tool.asks {
+            return Ok(Clearance::Open);
+        }
         if let Some(delivery) = &step.delivery
             && tool.effect == Effect::Sends
             && step.uses.as_deref() == Some(act.tool)
@@ -412,11 +415,7 @@ impl Studio {
                 Some(why) => Clearance::NeedsApproval(why),
             });
         }
-        Ok(if tool.asks {
-            Clearance::NeedsApproval(Why::NotAgreed)
-        } else {
-            Clearance::Open
-        })
+        Ok(Clearance::NeedsApproval(Why::NotAgreed))
     }
 }
 

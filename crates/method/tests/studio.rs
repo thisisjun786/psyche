@@ -288,6 +288,10 @@ fn a_product_that_asks_for_nothing_is_asked_nothing() {
     let run = studio.begin("friday-mail", &open).unwrap();
     let act = mail(&["anyone@else.example"]);
     assert_eq!(studio.clear(&run, act, &open), Ok(Clearance::Open));
+    // An agreement takes questions away. It never brings one.
+    let terms = to(&["me@desk.example"]);
+    studio.agree("friday-mail", "send", &terms).unwrap();
+    assert_eq!(studio.clear(&run, act, &open), Ok(Clearance::Open));
 }
 
 /// done_when: nothing goes out during a dry run.

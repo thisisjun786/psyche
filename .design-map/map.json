@@ -831,7 +831,7 @@
         "0010",
         "0011"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "빌드 서버를 한 번 초대하면 일을 받고 내 계정의 모델도 쓴다. 제거하면 둘 다 바로 끊긴다.",
       "must_keep": [
@@ -867,7 +867,12 @@
       ],
       "issues": [
         646
-      ]
+      ],
+      "proof": {
+        "commit": "6fe4c31469219253198e48bb6c8b858bceb0da71",
+        "checked_at": "2027-01-01",
+        "evidence": "Workspace: 4655 of 4655 passed. 4 command tests with separate hub, worker and agent homes cover every done_when line. Scripted provider only, no live account."
+      }
     },
     {
       "id": "core-slot/shared-backend-primitives",

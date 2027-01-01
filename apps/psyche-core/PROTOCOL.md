@@ -291,10 +291,21 @@ causes. A report that the agent promised in its answer for a clear time is booke
 the same way, once, and the person cancels it in plain words. A `promise_booked`
 event then says what was booked and where it will arrive. `arrives` is `origin` for the
 messenger chat that the session belongs to, `home` for the home chat of `psyche
-telegram`, or `conversation` for an open conversation or else the next one. A
+telegram`, or `conversation` for an open conversation or else the next one. Work
+that the agent promised can also have `here_or_home`: this conversation, or the home
+chat if this one is closed then. A
 messenger gateway names its chat in `PSYCHE_ORIGIN`, and a session with an origin
 leaves its reports to that gateway. `report` counts as delivered once it was written to
 the output. `reports` in `contacts` lists every report in the room.
+
+Work that the agent promised, such as "I'll check the build and report back in 20
+minutes", ends in no `report`. When it is due, `promise_started` names it and a run
+follows whose `accepted` has the `id` 0, because no request asked for it. That run has
+the permissions of its conversation, and its events are those of any other run. A
+`Prompt` sent before you read that `accepted` joins the run. The turn starts once. If
+it was cut off and its session does not go on with it, one `report` says that nobody
+can tell how far the work came, and it is not repeated. A `Promise` from the host
+always stays a `report`.
 
 `CheckIn` waits for a suitable moment and then produces one `check_in` with the
 sending agent's own words. The optional `activity` says what the host sees the
@@ -436,6 +447,7 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"check_in","agent":"core","text":"How did the review go?"}
 {"type":"check_in_dropped","agent":"core","reason":"judgment_unavailable","text":"How did the review go?"}
 {"type":"promise_booked","promise":"said-1","agent":"core","due_ms":1700000000000,"text":"I'll remind you in 20 minutes.","arrives":"conversation"}
+{"type":"promise_started","promise":"said-2","agent":"core","due_ms":1700000000000,"text":"I'll check the build and report back in 20 minutes."}
 {"type":"report","promise":"backup-1","agent":"core","due_ms":1700000000000,"text":"The backup finished.","notify":false}
 {"type":"offer","id":22,"agent":"core","path":"plan.txt","original":"Meet on Friday","draft":"Meet on Monday"}
 {"type":"held","id":22,"reason":"limit"}

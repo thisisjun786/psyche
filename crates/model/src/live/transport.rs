@@ -31,7 +31,7 @@ use super::{
     responses::{Responses, responses_diagnostic},
     riya::{
         self, Chat, Riya, RiyaReceipt,
-        request::{chat_body, effort_body},
+        request::{Takes, chat_body},
     },
     sse::{Frames, MAX_EVENT},
     subscription::{
@@ -444,7 +444,10 @@ impl Gateway {
         if let Carrier::Http(http) = &mut gateway.carrier
             && let Some(riya) = &mut http.riya
         {
-            riya.effort_only = true;
+            riya.takes = Takes {
+                effort_only: true,
+                cache_key: true,
+            };
             riya.rest = Some(rest);
         }
         Ok(gateway)
@@ -664,7 +667,7 @@ impl Gateway {
                 let permit = self.admit(cancel)?;
                 let mut attempt = self.recorder.start(model, self.format, cancel);
                 attempt.permit = permit;
-                return subscription::start(lane, &wire.plain, attempt, cancel).await;
+                return subscription::start(lane, wire, attempt, cancel).await;
             }
             Carrier::Direct(lane) => return self.start_direct(lane, wire, model, cancel).await,
             Carrier::Hub(hub) => {
@@ -689,10 +692,7 @@ impl Gateway {
                 if model.contains(char::is_control) {
                     return Err(ModelError::Fatal("Invalid Rhea request".into()));
                 }
-                let body = match route.effort_only {
-                    true => effort_body(wire)?,
-                    false => chat_body(wire)?,
-                };
+                let body = chat_body(wire, route.takes)?;
                 (
                     request.header("authorization", &http.key).body(body),
                     Decoder::Chat(Chat::default()),
@@ -931,7 +931,11 @@ impl Ask for Opening<'_, '_, '_> {
                             slot.report(Report::AuthError);
                         }
                     })?;
-                let body = effort_body(self.wire)?;
+                let takes = Takes {
+                    effort_only: true,
+                    ..Takes::default()
+                };
+                let body = chat_body(self.wire, takes)?;
                 let request = self
                     .http
                     .client

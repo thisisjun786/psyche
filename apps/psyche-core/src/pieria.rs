@@ -23,6 +23,7 @@ pub(crate) mod people;
 pub(crate) mod persona;
 pub(crate) mod questions;
 pub(crate) mod reports;
+pub(crate) mod turns;
 
 /// Switches of the trusted launcher. Corrections are on without one, and so are
 /// the promises that an agent makes for a clear time. Check-ins, drafts and open

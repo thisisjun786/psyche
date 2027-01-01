@@ -169,6 +169,10 @@ that chat knows what it said. If the connection breaks while a report is on its
 way, Telegram cannot say whether it arrived. It is not sent twice, and the agent
 mentions it in its next answer. See [promises](#corrections-and-contacts).
 
+If the agent promised work, such as checking a build, the gateway opens that chat when
+it is due, and the agent does the work there and answers with the result. Work that
+was promised in a terminal goes to the home chat once that terminal is closed.
+
 Ctrl+C stops the gateway and the work in progress. `--base-url` selects your own
 [Bot API server](https://core.telegram.org/bots/api#using-a-local-bot-api-server).
 
@@ -766,7 +770,9 @@ Memory adds at most 12,000 characters to a message, about 3,000 tokens. Set
 memory once, and again after it was shortened. What a tool printed in an earlier
 conversation is not repeated, only what was said and learned there.
 
-After a conversation, a background model extracts memories from it. Set
+A background model extracts memories from conversations. It reads the short turns
+of an open one together, once it has been quiet for five minutes or they add up to about 16K
+tokens. `--wait-engines` does not wait for that. Set
 `PSYCHE_EXTRACT_SOURCE_FILTER` to choose what that model reads. The default is
 `without_lookups`. It leaves out searches, listings and files that the agent
 merely read, shows one line for any other tool, and keeps what you said. `all` reads those
@@ -1074,6 +1080,13 @@ a one-shot `run`. Reports ignore quiet hours and limits. Only `notifications_off
 them silently. Psyche says when it has booked one and where it will arrive: in the
 chat of a messenger where it was promised, in the [home chat](#work-from-telegram),
 or in an open conversation. If none is open, the next one shows it.
+
+A reminder is only passed on. If the agent promised to do something, as in "I'll check
+the build and report back in 20 minutes", it does that when it is due: a turn starts in
+the conversation where it was promised, with the permissions of that conversation. If
+that terminal is closed, the turn starts in the home chat while the gateway runs, or
+else in the next conversation you open. It starts once. If Psyche stops in the middle
+and nobody can tell how far the work came, it says so and does not repeat it.
 
 A promised report that is still open also stands beside each new message, so the
 agent keeps to it. Beside a message, corrections come first, then open promises,

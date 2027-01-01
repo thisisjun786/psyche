@@ -4,11 +4,12 @@ mod support;
 use psys_behavior::{
     adaptation::{Kind, Origin},
     affect::Shade,
-    contacts::{Notice, Policy, Shown},
+    contacts::{NOTE, Notice, Outcome, Policy, Promised, Shown},
     habits::{Decision, Reach, State, Taste},
     lachesis::{Core, Lachesis, SELF, Settings, VOICE},
     parts::Parts,
     persona::{Temper, Tidy},
+    promise,
     speech::Register,
     voice::Channel,
 };
@@ -678,12 +679,12 @@ fn a_spoken_promise_is_booked_once_and_kept_whatever_the_mood_for_contact() {
             let seen = shown(&desk, &here, NOON + HOUR).await;
             assert_eq!(seen.len(), usize::from(comes), "{then:?}: {seen:?}");
             for notice in seen {
-                let Notice::Report {
+                let Notice::Report(Promised {
                     text,
                     notify,
                     due_ms,
                     ..
-                } = notice
+                }) = notice
                 else {
                     panic!("{notice:?}")
                 };
@@ -691,6 +692,70 @@ fn a_spoken_promise_is_booked_once_and_kept_whatever_the_mood_for_contact() {
                 assert!(text.contains("remind you") && text.contains("about the tea"));
             }
         }
+    });
+}
+
+#[test]
+fn promised_work_is_handed_over_as_work_and_its_end_is_told_once() {
+    block(async {
+        for (outcome, later) in [
+            // The conversation holds the turn itself.
+            (Outcome::Arrived, None),
+            (Outcome::Unsure, Some("nobody can tell how far it came")),
+        ] {
+            let desk = Desk::new();
+            let here = Agent::open(&desk, "one", &Script::away(), settings("ada", None)).await;
+            let room = here.engine.room.as_ref().unwrap();
+            let answer = "1분 뒤에 빌드 결과를 확인해서 알려드리겠습니다.";
+            let from = [line("one/answer"), line("one/0")];
+            let said = (answer, At(NOON));
+            assert_eq!(room.keep_word(said, "빌드 봐줘", &from).await.unwrap(), 1);
+            let promise = room.promised().await.unwrap().remove(0);
+            assert_eq!(promise.kind, promise::Kind::Action);
+            let owed = async || {
+                let notes = here.notes("Hello", true).await;
+                let owed = notes.into_iter().filter(|(plug, _)| plug == NOTE);
+                owed.map(|(_, note)| note.text).collect::<Vec<_>>()
+            };
+            assert!(owed().await[0].contains("a turn for it starts by itself"));
+
+            // The turn reads that the work is due, and only that turn does.
+            let begun = room.begin(&promise.promise).await.unwrap().unwrap();
+            assert_eq!(begun, promise);
+            let due = owed().await;
+            assert!(
+                due[0].contains("due now") && due[0].contains(answer.trim_end_matches('.')),
+                "{due:?}"
+            );
+            room.rest();
+            assert!(!owed().await[0].contains("due now"));
+
+            let name = &promise.promise;
+            room.reported(name, Some("one"), outcome).await.unwrap();
+            assert_eq!(room.begin(name).await.unwrap(), None);
+            let told = owed().await;
+            assert_eq!(told.len(), usize::from(later.is_some()), "{told:?}");
+            assert!(
+                later.is_none_or(|later| told[0].contains(later)),
+                "{told:?}"
+            );
+        }
+        // Work that was called off never begins.
+        let desk = Desk::new();
+        let here = Agent::open(&desk, "one", &Script::away(), settings("ada", None)).await;
+        let room = here.engine.room.as_ref().unwrap();
+        let said = (
+            "I'll check the build and report back in 20 minutes.",
+            At(NOON),
+        );
+        room.keep_word(said, "", &[line("one/answer")])
+            .await
+            .unwrap();
+        let name = room.promised().await.unwrap().remove(0).promise;
+        *here.talk.answered.lock().unwrap() = Some(said.0.into());
+        room.heard("Cancel that").await.unwrap();
+        assert_eq!(room.begin(&name).await.unwrap(), None);
+        assert!(shown(&desk, &here, NOON + HOUR).await.is_empty());
     });
 }
 
@@ -722,7 +787,7 @@ fn calling_off_a_promise_takes_the_one_of_this_conversation() {
             let seen = shown(&desk, &two, NOON + HOUR).await;
             let due = NOON + 25 * MINUTE;
             assert!(
-                matches!(&*seen, [Notice::Report { due_ms, .. }] if *due_ms == due),
+                matches!(&*seen, [Notice::Report(Promised { due_ms, .. })] if *due_ms == due),
                 "{words}: {seen:?}"
             );
         }
@@ -745,7 +810,9 @@ fn a_direct_schedule_and_a_forgotten_promise_each_keep_their_own_rule() {
         // Forgetting the conversation takes the promise made in it.
         desk.seat.withdraw_source("one/answer").await.unwrap();
         let seen = shown(&desk, &here, NOON + HOUR).await;
-        assert!(matches!(&*seen, [Notice::Report { promise, .. }] if promise == "direct"));
+        assert!(
+            matches!(&*seen, [Notice::Report(Promised { promise, .. })] if promise == "direct")
+        );
         assert!(room.cancel("direct").await.is_err());
     });
 }

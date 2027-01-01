@@ -53,8 +53,7 @@ struct Saved {
 /// What other programs can see of the gateway.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Standing {
-    /// A chat is the home chat.
-    pub home: bool,
+    pub home: Option<Scope>,
     pub running: bool,
 }
 
@@ -66,7 +65,7 @@ pub fn standing(folder: &Path) -> Standing {
         rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockShared).is_err()
     });
     Standing {
-        home: saved.is_some_and(|saved| saved.home.is_some()),
+        home: saved.and_then(|saved| Scope::named(saved.home.as_deref()?)),
         running,
     }
 }
@@ -341,14 +340,14 @@ mod tests {
         state.set_route("dm:1".into(), route("a")).unwrap();
         state.set_route("topic:-2:3".into(), route("b")).unwrap();
         assert_eq!(state.home(), None);
-        let (home, running) = (false, true);
+        let (home, running) = (None, true);
         assert_eq!(standing(&folder), Standing { home, running });
         state.set_home(Scope::Topic(-2, 3)).unwrap();
         for (scope, on) in [(1, true), (2, true), (2, false)] {
             state.set_aloud(Scope::Private(scope), on).unwrap();
         }
         drop(state);
-        let (home, running) = (true, false);
+        let (home, running) = (Some(Scope::Topic(-2, 3)), false);
         assert_eq!(standing(&folder), Standing { home, running });
 
         let mut state = State::open(&folder).unwrap();

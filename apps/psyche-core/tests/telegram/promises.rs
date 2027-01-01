@@ -339,3 +339,99 @@ fn contacts_that_are_off_book_nothing() {
     psyche.stop();
     booked(root.path(), 0);
 }
+
+/// An agent that promises work on request. Once it is due, it looks at a file and
+/// says what is in it.
+fn worker() -> String {
+    const DUE: &str = "A promise of yours is due now";
+    model(|request| {
+        let input = request["input"].as_array().unwrap();
+        let Some(at) = input.iter().rposition(|i| i.to_string().contains(DUE)) else {
+            return says(if last(request).contains("the build") {
+                "I'll check the build and report back in 1 minute."
+            } else {
+                "Fine."
+            });
+        };
+        let mut result = input[at..].iter();
+        match result.find(|item| item["type"] == "function_call_output") {
+            Some(result) if result.to_string().contains("green 4711") => says("Build 4711 passed"),
+            Some(result) => says(&format!("No build in {result}")),
+            None => json!({"type": "function_call", "call_id": "look", "name": "read",
+                "arguments": json!({"path": "build.txt"}).to_string()}),
+        }
+    })
+}
+
+fn build(root: &Path) {
+    fs::create_dir_all(root.join("work")).unwrap();
+    fs::write(root.join("work/build.txt"), "green 4711\n").unwrap();
+}
+
+/// Wait for the result of the promised work, which takes its minute.
+fn result(telegram: &Telegram) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(90);
+    while !telegram.all_text().contains("Build 4711 passed") && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let (_, call) = telegram.text(0, "Build 4711 passed");
+    call
+}
+
+#[test]
+fn promised_work_is_done_in_its_topic_after_a_restart() {
+    let root = tempfile::tempdir().unwrap();
+    build(root.path());
+    let telegram = Telegram::new();
+    let model = worker();
+    let psyche = start(root.path(), &telegram, &model);
+    telegram.write(OWNER, &private(), "/sethome");
+    let (after, _) = telegram.text(0, "This is now the home chat");
+    telegram.write(OWNER, &topic(3), "Look after the build");
+    telegram.text(after, "check the build and report back");
+    booked(root.path(), 1);
+    psyche.stop();
+
+    // Nobody writes. The gateway opens the chat for the work.
+    let psyche = start(root.path(), &telegram, &model);
+    let call = result(&telegram);
+    assert_eq!(
+        (&call["chat_id"], &call["message_thread_id"]),
+        (&json!(-70), &json!(3))
+    );
+    std::thread::sleep(Duration::from_secs(3));
+    let text = telegram.all_text();
+    assert_eq!(text.matches("Build 4711 passed").count(), 1, "{text}");
+    assert!(!text.contains("Report from"), "{text}");
+    psyche.stop();
+}
+
+#[test]
+fn work_promised_in_a_closed_terminal_is_done_in_the_home_chat() {
+    let root = tempfile::tempdir().unwrap();
+    build(root.path());
+    let telegram = Telegram::new();
+    let model = worker();
+    let psyche = start(root.path(), &telegram, &model);
+    telegram.write(OWNER, &topic(4), "/sethome");
+    telegram.text(0, "This is now the home chat");
+    let mut terminal = Terminal::open(root.path(), &model, "desk", None);
+    let request = json!({"type": "prompt", "id": 1, "text": "Look after the build"});
+    writeln!(terminal.input.as_mut().unwrap(), "{request}").unwrap();
+    let booked = terminal.event("promise_booked", LIMIT).expect("a promise");
+    assert_eq!(booked["arrives"], "here_or_home");
+    terminal.close();
+
+    let call = result(&telegram);
+    assert_eq!(
+        (&call["chat_id"], &call["message_thread_id"]),
+        (&json!(-70), &json!(4))
+    );
+    // Another terminal has nothing left to do.
+    let terminal = Terminal::open(root.path(), &model, "later", None);
+    let again = terminal.event("promise_started", Duration::from_secs(3));
+    assert!(again.is_none(), "{again:?}");
+    terminal.close();
+    assert_eq!(telegram.all_text().matches("Build 4711 passed").count(), 1);
+    psyche.stop();
+}

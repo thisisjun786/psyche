@@ -212,6 +212,12 @@ pub enum Request {
         before: String,
         after: String,
     },
+    /// Start the turn that keeps a promise. Only Psyche asks for it, so no client
+    /// can send it.
+    #[serde(skip)]
+    Due {
+        due: crate::pieria::turns::Due,
+    },
 }
 
 /// Where a promised report will come.
@@ -222,6 +228,8 @@ pub enum Arrives {
     Origin,
     /// In the home chat of the messenger.
     Home,
+    /// In this conversation, or in the home chat if this one is closed then.
+    HereOrHome,
     /// In a conversation that is open then, or else in the next one.
     Conversation,
 }
@@ -469,6 +477,7 @@ impl Request {
             | Self::Offer { id, .. }
             | Self::Replay { id, .. }
             | Self::ChangeModel { id, .. } => *id,
+            Self::Due { .. } => 0,
         }
     }
 
@@ -487,6 +496,8 @@ impl Request {
         self.id() != 0
             && match self {
                 Self::Prompt { text, files, .. } => says(text, files),
+                // It never comes over the wire.
+                Self::Due { .. } => false,
                 Self::Words {
                     run, text, files, ..
                 } => token(run) && says(text, files),
@@ -1200,6 +1211,14 @@ pub enum Event {
         due_ms: u64,
         text: String,
         arrives: Arrives,
+    },
+    /// Work that the agent promised is due, and a turn for it starts. Its run
+    /// follows in `accepted` with the ID 0, because no request asked for it.
+    PromiseStarted {
+        promise: String,
+        agent: String,
+        due_ms: u64,
+        text: String,
     },
     /// A promised report. Core counts it as delivered once this line is written.
     Report {

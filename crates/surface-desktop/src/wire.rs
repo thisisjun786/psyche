@@ -5,13 +5,13 @@ use psys_surface::{Error, Hands, Lost};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
-    sync::{mpsc, oneshot},
+    sync::{mpsc, oneshot, watch},
     time::{Instant, timeout},
 };
 
@@ -20,6 +20,9 @@ pub const VERSION: u64 = 1;
 
 /// Longest wait for a look or an act.
 pub const PATIENCE: Duration = Duration::from_secs(30);
+
+/// Longest wait for the end of input that was told to stop.
+const STOPPING: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -112,6 +115,8 @@ struct State {
     last: u64,
     closed: bool,
     pending: HashMap<u64, oneshot::Sender<Answer>>,
+    /// Acts that nobody waits for and that the app has not ended yet.
+    left: watch::Sender<HashSet<u64>>,
     /// The last news of the person. It goes along with every input, so that the
     /// app can tell whether this side has heard it.
     person: u64,
@@ -128,8 +133,8 @@ pub struct Link {
     state: Shared,
 }
 
-/// A request that left. Dropped without an answer, it is forgotten here, and
-/// an act stops in the app as well.
+/// A request that left. Dropped without an answer, it is forgotten here. An act
+/// stops in the app as well, and [`Link::still`] waits for its end.
 struct Waiting {
     id: u64,
     act: bool,
@@ -151,10 +156,18 @@ impl Waiting {
 
 impl Drop for Waiting {
     fn drop(&mut self) {
-        let unanswered = lock(&self.state).pending.remove(&self.id).is_some();
-        if unanswered && self.act {
-            self.stop();
+        {
+            let mut state = lock(&self.state);
+            if !self.act {
+                state.pending.remove(&self.id);
+                return;
+            }
+            if !state.pending.contains_key(&self.id) {
+                return;
+            }
+            state.left.send_modify(|left| _ = left.insert(self.id));
         }
+        self.stop();
     }
 }
 
@@ -254,6 +267,14 @@ impl Link {
         }
     }
 
+    /// Wait until the app has ended all input that nobody waits for any longer.
+    /// `false` if it does not say so in time.
+    pub async fn still(&self) -> bool {
+        let mut left = lock(&self.state).left.subscribe();
+        let none = left.wait_for(HashSet::is_empty);
+        timeout(STOPPING, none).await.is_ok()
+    }
+
     /// The first question. Everything else depends on its answer.
     pub async fn greet(&self) -> Result<(), Error> {
         let hello: Value = self
@@ -298,7 +319,9 @@ async fn listen(from: impl AsyncRead + Unpin, state: Shared, hands: Hands) {
             }
             Err(_) => continue,
         };
-        if let Some(pending) = lock(&state).pending.remove(&id) {
+        let mut state = lock(&state);
+        state.left.send_if_modified(|left| left.remove(&id));
+        if let Some(pending) = state.pending.remove(&id) {
             // Nobody waits any longer when the caller has given up.
             pending.send(answer).ok();
         }
@@ -306,6 +329,7 @@ async fn listen(from: impl AsyncRead + Unpin, state: Shared, hands: Hands) {
     let mut state = lock(&state);
     state.closed = true;
     state.pending.clear();
+    state.left.send_modify(HashSet::clear);
 }
 
 #[cfg(test)]

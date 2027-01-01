@@ -122,6 +122,12 @@ impl Desktop {
         self.read("windows").await
     }
 
+    /// Wait until input whose call was dropped has ended in the app. `false` if
+    /// the app does not say so in time, and some may still go out.
+    pub async fn still(&self) -> bool {
+        self.link.still().await
+    }
+
     async fn read<T: serde::de::DeserializeOwned>(&self, ask: &str) -> Result<T, Error> {
         let answer = self.link.ask(ask, json!({}), PATIENCE).await;
         answer.map_err(Fail::of_reading)

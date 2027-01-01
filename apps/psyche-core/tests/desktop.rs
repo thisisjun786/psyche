@@ -53,6 +53,8 @@ for line in sys.stdin:
             continue
         answer["ok"] = {"dialog": None}
     elif kind == "stop":
+        # A key that is down still comes up.
+        threading.Event().wait(0.3)
         note({"stopped": ask["of"] == held})
         say({"id": ask["of"], "error": {"kind": "yielded", "begun": True}})
         answer["ok"] = True
@@ -231,4 +233,23 @@ fn nothing_about_the_desktop_is_offered_until_an_app_is_named() {
     // It is no error to have no screen to let go of.
     rpc.send(json!({"type":"person_input","id":2}));
     rpc.until("person_input");
+}
+
+#[test]
+fn a_stop_is_told_only_after_the_app_has_ended_its_input() {
+    let here = Here::new();
+    here.connect();
+    let slow = json!({"do":"act","window":7,"act":{"act":"type","text":"slowly"}});
+    let gateway = calls(&[slow]);
+    let mut rpc = here.talk(&gateway);
+    let run = rpc.prompt("Write slowly.");
+    here.until(|here| here.acts().len() == 1);
+    rpc.send(json!({"type":"stop","id":2,"run":run}));
+    rpc.until("stopped");
+    assert!(
+        here.acts().contains(&json!({"stopped":true})),
+        "{:?}",
+        here.acts()
+    );
+    rpc.finish(130);
 }

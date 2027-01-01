@@ -199,4 +199,17 @@ impl Serves for Desk {
         screens::parse::<Request>(TOOL, args).ok()?;
         Some(Box::pin(async { Effect::Unknown }))
     }
+
+    /// The app goes on for a moment with what it was typing.
+    fn ended(&self) -> BoxFuture<'static, bool> {
+        let shared = self.0.clone();
+        Box::pin(async move {
+            let Some(shared) = shared else { return true };
+            let desktop = shared.open.lock().await.clone();
+            match desktop {
+                Some(desktop) => desktop.still().await,
+                None => true,
+            }
+        })
+    }
 }

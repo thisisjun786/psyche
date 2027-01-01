@@ -534,10 +534,10 @@ mod tests {
         one.title = Some("Lights".into());
         assert_eq!(title(&one), "Lights");
 
-        let home = Some(Path::new("/home/nia"));
-        assert_eq!(place(Some("/home/nia"), home), "~");
-        assert_eq!(place(Some("/home/nia/src/app"), home), "~/src/app");
-        assert_eq!(place(Some("/home/niall"), home), "/home/niall");
+        let home = Some(Path::new("/people/nia"));
+        assert_eq!(place(Some("/people/nia"), home), "~");
+        assert_eq!(place(Some("/people/nia/src/app"), home), "~/src/app");
+        assert_eq!(place(Some("/people/niall"), home), "/people/niall");
         let deep = format!("/srv/{}/app/web", "한".repeat(60));
         assert_eq!(place(Some(&deep), home), ".../app/web");
         let many = format!("/srv/{}/app/web", "harbour/".repeat(9));

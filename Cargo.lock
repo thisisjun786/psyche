@@ -2458,6 +2458,7 @@ dependencies = [
 name = "psys-seat-pg"
 version = "0.0.1-alpha.1"
 dependencies = [
+ "psys-backend",
  "psys-fleet",
  "psys-outlets",
  "psys-storage",

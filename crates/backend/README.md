@@ -11,8 +11,9 @@ uses them unchanged ([0011](../../docs/decisions/0011-one-hub-many-workers.md)).
 | [`approval`](src/approval.rs) | Carries one exact act to a person's screens and one answer back | Draws the card, signs people in and pushes |
 
 All three keep their records in a [`Store`](src/store.rs). `FileStore` is a folder
-for one program on one computer. A product with a database implements the
-methods of the trait over it.
+for one program on one computer. [`PgStore`](../seat-pg/src/backend.rs) in
+`psys-seat-pg` keeps them in PostgreSQL, also inside a transaction the product has
+open. For another database a product implements the methods of the trait.
 
 ## Clock
 
@@ -57,8 +58,9 @@ example.
 ```text
 Pending ──claim──▶ InFlight ──▶ Confirmed { receipt }
    ▲                  ├───────▶ Failed { reason, retry_ms }
-   │                  └───────▶ Unknown { reason }
-   └── certainly did not arrive ────┘
+   │                  └───────▶ Unknown { reason } ──other content──▶ Altered { reason }
+   ├── certainly did not arrive ────┘
+   └──cancel──▶ Cancelled
 ```
 
 1. `Deliveries::enqueue` records the message under an ID that the product chooses.
@@ -67,6 +69,13 @@ Pending ──claim──▶ InFlight ──▶ Confirmed { receipt }
    provider first and sends again only when the message certainly did not arrive.
 3. Call `Deliveries::recover` once at the start. What was in flight is unknown.
 4. If the provider cannot tell, a person decides: `accept_duplicate` or `give_up`.
+5. `Deliveries::cancel` takes back a message that is not on its way. It never goes out,
+   and its ID stays taken.
+
+If a person may withdraw the words later, record `Outbound::referring` with a `Payload`,
+which holds a handle and a SHA-256. `Channels::set_payloads` opens the words when the
+message goes out. Withdrawn words cancel the delivery, and changed ones end it as `Altered`.
+A `subject` stays in the ledger until the delivery ends, so it should name nothing private.
 
 A product's journal and the ledger never tell two stories. Either give
 `Deliveries` a `Store` over the product's open database transaction, so that both

@@ -5,11 +5,12 @@ use super::{Result, Session, WAIT, begin, bits, connect, db, number};
 use psys_outlets::{
     BoxFuture,
     commit::Unsure,
-    projection::{Batch, Mark, ProjectionStore, Section, reduce},
+    projection::{Batch, Changes, Mark, ProjectionStore, Section},
     stream::EngineId,
 };
 use psys_storage::schema;
 use psys_types::Owner;
+use std::collections::HashMap;
 use tokio::{sync::Mutex, time::timeout};
 use tokio_postgres::{Config, Transaction};
 
@@ -21,6 +22,9 @@ pub struct PgProjection {
     schema: &'static str,
     seat: i64,
 }
+
+/// How many rows one statement carries.
+const ROWS: usize = 1_024;
 
 // JSON keeps the three names apart whatever they contain.
 const STREAM: &str = "sha256(convert_to(array_to_json($2::text[])::text, 'UTF8'))";
@@ -102,44 +106,7 @@ impl PgProjection {
             .map_err(db)?;
         let applied = mark(&row) == expected;
         if applied {
-            if batch.reset {
-                tx.execute(
-                    &*format!("DELETE FROM {schema}.entries WHERE seat=$1 AND stream=$2"),
-                    &[&self.seat, &stream],
-                )
-                .await
-                .map_err(db)?;
-            }
-            let read = tx
-                .prepare(&format!(
-                    "SELECT value FROM {schema}.entries
-                     WHERE seat=$1 AND stream=$2 AND section=$3 AND key=$4"
-                ))
-                .await
-                .map_err(db)?;
-            let put = tx
-                .prepare(&format!(
-                    "INSERT INTO {schema}.entries VALUES ($1,$2,$3,$4,$5)
-                     ON CONFLICT (seat,stream,section,key) DO UPDATE SET value=excluded.value"
-                ))
-                .await
-                .map_err(db)?;
-            for record in &batch.records {
-                let Some(touch) = reduce(record)? else {
-                    continue;
-                };
-                let (section, key) = (touch.section.name(), touch.key.clone());
-                let before = tx
-                    .query_opt(&read, &[&self.seat, &stream, &section, &key])
-                    .await
-                    .map_err(db)?
-                    .map(|row| value(row.get(0)))
-                    .transpose()?;
-                let after = touch.after(before.as_ref())?.to_string();
-                tx.execute(&put, &[&self.seat, &stream, &section, &key, &after])
-                    .await
-                    .map_err(db)?;
-            }
+            self.change(&tx, &stream, batch).await?;
             tx.execute(
                 &*format!(
                     "UPDATE {schema}.marks SET record=$3, withdrawal=$4 WHERE seat=$1 AND stream=$2"
@@ -159,6 +126,65 @@ impl PgProjection {
         }
         session.discard = false;
         Ok(applied)
+    }
+
+    /// Read and write each touched row once, a page at a time.
+    async fn change(&self, tx: &Transaction<'_>, stream: &[u8], batch: &Batch) -> Result<()> {
+        let schema = self.schema;
+        let changes = Changes::of(&batch.records)?;
+        let mut stored = HashMap::new();
+        if batch.reset {
+            tx.execute(
+                &*format!("DELETE FROM {schema}.entries WHERE seat=$1 AND stream=$2"),
+                &[&self.seat, &stream],
+            )
+            .await
+            .map_err(db)?;
+        } else {
+            let needs: Vec<_> = changes.needs().into_iter().collect();
+            for page in needs.chunks(ROWS) {
+                let (sections, keys): (Vec<_>, Vec<_>) = page
+                    .iter()
+                    .map(|(section, key)| (section.name(), *key))
+                    .unzip();
+                let found = tx
+                    .query(
+                        &*format!(
+                            "SELECT section,key,value FROM {schema}.entries
+                             JOIN unnest($3::text[],$4::text[]) own(section,key) USING (section,key)
+                             WHERE seat=$1 AND stream=$2"
+                        ),
+                        &[&self.seat, &stream, &sections, &keys],
+                    )
+                    .await
+                    .map_err(db)?;
+                for row in found {
+                    let slot: (String, String) = (row.get(0), row.get(1));
+                    stored.insert(slot, row.get::<_, String>(2));
+                }
+            }
+        }
+        let rows = changes.rows(|section, key| {
+            let text = stored.remove(&(section.name().to_owned(), key.to_owned()));
+            text.as_deref().map(value).transpose()
+        })?;
+        let put = format!(
+            "INSERT INTO {schema}.entries SELECT $1,$2,section,key,value
+             FROM unnest($3::text[],$4::text[],$5::text[]) new(section,key,value)
+             ON CONFLICT (seat,stream,section,key) DO UPDATE SET value=excluded.value"
+        );
+        for page in rows.chunks(ROWS) {
+            let sections: Vec<_> = page
+                .iter()
+                .map(|((section, _), _)| section.name())
+                .collect();
+            let keys: Vec<_> = page.iter().map(|((_, key), _)| key.as_str()).collect();
+            let values: Vec<_> = page.iter().map(|(_, value)| value.to_string()).collect();
+            tx.execute(&*put, &[&self.seat, &stream, &sections, &keys, &values])
+                .await
+                .map_err(db)?;
+        }
+        Ok(())
     }
 }
 

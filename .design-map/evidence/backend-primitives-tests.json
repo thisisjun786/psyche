@@ -1,0 +1,8 @@
+{
+  "ref": "backend-primitives-tests",
+  "kind": "Repository tests",
+  "date": "2027-01-01",
+  "finding": "crates/backend/tests: clock.rs (1, 2), delivery.rs (3), ledger.rs (4), approval.rs (5, 6). apps/psyche-core/tests/fleet.rs remote_edits_and_commands_ask_nothing_until_approvals_are_on (7): a job on a joined worker reads, edits, writes and runs a command with 0 questions; approvals on give exactly 1. crates/second-core/tests/signals: another_product_brings_its_own_routine_and_channel (8).",
+  "takeaway": "Every criterion has a test. Ordinary remote coding gains no prompt.",
+  "limit": "Hub and worker ran as processes on one computer with a scripted model."
+}

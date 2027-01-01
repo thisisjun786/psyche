@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `psyche fleet` and `psyche worker` as separate programs, each with a home of
 //! its own as on separate computers.
-use serde_json::Value;
+#[path = "stop_work/rpc.rs"]
+#[expect(dead_code)]
+mod rpc;
+mod support;
+
+use psys_types::Format;
+use serde_json::{Value, json};
 use std::{
     fs,
     io::{BufRead, BufReader, Write},
@@ -9,6 +15,7 @@ use std::{
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
+use support::Gateway;
 
 fn psyche(home: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_psyche"));
@@ -154,6 +161,99 @@ fn two_computers_join_a_hub_work_for_it_and_stop() {
     let said = String::from_utf8(again.stderr).unwrap();
     assert!(said.contains("removed from the hub"), "{said}");
     stays.end();
+    hub.end();
+}
+
+/// The same coding job with the approvals off, as installed, and on.
+#[test]
+fn remote_edits_and_commands_ask_nothing_until_approvals_are_on() {
+    // Builds the program that runs the tools.
+    support::binary();
+    let site = Site {
+        root: tempfile::tempdir().unwrap(),
+    };
+    let home = site.root.path().join("hub");
+    let serve = ["fleet", "serve", "--no-local", "--listen", "127.0.0.1:0"];
+    let hub = Running::start(psyche(&home).args(serve));
+    let address = hub.1.strip_prefix("listening on ").unwrap();
+    let far = site.join("far", &format!("https://{address}"), &[]);
+    let worker = Running::start(psyche(&far).args(["worker", "run"]));
+
+    let call = |id, tool, args| rpc::reply(Format::Responses, Some((id, tool, args)));
+    let edit = json!({"path":"a.txt","edits":[{"oldText":"ebb","newText":"flood"}]});
+    for (approvals, state, asked, outcomes, text, built) in [
+        (
+            None,
+            "succeeded",
+            0,
+            ["done"; 4],
+            "flood\n",
+            Some("flood\nmore\n"),
+        ),
+        // Nobody answers the first question, so the file stays as it was.
+        (
+            Some("every"),
+            "failed",
+            1,
+            ["done", "", "", ""],
+            "ebb\n",
+            None,
+        ),
+    ] {
+        let gateway = Gateway::new(vec![
+            call("read", "read", json!({"path":"a.txt"})),
+            call("edit", "edit", edit.clone()),
+            call("write", "write", json!({"path":"b.txt","content":"more\n"})),
+            call(
+                "build",
+                "shell",
+                json!({"command":"cat a.txt b.txt > out.txt"}),
+            ),
+            rpc::reply(Format::Responses, None),
+        ]);
+        let name = approvals.unwrap_or("off");
+        let work = site.root.path().join(name);
+        fs::create_dir(&work).unwrap();
+        fs::write(work.join("a.txt"), "ebb\n").unwrap();
+        // A program of the product drives the session where the job runs.
+        let script = format!(
+            "cd \"$1\" && printf '%s\\n' '{}' | \"$2\" rpc --session job",
+            json!({"type":"prompt","id":1,"text":"Do it."})
+        );
+        let sessions = site.root.path().join(format!("{name}-home"));
+        let mut set = vec![
+            format!("PSYCHE_HOME={}", sessions.display()),
+            format!("ICARUS_BASE_URL={}", gateway.base_url()),
+            "ICARUS_API_KEY=fixture-only".into(),
+            "PSYCHE_FORMAT=openai-responses".into(),
+            "PSYCHE_MODEL=fixture".into(),
+            "PSYCHE_ENGINES=none".into(),
+        ];
+        set.extend(approvals.map(|mode| format!("PSYCHE_APPROVALS={mode}")));
+        let mut args = vec!["assign", "--id", name, "--node", "far", "--", "env"];
+        args.extend(set.iter().map(String::as_str));
+        let program = env!("CARGO_BIN_EXE_psyche");
+        args.extend(["sh", "-c", &script, "sh", work.to_str().unwrap(), program]);
+        site.hub(&args);
+
+        let job = site.wait_for(name, state);
+        let events: Vec<Value> = (job["result"]["stdout"].as_str().unwrap().lines())
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let of = |kind: &'static str| events.iter().filter(move |event| event["type"] == kind);
+        assert_eq!(of("permission").count(), asked, "{name}: {job}");
+        for (id, expected) in ["read", "edit", "write", "build"].into_iter().zip(outcomes) {
+            let ended = of("tool_ended").find(|event| event["call"] == id);
+            let outcome = ended.map_or("", |event| event["outcome"].as_str().unwrap());
+            assert_eq!(outcome, expected, "{name} {id}: {job}");
+        }
+        assert_eq!(fs::read_to_string(work.join("a.txt")).unwrap(), text);
+        let out = fs::read_to_string(work.join("out.txt")).ok();
+        assert_eq!(out.as_deref(), built);
+        let answered = outcomes.iter().filter(|outcome| **outcome == "done");
+        assert_eq!(gateway.requests().len(), answered.count() + 1);
+    }
+    worker.end();
     hub.end();
 }
 

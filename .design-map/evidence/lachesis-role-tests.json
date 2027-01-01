@@ -1,0 +1,8 @@
+{
+  "ref": "lachesis-role-tests",
+  "kind": "Repository tests",
+  "date": "2027-01-01",
+  "finding": "icarus-kit fair.rs (1-3, scripted). behavior: restart.rs fixed_bytes_survive_a_process_restart_and_new_bulletin (4), habits.rs (7), contacts.rs (8). psyche-system harbor/conduct.rs another_core_gets_habits_contact_limits_quiet_hours_and_open_questions (5). psyche-core adaptation.rs a_rule_that_both_engines_know_reaches_the_model_once (6).",
+  "takeaway": "A core without Psyche Core uses habits, contact limits, quiet hours and open questions.",
+  "limit": "Scripted models. With a real model each case ran once, so the advantage is not yet repeatable."
+}

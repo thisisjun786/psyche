@@ -1,0 +1,8 @@
+{
+  "ref": "conversation-media-tests",
+  "kind": "Repository tests",
+  "date": "2027-01-01",
+  "finding": "attachments.rs a_document_is_sent_and_a_restart_repeats_the_same_bytes (1), a_conversation_goes_on_with_a_model_that_cannot_read_its_files (4). record/tests/files.rs a_withdrawal_reaches_forks_and_deletes_only_the_last_original (2), a_restored_backup_brings_back_every_file_but_a_withdrawn_one (3). returned_files.rs and telegram/files.rs (5).",
+  "takeaway": "One rule covers files from a prompt, the read tool and Telegram.",
+  "limit": "Scripted models and a mock Telegram only. No live provider read a file."
+}

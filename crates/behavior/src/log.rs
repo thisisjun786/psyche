@@ -135,7 +135,7 @@ impl Log {
             .into_iter()
             .map(|row| Proposal {
                 kind: row.kind.into(),
-                at: now,
+                at: row.at.unwrap_or(now),
                 body: Json(row.body),
                 made_from: row.sources,
             })
@@ -164,6 +164,8 @@ pub(crate) struct Row {
     body: String,
     sources: Vec<SourceRef>,
     basis: Vec<SourceRef>,
+    /// When it took effect, if that was before it is written.
+    at: Option<At>,
 }
 
 impl Row {
@@ -173,6 +175,7 @@ impl Row {
             body: serde_json::to_string(value).expect("plain row"),
             sources: vec![],
             basis: vec![],
+            at: None,
         }
     }
 
@@ -183,6 +186,7 @@ impl Row {
             body: event.proposal(At(0)).body.0,
             sources: vec![],
             basis: vec![],
+            at: None,
         }
     }
 
@@ -197,9 +201,10 @@ impl Row {
         self
     }
 
-    /// Names what prompted it in its body alone, so that it can be written
-    /// after that is gone.
-    pub fn unbound(mut self) -> Self {
+    /// Written later than it took effect. It names what prompted it in its body
+    /// alone, because that may be gone by now.
+    pub fn since(mut self, at: At) -> Self {
+        self.at = Some(at);
         self.basis.clear();
         self
     }

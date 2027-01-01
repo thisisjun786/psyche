@@ -1214,6 +1214,7 @@ fn a_feeling_that_was_half_written_is_finished_once() {
         // Forgetting the message leaves how it felt, also what is still to be written.
         desk.seat.withdraw_source(&message.id).await.unwrap();
         let asked = judge.calls();
+        desk.clock.pass(2 * DAY);
         for _ in 0..2 {
             // Each opening is a process that weighed nothing yet.
             let again = Agent::open(&desk, "one", &judge, settings("ada", None)).await;
@@ -1221,6 +1222,9 @@ fn a_feeling_that_was_half_written_is_finished_once() {
             let persona = again.engine.persona.as_ref().unwrap();
             persona.after_turn(&cancel).await.unwrap();
             assert_eq!(desk.rows("lachesis_shift").len(), 5, "four moods more");
+            // It was felt two days ago and has passed since.
+            let state = persona.state(At(NOON + 2 * DAY)).await.unwrap();
+            assert_eq!(state.mood.shade(), None);
         }
         assert_eq!(judge.calls(), asked, "nobody is asked twice");
         here.tidy(Tidy::ClearMood).await.unwrap();

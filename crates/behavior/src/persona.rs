@@ -143,7 +143,7 @@ struct Book {
     /// The messages that changed the mood, and those that changed closeness.
     felt: Vec<String>,
     moved: Vec<String>,
-    owed: Vec<(u64, Owed)>,
+    owed: Vec<(u64, At, Owed)>,
     /// Every row about names and formality, and the messages behind them.
     address: Vec<u64>,
     told: Vec<String>,
@@ -269,7 +269,7 @@ impl Persona {
             }
             if row.proposal.kind == OWED {
                 if feels {
-                    book.owed.push((row.seq, read(&row.proposal.body.0)?));
+                    book.owed.push((row.seq, at, read(&row.proposal.body.0)?));
                 }
                 continue;
             }
@@ -424,7 +424,7 @@ impl Persona {
     /// Write the moods that an earlier run still owed.
     async fn settle(&self, book: &Book) -> Result<(), &'static str> {
         let open = |book: &Book, owed: &Owed| !book.felt.contains(&owed.message.id);
-        for (_, owed) in &book.owed {
+        for (_, at, owed) in &book.owed {
             if !open(book, owed) {
                 continue;
             }
@@ -436,7 +436,7 @@ impl Persona {
                     id: owed.message.id.clone(),
                     revision: owed.message.revision,
                 };
-                Ok(moods(&owed.shades, &message, false))
+                Ok(moods(&owed.shades, &message, Some(*at)))
             })
             .await?;
         }
@@ -527,7 +527,7 @@ impl Persona {
             Ok(if book.felt.contains(&message.id) {
                 vec![]
             } else {
-                moods(&shades, &message, true)
+                moods(&shades, &message, None)
             })
         })
         .await?;
@@ -565,6 +565,9 @@ impl Persona {
             Tidy::Show => {}
             Tidy::Feel { shade, strongly } => {
                 self.feels()?;
+                // In the order in which they were felt.
+                let book = self.load(self.log.host.now()).await?;
+                self.settle(&book).await?;
                 let steps = if strongly { 2 } else { 1 };
                 self.commit(Side::Own, |_| Ok(vec![felt(Some(shade), steps, None)]))
                     .await?;
@@ -573,7 +576,7 @@ impl Persona {
                 self.feels()?;
                 let book = self.load(self.log.host.now()).await?;
                 // First what is owed, or it would bring a cleared mood back.
-                self.retire(book.owed.into_iter().map(|(seq, _)| seq))
+                self.retire(book.owed.into_iter().map(|(seq, ..)| seq))
                     .await?;
                 self.retire(book.moods).await?;
             }
@@ -781,15 +784,15 @@ impl Persona {
     }
 }
 
-/// What one message does to the mood. `stands` is false for a message that may
-/// have been forgotten since. Its feeling stays either way.
-fn moods(shades: &[Shade], message: &SourceRef, stands: bool) -> Vec<Row> {
+/// What one message does to the mood. `since` is set for an earlier message. It
+/// may have been forgotten, and its feeling has faded from then on.
+fn moods(shades: &[Shade], message: &SourceRef, since: Option<At>) -> Vec<Row> {
     let row = |shade: &Shade| {
-        let mut row = felt(Some(*shade), 1, Some(message));
-        if !stands {
-            row = row.unbound();
+        let row = felt(Some(*shade), 1, Some(message));
+        match since {
+            Some(at) => row.since(at),
+            None => row,
         }
-        row
     };
     shades.iter().map(row).collect()
 }

@@ -120,10 +120,7 @@ impl Declared {
     /// Whether a space watches real work, also one that is off now. What it found before is in
     /// the memory.
     pub fn watches(&self) -> bool {
-        use psys_contract::core::Protocol as Way;
-        let real = |s: &psys_contract::core::Space| s.reality == Reality::Real;
-        let mut all = self.core.spaces.iter();
-        all.any(|space| real(space) && space.protocol == Way::Observe)
+        watches(&self.core)
     }
 
     /// The spaces that are on.
@@ -284,17 +281,28 @@ pub(crate) async fn open(
     Err(failed())
 }
 
-/// The policy for check-ins that only the product declares: each at its own rhythm and no
-/// other contact of that kind.
-pub(crate) fn contacts(check_ins: &[CheckIn]) -> Option<psys_behavior::contacts::Policy> {
-    if check_ins.is_empty() {
+fn watches(core: &CoreDeclaration) -> bool {
+    use psys_contract::core::Protocol as Way;
+    let mut all = core.spaces.iter();
+    all.any(|space| (space.reality, space.protocol) == (Reality::Real, Way::Observe))
+}
+
+/// News from a watched space within a day, where nobody set a policy. What the person asked to
+/// hear at a time of their own is not counted.
+const NEWS: u32 = 8;
+
+/// The policy for what only the product declares: check-ins, each at its own rhythm, and news
+/// from the work that a space watches. No other contact of that kind.
+pub(crate) fn contacts(core: &CoreDeclaration) -> Option<psys_behavior::contacts::Policy> {
+    let (check_ins, news) = (&core.rhythm.check_ins, watches(core));
+    if check_ins.is_empty() && !news {
         return None;
     }
     let daily = |one: &CheckIn| 24_u32.div_ceil(one.every_hours.get());
-    let cap: u32 = check_ins.iter().map(daily).sum();
+    let cap = check_ins.iter().map(daily).sum::<u32>() + if news { NEWS } else { 0 };
     let policy = serde_json::json!({
         "cap":cap,"window_ms":24 * 60 * 60 * 1000_u64,"first_gap_ms":10 * 60 * 1000_u64,
-        "check_ins":true
+        "check_ins":!check_ins.is_empty()
     });
     psys_behavior::contacts::Policy::parse(&policy.to_string())
 }

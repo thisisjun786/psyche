@@ -469,8 +469,8 @@ impl Product {
         if env::var_os("PSYCHE_CONTACTS").is_none() {
             // Promises belong to the same part as the rules.
             let promises = core.behavior.contains(&Part::RulesAndIntervention);
-            switches.contacts = declared::contacts(&core.rhythm.check_ins)
-                .or_else(|| promises.then(Policy::promises_only));
+            switches.contacts =
+                declared::contacts(core).or_else(|| promises.then(Policy::promises_only));
         }
         Ok(switches)
     }

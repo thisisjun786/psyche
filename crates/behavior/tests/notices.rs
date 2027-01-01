@@ -423,3 +423,28 @@ fn news_that_was_held_back_is_there_when_the_person_asks() {
         assert!(wish[0].text.contains("followed from now on"), "{wish:?}");
     });
 }
+
+#[test]
+fn a_promised_report_comes_on_time_whatever_becomes_of_the_news() {
+    use psys_behavior::contacts::Shown as Seen;
+    block(async {
+        let world = World::new(script(|_| HOLD, |_| "none")).await;
+        let said = ("I will report back in 20 minutes.", psys_outlets::At(NOON));
+        let from = [line("answer")];
+        assert_eq!(world.room.keep_word(said, "", &from).await.unwrap(), 1);
+        world.news("prices", "The fee rises.").await;
+        // The judge holds everything back, and the report is not for it to weigh.
+        assert_eq!(world.until(5).await, []);
+        assert!(world.judge.calls() > 0);
+        let stop = Cancel::default();
+        let shown = Mutex::new(vec![]);
+        let run = world.room.run(&stop, |_| {
+            shown.lock().unwrap().push(world.desk.clock.now().0);
+            stop.cancel();
+            Box::pin(async { Seen::Yes })
+        });
+        run.await;
+        assert_eq!(*shown.lock().unwrap(), [NOON + 20 * MINUTE]);
+        assert_eq!(world.notices.waiting().await.unwrap().len(), 1);
+    });
+}

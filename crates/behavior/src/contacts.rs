@@ -1267,16 +1267,6 @@ impl Room {
         .await
     }
 
-    /// What is promised and not in the room yet, for whoever weighs another contact.
-    pub(crate) async fn promised(&self) -> Result<Vec<String>, &'static str> {
-        let room = self.load().await?;
-        let open = room.promises.values();
-        let open = open.filter(|p| !room.posted.contains(&p.promise));
-        let said =
-            |p: &SavedPromise| format!("- {} at {}", self.shown(&p.text), self.clock(At(p.due)));
-        Ok(open.map(said).collect())
-    }
-
     /// Present at most one thing. `cleared` carries the judge's answer for a
     /// check-in across a second look at the room, for the same conversation.
     /// `put_off` names reports that the host put off, and until when.

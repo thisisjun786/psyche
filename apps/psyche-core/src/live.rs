@@ -1539,28 +1539,28 @@ impl Backend for App {
             })),
             None => None,
         };
-        // News needs somebody who watches, a voice and a screen to say it on afterwards.
-        let mut news = None;
-        if let (false, true, Some(engine)) = (attached.watching.is_empty(), outlive_outage, &engine)
-        {
-            news = Some(
-                rt.block_on(crate::seat::announced(crate::pieria::notices::News::open(
-                    engine,
-                    crate::pieria::notices::Ground {
-                        seat: seat.clone(),
-                        host: Arc::new(crate::pieria::host::Desk(exclusions.clone())),
-                        talk: talk.clone(),
-                        judges: Arc::new(crate::pieria::host::Bench(judge.clone())),
-                        agent: product.behaves(),
-                    },
-                )))
-                .map_err(pieria_error)?,
-            );
-        }
+        // News needs a space that watches, and a person who wants to be told anything at all.
+        let news = match engine.as_ref().and_then(|engine| engine.room.clone()) {
+            Some(room) if outlive_outage && !attached.watching.is_empty() => {
+                let ground = crate::pieria::notices::Ground {
+                    seat: seat.clone(),
+                    host: Arc::new(crate::pieria::host::Desk(exclusions.clone())),
+                    talk: talk.clone(),
+                    judges: Arc::new(crate::pieria::host::Bench(judge.clone())),
+                    agent: product.behaves(),
+                    room,
+                };
+                let open = crate::pieria::notices::open(ground);
+                Some(
+                    rt.block_on(crate::seat::announced(open))
+                        .map_err(pieria_error)?,
+                )
+            }
+            _ => None,
+        };
         if let Some(news) = &news {
-            plugs.heard.push(Box::new(psys_behavior::notices::Untold(
-                news.notices.clone(),
-            )));
+            let untold = psys_behavior::notices::Untold(news.clone());
+            plugs.heard.push(Box::new(untold));
         }
         tidying.bind(
             engine.as_ref().and_then(|engine| engine.persona.clone()),
@@ -2042,7 +2042,7 @@ impl Backend for App {
                 seat,
                 memory: (originals.clone().filter(|_| minds))
                     .map(|originals| (originals, key.owner.clone())),
-                notices: news.as_ref().map(|news| news.notices.clone()),
+                notices: news.clone(),
                 landed,
                 told: told.clone(),
                 research,
@@ -2051,9 +2051,9 @@ impl Backend for App {
             let (wakes, cancel) = (background.wake.subscribe(), background.cancel.clone());
             background.beside(rt.spawn(field.run(wakes, cancel)));
         }
-        if let (Some(news), Some(own)) = (news, &behaving) {
+        if let (Some(notices), Some(own)) = (news, &behaving) {
             let desk = crate::pieria::notices::Desk {
-                news,
+                notices,
                 engine: own.engine.clone(),
                 talk: beside.clone(),
                 owner: key.owner.clone(),

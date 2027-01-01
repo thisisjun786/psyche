@@ -121,6 +121,15 @@ it requests, recall and ranking are unchanged.
 - Peer cards are read in every workspace, so only personal statements shape them.
 - Nothing is copied between layers. Forgetting a line removes it everywhere.
 
+## Words from outside a conversation
+
+`mind::external::Originals` keeps what a file or a page says. The core hands over sentences that
+code found in the original, and each claim is made from that original, whatever summary led to it.
+It is kept as what the source says, never as what the person said, and a recall names the address.
+When a version replaces a sentence, the old one keeps the time it held, so a question about the past still
+finds it. Withdrawing the original removes all of its claims. Wrap the host's `Past` in
+`WithOriginals` so that evidence can be read back.
+
 ## What a recalled note shows
 
 `mind::recall` ranks memories first. Rank and space decide what a note holds,

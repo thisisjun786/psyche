@@ -9,6 +9,7 @@ Start with the [standalone library](README.md#standalone-library) for method sel
 | Change standalone selection, package indexing or kit checks | [Library](src/lib.rs), [packages](src/package.rs), [kits](src/kit.rs) |
 | Change how packs are chosen and joined | [Packs](src/pack.rs) |
 | Change which skills a person can ask for by name | `src/lib.rs` of the [coding](../packs/psys-pack-coding/src/lib.rs) or [general](../packs/psys-pack-general/src/lib.rs) pack |
+| Change how a person's own scenario is made, tried or turned on | [Scenario Studio](src/studio/mod.rs) |
 | Change how a design map is checked, printed or edited | [Design map](src/design_map/mod.rs), then compare with [the recorded output](tests/design_map/record.mjs) |
 | Change how a request is sorted | `crates/method/workflows/index.yaml`, then the part in `crates/method/workflows/how/` or `crates/method/workflows/what/` |
 | Change what a kit needs or may do | `manifest.yaml` in the kit's folder ([format](KITS.md)) |

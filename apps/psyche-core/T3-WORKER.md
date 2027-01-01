@@ -90,5 +90,7 @@ Dispatch rejects requests over 4096 bytes before reserving the session key.
 This includes the JSON-RPC envelope, escaped task, output path and final
 newline. All responses together must stay below 256 KiB. Icarus compares file bytes after reaping
 descendants. This single-turn protocol requires a compatible worker.
-The [subprocess tests](tests/t3_worker.rs) exercise a mock executable.
+The [subprocess tests](tests/t3_worker.rs) exercise a mock executable. They
+also apply a returned patch with Git, refuse one whose receipt differs, and
+stop a worker whose helper has left its session.
 Desktop interoperability and full ACP negotiation are outside this API.

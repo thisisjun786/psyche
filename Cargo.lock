@@ -2150,6 +2150,8 @@ dependencies = [
  "psys-runtime",
  "psys-session-journal",
  "psys-storage",
+ "psys-surface",
+ "psys-surface-browser",
  "psys-types",
  "psys-world",
  "serde",
@@ -2681,6 +2683,35 @@ dependencies = [
  "tokio-postgres",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "psys-surface"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "psys-outlets",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "psys-surface-browser"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "base64 0.23.1",
+ "futures-util",
+ "psys-outlets",
+ "psys-surface",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "webpki-roots",
 ]
 
 [[package]]

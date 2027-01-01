@@ -29,6 +29,7 @@ psyche-system = "=0.0.1-alpha.1"
 | `corpus` | `psys-corpus` | **Mnemosyne** collects what agents did and how people took it, to teach models later |
 | `themis` | `psys-method` | **Themis** selects reviewed methods and pins their versions. It starts empty |
 | `packs::coding`, `packs::general` | `psys-pack-coding`, `psys-pack-general` | The official packs of methods, behind the features `pack-coding` and `pack-general` |
+| `theia::surface` | `psys-surface` | **Theia**: the contract for seeing and operating a screen. The feature `surface-browser` adds `theia::surface_browser` from `psys-surface-browser` for browser pages |
 | `rhea` | `psys-model` | **Rhea** carries model calls to the provider and account the core chose |
 
 The names of `0.0.1-alpha.1` still work and go away in `0.1.0`. `pieria`, `moirai`,

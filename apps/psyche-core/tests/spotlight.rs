@@ -177,10 +177,10 @@ fn a_long_result_keeps_its_scored_lines_and_the_rest_reads_back_exactly() {
     let (seq, saved, gaps) = kept(&scene.items());
     assert!(saved.contains(whole.trim_end()) && !gaps.is_empty());
     let gap = gaps.iter().max_by_key(|gap| gap.len()).unwrap();
-    assert!(shown.contains(&format!(
-        "Use look_back with seq {seq} and offset {}",
-        gap.start
-    )));
+    assert!(shown.contains(&format!("offset {}.]", gap.start)));
+    // The tool is named once, however many parts are left out.
+    assert!(gaps.len() > 1 && shown.contains(&format!("with seq {seq} and offset")));
+    assert_eq!(shown.matches("look_back").count(), 1, "{shown}");
     let limit = gap.len().min(8000);
     let read = json!({"seq":seq,"offset":gap.start,"limit":limit});
     let again = scene.turn(
@@ -196,6 +196,59 @@ fn a_long_result_keeps_its_scored_lines_and_the_rest_reads_back_exactly() {
     assert_eq!(part, &saved[gap.start..gap.start + limit]);
     // What was read back is never scored or shortened again.
     assert_eq!(scene.asked().len(), 1);
+}
+
+/// What the real model did in three of four runs: it read gap after gap until
+/// the run sent more than the whole log would have been.
+#[test]
+fn a_model_that_reads_every_gap_gets_three_and_still_sends_less_than_without() {
+    const TURNS: usize = 12;
+    let size = |pass: Option<MockGateway>, eager: bool| {
+        let scene = Scene::new(pass);
+        let mut lines: Vec<String> = (0..1000)
+            .map(|n| format!("step {n}: copied asset {} of the set", n * 37 % 997))
+            .collect();
+        for at in (60..1000).step_by(90) {
+            lines[at] = format!("step {at}: port {at} opened");
+        }
+        fs::write(scene.work().join("report.txt"), lines.join("\n") + "\n").unwrap();
+        fs::write(
+            scene.work().join("report.sh"),
+            "while read -r l; do echo \"$l\"; done < report.txt\n",
+        )
+        .unwrap();
+        let run = call("shell", json!({"command":"sh report.sh"}));
+        let first = scene.turn(false, "Which ports?", &[run, text("Many.")]);
+        let (seq, _, gaps) = kept(&scene.items());
+        let mut replies = Vec::new();
+        if eager {
+            assert!(gaps.len() > 5, "{}", gaps.len());
+            for gap in gaps.iter().cycle().take(TURNS) {
+                replies.push(call("look_back", json!({"seq":seq,"offset":gap.start})));
+            }
+        }
+        replies.push(text("These."));
+        let sent = scene.turn(false, "All of them?", &replies);
+        (result(&first[1]), sent)
+    };
+    let (whole, without) = size(None, false);
+    let (shown, with) = size(port(), true);
+    assert!(shown.len() < whole.len() / 2);
+    for at in (60..1000).step_by(90) {
+        assert!(shown.contains(&format!("port {at} opened")), "{at}");
+    }
+    let pages: Vec<String> = with[1..].iter().map(result).collect();
+    assert_eq!(pages.len(), TURNS);
+    let read = pages
+        .iter()
+        .filter(|page| page.starts_with("[seq "))
+        .count();
+    assert_eq!(read, 3, "{pages:#?}");
+    assert!(pages[3..].iter().all(|page| page.len() < 300));
+    // Every gap the model asked for, and still less than the log in one request.
+    let bytes = |request: &Value| request["input"].to_string().len();
+    let (last, usual) = (bytes(with.last().unwrap()), bytes(&without[0]));
+    assert!(last < usual, "{last} is not less than {usual}");
 }
 
 /// What `read` shows of a log of `lines` lines with the needle in line 2500.
@@ -230,10 +283,7 @@ fn a_read_about_something_shows_its_lines_and_the_rest_reads_back() {
     let (seq, saved, gaps) = kept(&scene.items());
     assert!(saved == log && !gaps.is_empty());
     let gap = gaps[0].clone();
-    assert!(shown.contains(&format!(
-        "Use look_back with seq {seq} and offset {}",
-        gap.start
-    )));
+    assert!(shown.contains(&format!("with seq {seq} and offset {}.]", gap.start)));
     let limit = gap.len().min(8000);
     let read = json!({"seq":seq,"offset":gap.start,"limit":limit});
     let replies = [call("look_back", read), text("Here.")];

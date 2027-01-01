@@ -35,9 +35,12 @@ pub mod packs {
     pub use psys_pack_general as general;
 }
 
-/// What a device sees and hears.
+/// Sees and operates screens, and keeps what a device sees and hears.
 pub mod theia {
     pub use psys_capture as capture;
+    pub use psys_surface as surface;
+    #[cfg(feature = "surface-browser")]
+    pub use psys_surface_browser as surface_browser;
 }
 
 // The stores: the journal of Icarus, and the one ledger and the hub's in PostgreSQL.

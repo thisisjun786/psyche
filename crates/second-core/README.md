@@ -44,7 +44,9 @@ gateway in this repository. The caller supplies a `Model`.
   busy one takes no more, and a moved job goes on with its code, files and session until
   it is merged ([test](tests/workers.rs)). These tests also use storage.
 - A product gets the methods of the [packs](../packs/psys-pack-general/README.md) it names and none without
-  one ([test](tests/methods.rs)). Only this test uses Themis.
+  one ([test](tests/methods.rs)).
+- A weekly [scenario](../method/README.md#scenario-studio) sends what was agreed, asks about the rest and
+  stops at the next slot once it is off ([test](tests/studio.rs)). Only these two tests use Themis.
 - The source stays within 1,000 lines and names no part of Psyche Core.
 
 The tests script the model provider and read the exact bytes it would receive.

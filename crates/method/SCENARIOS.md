@@ -1,5 +1,7 @@
 # Official scenarios
 
+A scenario that a person makes in conversation has its own form in the [Scenario Studio](README.md#scenario-studio).
+
 Call [`Scenario::parse`](src/format/scenario.rs) with the file stem, YAML text and a `Catalog` of parsed kits, available playbook keys and retired IDs. A pack keeps one YAML file per scenario in its `scenarios/` folder, named by its ID, and lists removed IDs in `retired.txt` there. The [general pack](../packs/psys-pack-general/scenarios/) holds the current ones. An ID belongs to one pack only.
 See [Scenario review](README.md#scenario-review) for what a pull request that adds or changes one shows.
 

@@ -163,6 +163,7 @@
       "role": "모델 없이 정해진 규칙으로 화면을 보고 조작하며 기기 감각이 들어오는 입구다. 사람이 입력하면 바로 양보한다",
       "live_paths": [
         "crates/surface/",
+        "crates/surface-browser/",
         "crates/capture/",
         "crates/capture-pg/"
       ],
@@ -1600,9 +1601,10 @@
         "한쪽에서만 실행하거나 T3 Code 전용 분기를 엔진이나 코어 슬롯에 추가하는 구현",
         "프시케 코어가 이카루스 실행 경로를 우회하거나 상대가 보낸 성공 문구만으로 완료를 확정하는 구현"
       ],
-      "current_gap": "ACP는 실제 T3 Code에서 확인했다. MCP는 T3가 동의 양식을 취소해 파일 작업이 거절된다. 실제 T3 워커의 패치 회신과 하위 프로세스 종료는 Linux에서 확인해야 한다.",
+      "current_gap": "ACP와 MCP 모두 실제 T3 Code에서 동의·거절·한 세션 중단을 확인했다. 워커의 패치 회신과 중단은 Linux 격리 안에서 시험용 실행 파일로 확인했다. T3 Code 자체를 워커로 쓰는 어댑터는 아직 없다.",
       "evidence": [
-        "t3-code-round-trip"
+        "t3-code-round-trip",
+        "t3-mcp-consent-linux"
       ],
       "decision_lines": [
         {
@@ -5372,7 +5374,7 @@
         "0010",
         "0013"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "\"매주 금요일 거래처 메일을 정리해 나에게 보내 줘\"를 대화로 만들고, 시험해 본 뒤 켜고 끈다.",
       "must_keep": [
@@ -5387,7 +5389,7 @@
         "합의한 정기 발송까지 매번 다시 물어 쓸모를 없애는 구현",
         "실제로 없는 연결이나 도구를 넣고도 켜지는 구현"
       ],
-      "current_gap": "시나리오 형식과 검사기는 있다. 대화로 만들고 시험하고 켜는 흐름은 없다.",
+      "current_gap": "만들기·시험·켜기·끄기 API는 있다. 보여 줄 화면과 실제 실행 연결은 제품 몫이고, 방법을 바꿀 때의 쌍비교는 pillar/eval-and-trace에서 한다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -5404,7 +5406,8 @@
         "crates/method/",
         "crates/contract/",
         "crates/backend/",
-        "apps/psyche-core/"
+        "apps/psyche-core/",
+        "crates/second-core/"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -5414,7 +5417,14 @@
         "없는 연결을 쓰는 시나리오는 켜지지 않고 무엇이 없는지 알려 준다 (test)",
         "시나리오를 끄면 다음 예약부터 실행되지 않고 다른 시나리오는 계속된다 (test)"
       ],
-      "issues": []
+      "issues": [
+        718
+      ],
+      "proof": {
+        "commit": "f0ab501d9d9d7cc7cc18107209bdab83b325fb92",
+        "checked_at": "2027-01-01",
+        "evidence": "12 studio tests and one second-core test with the shared clock and delivery ledger passed. Five deliberate breaks, one for each done_when line, each failed a test."
+      }
     },
     {
       "id": "larnax/official-packs",
@@ -5966,9 +5976,10 @@
         "한도나 장애 때 사용자에게 묻지 않고 대화 모델을 다른 모델로 바꾸거나 로컬 재정렬기를 없애는 구현",
         "원문 없이 발췌만 남기거나 사용자의 취소까지 장애로 보고 다시 호출하는 구현"
       ],
-      "current_gap": "실제 API 왕복은 확인했다. Spotlight 짝비교는 1쌍만 끝났다. 켜면 모델이 숨긴 곳을 `look_back`으로 거듭 읽어 절감이 사라질 수 있다. 안내 문구를 고치고 다시 재야 한다.",
+      "current_gap": "실제 API 왕복은 확인했다. `look_back`을 거듭 읽는 문제는 안내 문구와 횟수 제한으로 고치고 모의 시험으로 확인했다. 실제 모델로 켜고 끈 짝비교는 다시 재야 한다.",
       "evidence": [
-        "omp-pass-live-smoke"
+        "omp-pass-live-smoke",
+        "spotlight-look-back-guard"
       ],
       "decision_lines": [
         {
@@ -6131,7 +6142,7 @@
         "0010",
         "0013"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "에이전트가 웹 표를 읽고 버튼을 누르다가 내가 마우스를 잡으면 바로 손을 뗀다. 남긴 화면은 기한 없이 두고 나중에 다시 찾는다.",
       "must_keep": [
@@ -6147,7 +6158,7 @@
         "개인정보를 이유로 원문을 자동으로 지우거나 민감하지 않은 화면만 남기는 구현",
         "소유자가 켜지 않았는데 캡처를 저장하는 구현"
       ],
-      "current_gap": "캡처 원문의 저장 계약과 DB만 `crates/capture/`, `crates/capture-pg/`에 있다. 화면을 보고 조작하거나 기록하는 코드는 없다. 지금은 외부 MCP 브라우저 서버를 연결해 쓴다.",
+      "current_gap": "화면 계약·입력 리스·브라우저 조작과 캡처 원문의 저장 계약·DB가 동작한다(#676). 사람 입력 감지는 화면을 띄운 제품이 알려야 한다. 데스크톱, 캡처 기록, 다른 사이트 프레임, 코어 연결이 남았다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -6174,6 +6185,7 @@
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
         "crates/surface/",
+        "crates/surface-browser/",
         "crates/capture/",
         "crates/capture-pg/",
         "crates/storage/",
@@ -6191,7 +6203,9 @@
         "백업을 복원하면 캡처 원문과 색인이 같은 시점으로 모두 돌아온다 (test)",
         "캡처를 켜지 않으면 저장이 0건이고 조작에는 추가 확인이 0건이다 (test)"
       ],
-      "issues": []
+      "issues": [
+        676
+      ]
     },
     {
       "id": "phoebe/machine-upkeep",

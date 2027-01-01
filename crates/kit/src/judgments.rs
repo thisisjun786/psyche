@@ -200,15 +200,31 @@ fn said(judgment: &Judgment) -> serde_json::Value {
 /// The questions of one send and what it used.
 type Sent = (Vec<u64>, JudgmentUsage);
 
+/// The latest send for one asker, when it ended and what it used. Engines
+/// share a judge, so each keeps its own.
+#[derive(Clone, Default)]
+pub struct Last(Arc<Mutex<Option<(At, JudgmentUsage)>>>);
+
+impl Last {
+    /// `None` until a send reported what it used.
+    #[must_use]
+    pub fn get(&self) -> Option<(At, JudgmentUsage)> {
+        let last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        last.clone()
+    }
+}
+
 /// What each send of a snapshot used.
 #[derive(Clone, Default)]
-struct Spent(Arc<Mutex<Vec<Sent>>>);
+struct Spent(Arc<Mutex<Vec<Sent>>>, Last);
 
 impl Spent {
     fn note(&self, receipt: &JudgmentReceipt) {
         if let Some(usage) = &receipt.usage {
             let mut sends = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             sends.push((receipt.question_ids.clone(), usage.clone()));
+            let mut last = self.1.0.lock().unwrap_or_else(PoisonError::into_inner);
+            *last = Some((crate::background::wall(), usage.clone()));
         }
     }
 
@@ -577,7 +593,8 @@ impl Route {
         sources: Vec<SourceRef>,
     ) -> (JudgmentScope, impl JudgmentOutlet + use<>) {
         let told = sources.clone();
-        let (scope, judge, spent) = self.bare(visibility, revision, now, deadline, sources);
+        let spent = Spent::default();
+        let (scope, judge) = self.bare(visibility, (revision, now, deadline), sources, &spent);
         (scope, self.seen(judge, Module::Atropos, spent, told))
     }
 
@@ -595,11 +612,10 @@ impl Route {
     fn bare(
         &self,
         visibility: String,
-        revision: u64,
-        now: At,
-        deadline: At,
+        (revision, now, deadline): (u64, At, At),
         sources: Vec<SourceRef>,
-    ) -> (JudgmentScope, Detached, Spent) {
+        spent: &Spent,
+    ) -> (JudgmentScope, Detached) {
         let scope = JudgmentScope {
             owner: self.key.owner.clone(),
             visibility_scope: visibility,
@@ -608,7 +624,6 @@ impl Route {
             model_path: self.provider.model_path().into(),
             deadline,
         };
-        let spent = Spent::default();
         let host = Snapshot {
             spent: spent.clone(),
             scope: scope.clone(),
@@ -622,7 +637,7 @@ impl Route {
         };
         let runner = JudgmentRunner::new(Some(self.provider.clone()), Arc::new(host))
             .with_budget(self.budget.clone());
-        (scope, Detached(runner), spent)
+        (scope, Detached(runner))
     }
 }
 
@@ -665,20 +680,32 @@ pub enum Judge {
 }
 
 impl Judge {
+    /// The model that is asked first, for a person to read.
+    #[must_use]
+    pub fn model(&self) -> &str {
+        match self {
+            Self::Dedicated(route) => route.provider.model(),
+            Self::Model { judge, .. } => judge.model(),
+        }
+    }
+
     /// One snapshot of the sources. Withdrawing any of them voids the answer. A question waits
-    /// for its turn while another judgment of the session is on its way.
+    /// for its turn while another judgment of the session is on its way. `last` hears of each
+    /// send.
     pub fn snapshot(
         &self,
         visibility: String,
         sources: Vec<SourceRef>,
+        last: &Last,
     ) -> (JudgmentScope, Box<dyn JudgmentOutlet>) {
         let now = crate::background::wall();
         let after = |ms| At(now.0.saturating_add(ms));
         let told = sources.clone();
+        let spent = Spent(Arc::default(), last.clone());
         match self {
             Self::Dedicated(route) => {
-                let (scope, runner, spent) =
-                    route.bare(visibility, now.0, now, after(10_000), sources);
+                let times = (now.0, now, after(10_000));
+                let (scope, runner) = route.bare(visibility, times, sources, &spent);
                 let judge = route.seen(Patient(runner), Module::Lachesis, spent, told);
                 (scope, Box::new(judge))
             }
@@ -696,7 +723,6 @@ impl Judge {
                     model_path: judge.model_path().into(),
                     deadline: after(judge.time_limit_ms()),
                 };
-                let spent = Spent::default();
                 let host = Occasion {
                     spent: spent.clone(),
                     scope: scope.clone(),

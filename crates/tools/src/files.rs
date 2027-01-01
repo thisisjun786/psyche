@@ -1175,8 +1175,16 @@ pub(crate) fn search_output(
 
 /// A scorer reads this much of how a file begins.
 const SNIPPET: usize = 200;
-/// Files below such folders repeat what is written elsewhere.
-const MADE: [&str; 4] = ["__pycache__", "node_modules", "target", "venv"];
+/// Files below such folders repeat what is written elsewhere or belong to a
+/// tool. A search reads them only if its path names the folder or leads into it.
+const MADE: [&str; 6] = [
+    ".git",
+    ".venv",
+    "__pycache__",
+    "node_modules",
+    "target",
+    "venv",
+];
 
 /// The files that may fit a description, the likeliest first by the words that
 /// stand in their path and opening. A `long` list is for a host that scores it
@@ -1369,6 +1377,9 @@ fn search_path(
             Err(e) => return Err(e),
         };
         if info.st_mode & libc::S_IFMT == libc::S_IFDIR {
+            if MADE.contains(&child) {
+                return Ok(());
+            }
             pending.push(&format!("{base}{separator}{child}/"));
         } else if regular(&info) {
             pending.push(&format!("{base}{separator}{child}"));
@@ -1579,6 +1590,40 @@ mod tests {
             search(&z, "call(", false).unwrap(),
             format!("{z}:1:call(x)")
         );
+    }
+
+    #[test]
+    fn a_search_enters_made_folders_only_when_its_path_names_them() {
+        let tree = Tree::new();
+        let source = tree.path("src/main.rs");
+        let hidden = tree.path(".github/ci.yml");
+        let setting = tree.path(".env");
+        // Only folders are left out. A file may have any name.
+        let named = tree.path("src/target");
+        let kept = [&setting, &hidden, &source, &named];
+        for path in kept {
+            write(path, "needle").unwrap();
+        }
+        let big = format!("{}\nneedle", "needle ".repeat(MAX_BYTES / 7));
+        for folder in MADE {
+            for at in ["", "crates/one/"] {
+                fs::create_dir_all(tree.path(&format!("{at}{folder}/deep"))).unwrap();
+                fs::write(tree.path(&format!("{at}{folder}/deep/needle.txt")), &big).unwrap();
+            }
+        }
+        let lines = kept.map(|path| format!("{path}:1:needle")).join("\n");
+        assert_eq!(search(&tree.0, "needle", false).unwrap(), lines);
+        assert_eq!(search(&tree.0, "needle.txt", true).unwrap(), "");
+        assert_eq!(search(&tree.0, "target", true).unwrap(), named);
+        for folder in MADE {
+            let file = tree.path(&format!("{folder}/deep/needle.txt"));
+            for path in [folder.to_owned(), format!("{folder}/deep")] {
+                let path = tree.path(&path);
+                assert_eq!(search(&path, "needle.txt", true).unwrap(), file);
+                let hits = search(&path, "needle", false).unwrap();
+                assert!(hits.contains(&format!("{file}:1:needle")), "{folder}");
+            }
+        }
     }
 
     #[test]

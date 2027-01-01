@@ -1197,3 +1197,41 @@ fn a_space_meets_the_same_agent_that_talks_with_the_person() {
         assert_eq!(plain[0].toward["ivo"].spoke, None);
     });
 }
+
+#[test]
+fn a_feeling_that_was_half_written_is_finished_once() {
+    block(async {
+        let desk = Desk::new();
+        let judge = Script::always(1.0);
+        let here = Agent::open(&desk, "one", &judge, settings("ada", None)).await;
+        let cancel = Cancel::default();
+        let persona = here.engine.persona.as_ref().unwrap();
+        let message = here.talk.say("one/0", "You are wonderful");
+        desk.seat.fail(Some("ada"));
+        assert!(persona.after_turn(&cancel).await.is_err());
+        desk.seat.fail(None);
+        assert_eq!(desk.rows("lachesis_shift").len(), 1, "closeness alone");
+        // Forgetting the message leaves how it felt, also what is still to be written.
+        desk.seat.withdraw_source(&message.id).await.unwrap();
+        let asked = judge.calls();
+        for _ in 0..2 {
+            // Each opening is a process that weighed nothing yet.
+            let again = Agent::open(&desk, "one", &judge, settings("ada", None)).await;
+            again.talk.say("one/0", "You are wonderful");
+            let persona = again.engine.persona.as_ref().unwrap();
+            persona.after_turn(&cancel).await.unwrap();
+            assert_eq!(desk.rows("lachesis_shift").len(), 5, "four moods more");
+        }
+        assert_eq!(judge.calls(), asked, "nobody is asked twice");
+        here.tidy(Tidy::ClearMood).await.unwrap();
+        let again = Agent::open(&desk, "one", &judge, settings("ada", None)).await;
+        again.talk.say("one/0", "You are wonderful");
+        let persona = again.engine.persona.as_ref().unwrap();
+        persona.after_turn(&cancel).await.unwrap();
+        assert_eq!(
+            desk.rows("lachesis_shift").len(),
+            1,
+            "a cleared mood stays away"
+        );
+    });
+}

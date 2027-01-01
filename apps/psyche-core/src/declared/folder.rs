@@ -26,7 +26,15 @@ type Files = BTreeMap<String, (u64, u128)>;
 pub(crate) struct Folder {
     root: PathBuf,
     exclusions: Exclusions,
-    seen: Mutex<Option<Files>>,
+    looked: Mutex<Looked>,
+}
+
+#[derive(Default)]
+struct Looked {
+    /// The files of the last state on record, if this process saw them.
+    recorded: Option<Files>,
+    /// The last look and its name. It may never have been written down.
+    last: Option<(String, Files)>,
 }
 
 impl Folder {
@@ -34,7 +42,7 @@ impl Folder {
         Self {
             root: root.into(),
             exclusions,
-            seen: Mutex::default(),
+            looked: Mutex::default(),
         }
     }
 
@@ -62,9 +70,9 @@ impl Folder {
             digest.update([0]);
         }
         let id = base16ct::lower::encode_string(&digest.finalize());
-        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
-        let text = match seen.as_ref() {
-            // Nobody knows what changed before the first look of this process.
+        let mut looked = self.looked.lock().unwrap_or_else(PoisonError::into_inner);
+        let text = match looked.recorded.as_ref() {
+            // Nobody knows what changed before this process.
             None => format!("{} files", files.len()),
             Some(before) => {
                 let changed = files
@@ -75,7 +83,7 @@ impl Folder {
                 self.names(&changed)
             }
         };
-        *seen = Some(files);
+        looked.last = Some((id.clone(), files));
         Sight {
             id,
             text,
@@ -136,6 +144,13 @@ impl Surroundings for Folder {
         })
     }
 
+    fn recorded(&self, sight: &str) {
+        let mut looked = self.looked.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, files)) = looked.last.take_if(|(id, _)| id == sight) {
+            looked.recorded = Some(files);
+        }
+    }
+
     fn expected(&self, now: At) -> Option<At> {
         Some(At(now.0.saturating_add(EVERY_MS)))
     }
@@ -160,6 +175,7 @@ mod tests {
         write("plan.md", "the launch is in May");
         let first = folder.look(At(1)).await.unwrap().unwrap();
         assert_eq!(first.text, "1 files");
+        folder.recorded(&first.id);
         // What tools make and what is hidden does not count as a change.
         write("target/debug/app", "x");
         write(".git/index", "x");
@@ -169,6 +185,12 @@ mod tests {
         let next = folder.look(At(3)).await.unwrap().unwrap();
         assert_ne!(next.id, first.id);
         assert_eq!(next.text, "notes/today.md");
+        // It was not written down, so the next look still tells it, with what came since.
+        assert_eq!(folder.look(At(3)).await.unwrap().unwrap(), next);
+        write("notes/later.md", "buy rope");
+        let more = folder.look(At(3)).await.unwrap().unwrap();
+        assert_eq!(more.text, "notes/later.md\nnotes/today.md");
+        folder.recorded(&more.id);
         std::fs::remove_file(root.path().join("plan.md")).unwrap();
         assert_eq!(folder.look(At(4)).await.unwrap().unwrap().text, "plan.md");
         // The next look is planned, so an idle conversation notices too.

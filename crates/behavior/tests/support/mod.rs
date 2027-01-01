@@ -45,6 +45,8 @@ struct Data {
     fallen: Vec<String>,
     seq: u64,
     fence: u64,
+    /// The stream that cannot be written right now.
+    broken: Option<String>,
 }
 
 impl Data {
@@ -78,6 +80,11 @@ impl Seat {
     /// How many steps were committed.
     pub fn count(&self) -> usize {
         self.0.lock().unwrap().finished.len()
+    }
+
+    /// Let every write to one stream fail until it is repaired with `None`.
+    pub fn fail(&self, stream: Option<&str>) {
+        self.0.lock().unwrap().broken = stream.map(str::to_owned);
     }
 
     /// The stream of every record of this kind, standing or not.
@@ -155,6 +162,9 @@ impl Commit for Seat {
         _: u8,
     ) -> BoxFuture<'a, Result<Claimed, Unsure>> {
         let mut data = self.0.lock().unwrap();
+        if data.broken.as_deref() == Some(step.owner.agent()) {
+            return Box::pin(async { Err(Unsure("down".into())) });
+        }
         let claimed = if data.done(&step) {
             Claimed::Already
         } else if !step.basis.iter().all(|s| data.stands(&s.id)) {

@@ -196,6 +196,13 @@ impl Row {
         self.basis.push(source);
         self
     }
+
+    /// Names what prompted it in its body alone, so that it can be written
+    /// after that is gone.
+    pub fn unbound(mut self) -> Self {
+        self.basis.clear();
+        self
+    }
 }
 
 /// Bound the comparison loop. Reaching it means constant contention.

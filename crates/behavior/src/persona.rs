@@ -30,6 +30,7 @@ use std::{
 };
 
 const CLOSER: &str = "pieria_closer";
+const OWED: &str = "pieria_owed";
 /// Closeness grows with time together, not with the number of messages.
 const APART_MS: u64 = 6 * 60 * 60 * 1000;
 const OWN_CHARS: usize = 200;
@@ -109,6 +110,15 @@ struct SavedCloser {
     beside: String,
 }
 
+/// A message that changed closeness also changes the mood, which stands in
+/// another stream. It is written with the closeness, so a stop in between
+/// loses neither.
+#[derive(Clone, Serialize, Deserialize)]
+struct Owed {
+    message: Basis,
+    shades: Vec<Shade>,
+}
+
 /// The state at one moment. Two replays of the same rows at the same time are
 /// equal, and nothing in it prints as a number.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -133,6 +143,7 @@ struct Book {
     /// The messages that changed the mood, and those that changed closeness.
     felt: Vec<String>,
     moved: Vec<String>,
+    owed: Vec<(u64, Owed)>,
     /// Every row about names and formality, and the messages behind them.
     address: Vec<u64>,
     told: Vec<String>,
@@ -253,6 +264,12 @@ impl Persona {
                 if feels {
                     let saved: SavedCloser = read(&row.proposal.body.0)?;
                     book.closer.insert(saved.band, (row.seq, saved.beside));
+                }
+                continue;
+            }
+            if row.proposal.kind == OWED {
+                if feels {
+                    book.owed.push((row.seq, read(&row.proposal.body.0)?));
                 }
                 continue;
             }
@@ -396,6 +413,37 @@ impl Persona {
         if !self.parts.mood_and_closeness {
             return Ok(());
         }
+        let weighed = self.weigh(cancel).await;
+        if weighed.is_err() {
+            // Nothing says that it was counted, so the next call looks again.
+            *self.weighed.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        }
+        weighed
+    }
+
+    /// Write the moods that an earlier run still owed.
+    async fn settle(&self, book: &Book) -> Result<(), &'static str> {
+        let open = |book: &Book, owed: &Owed| !book.felt.contains(&owed.message.id);
+        for (_, owed) in &book.owed {
+            if !open(book, owed) {
+                continue;
+            }
+            self.commit(Side::Own, |book| {
+                if !open(book, owed) {
+                    return Ok(vec![]);
+                }
+                let message = SourceRef {
+                    id: owed.message.id.clone(),
+                    revision: owed.message.revision,
+                };
+                Ok(moods(&owed.shades, &message, false))
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn weigh(&self, cancel: &Cancel) -> Result<(), &'static str> {
         let latest = self.talk.latest();
         let Some(message) = latest.map_err(|_| "Cannot read this conversation.")? else {
             return Ok(());
@@ -409,6 +457,7 @@ impl Persona {
             return Ok(());
         }
         let book = self.load(self.log.host.now()).await?;
+        self.settle(&book).await?;
         let counted = |book: &Book| {
             let mut known = book.felt.iter().chain(&book.moved);
             known.any(|id| *id == message.id)
@@ -447,32 +496,38 @@ impl Persona {
         };
         let yes: Vec<bool> = answers.iter().map(agreed).collect();
         let shades = [Shade::Glad, Shade::Low, Shade::Tense, Shade::Concerned];
+        let shades = shades.into_iter().zip(&yes).filter(|(_, yes)| **yes);
+        let shades: Vec<_> = shades.map(|(shade, _)| shade).collect();
+        // Closeness first, with the mood it still owes.
         let mut late = false;
-        self.commit(Side::Own, |book| {
-            late = counted(book);
-            if late {
-                return Ok(vec![]);
-            }
-            let shades = shades.into_iter().zip(&yes).filter(|(_, yes)| **yes);
-            Ok(shades
-                .map(|(shade, _)| felt(Some(shade), 1, Some(&message)))
-                .collect())
-        })
-        .await?;
-        if late || !(yes[4] || yes[5]) {
+        if yes[4] || yes[5] {
+            self.commit(Side::Near, |book| {
+                // Another process may have weighed the same message meanwhile.
+                late = counted(book);
+                let steps = if yes[5] { -1 } else { 1 };
+                if late || steps > 0 && !self.rested(book) {
+                    return Ok(vec![]);
+                }
+                let mut rows = vec![felt(None, steps, Some(&message))];
+                if !shades.is_empty() {
+                    let owed = Owed {
+                        message: Basis::from(&message),
+                        shades: shades.clone(),
+                    };
+                    rows.push(Row::new(OWED, &owed).based_on(message.clone()));
+                }
+                Ok(rows)
+            })
+            .await?;
+        }
+        if late {
             return Ok(());
         }
-        self.commit(Side::Near, |book| {
-            // Another process may have weighed the same message meanwhile.
-            if book.moved.contains(&message.id) {
-                return Ok(vec![]);
-            }
-            Ok(if yes[5] {
-                vec![felt(None, -1, Some(&message))]
-            } else if self.rested(book) {
-                vec![felt(None, 1, Some(&message))]
-            } else {
+        self.commit(Side::Own, |book| {
+            Ok(if book.felt.contains(&message.id) {
                 vec![]
+            } else {
+                moods(&shades, &message, true)
             })
         })
         .await?;
@@ -517,6 +572,9 @@ impl Persona {
             Tidy::ClearMood => {
                 self.feels()?;
                 let book = self.load(self.log.host.now()).await?;
+                // First what is owed, or it would bring a cleared mood back.
+                self.retire(book.owed.into_iter().map(|(seq, _)| seq))
+                    .await?;
                 self.retire(book.moods).await?;
             }
             Tidy::Closeness { warmer } => {
@@ -721,6 +779,19 @@ impl Persona {
             .await?;
         Ok(written.and_then(|seqs| seqs.first().copied()))
     }
+}
+
+/// What one message does to the mood. `stands` is false for a message that may
+/// have been forgotten since. Its feeling stays either way.
+fn moods(shades: &[Shade], message: &SourceRef, stands: bool) -> Vec<Row> {
+    let row = |shade: &Shade| {
+        let mut row = felt(Some(*shade), 1, Some(message));
+        if !stands {
+            row = row.unbound();
+        }
+        row
+    };
+    shades.iter().map(row).collect()
 }
 
 /// A change of mood, or of closeness without a shade. Forgetting the message

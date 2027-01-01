@@ -4924,7 +4924,7 @@
         "0010",
         "0013"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "쌓인 작업 기록을 네 가지 학습 파일로 뽑는다. 약관상 쓸 수 없는 답은 빠지고, 같은 표본을 밖에 묻지 않고 다시 돌려 본다.",
       "must_keep": [
@@ -4974,7 +4974,12 @@
       ],
       "issues": [
         741
-      ]
+      ],
+      "proof": {
+        "commit": "d73fbc146247b961ba8dd0c6c812004604c9e459",
+        "checked_at": "2027-01-02",
+        "evidence": "PostgreSQL 18: 14 store tests, 6 tests of the real binary with recall and T3, and 60 backup and restore tests passed. Sample ATIF 2.0 lines passed the published JSON Schema."
+      }
     },
     {
       "id": "mnemosyne/original-stores",

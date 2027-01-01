@@ -271,10 +271,16 @@ impl<'a> Outside<'a> {
         for run in newest.into_values() {
             named.entry(run.name).or_default().push(run.state);
         }
+        let db = self.server.service.connect().await.map_err(failed)?;
+        let forge = &self.server.service.forge;
         let (mut recorded, mut waiting) = (0, Vec::new());
         for (name, states) in named {
             let failed_there = states.contains(&CheckState::Failed);
             if !failed_there && states.contains(&CheckState::Pending) {
+                // A new run replaces what the last one found.
+                let known = format!("github/{name}");
+                let gone = forge.drop_check(&db, &self.place.repo, &head, &known);
+                gone.await.map_err(failed)?;
                 waiting.push(name);
                 continue;
             }

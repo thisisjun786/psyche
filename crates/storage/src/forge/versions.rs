@@ -53,15 +53,28 @@ const COLUMNS: &str = "number,repository,path,commit,blob";
 impl Forge {
     /// The versions after the last one that was read, oldest first. Listen on
     /// `psyche_forge_versions` to hear of new ones.
-    pub async fn versions(&self, db: &Client, after: i64, limit: i64) -> Result<Vec<Version>> {
-        // Two repositories can change at once, and the later number can be
-        // visible first. Wait for those, so that no reader skips a version.
+    /// With `only`, those of one repository.
+    pub async fn versions(
+        &self,
+        db: &mut Client,
+        only: Option<&str>,
+        after: i64,
+        limit: i64,
+    ) -> Result<Vec<Version>> {
         let sql = format!(
-            "SELECT {COLUMNS} FROM psyche_forge.versions WHERE number>$1 ORDER BY number LIMIT $2"
+            "SELECT {COLUMNS} FROM psyche_forge.versions
+             WHERE number>$1 AND ($2::text IS NULL OR repository=$2) ORDER BY number LIMIT $3"
         );
-        db.batch_execute("BEGIN; LOCK TABLE psyche_forge.versions IN SHARE MODE; COMMIT")
+        // Two repositories can change at once, and the later number can be
+        // visible first. Nobody writes while this reads, so that no reader
+        // skips a version.
+        let tx = db.transaction().await?;
+        tx.batch_execute("LOCK TABLE psyche_forge.versions IN SHARE MODE")
             .await?;
-        let rows = db.query(&sql, &[&after, &limit.clamp(1, 1000)]).await?;
+        let rows = tx
+            .query(&sql, &[&after, &only, &limit.clamp(1, 1000)])
+            .await?;
+        tx.commit().await?;
         rows.iter().map(version).collect()
     }
 

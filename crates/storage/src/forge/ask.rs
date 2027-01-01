@@ -340,8 +340,10 @@ impl Service {
                 commit,
             } => json!(forge.merge(db, caller, &repo, number, &commit).await?),
             Ask::Versions { after, limit } => {
-                let mut list = forge.versions(db, after, limit.unwrap_or(100)).await?;
-                list.retain(|version| caller.may_see(&version.repository).is_ok());
+                let only = caller.repository.as_deref();
+                let list = forge
+                    .versions(db, only, after, limit.unwrap_or(100))
+                    .await?;
                 let each = |version: super::Version| {
                     let (source, revision) = version.source();
                     json!({ "version": version, "source": { "id": source, "revision": revision } })

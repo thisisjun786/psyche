@@ -361,7 +361,7 @@ async fn cross_repository_provenance_survives_a_restore() {
         assert!(notes.read("embedded").is_err());
         assert_eq!(notes.read("public").unwrap(), b"preserved");
         // A document is found at the commit that took the place of the old one.
-        let versions = live.versions(&target, 0, 10).await.unwrap();
+        let versions = live.versions(&mut target, None, 0, 10).await.unwrap();
         let of = |path: &str| versions.iter().find(|v| v.path == path).unwrap();
         let (public, later) = (of("public"), of("later"));
         assert_eq!(later.commit, notes.head().unwrap());

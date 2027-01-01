@@ -457,6 +457,15 @@ async fn what_is_learned_names_the_version_of_the_document_it_came_from() {
         let after = feed[0]["version"]["number"].clone();
         let rest = at.done(&agent, json!({"do": "versions", "after": after})).await;
         assert_eq!(rest.as_array().unwrap().len(), 1);
+        // Versions of other repositories take no place from those one may see.
+        let mut client = at.service.connect().await.unwrap();
+        let forge = &at.service.forge;
+        forge.create(&mut client, "papers", Kind::Research, None).await.unwrap();
+        let paper = json!({"do": "write", "repo": "papers", "path": "a.md", "text": "x"});
+        at.done(&agent, paper).await;
+        let narrow = Caller { repository: Some("papers".into()), ..agent.clone() };
+        let papers = at.done(&narrow, json!({"do": "versions", "limit": 1})).await;
+        assert_eq!(papers[0]["version"]["repository"], "papers");
 
         // A memory keeps the ID and revision in `made_from`, as of any source.
         let id = feed[0]["source"]["id"].as_str().unwrap();

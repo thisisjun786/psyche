@@ -517,7 +517,12 @@ fn a_backup_holds_the_repositories_that_were_there_before_it() {
 }
 
 /// A local stand-in that answers as GitHub documents, for one pull request.
-fn github(head: Arc<Mutex<String>>, asked: Arc<Mutex<Vec<String>>>) -> String {
+/// `head` is the commit, and `build` what its first check found.
+fn github(
+    head: Arc<Mutex<String>>,
+    build: Arc<Mutex<Value>>,
+    asked: Arc<Mutex<Vec<String>>>,
+) -> String {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", server.local_addr().unwrap());
     std::thread::spawn(move || {
@@ -548,7 +553,7 @@ fn github(head: Arc<Mutex<String>>, asked: Arc<Mutex<Vec<String>>>) -> String {
                 json!({"number": 7})
             } else if first.contains("/check-runs") {
                 json!({"total_count":2,"check_runs":[
-                    run(1, "build", "success".into()), run(2, "slow", Value::Null)]})
+                    run(1, "build", build.lock().unwrap().clone()), run(2, "slow", Value::Null)]})
             } else if first.contains("/statuses") {
                 json!([])
             } else if opened {
@@ -602,7 +607,8 @@ fn a_counterpart_elsewhere_only_gets_more_commits() {
 
     // GitHub's address leads to the same folder here.
     let (commit, asked) = (Arc::new(Mutex::new(String::new())), Arc::default());
-    let api = github(commit.clone(), Arc::clone(&asked));
+    let build = Arc::new(Mutex::new(Value::from("success")));
+    let api = github(commit.clone(), build.clone(), Arc::clone(&asked));
     here.set("PSYCHE_GITHUB_API", api);
     here.set("PSYCHE_GITHUB_TOKEN", "fixture-only");
     let folder = here.at("there.git");
@@ -629,6 +635,12 @@ fn a_counterpart_elsewhere_only_gets_more_commits() {
     let pull = here.git(&["pull", "show", "app", "2"]);
     assert!(pull.contains("check github/build passed"), "{pull}");
     assert_eq!(pull.matches(&offered).count(), 1, "{pull}");
+    // Someone runs it again on the same commit, so the old result counts no more.
+    *build.lock().unwrap() = Value::Null;
+    let checks = here.git(&["checks", "app", "2"]);
+    assert_eq!(checks, "recorded 0\nstill running: build, slow");
+    let pull = here.git(&["pull", "show", "app", "2"]);
+    assert!(!pull.contains("github/build"), "{pull}");
 }
 
 #[test]

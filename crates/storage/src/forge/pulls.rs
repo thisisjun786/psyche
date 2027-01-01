@@ -369,6 +369,19 @@ impl Forge {
         Ok(())
     }
 
+    /// Drop a result that is being found again, so that no merge counts on it.
+    pub async fn drop_check(
+        &self,
+        db: &Client,
+        repo: &str,
+        commit: &str,
+        name: &str,
+    ) -> Result<()> {
+        let sql = "DELETE FROM psyche_forge.checks WHERE repository=$1 AND commit=$2 AND name=$3";
+        db.execute(sql, &[&repo, &commit, &name]).await?;
+        Ok(())
+    }
+
     /// Approve the commit that the reviewer has looked at, or ask for changes.
     #[expect(
         clippy::too_many_arguments,

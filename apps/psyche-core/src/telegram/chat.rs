@@ -173,6 +173,8 @@ pub struct Worker {
     planning: bool,
     /// The album that is arriving, and where its next pictures go.
     album: Option<(String, UnboundedSender<Sent>)>,
+    /// Pictures of a group album whose words have not named the bot yet.
+    early: Vec<Sent>,
     used: Instant,
 }
 
@@ -194,6 +196,7 @@ pub async fn run(gateway: Arc<Gateway>, scope: Scope, mut inbound: UnboundedRece
         model: None,
         planning: false,
         album: None,
+        early: Vec::new(),
         used: Instant::now(),
     };
     loop {
@@ -499,7 +502,10 @@ impl Worker {
     }
 
     async fn hear(&mut self, message: Inbound) {
-        self.used = Instant::now();
+        // A picture that nobody showed to the bot keeps no session open.
+        if !matches!(&message, Inbound::File(sent) if !sent.addressed) {
+            self.used = Instant::now();
+        }
         match message {
             Inbound::File(sent) => self.file(sent),
             Inbound::Sticker => self.note("Psyche does not read stickers."),
@@ -548,17 +554,21 @@ impl Worker {
             },
             _ => sent,
         };
+        // Only another picture of the same album can still name the bot.
+        self.early.retain(|early| early.album == sent.album);
         if !sent.addressed {
-            return;
+            return self.early.push(sent);
         }
         let (more, rest) = unbounded_channel();
         let album = sent.album.clone();
+        let mut all = std::mem::take(&mut self.early);
+        all.push(sent);
         let rest = album.is_some().then_some(rest);
         self.album = album.map(|album| (album, more));
         let (done, jobs) = oneshot::channel();
         let (gateway, out) = (self.gateway.clone(), self.out.clone());
         tokio::spawn(async move {
-            let jobs = match files::fetch(&gateway, sent, rest).await {
+            let jobs = match files::fetch(&gateway, all, rest).await {
                 Ok(job) => vec![job],
                 Err(cause) => {
                     let _ = out.send(Out::Note(format!("{cause} Nothing was sent to Psyche.")));

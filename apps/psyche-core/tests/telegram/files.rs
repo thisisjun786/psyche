@@ -81,7 +81,8 @@ fn a_document_and_an_album_reach_the_model_and_stay_with_the_session() {
     for (number, photo) in [("7", "large"), ("8", "other")] {
         let mut message = json!({"message_id": number.parse::<i64>().unwrap(), "media_group_id": "a",
             "photo": [{"file_id": "small", "file_size": 10}, {"file_id": photo, "file_size": 70}]});
-        if number == "7" {
+        // The words can come with any of its pictures.
+        if number == "8" {
             message["caption"] = "@plum_bot Compare them".into();
         }
         telegram.give(&group, message);

@@ -427,13 +427,12 @@ struct Chats {
 
 impl Chats {
     fn deliver(&mut self, scope: Scope, message: Inbound) {
-        let stray = matches!(&message, Inbound::File(sent) if !sent.addressed);
         let mut message = Some(message);
         if let Some(worker) = self.open.get(&scope) {
             message = message.and_then(|message| worker.send(message).err().map(|lost| lost.0));
         }
         // The first message, or the worker failed.
-        if let Some(message) = message.filter(|_| !stray) {
+        if let Some(message) = message {
             let (inbox, inbound) = unbounded_channel();
             let _ = inbox.send(message);
             self.open.insert(scope, inbox);

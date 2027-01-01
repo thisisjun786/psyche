@@ -58,16 +58,15 @@ fn plain(name: &str, taken: &mut BTreeSet<String>) -> String {
     free
 }
 
-/// Load a file and the rest of its album, and make one message of them.
+/// Load what came of a message and the rest of its album, and make one message of them.
 ///
 /// # Errors
 /// Tells the sender which file did not come and why. Then none is sent.
 pub async fn fetch(
     gateway: &Gateway,
-    first: Sent,
+    mut all: Vec<Sent>,
     rest: Option<UnboundedReceiver<Sent>>,
 ) -> Result<Job, String> {
-    let mut all = vec![first];
     if let Some(mut rest) = rest {
         while all.len() < MOST
             && let Ok(Some(next)) = timeout(ALBUM, rest.recv()).await

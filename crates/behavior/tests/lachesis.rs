@@ -1093,6 +1093,7 @@ fn a_mood_saved_by_a_newer_version_is_never_guessed() {
             talk: Arc::new(Talk::default()),
             judges: Arc::new(Script::away()),
             key: session("one"),
+            origin: None,
         };
         let engine = Lachesis::new(core, settings("ada", None));
         let refused = engine.open().await.unwrap_err();

@@ -40,6 +40,16 @@ does not support is listed in `completeness`, and the rest still works. The test
 same order form on Chromium and on a small scripted browser. Blood Browser itself has not
 been tried yet.
 
+## One keyboard per tab
+
+All pages of one tab in this process share its `hands`, also over separate connections.
+One agent holds the lease, and when the person takes over on one of them, it ends for all.
+The tab ID also identifies a tab behind a relay. Browsers that reuse the same ID for
+unrelated tabs in one process will share the lease for those tabs.
+
+**Another process does not know of the lease.** When several programs use one tab, let one
+of them own it and have the others ask it, or coordinate them in the product.
+
 ## Sign-ins
 
 A `profile` folder keeps cookies and site data across restarts. End the browser
@@ -52,6 +62,8 @@ with the browser. To keep those too, or to move to another browser, take
 - **Frames of another site** run in a process of their own. They are listed as
   missed with their address. A click on a point inside one still works. For a
   browser you start, `--disable-site-isolation-trials` in `args` keeps them in the page.
+- **Words that are gone** cannot be told while a frame that a person can see is not read.
+  `Until::NoText` then keeps waiting. A hidden frame holds nothing up.
 - **Closed shadow parts** are in the elements and not in the text.
 - **Drawn areas** such as a canvas are only in a picture.
 

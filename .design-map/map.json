@@ -847,6 +847,10 @@
           "line": "기록·승인·중단·RIYA는 허브에만 둔다. 허브가 없으면 워커는 맡은 일만 마치고 결과를 보관하며 새 일은 시작하지 않는다."
         },
         {
+          "name": "원격 워커 버전 확인",
+          "line": "허브는 새 일을 맡길 때와 워커가 가져갈 때 호환을 확인한다. 호환을 모르는 워커도 기존 결과와 중지 확인은 보낼 수 있다."
+        },
+        {
           "name": "늦은 결과의 처리",
           "line": "옛 임대의 결과는 정식 결과로 받지 않되, 외부에 이미 반영된 일이 있는지 대조하도록 남긴다(0004)."
         }
@@ -867,21 +871,21 @@
       "ignore_paths": [],
       "done_when": [
         "워커를 하나도 붙이지 않은 한 대 구성에서 기존 코딩 작업이 추가 설정과 확인 없이 그대로 완주한다 (test)",
-        "초대한 컴퓨터만 등록되고, 키를 바꾸거나 제거하면 옛 키의 접속과 결과가 바로 거절된다 (test)",
+        "초대한 컴퓨터만 등록되고 옛 키의 접속과 결과는 즉시 거절된다. 호환 미확인 워커는 기존 일만 마친다 (test)",
         "워커에 들어오는 포트를 열지 않고도 배정·진행 보고·중단이 오간다 (test)",
         "작업 중 연결을 끊으면 다른 워커가 이어받고, 옛 워커의 늦은 결과는 확정되지 않고 대조용으로 남는다 (test)",
         "결과 전송 직후 연결이 끊겨 같은 결과가 다시 와도 한 번만 기록된다 (test)",
-        "중단을 보낸 뒤 하위 프로세스 종료가 확인될 때까지 멈추는 중으로 보이고, 확인되면 멈춤으로 바뀐다 (test)",
-        "결과를 모르는 외부 행동이 있는 작업은 확인 전에 다른 워커에서 반복되지 않고, 로컬 테스트는 바로 다시 돈다 (test)",
+        "긴 사유로 중단해도 하위 프로세스 종료가 확인될 때까지 멈추는 중으로 보이고, 확인되면 멈춤으로 바뀐다 (test)",
+        "동시 허가는 하나만 내주고 유실된 응답만 다시 준다. 결과 미상인 외부 행동은 확인 전 반복하지 않고 로컬 테스트는 바로 다시 돈다 (test)",
         "second-core가 Psyche Core 없이 같은 공용 부품으로 워커를 붙여 작업 하나를 끝낸다 (test)"
       ],
       "issues": [
         576
       ],
       "proof": {
-        "commit": "70e974b24b523731e97e603976ec7a00a0d1a897",
-        "checked_at": "2027-01-01",
-        "evidence": "Workspace: 4137 of 4137 passed. 39 fleet, 3 command, 5 PostgreSQL and 1 second-core tests cover every done_when line."
+        "commit": "1c129181e5f168f6ee66afbf613a801fe4ce54e3",
+        "checked_at": "2027-01-02",
+        "evidence": "49 fleet and 5 PostgreSQL tests passed, covering simultaneous grants, lost replies, oversized stops and dispatch across upgrades. The second core runs a worker without Psyche Core."
       }
     },
     {
@@ -1274,6 +1278,7 @@
       "must_keep": [
         "Git 동기화와 병합은 어느 코어나 쓰는 코어 슬롯 부품 `psys-git-sync`로 둔다",
         "병합은 검사를 통과한 정확한 커밋에만 한다. 그 뒤 커밋이 바뀌면 다시 확인한다",
+        "전송 성공과 장부 저장 실패를 구별하고, 게시할 때는 동기화한 뒤의 판본을 기록한다",
         "밀어 넣기나 병합의 결과를 모르면 저장소를 먼저 확인하고 다시 시도한다(0004)",
         "GitHub는 어댑터 하나다. 일반 Git만 있는 저장소도 같은 계약으로 쓴다"
       ],
@@ -1302,15 +1307,16 @@
         "프시케 코어 없이 second-core가 같은 부품으로 변경을 올리고 병합한다 (test)",
         "검사 뒤에 커밋이 하나 더 올라오면 병합하지 않고 이유를 알린다 (test)",
         "병합 응답이 끊기면 저장소의 실제 상태를 확인한 뒤에만 다시 시도한다 (test)",
+        "응답을 잃고 사람이 닫은 요청은 다시 만들지 않고, 쓰다 만 장부 뒤에 새 기록을 붙이지 않는다 (test)",
         "PostgreSQL 없이 이 부품만 의존해도 빌드되고 동작한다 (test)"
       ],
       "issues": [
         688
       ],
       "proof": {
-        "commit": "204dc20548490e329d530dad96c8769db1c2498a",
-        "checked_at": "2027-01-01",
-        "evidence": "second-core `workers` merges, refuses a late commit and asks again after a lost answer. `psys-git-sync` tests pass with no PostgreSQL in its tree. GitHub was a local stand-in."
+        "commit": "7465b50bdec92f09f0f7538f84f31d43d6ed7cca",
+        "checked_at": "2027-01-02",
+        "evidence": "28 Git sync tests passed, including lost and closed offers on reused branches, push receipts, torn writes and merge checks. The client tests cover the post-sync head and retry by attempt ID."
       }
     },
     {
@@ -2659,12 +2665,17 @@
         "지도와 원장에 상태를 따로 적어 서로 어긋나는 구현"
       ],
       "evidence": [
-        "daedalus-goal-tests"
+        "daedalus-goal-tests",
+        "daedalus-goal-postgres-import"
       ],
       "decision_lines": [
         {
           "name": "지도 검사기의 자리",
           "line": "지도 코드는 다이달로스로 옮긴다. 형식과 결과는 `t3-daedalus` v0.2.2와 맞춘다."
+        },
+        {
+          "name": "목표 읽기와 기록",
+          "line": "목표 조회는 저장소를 읽기만 한다. 목표에 변경을 적기 직전에 다이달로스의 기록 기능을 시작한다."
         }
       ],
       "target_repo": "thisisjun786/psyche",
@@ -2679,15 +2690,16 @@
         "목표에 넣은 카드 중 원장에 없는 것이 있으면 시작 전에 이름을 알려 준다 (test)",
         "모든 증거가 모여도 코어가 수락하기 전에는 목표가 열린 채로 남는다 (test)",
         "세션을 끝내고 다른 세션에서 열어도 진행과 증거가 같다 (test)",
-        "카드의 상태를 바꾸면 지도와 원장이 같은 값을 보여 준다 (test)"
+        "카드의 상태를 바꾸면 지도와 원장이 같은 값을 보여 준다 (test)",
+        "목표를 조회한 일반 대화도 파일에서 PostgreSQL로 옮겨진다 (test)"
       ],
       "issues": [
         692
       ],
       "proof": {
-        "commit": "137ce880de950bed33d5222ad822359369421129",
+        "commit": "b7ce4bc591be766186f18cc98e8d50ec01887073",
         "checked_at": "2027-01-02",
-        "evidence": "goals.rs of Psyche Core in three conversations: a missing card named, only a real run taken as a test, the same progress reopened, open until accepted, one card state on map and ledger."
+        "evidence": "The goal tests cover evidence, reopening, acceptance and card state. A file-backed conversation that reads goals was imported and reopened on PostgreSQL 18."
       }
     },
     {
@@ -2922,8 +2934,8 @@
       "ignore_paths": [],
       "done_when": [
         "지시를 비워도 무권한·승인 내용 불일치·철회·중복 행위는 차단되고 없는 결과물은 완료로 기록되지 않는다 (test)",
-        "공통 지시는 약 10~15줄·140~250토큰이다. 호명·두 출처 규칙은 해당 정책을 선택한 제품에서만 적용된다 (test)",
-        "기능 선언과 도구 연결의 네 조합 중 둘 다 맞을 때만 해당 절차나 키트 지시가 들어간다. 개발 지시는 약 40줄·350~550토큰이다 (test)",
+        "공통 지시는 8줄 이하이고 추정 토큰 수는 220 이하이다. 호명·두 출처 규칙은 해당 정책을 선택한 제품에서만 적용된다 (test)",
+        "기능 선언과 도구 연결의 네 조합 중 둘 다 맞을 때만 해당 절차나 키트 지시가 들어간다. 개발 지시는 8~20줄이고 추정 토큰 수는 200~450이다 (test)",
         "두 제품의 프리셋을 따로 등록하면 대화·목표별 절차는 한 번만 조립되고 워커는 키트 하나만 받는다. 다른 키트 도구와 대화 이력 유출은 0건이다 (test)",
         "일상 비서·상담 봇·클로토 NPC에 개발 지시가 0토큰이고 무관한 코딩 제안·도구 호출이 0건이다 (test)",
         "스킬을 요청하기 전 본문이 없고 요청한 스킬만 경계 뒤에 추가된다. 제품 인격은 유지되며 검증 근거 없는 모델 보정은 제외된다 (test)",
@@ -6500,7 +6512,8 @@
       "done_when": [
         "같은 화면을 두 번 읽으면 같은 결과가 나오고 모델 호출은 0건이다 (test)",
         "사람이 키를 누르면 에이전트의 다음 입력은 나가지 않고 리스가 풀린다 (test)",
-        "두 에이전트가 동시에 입력을 요청하면 하나만 리스를 받는다 (test)",
+        "한 프로세스에서 두 에이전트가 다른 연결로 같은 탭에 동시에 입력을 요청해도 하나만 리스를 받고 함께 사람에게 양보한다 (test)",
+        "읽지 못한 하위 화면은 빠졌다고 표시하고, 그 안에 찾는 글이 없다고 단정하지 않는다 (test)",
         "브라우저를 바꿔 끼워도 같은 시험 묶음이 통과한다 (test)",
         "오래된 캡처도 본문·창 제목·상세 주소로 찾을 수 있고 자동으로 지워진 것은 0건이다 (test)",
         "백업을 복원하면 캡처 원문과 색인이 같은 시점으로 모두 돌아온다 (test)",

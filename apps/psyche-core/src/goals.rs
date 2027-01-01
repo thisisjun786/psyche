@@ -423,7 +423,6 @@ impl Desk {
     /// Every closed goal and how it ended.
     async fn closed(&self) -> Result<BTreeMap<String, String>, String> {
         let unsure = |e: psys_types::Unsure| e.0;
-        self.seat.start(ENGINE).await.map_err(unsure)?;
         let mut found = BTreeMap::new();
         let mut after = 0;
         loop {
@@ -826,6 +825,10 @@ impl Desk {
             body: Json(body.to_string()),
             made_from: Vec::new(),
         };
+        self.seat
+            .start(ENGINE)
+            .await
+            .map_err(|e| Unsaved::No(format!("The goal could not be recorded: {}", e.0)))?;
         let claim = match self
             .seat
             .claim(step, now, 30_000, u8::MAX)

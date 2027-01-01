@@ -102,6 +102,7 @@ async fn machine(ledger: &FleetLedger, id: &str) -> Proof {
 
 fn ask(by: &Proof, at: u64) -> Change {
     let poll = Poll {
+        version: None,
         held: vec![],
         room: 1,
         wait: 0,

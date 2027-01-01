@@ -158,6 +158,11 @@ impl Rerank for RemoteRerank {
         true
     }
 
+    /// Both protocols score from zero to one.
+    fn floor(&self) -> Option<f32> {
+        Some(0.0)
+    }
+
     fn rerank<'a>(
         &'a self,
         query: &'a str,

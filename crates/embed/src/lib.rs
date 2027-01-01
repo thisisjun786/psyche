@@ -42,6 +42,10 @@ impl Embed for LocalEmbed {
         DIMS
     }
 
+    fn floor(&self) -> Option<f32> {
+        self.0.model.floor
+    }
+
     fn embed<'a>(
         &'a self,
         texts: &'a [String],
@@ -75,6 +79,10 @@ impl Rerank for LocalJudge {
 
     fn reads(&self, query: &str, documents: &[String]) -> bool {
         self.0.model.reads(query, documents)
+    }
+
+    fn floor(&self) -> Option<f32> {
+        self.0.model.floor
     }
 
     fn rerank<'a>(

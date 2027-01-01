@@ -2,6 +2,11 @@
 //! What a message says about being contacted, and whether it sets a standing
 //! correction. Fixed rules in English and Korean, so that a request for quiet
 //! never waits for a model. Doubt is never a stop and never a correction.
+//!
+//! The rules for corrections, answers and withdrawals take only plain wordings.
+//! They hold where no judge answers. Everything else a person can say is for
+//! the judge in [`crate::habits`], so a missing wording belongs there and not
+//! in another list here.
 
 /// What a message says about being contacted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -366,29 +371,19 @@ fn reply(words: &str) -> Option<String> {
 }
 
 /// A plain yes or no to the agent's question. Anything with a condition or
-/// another request in it is neither.
+/// another request in it is neither. Spaces do not count, and a yes can come
+/// with another word of consent, as in "네, 그렇게 해 주세요".
 pub fn yes(words: &str) -> Option<bool> {
-    const YES: [&str; 40] = [
+    const YES: [&str; 23] = [
         "yes",
-        "yes please",
         "yep",
         "yeah",
-        "yeah please",
         "yup",
         "sure",
-        "sure do that",
         "ok",
         "okay",
-        "please do",
-        "do it",
-        "do that",
-        "go ahead",
-        "sounds good",
-        "yes do that",
-        "yes make it a rule",
-        "of course",
+        "ofcourse",
         "absolutely",
-        "that's fine",
         "응",
         "응응",
         "어",
@@ -400,45 +395,66 @@ pub fn yes(words: &str) -> Option<bool> {
         "그래요",
         "좋아",
         "좋아요",
-        "응 그렇게 해",
-        "응 그렇게 해줘",
-        "네 그렇게 해주세요",
-        "그렇게 해",
-        "그렇게 해줘",
-        "그렇게 해주세요",
+        "좋습니다",
         "ㅇㅇ",
         "당연하지",
-        "응 좋아",
     ];
-    const NO: [&str; 22] = [
+    const CONSENT: [&str; 17] = [
+        "please",
+        "pleasedo",
+        "doit",
+        "dothat",
+        "goahead",
+        "soundsgood",
+        "makeitarule",
+        "that'sfine",
+        "그렇게해",
+        "그렇게해줘",
+        "그렇게해줘요",
+        "그렇게해주세요",
+        "부탁해",
+        "부탁해요",
+        "부탁드려요",
+        "부탁드립니다",
+        "해주세요",
+    ];
+    const NO: [&str; 19] = [
         "no",
         "nope",
         "nah",
-        "no thanks",
-        "no thank you",
-        "not needed",
+        "nothanks",
+        "nothankyou",
+        "notneeded",
         "don't",
-        "no need",
-        "please don't",
-        "no don't",
+        "noneed",
+        "pleasedon't",
+        "nodon't",
         "아니",
         "아니야",
         "아니요",
         "아뇨",
-        "아니 괜찮아",
-        "괜찮아",
-        "괜찮아요",
-        "필요 없어",
+        "아니괜찮아",
         "필요없어",
-        "하지 마",
-        "그럴 필요 없어",
+        "하지마",
+        "그럴필요없어",
         "ㄴㄴ",
     ];
-    let text = reply(words)?;
-    if YES.contains(&text.as_str()) {
+    // "네?" asks back.
+    if words.trim_end().ends_with(['?', '\u{ff1f}']) {
+        return None;
+    }
+    let text = reply(words)?.replace(' ', "");
+    let alone = ["please", "해주세요"];
+    let agrees = YES.contains(&&*text)
+        || (CONSENT.contains(&&*text) && !alone.contains(&&*text))
+        || YES.iter().any(|lead| {
+            text.strip_prefix(lead)
+                .is_some_and(|rest| CONSENT.contains(&rest) || YES.contains(&rest))
+        });
+    if agrees {
         return Some(true);
     }
-    NO.contains(&text.as_str()).then_some(false)
+    (NO.contains(&&*text) || ["괜찮아", "괜찮아요"].contains(&&*text)).then_some(false)
 }
 
 /// Which of two numbered requests the person picked, if that is all they said.
@@ -2224,7 +2240,19 @@ mod korean {
         {
             return false;
         }
+        // "항상" can also tell how often something happens: "항상 나는데".
+        const TELLS: [&str; 7] = ["는데", "은데", "는", "은", "서", "니까", "길래"];
+        if ["항상", "언제나", "매번"].contains(&words[at])
+            && rest[..rest.len().saturating_sub(1)]
+                .iter()
+                .any(|w| TELLS.iter().any(|end| w.ends_with(end)))
+        {
+            return false;
+        }
         let mut packed: String = words.concat();
+        if packed.ends_with("잘부탁해") {
+            return false;
+        }
         if let Some(wish) = wished(&packed) {
             if hopes_of(&words, others) {
                 return false;
@@ -2242,6 +2270,7 @@ mod korean {
         let manner = words
             .iter()
             .any(|w| !MARKS.contains(w) && MANNER.iter().any(|m| w.ends_with(m)));
-        asks && (!one_off || manner)
+        // "지금부터 빌드 시작해" starts a task.
+        asks && (manner || !(one_off || words[at] == "지금부터"))
     }
 }

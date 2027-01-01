@@ -4,6 +4,7 @@
 use super::{Engine, NAME, record};
 use crate::mind::{
     claim::{Moment, Ref},
+    form::Acts,
     ports::{Batch, EmbeddingSpace, Item, JournalDelta, Mark, Said},
     recall::both,
 };
@@ -71,6 +72,8 @@ pub(super) struct Talk {
     pub source: SourceRef,
     pub at: Moment,
     pub lines: Vec<Said>,
+    /// What the tools in `lines` were asked to do.
+    pub acts: Acts,
     // Key by place so filtering withdrawn or covered lines cannot shift cuts.
     // Within an exchange retain the original stretch offset, independent
     // of how many other stretches were read in this pass.
@@ -166,6 +169,28 @@ impl Engine {
                 .retain(|line| !gone && !fallen.contains(&line.source.id));
         }
         Ok(talks)
+    }
+
+    /// The run that came right before this one in the same conversation.
+    pub(super) fn run_before(
+        &self,
+        owner: &Owner,
+        ended: &[(SourceRef, At)],
+        run: &SourceRef,
+    ) -> Result<Option<(SourceRef, At)>, WorkerError> {
+        let saved = self.progress(owner)?;
+        let Some(here) = saved.stretches.get(run) else {
+            return Ok(None);
+        };
+        let earlier = ended.iter().filter_map(|run| {
+            let there = saved.stretches.get(&run.0)?;
+            let before =
+                there.session == here.session && !there.lines.is_empty() && there.end <= here.start;
+            before.then_some((there.end, run))
+        });
+        Ok(earlier
+            .max_by_key(|(end, _)| *end)
+            .map(|(_, run)| run.clone()))
     }
 
     /// A withdrawal applies to every revision of an identity.

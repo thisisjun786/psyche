@@ -47,6 +47,11 @@ impl EmbedProtocol {
     }
 }
 
+/// The least similarity of any model here. Texts that share a topic are well
+/// above it. It is low on purpose, since the scale differs between models: one
+/// that finds everything alike needs [`RemoteEmbed::with_floor`].
+const FLOOR: f32 = 0.2;
+
 /// An embedding model behind an API. Its vectors have length one.
 #[derive(Clone)]
 pub struct RemoteEmbed {
@@ -55,6 +60,7 @@ pub struct RemoteEmbed {
     dims: usize,
     sized: bool,
     name: String,
+    floor: f32,
 }
 
 impl RemoteEmbed {
@@ -68,6 +74,7 @@ impl RemoteEmbed {
             dims,
             sized: true,
             name: String::new(),
+            floor: FLOOR,
         };
         // The way of telling purposes apart changes the vectors too. Two
         // servers can also use one name for different models.
@@ -79,6 +86,13 @@ impl RemoteEmbed {
             &server[..12]
         );
         embed
+    }
+
+    /// Use the measured [`Embed::floor`] of this model.
+    #[must_use]
+    pub const fn with_floor(mut self, floor: f32) -> Self {
+        self.floor = floor;
+        self
     }
 
     /// For a model of a fixed size that refuses to be asked for one.
@@ -307,6 +321,10 @@ impl Embed for RemoteEmbed {
 
     fn dims(&self) -> usize {
         self.dims
+    }
+
+    fn floor(&self) -> Option<f32> {
+        Some(self.floor)
     }
 
     fn embed<'a>(

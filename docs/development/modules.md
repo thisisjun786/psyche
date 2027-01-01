@@ -50,7 +50,7 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | Packs | `psys-pack-coding`, `psys-pack-general` | `psys-method` only, and never another pack |
 | Runtime and adapters | `psys-runtime` with its helper crates, `psys-ledger-pg`, `psys-session-journal-pg`, `psys-recall-pg`, `psys-capture-pg`, `psys-corpus-pg` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage. `psys-ledger-pg` also keeps the rows of `psys-backend`, which it knows only by the contract `outlets::rows`. `psys-session-journal-pg` implements the port of `psys-session-journal` |
 | Harness | `psys-harness` | Contracts, never the runtime or a module of Moirai or Gaia |
-| Several computers | `psys-fleet`, `psys-fleet-pg` | `psys-fleet` uses no other Psyche package. Its PostgreSQL ledger uses only it and storage |
+| Several computers | `psys-fleet`, `psys-fleet-pg` | `psys-fleet` uses `psys-contract` to check worker compatibility. Its PostgreSQL ledger uses only it and storage |
 | Reading in | `psys-connector-runner`, `psys-ingest`, `psys-ingest-pg` | `psys-ingest` uses the runner, and its adapter uses it and storage |
 | Screens | `psys-surface`, `psys-surface-browser`, `psys-surface-desktop` | `psys-outlets`. The browser and the desktop also use `psys-surface` |
 | Other Git hosts | `psys-git-sync` | No other Psyche package |

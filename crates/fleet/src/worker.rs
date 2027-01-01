@@ -2,7 +2,7 @@
 //! A machine that works for a hub. It opens every connection itself, keeps
 //! working while the hub is away and delivers what it has when the hub is back.
 use crate::{
-    key::{Digest, Secret, Token},
+    key::{Digest, Secret, Token, fresh_id},
     ledger::{BoxFuture, Error, Refusal},
     pass::Pass,
     records::*,
@@ -59,12 +59,14 @@ pub trait Link: Send + Sync {
     fn enroll(&self, enroll: Enroll) -> BoxFuture<'_, Result<String, LinkError>>;
     fn rotate(&self, auth: Auth, key: Digest) -> BoxFuture<'_, Result<(), LinkError>>;
     fn poll(&self, auth: Auth, poll: Poll) -> BoxFuture<'_, Result<Orders, LinkError>>;
+    /// Repeat the same attempt ID only when retrying the same request.
     fn begin(
         &self,
         auth: Auth,
         job: String,
         epoch: u64,
         act: String,
+        attempt: String,
     ) -> BoxFuture<'_, Result<(), LinkError>>;
     fn report(
         &self,
@@ -193,11 +195,14 @@ impl Task {
 
     /// Ask the hub before an act outside, such as a message or a payment. The
     /// act may start only after `Ok`. While the hub is away this waits.
+    /// A lost reply is retried within this call. Two calls for the same act
+    /// compete for one grant, even on clones of the same task.
     ///
     /// # Errors
     /// Fails if this run no longer holds the job, the job is stopping, or an
-    /// earlier run may have done the same act.
+    /// earlier call may have done the same act.
     pub async fn begin(&self, act: &str) -> Result<(), Refusal> {
+        let mut attempt = String::new();
         let mut pause = self.shared.pace.pause;
         loop {
             if *self.stop.borrow() {
@@ -213,9 +218,19 @@ impl Task {
             }
             let asked = async {
                 let auth = self.shared.auth()?;
+                // Keep this call's ID across lost answers and key changes.
+                if attempt.is_empty() {
+                    attempt = fresh_id("act").map_err(local)?;
+                }
                 self.shared
                     .link
-                    .begin(auth, self.job.clone(), self.epoch, act.into())
+                    .begin(
+                        auth,
+                        self.job.clone(),
+                        self.epoch,
+                        act.into(),
+                        attempt.clone(),
+                    )
                     .await
             };
             match asked.await {
@@ -479,6 +494,7 @@ impl Worker {
             })
             .collect();
         let poll = Poll {
+            version: Some(env!("CARGO_PKG_VERSION").into()),
             held,
             room,
             wait: self.shared.pace.poll.as_millis() as u64,

@@ -153,7 +153,8 @@ async fn a_direct_question_asks_no_judge_and_carries_what_applies_in_order() {
     let (_, owed) = turn.split_once("that is still open").unwrap();
     assert!(!owed.contains("Backup report"), "{turn}");
     rpc.close();
-    assert!(judge.requests().is_empty());
+    // Once a turn has ended, a judge reads what the message meant for later.
+    assert!(judge.requests().iter().all(reading));
 }
 
 #[test]

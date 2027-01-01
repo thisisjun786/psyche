@@ -6,7 +6,7 @@ use super::{Server, failed, git, home, run};
 use crate::program::Failure;
 use psys_git_sync::{
     checkout::Checkout,
-    github::{GitHub, Offer},
+    github::{GitHub, Offer, OfferError},
     journal::Journal,
     landing::{CheckState, Host as _},
     mirror::{self, Standing},
@@ -228,10 +228,16 @@ impl<'a> Outside<'a> {
     }
 
     /// Offer a pull request on GitHub too, so that its checks run there.
-    pub async fn publish(&mut self, number: i64) -> Result<String, Failure> {
+    pub async fn publish(
+        &mut self,
+        number: i64,
+        confirmed_absent: Option<u64>,
+    ) -> Result<String, Failure> {
         let host = self.place.host()?;
+        let (before, _) = self.pull(number).await?;
+        self.sync(Some(&before.branch)).await?;
+        // Sync can fast-forward the local branch to a newer outside commit.
         let (pull, head) = self.pull(number).await?;
-        self.sync(Some(&pull.branch)).await?;
         let offer = Offer {
             branch: &pull.branch,
             commit: &head,
@@ -239,8 +245,15 @@ impl<'a> Outside<'a> {
             title: &pull.issue.title,
             body: &pull.issue.body,
         };
-        let opened = host.offer(&mut self.journal, &self.place.url, &offer).await;
-        let there = opened.map_err(failed)?;
+        let opened = host
+            .offer_after(&mut self.journal, &self.place.url, &offer, confirmed_absent)
+            .await;
+        let there = opened.map_err(|error| match error {
+            OfferError::Unconfirmed { id } => failed(format!(
+                "check GitHub for open and closed pull requests from {}. Only if none was created, repeat publish with --confirmed-absent {id}", pull.branch
+            )),
+            other => failed(other),
+        })?;
         let (owner, name) = self.place.github.as_ref().expect("its host was found");
         let note = format!("https://github.com/{owner}/{name}/pull/{there}");
         if !pull.issue.remarks.iter().any(|remark| remark.body == note) {

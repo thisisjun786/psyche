@@ -89,9 +89,11 @@ async fn finished(seat: &dyn RecordReader, owner: &Owner) -> Result<HashSet<Step
     }
 }
 
-/// UTC dates for journal lines. Each complete Gregorian cycle spans 146097 days.
-fn day(at: At) -> String {
-    let days = at.0 / 86_400_000;
+/// The date where the person was when they wrote the line, or in UTC if nobody
+/// recorded that. Each complete Gregorian cycle spans 146097 days.
+fn day(at: At, utc_offset_min: Option<i32>) -> String {
+    let shift = i64::from(utc_offset_min.unwrap_or_default()) * 60_000;
+    let days = at.0.saturating_add_signed(shift) / 86_400_000;
     let mut year = 1970 + days / 146097 * 400;
     let mut left = days % 146097;
     loop {

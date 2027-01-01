@@ -663,6 +663,9 @@ fn a_wrong_kind_of_work_is_noticed_after_the_turn_and_noted_beside_later_message
     let writer = MockGateway::concurrent(move |request| {
         let input = request.body["input"].to_string();
         if request.body["text"]["format"]["type"] == "json_schema" {
+            if reading(&request.body) {
+                return read_as(&request.body, |_| None);
+            }
             let questions = request.body["text"]["format"]["schema"]["properties"]
                 .as_object()
                 .unwrap();
@@ -755,6 +758,9 @@ fn a_mix_up_judged_after_the_case_changed_stays_out_of_the_new_case() {
             if !judge.load(Ordering::Relaxed) {
                 return Reply::Busy(0);
             }
+            if reading(&request.body) {
+                return read_as(&request.body, |_| None);
+            }
             let questions = format["schema"]["properties"].as_object().unwrap();
             let answers = questions
                 .keys()
@@ -798,7 +804,132 @@ fn a_mix_up_judged_after_the_case_changed_stays_out_of_the_new_case() {
         (input.contains("work of the kind code") || Instant::now() > end).then_some(input)
     });
     let noted = noted.unwrap();
-    assert_eq!(noted.matches("work of the kind code").count(), 1, "{noted}");
-    let hint = &noted[noted.find("work of the kind code").unwrap()..];
-    assert!(hint.contains("Treat the second as writing"), "{hint}");
+    // A fast judge puts the hint beside more than one message.
+    for hint in noted.split("work of the kind code").skip(1) {
+        let hint = hint.split("\"}").next().unwrap();
+        assert!(hint.contains("Treat the second as writing"), "{hint}");
+    }
+}
+
+#[test]
+fn words_without_a_command_correct_the_agent_and_take_it_back() {
+    const ASKED: &str = "표 쓰지 말고 짧은 불릿으로만 답해";
+    const AGAIN: &str = "이제 표 써도 돼";
+    let root = tempfile::tempdir().unwrap();
+    let writer = MockGateway::answering(|request| {
+        if request.body["text"]["format"]["type"] != "json_schema" {
+            return Reply::Raw(answer());
+        }
+        read_as(&request.body, |question| {
+            let ends = question.contains("Does their new message end it");
+            let about = |words: &str| question.contains(&format!("Sentence: \\\"{words}"));
+            if ends && question.contains(&format!("New message: \\\"{AGAIN}")) {
+                Some(json!({"yes":0.95}))
+            } else if about(ASKED) {
+                Some(json!({"choice":"correction","confidence":0.95}))
+            } else {
+                None
+            }
+        })
+    });
+    let mut command = command_to(root.path(), &writer.base_url());
+    command.env("PSYCHE_FEELINGS", "off");
+    let mut rpc = Rpc::open(command, "desk");
+    let kept = |rpc: &mut Rpc, count: usize| {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let rules = rpc.ask(json!({"type":"rules"}))["rules"].clone();
+            let engine = rpc.ask(json!({"type":"debug"}))["pieria"].clone();
+            let read = engine.get("waiting").is_some_and(|waiting| *waiting == 0);
+            if read && rules.as_array().unwrap().len() == count {
+                return (rules, engine);
+            }
+            assert!(Instant::now() < end, "never {count}: {rules} {engine}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    // An ordinary task leaves nothing, and the engine still shows that it read it.
+    rpc.say("이 버그 항상 나는데 고쳐줘");
+    let (_, engine) = kept(&mut rpc, 0);
+    assert_eq!(
+        (&engine["messages"], &engine["noticed"]),
+        (&json!(1), &json!(0))
+    );
+    assert!(engine["latest"].is_object(), "{engine}");
+
+    rpc.say(ASKED);
+    let (rules, engine) = kept(&mut rpc, 1);
+    assert_eq!(rules[0]["change"], ASKED, "{rules}");
+    assert_eq!(rules[0]["state"], "case_only", "nobody approved it");
+    assert_eq!(
+        (&engine["messages"], &engine["noticed"]),
+        (&json!(2), &json!(1))
+    );
+    assert_eq!(engine["correction"], ASKED);
+    let last = |words: &str| {
+        let requests = writer.requests().into_iter().map(|r| r.body.clone());
+        let mut chat = requests.filter(|b| b["text"]["format"]["type"] != "json_schema");
+        steers(&chat.next_back().unwrap(), words, ASKED)
+    };
+    rpc.say("Go on.");
+    assert!(last("Go on."));
+    rpc.say(AGAIN);
+    kept(&mut rpc, 0);
+    rpc.say("And now?");
+    assert!(!last("And now?"));
+}
+
+/// Moirai and Pieria can both hold what one message said.
+#[tokio::test]
+async fn correcting_a_memory_by_tool_also_ends_the_rule_from_the_same_words() {
+    use psys_outlets::{Owner, commit::RecordReader};
+    let root = tempfile::tempdir().unwrap();
+    let said = |words: &str, tool: &str, args: Value| {
+        let call = message(&json!({
+            "type":"function_call","call_id":"save","name":tool,"arguments":args.to_string()
+        }));
+        let gateway = Gateway::new(vec![call, answer()]);
+        let output = command(root.path(), &gateway)
+            .env("PSYCHE_ENGINES", "pieria,moirai")
+            .env("PSYCHE_MIND", "off")
+            .env("PSYCHE_CONTACTS", "off")
+            .env("PSYCHE_FEELINGS", "off")
+            .args(["run", "--model", "fixture", "--session", tool])
+            .args(["--allow", "remember,correct", words])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    let rules = || {
+        let writer = writer();
+        let mut rpc = Rpc::open(command(root.path(), &writer), "look");
+        rpc.ask(json!({"type":"rules"}))["rules"].clone()
+    };
+    let old = "From now on, always use pnpm";
+    said(
+        old,
+        "remember",
+        json!({"quote":"always use pnpm","scope":"personal"}),
+    );
+    assert_eq!(rules()[0]["change"], old);
+
+    let path = root.path().join("sessions/engines.json");
+    let seat = psys_runtime::drive::seat::FileSeat::open(&path).unwrap();
+    let owner = Owner::new("psyche", "local", "core").unwrap();
+    let record = seat.read("moirai", &owner, 0, 10).await.unwrap();
+    let record = record
+        .iter()
+        .rfind(|r| r.proposal.kind == "memory")
+        .unwrap();
+    let body: Value = serde_json::from_str(&record.proposal.body.0).unwrap();
+    let fact = &body["facts"][0];
+    let place = json!({"record":record.seq,"message":fact["message"],
+        "start":fact["start"],"end":fact["end"]});
+    drop(seat);
+    said(
+        "No, we use bun here",
+        "correct",
+        json!({"old":place,"quote":"we use bun here"}),
+    );
+    assert_eq!(rules(), json!([]), "pnpm must not stand beside bun");
 }

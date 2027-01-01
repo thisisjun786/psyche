@@ -4,7 +4,7 @@
 use crate::{
     key::{Digest, Secret},
     ledger::{BODY, Error},
-    records::{Body, Offer, Report},
+    records::{Body, Exit, Offer, Report},
     sqlite::{failed, open},
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -236,12 +236,25 @@ impl Spool {
     pub fn push(&self, job: &str, epoch: u64, body: &Body) -> Result<bool, Error> {
         let mut line = text(body)?;
         if line.len() > BODY {
-            let Body::Finished { ok, .. } = body else {
-                return Err(Error::Store("the report is too large".into()));
-            };
             // The work is over either way, so the hub has to hear of it.
-            let result = json!({"error": "the result is too large", "succeeded": ok});
-            line = text(&Body::Finished { ok: false, result })?;
+            line = match body {
+                Body::Finished { ok, .. } => {
+                    let result = json!({"error": "the result is too large", "succeeded": ok});
+                    text(&Body::Finished { ok: false, result })?
+                }
+                Body::Terminated { exit } => {
+                    // JSON can use six bytes for one control byte. Leave room
+                    // for the rest of the exit and cut only between characters.
+                    let note = exit.note.as_deref().unwrap_or_default();
+                    let prefix = &note[..note.floor_char_boundary(BODY / 8)];
+                    let exit = Exit {
+                        note: Some(format!("{prefix}…")),
+                        ..*exit
+                    };
+                    text(&Body::Terminated { exit })?
+                }
+                _ => return Err(Error::Store("the report is too large".into())),
+            };
         }
         let epoch = number(epoch)?;
         let mut db = self.db();

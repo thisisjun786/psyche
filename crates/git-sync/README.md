@@ -44,8 +44,17 @@ match mirror::sync(&here, &mut journal, "github.com/harbor/log", "main", Some(&o
 
 The journal holds each act before it is sent ([0004](../../docs/decisions/0004-check-before-retry.md)). One
 without an ending has an unknown outcome. The next `sync` or `GitHub::offer` asks the host what happened
-before it does anything, so a push or a pull request is never repeated blindly. Keep the file outside
-backups. A restored database must not forget what already went out.
+before it sends anything else. A pull request that was closed while its answer was lost still
+counts as opened. Recovery returns its number. Only a new offer after recovery can create another.
+Each new offer carries a random identifier in an HTML comment in the pull request body.
+This lets recovery find the original even after another request uses the same branch and commit.
+If the identifier is missing or was edited out, the act stays open. Once the host confirms that no request
+was created, the caller can record `Ending::DidNotHappen` with `Journal::end`.
+
+A confirmed push with a failed journal write returns `MirrorError::Sent` with the commit.
+An unconfirmed push returns `Standing::Unknown`. After a write error, reopen the journal before
+syncing again. Reopening discards an incomplete final line. Keep the file outside backups.
+A restored database must not forget what already went out.
 
 ## Push and merge
 

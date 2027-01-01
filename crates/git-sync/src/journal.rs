@@ -42,14 +42,24 @@ pub enum Ending {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Line {
-    Begun { id: u64, act: Act },
-    Ended { id: u64, how: Ending },
+    Begun {
+        id: u64,
+        act: Act,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pull_marker: Option<String>,
+    },
+    Ended {
+        id: u64,
+        how: Ending,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum JournalError {
     #[error("another program is talking to the outside host")]
     Busy,
+    #[error("reopen the journal after a failed write")]
+    Reopen,
     #[error("the journal of outward acts is damaged at line {0}")]
     Damaged(usize),
     #[error(transparent)]
@@ -60,8 +70,9 @@ pub enum JournalError {
 #[derive(Debug)]
 pub struct Journal {
     file: File,
+    failed: bool,
     next: u64,
-    open: BTreeMap<u64, Act>,
+    open: BTreeMap<u64, (Act, Option<String>)>,
 }
 
 impl Journal {
@@ -93,9 +104,13 @@ impl Journal {
             }
             whole += read as u64;
             match serde_json::from_slice(&text).map_err(|_| JournalError::Damaged(number))? {
-                Line::Begun { id, act } => {
+                Line::Begun {
+                    id,
+                    act,
+                    pull_marker,
+                } => {
                     next = next.max(id + 1);
-                    open.insert(id, act);
+                    open.insert(id, (act, pull_marker));
                 }
                 Line::Ended { id, .. } => drop(open.remove(&id)),
             }
@@ -105,14 +120,25 @@ impl Journal {
         file.seek(io::SeekFrom::End(0))?;
         file.sync_all()?;
         File::open(parent)?.sync_all()?;
-        Ok(Self { file, next, open })
+        Ok(Self {
+            file,
+            next,
+            open,
+            failed: false,
+        })
     }
 
     fn append(&mut self, line: &Line) -> Result<(), JournalError> {
+        if self.failed {
+            return Err(JournalError::Reopen);
+        }
         let mut text = serde_json::to_vec(line).map_err(io::Error::from)?;
         text.push(b'\n');
+        // Only open() can tell a complete line from a torn one after an error.
+        self.failed = true;
         self.file.write_all(&text)?;
         self.file.sync_all()?;
+        self.failed = false;
         Ok(())
     }
 
@@ -121,18 +147,38 @@ impl Journal {
     /// # Errors
     /// Fails if the disk does not confirm the line. Then send nothing.
     pub fn begin(&mut self, act: Act) -> Result<u64, JournalError> {
+        self.begin_marked(act, None)
+    }
+
+    pub(crate) fn pull_marker(&self, id: u64) -> Option<&str> {
+        self.open[&id].1.as_deref()
+    }
+
+    pub(crate) fn begin_marked(
+        &mut self,
+        act: Act,
+        pull_marker: Option<String>,
+    ) -> Result<u64, JournalError> {
         let id = self.next;
-        let line = Line::Begun { id, act };
+        let line = Line::Begun {
+            id,
+            act,
+            pull_marker,
+        };
         self.append(&line)?;
         self.next += 1;
-        if let Line::Begun { act, .. } = line {
-            self.open.insert(id, act);
+        if let Line::Begun {
+            act, pull_marker, ..
+        } = line
+        {
+            self.open.insert(id, (act, pull_marker));
         }
         Ok(id)
     }
 
     /// # Errors
-    /// Fails if the disk does not confirm the line. The act then stays open.
+    /// On a write error the act stays open in memory. Reopen the journal to
+    /// recover complete lines before recording anything else.
     pub fn end(&mut self, id: u64, how: Ending) -> Result<(), JournalError> {
         self.append(&Line::Ended { id, how })?;
         self.open.remove(&id);
@@ -142,8 +188,8 @@ impl Journal {
     /// Acts at `place` whose outcome nobody knows yet.
     #[must_use]
     pub fn unsettled(&self, place: &str) -> Vec<(u64, Act)> {
-        let here = self.open.iter().filter(|(_, act)| act.place == place);
-        here.map(|(id, act)| (*id, act.clone())).collect()
+        let here = self.open.iter().filter(|(_, (act, _))| act.place == place);
+        here.map(|(id, (act, _))| (*id, act.clone())).collect()
     }
 }
 
@@ -166,6 +212,44 @@ mod tests {
             before: None,
             commit: "1".repeat(40),
         }
+    }
+
+    #[test]
+    fn a_failed_ending_never_gets_another_line_appended_to_its_fragment() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("outward");
+        let mut journal = Journal::open(&path).unwrap();
+        let id = journal.begin(act("one")).unwrap();
+        journal.file.write_all(br#"{"ended":{"id":"#).unwrap();
+        // Fail the write, then restore a writable descriptor on the same handle.
+        let writable = std::mem::replace(&mut journal.file, File::open(&path).unwrap());
+        let pushed = crate::checkout::Pushed {
+            branch: "one".into(),
+            before: None,
+            commit: act("one").commit,
+        };
+        let sent = crate::mirror::record_sent(&mut journal, id, pushed);
+        assert!(
+            matches!(sent, Err(crate::mirror::MirrorError::Sent { commit, .. })
+            if commit == act("one").commit)
+        );
+        journal.file = writable;
+        assert_eq!(journal.unsettled("host/repo"), [(id, act("one"))]);
+        assert!(matches!(
+            journal.begin(act("two")),
+            Err(JournalError::Reopen)
+        ));
+        drop(journal);
+        let mut reopened = Journal::open(&path).unwrap();
+        assert_eq!(reopened.unsettled("host/repo"), [(id, act("one"))]);
+        reopened.end(id, Ending::Happened).unwrap();
+        drop(reopened);
+        assert!(
+            Journal::open(&path)
+                .unwrap()
+                .unsettled("host/repo")
+                .is_empty()
+        );
     }
 
     #[test]

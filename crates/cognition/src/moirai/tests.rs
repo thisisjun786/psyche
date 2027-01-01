@@ -989,3 +989,18 @@ fn recall_runs_on_a_handle_that_cannot_write() {
     let owner = Owner::new("product", "person", "agent").unwrap();
     silent(&Recall::new(Arc::new(ReadOnly)), &owner, &context());
 }
+
+#[test]
+fn a_date_is_the_persons_own_day() {
+    // 2026-12-31 20:30 UTC is already the new year in Seoul.
+    let at = super::At(1_798_749_000_000);
+    for (offset, date) in [
+        (None, "2026-12-31"),
+        (Some(0), "2026-12-31"),
+        (Some(540), "2027-01-01"),
+        (Some(-300), "2026-12-31"),
+    ] {
+        assert_eq!(super::day(at, offset), date, "{offset:?}");
+    }
+    assert_eq!(super::day(super::At(0), Some(-300)), "1970-01-01");
+}

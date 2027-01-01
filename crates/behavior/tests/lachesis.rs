@@ -15,7 +15,7 @@ use psys_behavior::{
 use psys_outlets::{
     At, Cancel, Json, Owner,
     commit::*,
-    judgment::Judgment,
+    judgment::{FallbackReason, Judgment, Primitive},
     outlets::{Cx, HeardIn, Plugs},
     projection::{self, MemoryProjection, sync},
     seat::SessionSeat,
@@ -23,7 +23,7 @@ use psys_outlets::{
     stream::{EngineId, Scope},
 };
 use psys_types::Note;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use support::*;
 
 const HOUR: u64 = 60 * MINUTE;
@@ -1380,5 +1380,193 @@ fn a_feeling_that_was_half_written_is_finished_once() {
             1,
             "a cleared mood stays away"
         );
+    });
+}
+
+#[test]
+fn a_judge_reads_a_yes_that_no_fixed_rule_knows() {
+    block(async {
+        for (option, applies) in [(0, true), (1, false), (2, false)] {
+            let desk = Desk::new();
+            let judge = Script::new(move |q| {
+                Ok(match &q.primitive {
+                    _ if q.prompt.contains(AGREES) => pick(option),
+                    Primitive::Choice { .. } => pick(2),
+                    _ => Judgment::Noul { yes: 0.0 },
+                })
+            });
+            let here = Agent::open(&desk, "one", &judge, settings("ada", None)).await;
+            let habits = here.engine.habits.clone().unwrap();
+            habits.offer(&[taste()]).await.unwrap();
+            *here.talk.answered.lock().unwrap() = Some("Hello!".into());
+            here.say("Sum this").await;
+            let asked = "Shall I keep “I like tables with units” as a rule?";
+            *here.talk.answered.lock().unwrap() = Some(asked.into());
+            here.say("그거 마음에 드네, 쭉 그렇게 가자").await;
+            assert!(!habits.list().await.unwrap().rules[0].applies);
+            here.engine.after_turn(&Cancel::default()).await.unwrap();
+            let rules = habits.list().await.unwrap().rules;
+            assert_eq!(rules.iter().any(|rule| rule.applies), applies, "{option}");
+        }
+    });
+}
+
+#[test]
+fn a_judge_recognizes_a_promise_and_a_cancellation_in_other_words() {
+    block(async {
+        let desk = Desk::new();
+        let judge = Script::new(|q| {
+            let yes = q.prompt.contains("다시 볼게요") && !q.prompt.contains("call this promise")
+                || q.prompt.contains("call this promise") && q.prompt.contains("그 얘긴 없던 걸로");
+            Ok(match &q.primitive {
+                Primitive::Choice { .. } => pick(2),
+                _ => Judgment::Noul {
+                    yes: f32::from(u8::from(yes)),
+                },
+            })
+        });
+        let here = Agent::open(&desk, "one", &judge, settings("ada", None)).await;
+        let room = here.engine.room.as_ref().unwrap();
+        let open = || async { room.view().await.unwrap().promised };
+        let keep = |answer: &'static str, id: &'static str| async move {
+            let from = [line(id)];
+            let booked = room.keep_word((answer, At(NOON)), "빌드 봐줘", &from).await;
+            booked.unwrap()
+        };
+        // What came before a promise cannot call it off.
+        room.heard("그 얘긴 없던 걸로").await.unwrap();
+        // A fixed rule takes none of these. The judge takes the one promise.
+        assert_eq!(keep("5분 뒤에 다시 볼게요.", "one/a").await, 0);
+        assert_eq!(keep("기차는 20분 뒤에 떠나요.", "one/b").await, 0);
+        assert!(here.engine.after_turn(&Cancel::default()).await.unwrap());
+        assert_eq!(open().await, 1);
+        // The same answer, read again, asks nobody and books nothing.
+        let asked = judge.calls();
+        assert_eq!(keep("5분 뒤에 다시 볼게요.", "one/a").await, 0);
+        assert!(!here.engine.after_turn(&Cancel::default()).await.unwrap());
+        assert_eq!(judge.calls(), asked);
+
+        for (words, left) in [("테스트도 돌려줘", 1), ("그 얘긴 없던 걸로", 0)] {
+            room.heard(words).await.unwrap();
+            here.engine.after_turn(&Cancel::default()).await.unwrap();
+            assert_eq!(open().await, left, "{words}");
+        }
+        assert!(shown(&desk, &here, NOON + HOUR).await.is_empty());
+
+        // A plain cancellation also takes what the judge has yet to read.
+        assert_eq!(keep("10분 뒤에 다시 볼게요.", "one/c").await, 0);
+        let answer = "네. 10분 뒤에 다시 볼게요.";
+        *here.talk.answered.lock().unwrap() = Some(answer.into());
+        room.heard("아 됐어 취소해").await.unwrap();
+        assert!(!here.engine.after_turn(&Cancel::default()).await.unwrap());
+        assert_eq!(open().await, 0);
+    });
+}
+
+#[test]
+fn a_cancellation_in_other_words_counts_before_the_judge_has_read_the_promise() {
+    block(async {
+        let desk = Desk::new();
+        let judge = Script::new(|q| {
+            let off = q.prompt.contains("call this promise");
+            let yes = match off {
+                true => q.prompt.contains("그 얘긴 없던 걸로"),
+                false => q.prompt.contains("다시 볼게요"),
+            };
+            Ok(match &q.primitive {
+                Primitive::Choice { .. } => pick(2),
+                _ => Judgment::Noul {
+                    yes: f32::from(u8::from(yes)),
+                },
+            })
+        });
+        let here = Agent::open(&desk, "one", &judge, settings("ada", None)).await;
+        let room = here.engine.room.as_ref().unwrap();
+        let keep = |answer: &'static str, id: &'static str| async move {
+            let from = [line(id)];
+            let booked = room.keep_word((answer, At(NOON)), "빌드 봐줘", &from).await;
+            assert_eq!(booked.unwrap(), 0);
+        };
+        keep("5분 뒤에 다시 볼게요.", "one/a").await;
+        assert!(here.engine.after_turn(&Cancel::default()).await.unwrap());
+        // It means the latest promise, not the one that is booked, and a
+        // statement that is no promise does not stand in its way.
+        keep("30분 뒤에 다시 볼게요.", "one/b").await;
+        keep("기차는 50분 뒤에 떠나요.", "one/c").await;
+        room.heard("그 얘긴 없던 걸로").await.unwrap();
+        assert!(!here.engine.after_turn(&Cancel::default()).await.unwrap());
+        assert_eq!(room.view().await.unwrap().promised, 1);
+        here.engine.after_turn(&Cancel::default()).await.unwrap();
+        assert_eq!(room.view().await.unwrap().promised, 1);
+    });
+}
+
+#[test]
+fn a_plain_cancellation_ends_one_promise_booked_or_not() {
+    block(async {
+        // Whether a judge reads the waiting statements, which of them are
+        // promises, and what is left of the booked one and of those.
+        for (answers, promises, left) in [
+            (true, &["30분", "50분"][..], 2),
+            (true, &["30분"], 1),
+            (true, &[], 0),
+            (false, &[], 0),
+        ] {
+            let desk = Desk::new();
+            let judge = Script::new(move |q| {
+                if !answers {
+                    return Err(FallbackReason::Unconfigured);
+                }
+                let yes = promises.iter().any(|when| q.prompt.contains(when));
+                Ok(match &q.primitive {
+                    Primitive::Choice { .. } => pick(2),
+                    _ => Judgment::Noul {
+                        yes: f32::from(u8::from(yes)),
+                    },
+                })
+            });
+            let here = Agent::open(&desk, "one", &judge, settings("ada", None)).await;
+            let room = here.engine.room.as_ref().unwrap();
+            let keep = |answer: &'static str, id: &'static str| async move {
+                let from = [line(id)];
+                let booked = room.keep_word((answer, At(NOON)), "빌드 봐줘", &from).await;
+                booked.unwrap()
+            };
+            assert_eq!(keep("I'll remind you in 10 minutes.", "one/a").await, 1);
+            assert_eq!(keep("30분 뒤에 다시 볼게요.", "one/b").await, 0);
+            assert_eq!(keep("50분 뒤에 다시 볼게요.", "one/c").await, 0);
+            room.heard("cancel the reminder").await.unwrap();
+            // What the answer to it promises was never meant.
+            assert_eq!(keep("I'll remind you in 2 hours.", "one/d").await, 1);
+            here.engine.after_turn(&Cancel::default()).await.unwrap();
+            let view = room.view().await.unwrap();
+            assert_eq!(view.promised, left + 1, "{answers} {promises:?}");
+        }
+    });
+}
+
+#[test]
+fn a_plain_cancellation_holds_while_the_judge_still_reads_the_promise() {
+    block(async {
+        let desk = Desk::new();
+        let room = Arc::new(OnceLock::new());
+        let seen = room.clone();
+        let judge = Script::new(move |q| {
+            let room: &Arc<psys_behavior::contacts::Room> = seen.get().unwrap();
+            block(room.heard("cancel the reminder")).unwrap();
+            Ok(match &q.primitive {
+                Primitive::Choice { .. } => pick(2),
+                _ => Judgment::Noul { yes: 1.0 },
+            })
+        });
+        let here = Agent::open(&desk, "one", &judge, settings("ada", None)).await;
+        room.set(here.engine.room.clone().unwrap()).ok().unwrap();
+        let room = room.get().unwrap();
+        let from = [line("one/a")];
+        let said = ("5분 뒤에 다시 볼게요.", At(NOON));
+        room.keep_word(said, "빌드 봐줘", &from).await.unwrap();
+        here.engine.after_turn(&Cancel::default()).await.unwrap();
+        here.engine.after_turn(&Cancel::default()).await.unwrap();
+        assert_eq!(room.view().await.unwrap().promised, 0);
     });
 }

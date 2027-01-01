@@ -44,9 +44,14 @@ shows the host connections with a file seat and an in-memory index.
 
 Pass an `ExtractSourceFilter` to `Engine::with_extract_sources`:
 
-- `All`, the default, shows every line in full.
-- `PersonAndActions` shortens only the agent's own replies, to about 40
-  tokens. It keeps the opening and the end word for word around `[…]`, so
+- `WithoutLookups`, the default, shows every line in full except what a tool
+  merely looked up: `find`, `grep`, `ls`, `read`, `look_back`, and a `shell`
+  command in which every program only prints. Any other tool shows one line: what
+  it was asked to do and what came of it, such as
+  `cargo test → test result: ok. 12 passed`.
+- `All` shows every line in full.
+- `PersonAndActions` leaves out the same as `WithoutLookups` and shortens the
+  agent's own replies to about 40 tokens. It keeps the opening and the end word for word around `[…]`, so
   that an accepted offer still has something to refer to. The person, other
   speakers, session background and settled actions stay in full.
 - `PersonOnly` shows only the person's lines. The model cannot cite another.
@@ -57,8 +62,24 @@ The filter changes the request alone. Lines keep their numbers, a claim cites
 bytes of the original, and a step still depends on every line it settles, so
 withdrawal and workspace isolation work as before. Indexing and recall read
 the originals. A settled line is not read again after the filter changes.
-`FromStr` reads the names `all`, `person_and_actions`, `person_only` and `none`.
+`FromStr` reads the names `without_lookups`, `all`, `person_and_actions`, `person_only` and `none`.
 What each filter does to recall and answers has not been measured.
+
+Whatever the filter, recall and openings leave out statements that an earlier
+version drew from a lookup. Their records stay. A result that the current
+conversation still shows does not return as a statement either.
+
+The first request for a run also shows up to two lines right before it, from the
+run before it in the same conversation, as `context_only`. They explain a reply
+such as "do that" and cannot be cited. None is shown across a compaction or after
+its withdrawal. The fixed instructions and the schema are the same bytes for
+every request, and what differs, such as `limit`, is part of the input.
+
+A search by meaning drops hits below `Embed::floor` of the model that embedded
+the question, so that a greeting does not recall the nearest of everything. A
+model without a measured floor drops none. A reranker drops what it scores at or
+below `Judge::floor`. Recall also offers it other words of the speaker it found.
+They stay only if they score closer to the best match than to that floor.
 
 ## Keep withdrawn rules out
 

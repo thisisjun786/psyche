@@ -398,9 +398,14 @@ themselves. For files of Git LFS, its client has to be installed where they run,
 
 **Another host is optional.** `psyche git link app harbor/app` names a repository on GitHub, and `psyche git sync app`
 brings the main branch in step with the sign-in your `git` already has. It only adds commits there. If both sides have
-new ones, nothing is sent: theirs arrive on `outside/main` for a normal pull request here. `publish` offers a pull
-request there, and `checks` records how GitHub Actions went on its exact commit. An act whose answer was lost is
-looked up before it is tried again. The three lines of a large file go there without its content.
+new ones, nothing is sent. Their commits arrive on `outside/main` for a normal pull request here.
+For a large file, only its three-line pointer goes to the other host. The content stays in the large-file store.
+
+`publish` syncs the branch and offers the resulting commit. `checks` records how GitHub Actions went on that commit.
+If a reply is lost, `publish` looks up the request before trying again. If the request has since been closed,
+you get its link. If GitHub still shows no matching request, check both open and closed requests yourself.
+Only after confirming that no request was created, repeat `publish` with `--confirmed-absent ID`
+using the attempt number in the message.
 
 The repositories are in `PSYCHE_HOME/git`, and their issues in the database, which is the managed one unless
 `PSYCHE_SEAT_POSTGRES` names another. Once [backups](#recover-a-postgresql-installation) are set up, they move to `git` in the live data, a link
@@ -745,11 +750,13 @@ conversation is not repeated, only what was said and learned there.
 
 After a conversation, a background model extracts memories from it. Set
 `PSYCHE_EXTRACT_SOURCE_FILTER` to choose what that model reads. The default is
-`all`. `person_and_actions` shortens the agent's own replies to about 40 tokens
-and keeps everything else. `person_only` reads only your messages. `none` turns
+`without_lookups`. It leaves out searches, listings and files that the agent
+merely read, shows one line for any other tool, and keeps what you said. `all` reads those
+too. `person_and_actions` shortens the agent's own replies to about 40 tokens
+and keeps everything else that `without_lookups` keeps. `person_only` reads only your messages. `none` turns
 extraction off. The conversation stays searchable and `remember` works with
-every value. The filters other than `all` are for comparison. Their effect on
-answers has not been measured. The setting does not apply with
+every value. `person_and_actions`, `person_only` and `none` are for comparison.
+Their effect on answers has not been measured. The setting does not apply with
 `PSYCHE_MIND=off`.
 
 The core sends chat and delegated turns to the session model. Set
@@ -940,6 +947,14 @@ later conversation with the same task and recipient until the person withdraws
 it, and `/rules` lists it as `lasting`. Questions and quotations are ignored. A
 request for one time only, such as "Just this once, answer in French",
 "Summarize this PR" or "이번만 표로 정리해줘", is never kept.
+
+After each turn the judge described below also reads what your message meant, so
+any wording counts. "또 표 썼네" is kept as a first correction in its own case.
+"이제 표 써도 돼" ends a rule, and a yes in your own words approves one that the agent
+asked about. What replaces a lasting rule lasts as well. This is one short
+background call for each message, and the answer never waits for it. Where no
+judge answers, only the plain wordings above count. When you correct a memory,
+a rule from the same words ends with it.
 
 The same correction in slightly different words counts as one rule, for example
 "Don't use emoji" and "Please do not use emoji". After a turn, the judge described
@@ -1482,7 +1497,9 @@ names it.
 
 The model can read the state of its own engines with `engine_status`: this
 session and its workers, memory, corrections and check-ins, and the world. It is
-what `/debug` shows in the full screen, without names or text from memory. The
+what `/debug` shows in the full screen, without names or text from memory. For
+corrections it counts the messages read, the corrections noticed without a
+command and the messages that still wait for the judge. The
 tool changes nothing and needs no approval, and no turn carries the state unless
 the model asks. The full screen adds one line on its own only when an engine
 fails several times in a row or gives up on a step. A product

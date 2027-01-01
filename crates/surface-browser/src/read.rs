@@ -13,6 +13,7 @@ pub struct Frame {
     pub document: String,
     /// The frame that holds it.
     pub parent: Option<String>,
+    pub address: String,
 }
 
 /// Every frame of `Page.getFrameTree`, the page first.
@@ -33,6 +34,7 @@ pub fn frames(answer: &Value) -> Vec<Frame> {
             id,
             document,
             parent,
+            address: text(&frame["url"]),
         });
     }
     found
@@ -168,6 +170,31 @@ pub fn documents(root: &Value) -> HashMap<&str, &Value> {
         }
         for part in ["children", "shadowRoots"] {
             next.extend(node[part].as_array().into_iter().flatten());
+        }
+    }
+    found
+}
+
+/// The elements in `DOM.getDocument` that hold a frame which is not among `frames`, each
+/// with the frame whose document it stands in.
+pub fn outside<'a>(root: &'a Value, frames: &'a [Frame]) -> Vec<(&'a Value, &'a Frame)> {
+    let mut found = Vec::new();
+    let mut next: Vec<_> = frames.first().map(|top| (root, top)).into_iter().collect();
+    while let Some((node, holder)) = next.pop() {
+        let name = node["nodeName"].as_str().unwrap_or_default();
+        let id = node["frameId"].as_str();
+        if id.is_some() || name.eq_ignore_ascii_case("iframe") || name.eq_ignore_ascii_case("frame")
+        {
+            match frames.iter().find(|frame| id == Some(&*frame.id)) {
+                Some(inside) => {
+                    next.extend(node.get("contentDocument").map(|root| (root, inside)));
+                }
+                None => found.push((node, holder)),
+            }
+        }
+        for part in ["children", "shadowRoots"] {
+            let below = node[part].as_array().into_iter().flatten();
+            next.extend(below.rev().map(|node| (node, holder)));
         }
     }
     found

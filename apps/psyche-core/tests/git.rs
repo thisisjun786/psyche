@@ -605,6 +605,7 @@ fn github(
     let url = format!("http://{}", server.local_addr().unwrap());
     std::thread::spawn(move || {
         let mut opened = false;
+        let mut drop_first = true;
         for stream in server.incoming() {
             let mut stream = stream.unwrap();
             let mut input = BufReader::new(stream.try_clone().unwrap());
@@ -627,6 +628,9 @@ fn github(
                     "app":{"slug":"github-actions"}})
             };
             let body = if first.starts_with("POST") {
+                if std::mem::take(&mut drop_first) {
+                    continue;
+                }
                 opened = true;
                 json!({"number": 7})
             } else if first.contains("/check-runs") {
@@ -701,12 +705,36 @@ fn a_counterpart_elsewhere_only_gets_more_commits() {
     *commit.lock().unwrap() = here.commit("work", "d", "4");
     here.git(&["push", "work"]);
     here.git(&["pull", "open", "app", "more", "More"]);
-    let offered = here.git(&["publish", "app", "2"]);
+    // The outside branch advances after the local pull opens. Publishing takes
+    // that commit in before making the offer.
+    here.plain("work", &["push", "-q", "../there.git", "more"]);
+    let advanced = here.commit("work", "e", "5");
+    here.plain("work", &["push", "-q", "../there.git", "more"]);
+    *commit.lock().unwrap() = advanced.clone();
+    here.refused(&["publish", "app", "2"]);
+    let pending = here.refused(&["publish", "app", "2"]);
+    let posts = |line: &&String| line.starts_with("POST");
+    assert_eq!(asked.lock().unwrap().iter().filter(posts).count(), 1);
+    assert_eq!(here.head("app", 2), advanced);
+    let journal = fs::read_to_string(here.at("home/git-outside/app.jsonl")).unwrap();
+    let offered_act = journal
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|line| line["begun"]["act"]["kind"] == "open_pull")
+        .unwrap();
+    assert_eq!(offered_act["begun"]["act"]["commit"], advanced);
+    let id = offered_act["begun"]["id"].to_string();
+    assert!(
+        pending.contains(&format!("--confirmed-absent {id}")),
+        "{pending}"
+    );
+    here.refused(&["publish", "app", "2", "--confirmed-absent", "999"]);
+    let offered = here.git(&["publish", "app", "2", "--confirmed-absent", &id]);
+    here.refused(&["publish", "app", "2", "--confirmed-absent", &id]);
     assert_eq!(offered, "https://github.com/harbor/log/pull/7");
     // Again finds the same one.
     assert_eq!(here.git(&["publish", "app", "2"]), offered);
-    let posts = |line: &&String| line.starts_with("POST");
-    assert_eq!(asked.lock().unwrap().iter().filter(posts).count(), 1);
+    assert_eq!(asked.lock().unwrap().iter().filter(posts).count(), 2);
     let checks = here.git(&["checks", "app", "2"]);
     assert_eq!(checks, "recorded 1\nstill running: slow");
     let pull = here.git(&["pull", "show", "app", "2"]);

@@ -216,21 +216,25 @@ def test_misnumbered_migration_in_release_interval_fails_against_previous_tag(re
 def test_checkout_migrations_survive_a_release(repo: Path):
     # A shallow checkout may have no prior release tag. Tag the real SQL in isolation.
     _git(repo, "rm", "-q", f"{DIR}/0001_init.sql")
-    migrations = sorted((REPO / DIR).glob("*.sql"))
-    assert migrations
-    (repo / DIR).mkdir(parents=True, exist_ok=True)
-    for migration in migrations:
-        shutil.copyfile(migration, repo / DIR / migration.name)
-    _git(repo, "add", DIR)
+    product = REPO / "crates/storage/migrations"
+    original = sorted((REPO / DIR).glob("*.sql"))
+    schemas = sorted(product.glob("*/*.sql"))
+    assert original and schemas
+    for migration in original + schemas:
+        target = repo / migration.relative_to(REPO)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(migration, target)
+    _git(repo, "add", "crates/storage")
     _commit(repo, {}, "release checkout migrations")
     _git(repo, "tag", "v0.1.0")
     _commit(repo, {}, "release candidate")
     proc = _run(repo)
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert f"all {len(migrations)} migration(s) from v0.1.0 are unchanged" in proc.stdout
-    _commit(repo, {f"{DIR}/{migrations[-1].name}": "-- replaced\n"})
+    assert f"all {len(original) + len(schemas)} migration(s) from v0.1.0 are unchanged" in proc.stdout
+    changed_paths = [str(path.relative_to(REPO)) for path in (original[-1], schemas[-1])]
+    _commit(repo, {path: "-- replaced\n" for path in changed_paths})
     changed = _run(repo)
-    assert changed.returncode == 1 and migrations[-1].name in changed.stdout
+    assert changed.returncode == 1 and all(path in changed.stdout for path in changed_paths)
 
 
 @pytest.mark.parametrize("legacy_dir", ["services/store/migrations", "storage/postgres/migrations", "storage-engine/postgres/migrations"])
@@ -274,3 +278,24 @@ def test_moving_released_migrations_from_legacy_dir_preserves_immutability_check
     assert renamed.returncode == 1, renamed.stdout + renamed.stderr
     assert f"::error file={legacy_dir}/0001_init.sql::" in renamed.stdout
     assert "deleted or renamed" in renamed.stdout
+
+
+@pytest.mark.parametrize("baseline", ["--base", "--tag"])
+def test_applied_files_are_immutable_within_each_schema(repo: Path, baseline: str):
+    root = "crates/storage/migrations"
+    first, second = (f"{root}/{schema}/001.sql" for schema in ("seat", "recall"))
+    named = f"{root}/seat/002_next.sql"
+    _commit(repo, {first: "SELECT 1;", second: "SELECT 1;", named: "SELECT 2;"})
+    _git(repo, "tag", "v1")
+    _commit(repo, {
+        first: None, named: "SELECT 3;", f"{root}/new/001.sql": "SELECT 1;",
+        f"{DIR}/0001_init.sql": "SELECT 4;", f"{root}/recall/002.sql": "DROP TABLE items;",
+        f"{root}/recall/002_other.sql": "SELECT 5;",
+    })
+    proc = _run(repo, baseline, "HEAD^1" if baseline == "--base" else "v1")
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert f"::error file={first}::" in proc.stdout and "deleted or renamed" in proc.stdout
+    assert f"::error file={named}::" in proc.stdout and "modified" in proc.stdout
+    assert f"::error file={DIR}/0001_init.sql::" in proc.stdout
+    assert second not in proc.stdout
+    assert "DROP TABLE" in proc.stdout and "share the number 002" in proc.stdout

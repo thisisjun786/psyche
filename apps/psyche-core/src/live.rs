@@ -1940,14 +1940,17 @@ impl Backend for App {
                 if let Some(route) = &judgments {
                     engine = judgments::attach(route, engine);
                 }
-                if let Some(raw) = std::env::var_os("PSYCHE_PEER_POLICY") {
-                    let policy: PeerPolicy = serde_json::from_slice(raw.as_encoded_bytes())
-                        .map_err(|_| {
-                            Failure::new(Exit::Config, "invalid peer observation policy")
-                        })?;
-                    let policy = rt.block_on(policy.bind(&db, &key, seat.as_ref()))?;
-                    engine = engine.with_dreamer(policy);
-                }
+                let observed = match std::env::var_os("PSYCHE_PEER_POLICY") {
+                    Some(raw) => {
+                        let policy: PeerPolicy = serde_json::from_slice(raw.as_encoded_bytes())
+                            .map_err(|_| {
+                                Failure::new(Exit::Config, "invalid peer observation policy")
+                            })?;
+                        rt.block_on(policy.bind(&db, &key, seat.as_ref()))?
+                    }
+                    None => Dreamer::every(key.owner.clone()),
+                };
+                engine = engine.with_dreamer(observed);
                 // Build the index, or add what a durable one lacks, before the
                 // first lookup, whose time limit is for finding things. That
                 // lookup reports a journal this step could not read.

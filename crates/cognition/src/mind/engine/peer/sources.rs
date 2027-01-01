@@ -82,7 +82,7 @@ impl Engine {
                     && c.rests_on() == row.proposal.made_from
                     && c.evidence
                         .iter()
-                        .any(|q| policy.experiences.contains_key(&q.line))
+                        .any(|q| policy.covers(&q.line))
                 {
                     claims.insert(row.seq, c);
                 }
@@ -106,7 +106,7 @@ impl Engine {
                 l.at <= as_of
                     && l.person
                     && l.of.is_none()
-                    && policy.experiences.contains_key(&l.source)
+                    && policy.covers(&l.source)
             })
             .map(|l| (l.source.clone(), l))
             .collect();
@@ -148,7 +148,7 @@ impl Engine {
         for row in &rows {
             // A synthesis citing several events cannot identify them as one.
             if let [q] = row.claim.evidence.as_slice()
-                && let Some(event) = policy.experiences.get(&q.line)
+                && let Some(event) = policy.experience(row.seq, q)
                 && let Some(peer) = events.insert(event.id, row.seq)
             {
                 links.entry(row.seq).or_default().push(peer);
@@ -174,8 +174,10 @@ impl Engine {
             let Some(line) = lines.get(&q.line) else {
                 continue;
             };
-            let event = &policy.experiences[&q.line];
-            if !policy.sessions.contains(&line.session) {
+            let Some(event) = policy.experience(row.seq, q) else {
+                continue;
+            };
+            if !policy.allows(&line.session) {
                 continue;
             }
             let range = q.start as usize..q.end as usize;

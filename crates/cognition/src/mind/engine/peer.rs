@@ -9,9 +9,9 @@
 mod dream;
 mod sources;
 
-use super::{Engine, NAME, error, kind, moment, record};
+use super::{Engine, NAME, error, kind, ledger::Ledger, moment, record};
 use crate::mind::{
-    claim::{Confidence, Moment, Ref},
+    claim::{Confidence, Moment, Quote, Ref},
     ports::PeerRows,
 };
 use psys_outlets::{
@@ -44,6 +44,8 @@ pub struct Dreamer {
     pub sessions: BTreeSet<String>,
     pub experiences: BTreeMap<Ref, Experience>,
     world: BTreeMap<Ref, Witnessed>,
+    /// Every line of the person counts, without a list of them.
+    every: bool,
     /// Raise after the driver exhausts a step to authorize another attempt.
     pub retry: u32,
 }
@@ -78,8 +80,46 @@ impl Dreamer {
             sessions: BTreeSet::new(),
             experiences: BTreeMap::new(),
             world: BTreeMap::new(),
+            every: false,
             retry: 0,
         }
+    }
+
+    /// Conclude from everything that the person said themselves, in every
+    /// session, with no list from the host. Each line is one experience and
+    /// gives its own reason. Lines that repeat each other count once, and what
+    /// was learned last is the clock.
+    pub fn every(owner: Owner) -> Self {
+        Self {
+            every: true,
+            ..Self::new(owner, At(0))
+        }
+    }
+
+    /// The time of a pass over these records.
+    fn clock(&self, ledger: &Ledger) -> At {
+        let last = ledger.rows.iter().map(|row| row.proposal.at).max();
+        last.filter(|_| self.every).unwrap_or(self.now)
+    }
+
+    fn covers(&self, line: &Ref) -> bool {
+        self.every || self.experiences.contains_key(line)
+    }
+
+    fn allows(&self, session: &str) -> bool {
+        self.every || self.sessions.contains(session)
+    }
+
+    /// What `quote` of the claim `seq` counts as. Without a host to name the
+    /// experience it is known by its claim.
+    fn experience(&self, seq: u64, quote: &Quote) -> Option<Experience> {
+        if let Some(named) = self.experiences.get(&quote.line) {
+            return Some(named.clone());
+        }
+        self.every.then(|| Experience {
+            id: seq,
+            reason: quote.start as usize..quote.end as usize,
+        })
     }
 }
 
@@ -370,6 +410,7 @@ impl Engine {
         {
             return Err(error("peer sources changed"));
         }
+        self.remember(owner, ledger);
         Ok(Some(Cards {
             as_of,
             sessions: policy.sessions.iter().cloned().collect(),

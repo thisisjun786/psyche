@@ -2,6 +2,7 @@
 //! Only ranges still present in the request suppress recall. The host replaces
 //! the snapshot on replay, withdrawal or compaction.
 mod opening;
+mod person;
 mod personal;
 pub use personal::{Personal, Recurring};
 mod request;
@@ -146,8 +147,7 @@ impl Engine {
         .await
     }
 
-    // The two note formats share one outlet, time limit and character budget.
-    // Select editable facts first so a long search result cannot hide their IDs.
+    /// An opening begins with what is known about the person, in a few lines.
     async fn live_notes(
         &self,
         input: Request<'_>,
@@ -155,6 +155,34 @@ impl Engine {
         limit: usize,
     ) -> Result<Vec<Note>, PlugError> {
         let limit = limit.min(self.recall_chars);
+        let Request::Opening(opening) = input else {
+            return self.remembered(input, cx, limit).await;
+        };
+        let start = crate::mind::now();
+        let left = cx.deadline.0.saturating_sub(cx.now.0);
+        let by = start + Duration::from_millis(left.min(Opening::LIMIT_MS));
+        // The memories bring the view up to date, and the card then reads it.
+        let room = match self.may_card(&opening.owner).await {
+            true => person::CHARS.min(limit / 4),
+            false => 0,
+        };
+        let mut notes = self.remembered(input, cx, limit - room).await?;
+        if room > 0
+            && let Some(Ok(Some(card))) = until(by, self.card(&opening.owner, cx, room)).await
+        {
+            notes.insert(0, card);
+        }
+        Ok(notes)
+    }
+
+    // The two note formats share one outlet, time limit and character budget.
+    // Select editable facts first so a long search result cannot hide their IDs.
+    async fn remembered(
+        &self,
+        input: Request<'_>,
+        cx: &Cx,
+        limit: usize,
+    ) -> Result<Vec<Note>, PlugError> {
         let Some(facts) = &self.short_facts else {
             return self.notes(input, cx, limit, vec![], &[]).await;
         };

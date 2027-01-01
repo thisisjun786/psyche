@@ -3,7 +3,7 @@
 //! the person's wishes, promised reports and how readily an agent speaks up.
 mod support;
 use psys_behavior::{
-    contacts::{Commitments, Held, Notice, Outcome, Policy, Promises, Room, Shown},
+    contacts::{Commitments, Held, Notice, Outcome, Policy, Promised, Promises, Room, Shown},
     initiative::Preference,
 };
 use psys_outlets::{
@@ -223,7 +223,7 @@ fn a_promised_report_comes_when_due_even_without_a_judge_and_only_once() {
 
         let seen = shown(&desk, &here, NOON + 3 * HOUR).await;
         assert!(
-            matches!(&*seen, [(at, Notice::Report { notify: true, .. })] if *at >= NOON + HOUR),
+            matches!(&*seen, [(at, Notice::Report(Promised { notify: true, .. }))] if *at >= NOON + HOUR),
             "{seen:?}"
         );
         // Nothing is owed any more, and the next message may answer the report.
@@ -291,7 +291,7 @@ fn a_report_is_recorded_only_once_the_person_has_it() {
         // The next one cannot show it at once.
         let (tries, stop) = (Mutex::new(vec![]), Cancel::default());
         here.run(&stop, |notice| {
-            assert!(matches!(notice, Notice::Report { .. }));
+            assert!(matches!(notice, Notice::Report(_)));
             let mut tries = tries.lock().unwrap();
             tries.push(psys_behavior::host::Host::now(&*desk.clock).0);
             let last = tries.len() == 3;

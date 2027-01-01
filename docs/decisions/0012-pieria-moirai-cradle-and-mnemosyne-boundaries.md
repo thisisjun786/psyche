@@ -65,12 +65,23 @@ The Core also approves an outward act once, stops work at once, judges completio
 
 Two shared parts serve every Core:
 
-- **The scheduler only measures time.** A direct schedule or a spoken promise is delivered as it is. A tick for a space goes to Clotho. A tick for a greeting or check-in goes to Lachesis, which judges whether to speak.
+- **The scheduler only measures time.** A direct schedule is delivered as it is, and a spoken promise is [kept by its kind](#two-kinds-of-spoken-promise). A tick for a space goes to Clotho. A tick for a greeting or check-in goes to Lachesis, which judges whether to speak.
 - **Message delivery only transports,** and its receipts keep a message from going out twice. Psyche has no mute setting of its own. Silence belongs to the device or the messenger.
+
+### Two kinds of spoken promise
+
+What an agent promises for a clear time is booked as one of two kinds. Neither waits for a judgment when it is due.
+
+- **A reminder**, such as "I'll remind you at 3", is delivered as it is. No model is called.
+- **An action promise**, such as "I'll check the build in a minute and tell you", starts a turn of the agent when it is due. The agent does the work, looks at the result and reports it. A promise that only repeats its own sentence then is not kept.
+
+The turn uses the same clock and the same ledger of deliveries as a reminder. It has the permissions of the conversation it runs in and no more, because a promise grants nothing. It starts once. If the program ends before the turn does, what the conversation recorded decides, and an unknown outcome is told to the person and never repeated by itself ([0004](0004-check-before-retry.md), [0010](0010-protect-the-act-not-the-tool.md)).
+
+It runs in the conversation that made the promise. If that one is closed, it starts at once in the home chat of a connected messenger, or else in the next conversation that opens. This order is a provisional default.
 
 ### Alerts from a domain
 
-What the domain zone finds worth telling goes into one queue. Lachesis and System One, its fast judge, decide whether to speak now, later, in a bundle or not at all. They weigh how important it is, what the person is doing and the rhythm the person has set in plain words, such as "once in the morning is enough", and they learn that rhythm. No fixed classes such as urgent, periodic and silent are coded in. A direct schedule or a promise skips this judgment.
+What the domain zone finds worth telling goes into one queue. Lachesis and System One, its fast judge, decide whether to speak now, later, in a bundle or not at all. They weigh how important it is, what the person is doing and the rhythm the person has set in plain words, such as "once in the morning is enough", and they learn that rhythm. No fixed classes such as urgent, periodic and silent are coded in. A direct schedule or a promise of either kind skips this judgment.
 
 ## Feeling never reaches work
 

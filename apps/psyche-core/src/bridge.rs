@@ -2,7 +2,7 @@
 //! The live driver owns the writer. Only its public feed and visible history reach the pipe.
 use crate::guides::Snapshot;
 use crate::live::switch::{Switch, Via};
-use crate::pieria::{persona::Behaving, questions};
+use crate::pieria::{persona::Behaving, questions, turns::Due};
 use crate::program::{Connection, Failure};
 use crate::protocol::{self, Event, Outcome, Request, Role, Tally, VisibleMessage, WorkMode};
 use crate::session::Input;
@@ -719,6 +719,7 @@ impl Bridge {
         let stop_at_end = first && !background.wait;
         let health = live.health();
         let learner = behaving.clone();
+        let keeper = contacts.clone();
         let tally = Arc::new(Mutex::new(spent));
         let (spent, turns) = (tally.clone(), watch.turns.clone());
         let feed = events.clone();
@@ -731,6 +732,11 @@ impl Bridge {
                     }
                     if matches!(event.kind, EventKind::Ended { .. }) {
                         turns.ended();
+                        if let Some(contacts) = &keeper
+                            && contacts.postman.turn().ended(event.run)
+                        {
+                            contacts.room.rest();
+                        }
                         if stop_at_end {
                             cancel.cancel();
                         } else {
@@ -1062,6 +1068,7 @@ impl Bridge {
             | Request::CheckIn { .. }
             | Request::Offer { .. } => self.contact(request).await?,
             Request::Undecided { .. } | Request::Decide { .. } => self.undecided(request).await?,
+            Request::Due { due } => return self.keep_promise(&due).await,
         }])
     }
 
@@ -1211,6 +1218,70 @@ impl Bridge {
         self.attachments.lock().expect("attached files").clear();
         self.forget.files.discard_pending();
         sent
+    }
+
+    /// Start the turn that keeps a promise. The person wrote nothing, so nothing
+    /// reads it for a correction or a cancellation, and it has the permissions of
+    /// this conversation like any other turn.
+    async fn keep_promise(&self, due: &Due) -> Result<Vec<Event>, Error> {
+        let Some(contacts) = &self.contacts else {
+            return Ok(vec![]);
+        };
+        let room = &contacts.room;
+        // It can have been called off since it fell due.
+        let promise = match self.journal.active(&self.live, u64::MAX)? {
+            Some(_) => None,
+            None => room.begin(&due.promise).await.unwrap_or_else(|cause| {
+                eprintln!("psyche: cannot start promised work ({cause})");
+                None
+            }),
+        };
+        let Some(promise) = promise else {
+            due.busy();
+            return Ok(vec![]);
+        };
+        if let Some(workflow) = &self.workflow {
+            workflow
+                .follow_goals(&self.live, &self.journal.entries()?)
+                .await;
+        }
+        let said = self.live.say_with(&due.words, vec![], Delivery::Immediate);
+        let message = match said.await {
+            Ok(message) => message,
+            Err(error) => {
+                room.rest();
+                if !matches!(
+                    error,
+                    Error::Store(_) | Error::Unavailable(_) | Error::Closed
+                ) {
+                    due.busy();
+                    return Ok(vec![]);
+                }
+                // It may be in the journal. Nobody will say how it ended.
+                let (_, unknown) = tokio::sync::oneshot::channel();
+                due.started(unknown);
+                return Err(error);
+            }
+        };
+        let (run, _) = self
+            .journal
+            .latest()?
+            .filter(|(_, latest)| *latest == message)
+            .ok_or(Error::Invalid("missing arrival"))?;
+        due.started(contacts.postman.turn().watch(run));
+        Ok(vec![
+            Event::PromiseStarted {
+                promise: promise.promise,
+                agent: promise.agent,
+                due_ms: promise.due_ms,
+                text: promise.text,
+            },
+            Event::Accepted {
+                id: 0,
+                run: run.0.to_string(),
+                message: message.0.to_string(),
+            },
+        ])
     }
 
     async fn say(&self, id: u64, text: String, delivery: Delivery) -> Result<Vec<Event>, Error> {
@@ -1519,9 +1590,10 @@ impl Connection for Bridge {
                     .resolve(text, key, || Ok(self.journal.db.entries(key)?))
             }
             // A screen asks for these by itself. The question on it still stands.
-            Request::Status { .. } | Request::Debug { .. } | Request::Models { .. } => {
-                Ok(Resolution::Ordinary)
-            }
+            Request::Status { .. }
+            | Request::Debug { .. }
+            | Request::Models { .. }
+            | Request::Due { .. } => Ok(Resolution::Ordinary),
             _ => {
                 self.forget.clear();
                 Ok(Resolution::Ordinary)
@@ -1604,7 +1676,7 @@ impl Connection for Bridge {
                 }
             }
         }
-        if matches!(request, Request::Prompt { .. })
+        if matches!(request, Request::Prompt { .. } | Request::Due { .. })
             && let Some(note) = self.pending_folder.take()
         {
             self.rt

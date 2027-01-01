@@ -16,7 +16,10 @@ use psys_backend::{
     delivery::{Deliveries, Delivery, Found, Receipt, Sent, State},
     store::SharedStore,
 };
-use psys_behavior::contacts::{Promised, Room, Shown};
+use psys_behavior::{
+    contacts::{Promised, Room, Shown},
+    promise::Kind,
+};
 use psys_ledger_pg::LedgerAttempts;
 use psys_model::Clock as _;
 use psys_outlets::{
@@ -24,6 +27,7 @@ use psys_outlets::{
     commit::Unsure,
     delivery::{Attempts, Stage, Standing},
 };
+use psys_session_journal::Sessions;
 use psys_types::{At, Owner, SessionKey};
 use sha2::{Digest, Sha256};
 use std::{
@@ -37,9 +41,9 @@ pub(crate) const ORIGIN: &str = "PSYCHE_ORIGIN";
 /// The screen of an open conversation under its name in the ledger.
 const SCREEN: &str = "screen";
 /// Look again this soon for a report that someone else delivers.
-const ELSEWHERE_MS: u64 = 15_000;
+pub(super) const ELSEWHERE_MS: u64 = 15_000;
 /// A screen answers within moments. After this its program has ended.
-const SCREEN_MS: u64 = 60_000;
+pub(super) const SCREEN_MS: u64 = 60_000;
 /// How long the ID of an ended delivery stays taken.
 const KEPT_MS: u64 = 90 * 24 * 60 * 60_000;
 
@@ -212,16 +216,20 @@ pub(crate) enum Taken {
 /// What one conversation does for the reports of its room.
 pub(crate) struct Postman {
     pub mail: Mail,
-    pub session: String,
+    pub key: SessionKey,
+    pub db: Sessions,
     /// The chat of a messenger that this conversation takes place in.
     pub origin: Option<String>,
     /// The state folder of the gateway that looks at the same sessions.
     pub gateway: Option<PathBuf>,
     pub events: SyncSender<Input>,
+    /// The conversation stays open after a turn, so it can take others.
+    pub stays: bool,
+    pub(super) turns: super::turns::Turns,
 }
 
 impl Postman {
-    pub fn new(sessions: &Path, key: &SessionKey, events: SyncSender<Input>) -> Self {
+    pub fn new(sessions: &Path, key: &SessionKey, db: Sessions, events: SyncSender<Input>) -> Self {
         let home = crate::config::home().ok();
         // A gateway sees only the sessions of its own home.
         let same = |home: &PathBuf| {
@@ -230,14 +238,22 @@ impl Postman {
         };
         Self {
             mail: Mail::at(sessions, &key.owner),
-            session: key.name.clone(),
+            key: key.clone(),
+            db,
             origin: std::env::var(ORIGIN).ok().filter(|name| !name.is_empty()),
             gateway: home.filter(same).map(|home| home.join("telegram")),
             events,
+            stays: true,
+            turns: Default::default(),
         }
     }
 
-    fn standing(&self) -> crate::telegram::Standing {
+    /// The turn that keeps a promise here, for whoever sees runs end.
+    pub fn turn(&self) -> &super::turns::Turn {
+        &self.turns.turn
+    }
+
+    pub(super) fn standing(&self) -> crate::telegram::Standing {
         self.gateway
             .as_deref()
             .map(crate::telegram::standing)
@@ -259,12 +275,15 @@ impl Postman {
         let result = async {
             let open = room.promised().await.map_err(String::from)?;
             let fresh = self.mail.plan(&open).await.map_err(|e| e.to_string())?;
-            let here = |p: &&&Promised| p.spoken && p.session.as_ref() == Some(&self.session);
+            let here = |p: &&&Promised| p.spoken && p.session.as_ref() == Some(&self.key.name);
             for promise in fresh.iter().filter(|_| announce).filter(here) {
                 let arrives = if self.origin.is_some() {
                     Arrives::Origin
-                } else if self.standing().home {
-                    Arrives::Home
+                } else if self.standing().home.is_some() {
+                    match promise.kind {
+                        Kind::Reminder => Arrives::Home,
+                        Kind::Action => Arrives::HereOrHome,
+                    }
                 } else {
                     Arrives::Conversation
                 };
@@ -289,7 +308,7 @@ impl Postman {
     /// promised.
     pub async fn show(&self, promise: &str, origin: Option<&str>, event: Event) -> Shown {
         let standing = self.standing();
-        if origin.is_some() || (standing.home && standing.running) {
+        if origin.is_some() || (standing.home.is_some() && standing.running) {
             return Shown::Later(ELSEWHERE_MS);
         }
         match self.deliver(&Mail::id(promise), event).await {
@@ -309,7 +328,7 @@ impl Postman {
         let now = Wall.now();
         let place = Place {
             channel: SCREEN.into(),
-            room: self.session.clone(),
+            room: self.key.name.clone(),
             topic: None,
         };
         let delivery = match ledger.get(id).await? {
@@ -421,10 +440,16 @@ mod tests {
         let owner = Owner::new("desk", "local", "core").unwrap();
         let postman = Postman {
             mail: Mail::at(dir, &owner),
-            session: session.into(),
+            key: SessionKey {
+                owner,
+                name: session.into(),
+            },
+            db: Sessions::at(dir),
             origin: None,
             gateway: None,
             events,
+            stays: true,
+            turns: Default::default(),
         };
         (Arc::new(postman), seen)
     }

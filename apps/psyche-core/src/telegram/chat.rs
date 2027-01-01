@@ -51,6 +51,8 @@ pub enum Inbound {
     /// A report is about to reach this chat. What comes after it may answer it, so
     /// that waits until the report is recorded.
     Hold(oneshot::Receiver<Vec<Job>>),
+    /// Promised work is due in this chat, and its session starts it once it is open.
+    Open,
     Press {
         id: String,
         token: String,
@@ -697,6 +699,10 @@ impl Worker {
             Inbound::Hold(jobs) => self
                 .jobs
                 .push_back((None, Job::Wait { jobs, works: false })),
+            Inbound::Open if self.live.core.is_none() => {
+                self.jobs.push_back((None, Job::Refresh));
+            }
+            Inbound::Open => {}
             Inbound::Press { id, token, allow } => self.press(id, &token, allow),
             Inbound::Text(Command::New) => self.new_session(),
             Inbound::Text(Command::Stop) => unreachable!("handled on arrival"),

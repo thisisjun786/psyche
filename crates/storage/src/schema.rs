@@ -31,6 +31,9 @@ const BACKEND: [&str; 2] = [
 /// only if its owner turned capture on.
 const CAPTURE: [&str; 1] = [include_str!("../migrations/capture/001.sql")];
 
+/// Held while the tables of captures are installed, and by an upgrade that found none.
+pub(crate) const CAPTURE_LOCK: &str = "SELECT pg_advisory_xact_lock(1886615909, 1667330164)";
+
 /// Withdraw source `$2` of seat `$1` with everything made from it. The caller
 /// holds the seat row. Returns how many sources this call withdrew.
 pub const WITHDRAW: &str = include_str!("../migrations/withdraw.sql");
@@ -161,9 +164,9 @@ pub async fn install_backend(tx: &Transaction<'_>) -> Result<(), Error> {
 /// # Errors
 /// Fails if a newer version made the tables or PostgreSQL refuses.
 pub async fn install_capture(tx: &Transaction<'_>) -> Result<(), Error> {
+    tx.batch_execute(CAPTURE_LOCK).await?;
     tx.batch_execute(
-        "SELECT pg_advisory_xact_lock(1886615909, 1667330164);
-         CREATE SCHEMA IF NOT EXISTS psyche_capture;
+        "CREATE SCHEMA IF NOT EXISTS psyche_capture;
          CREATE TABLE IF NOT EXISTS psyche_capture.migrations (version integer PRIMARY KEY)",
     )
     .await?;

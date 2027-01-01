@@ -404,3 +404,75 @@ async fn an_upgrade_holds_the_first_capture_back_until_it_is_done() {
     source.drop().await;
     trial.drop().await;
 }
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn no_capture_slips_in_while_an_upgrade_fixes_its_snapshot() {
+    let (source, trial) = (Database::new().await, Database::new().await);
+    let dir = tempfile::tempdir().unwrap();
+    let store = source.open("jun", dir.path()).await;
+    let (mut db, mut clean) = (admin(&source.pool).await, admin(&trial.pool).await);
+    let log = Ledger::create(dir.path()).unwrap();
+    log.enroll(&mut db).await.unwrap();
+    let files = LargeFiles::built_in(dir.path().to_owned());
+    let sent = batch(vec![page("first", 1, "", "text")]);
+    let set = dir.path().join("set");
+    let plan = Plan::new(&[]).unwrap();
+
+    // The upgrade stops at its first query, which has fixed the snapshot by then.
+    let mut other = source.pool.get().await.unwrap();
+    let gate = other.transaction().await.unwrap();
+    gate.batch_execute("LOCK TABLE psyche_seat.migrations IN ACCESS EXCLUSIVE MODE")
+        .await
+        .unwrap();
+    let upgrade = plan.upgrade(&mut db, &mut clean, &files, &set, &log, async |_| Ok(()));
+    let write = async {
+        let waiting = "SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted
+                       AND relation='psyche_seat.migrations'::regclass)";
+        while !gate
+            .query_one(waiting, &[])
+            .await
+            .unwrap()
+            .get::<_, bool>(0)
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let wait = std::time::Duration::from_millis(300);
+        let early = tokio::time::timeout(wait, store.put(&sent)).await;
+        gate.rollback().await.unwrap();
+        early.is_err()
+    };
+    let (upgraded, held) = tokio::join!(upgrade, write);
+    upgraded.unwrap();
+    assert!(held, "a capture was stored that the backup lacks");
+    assert_eq!(store.put(&sent).await, Ok(1));
+    drop((db, clean, other));
+    source.drop().await;
+    trial.drop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn capture_is_turned_on_only_after_a_running_upgrade() {
+    let (source, trial) = (Database::new().await, Database::new().await);
+    let dir = tempfile::tempdir().unwrap();
+    let (mut db, mut clean) = (admin(&source.pool).await, admin(&trial.pool).await);
+    let log = Ledger::create(dir.path()).unwrap();
+    log.enroll(&mut db).await.unwrap();
+    let files = LargeFiles::built_in(dir.path().to_owned());
+    let set = dir.path().join("set");
+    Plan::new(&[])
+        .unwrap()
+        .upgrade(&mut db, &mut clean, &files, &set, &log, async |_| {
+            let wait = std::time::Duration::from_millis(300);
+            let open = source.open("jun", dir.path());
+            assert!(tokio::time::timeout(wait, open).await.is_err());
+            Ok(())
+        })
+        .await
+        .unwrap();
+    source.open("jun", dir.path()).await;
+    drop((db, clean));
+    source.drop().await;
+    trial.drop().await;
+}

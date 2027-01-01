@@ -231,7 +231,11 @@ impl Plan {
         // while it waits for the upgrade to let it write.
         let mode = if freeze { "EXCLUSIVE" } else { "ACCESS SHARE" };
         self.lock_tables(&tx, mode).await?;
+        let captures = postgres::lock_captures(&tx, mode).await?;
         postgres::configure(&tx).await?;
+        if freeze && !captures {
+            postgres::keep_captures_out(&tx).await?;
+        }
         let plan = self.registered(&tx, mode, None).await?;
         if self.set_id.is_some() {
             plan.check_inventory(&tx).await?;

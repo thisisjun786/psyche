@@ -6,7 +6,7 @@ use tokio::{
     fs::File,
     io::{AsyncReadExt, AsyncWriteExt},
 };
-use tokio_postgres::Transaction;
+use tokio_postgres::{Transaction, error::SqlState};
 
 /// Stores whose programs have to settle what the backup left open.
 pub(super) const RESTORED: &str = "psyche_backend.restored";
@@ -402,15 +402,7 @@ impl Plan {
         }
         // Hold writers out of empty tables too. They would fill them during an
         // upgrade, after the backup left them out.
-        let tables = has_capture_tables(tx).await?;
-        if tables {
-            tx.batch_execute(&format!(
-                "LOCK TABLE {} IN {mode} MODE NOWAIT",
-                super::CAPTURE.join(",")
-            ))
-            .await?;
-        }
-        let populated = tables && has_capture_rows(tx).await?;
+        let populated = lock_captures(tx, mode).await? && has_capture_rows(tx).await?;
         if manifest.is_some() && populated {
             return Err(Error::Occupied);
         }
@@ -614,6 +606,42 @@ fn refused(error: crate::schema::Error) -> Error {
 pub(super) async fn has_capture_tables(tx: &Transaction<'_>) -> Result<bool> {
     let sql = "SELECT to_regclass('psyche_capture.originals') IS NOT NULL";
     Ok(tx.query_one(sql, &[]).await?.get(0))
+}
+
+/// Lock the originals of captures. False if this database has none. A query for
+/// the tables would already fix what a repeatable read sees, and a writer could
+/// then commit before the lock. So this tries the lock itself.
+pub(super) async fn lock_captures(tx: &Transaction<'_>, mode: &str) -> Result<bool> {
+    let sql = format!(
+        "LOCK TABLE {} IN {mode} MODE NOWAIT",
+        super::CAPTURE.join(",")
+    );
+    tx.batch_execute("SAVEPOINT captures").await?;
+    let locked = match tx.batch_execute(&sql).await {
+        Ok(()) => true,
+        Err(error)
+            if matches!(
+                error.code(),
+                Some(&SqlState::UNDEFINED_TABLE | &SqlState::INVALID_SCHEMA_NAME)
+            ) =>
+        {
+            tx.batch_execute("ROLLBACK TO captures").await?;
+            false
+        }
+        Err(error) => return Err(error.into()),
+    };
+    tx.batch_execute("RELEASE captures").await?;
+    Ok(locked)
+}
+
+/// Nobody turns capture on until this transaction ends.
+pub(super) async fn keep_captures_out(tx: &Transaction<'_>) -> Result<()> {
+    tx.batch_execute(crate::schema::CAPTURE_LOCK).await?;
+    if has_capture_tables(tx).await? {
+        // Someone did, just before. This transaction cannot see their rows.
+        return Err(Error::Busy);
+    }
+    Ok(())
 }
 
 async fn has_capture_rows(tx: &Transaction<'_>) -> Result<bool> {

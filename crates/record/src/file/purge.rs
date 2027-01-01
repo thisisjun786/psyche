@@ -40,7 +40,31 @@ impl Purge for Eraser {
                 journal.check_path()?;
                 journal.fence = Some(fence);
                 journal.after = lines.len() as u64;
+                journal.edited = false;
                 Ok(lines)
+            })
+            .await
+        })
+    }
+
+    fn edited<'a>(
+        &'a self,
+        writer: &'a Writer,
+    ) -> BoxFuture<'a, Result<Option<Vec<Json>>, StoreError>> {
+        Box::pin(async move {
+            let handle = self.0.upgrade().ok_or(StoreError::Taken)?;
+            let (key, fence) = (writer.key().clone(), writer.fence());
+            pool::run(handle, move |journal| {
+                if !journal.edited {
+                    return Ok(None);
+                }
+                if journal.fence != Some(fence) || journal.key.as_ref() != Some(&key) {
+                    return Err(StoreError::Taken);
+                }
+                journal.check_path()?;
+                let (lines, _) = read_only(&journal.path, &key, None)?;
+                journal.edited = false;
+                Ok(Some(lines))
             })
             .await
         })

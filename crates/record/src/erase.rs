@@ -759,6 +759,47 @@ impl<S: Store> Session<S> {
                 ..Copies::read(&lines)?
             };
         }
+        self.adopt(lines, restored);
+        self.failed = None;
+        Ok(())
+    }
+
+    /// Take over what was deleted from the stored journal since this session read
+    /// it, so that the next request holds none of it. Returns whether anything was.
+    ///
+    /// # Errors
+    /// Fails if the store cannot tell. The session then ends as after a failed write.
+    pub async fn take_edits(&mut self) -> Result<bool, StoreError> {
+        if let Some(error) = &self.failed {
+            return Err(error.clone());
+        }
+        let Some(purge) = self.writer.purge() else {
+            return Ok(false);
+        };
+        let taken = purge.edited(&self.writer).await.and_then(|lines| {
+            let Some(mut lines) = lines else {
+                return Ok(None);
+            };
+            // An opening can still wait for its first write.
+            let waiting = self.lines.get(lines.len()..).ok_or(StoreError::Taken)?;
+            lines.extend_from_slice(waiting);
+            let restored = crate::validate(self.key(), &lines)?;
+            Ok(Some((lines, restored)))
+        });
+        match taken {
+            Ok(None) => Ok(false),
+            Ok(Some((lines, restored))) => {
+                self.adopt(lines, restored);
+                Ok(true)
+            }
+            Err(error) => {
+                self.failed = Some(error.clone());
+                Err(error)
+            }
+        }
+    }
+
+    fn adopt(&mut self, lines: Vec<Json>, restored: crate::Validated) {
         self.lines = lines;
         let last = self.items.last().map_or(0, |item| item.seq);
         let kept = restored.items.get(..self.items.len());
@@ -773,8 +814,6 @@ impl<S: Store> Session<S> {
                 *value = None;
             }
         }
-        self.failed = None;
-        Ok(())
     }
 }
 

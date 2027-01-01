@@ -248,6 +248,12 @@ pub async fn clearing(db: &Sessions, holds: impl Fn(&str) -> bool) {
 
     let cleared = db.clear(&main, &[ask, answer, 1, 999]).unwrap();
     assert_eq!(cleared, [ask, answer]);
+    // The open session has the words until it asks, and then no more.
+    let holds_old =
+        |session: &Session<SessionStore>| format!("{:?}", session.items()).contains(OLD);
+    assert!(holds_old(&session));
+    assert!(session.take_edits().await.unwrap());
+    assert!(!holds_old(&session) && !session.take_edits().await.unwrap());
     assert_eq!(db.clear(&main, &[ask, answer]).unwrap(), cleared);
 
     // The ID and revision of a quotation tell that its original went, at once.

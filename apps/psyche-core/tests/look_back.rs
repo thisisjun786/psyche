@@ -405,6 +405,8 @@ fn the_model_deletes_messages_of_this_and_an_earlier_conversation() {
         assert!(found.contains(&place), "{place}: {found}");
     }
     let done = result(&sent[2]);
+    // The very next request of the open conversation is without them.
+    assert!(!sent[2].to_string().contains("arigold"), "{}", sent[2]);
     let (deleted, failed) = done.split_once("Not deleted:").unwrap();
     assert!(deleted.contains(&format!("seq {here}")) && deleted.contains("session \"old\""));
     assert!(failed.contains("seq 9999") && !failed.contains(&format!("seq {old} ")));

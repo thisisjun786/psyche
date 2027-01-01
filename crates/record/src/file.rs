@@ -67,6 +67,8 @@ struct Journal {
     key: Option<SessionKey>,
     fence: Option<u64>,
     after: u64,
+    /// Lines were replaced since the writer last read them.
+    edited: bool,
 }
 
 pub(crate) fn unsure(error: impl ToString) -> StoreError {
@@ -173,6 +175,7 @@ impl FileStore {
             key: None,
             fence: None,
             after: 0,
+            edited: false,
         }))))
     }
 }

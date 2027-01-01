@@ -36,6 +36,15 @@ pub trait Purge: std::fmt::Debug + Send + Sync {
         after: u64,
         fallen: &'a [SourceRef],
     ) -> BoxFuture<'a, Result<Vec<Json>, StoreError>>;
+    /// The stored journal, if text was deleted from it since this writer last
+    /// read it. Count and order are as before. A store without such a change
+    /// answers `None`, and quickly, since every request asks.
+    fn edited<'a>(
+        &'a self,
+        _writer: &'a Writer,
+    ) -> BoxFuture<'a, Result<Option<Vec<Json>>, StoreError>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 /// Originals of the files that came with messages. They stand beside the
 /// journals of their owner and never in them. Only the store deletes one, when

@@ -246,6 +246,7 @@ impl Journals for Folder {
             *old.ok_or(StoreError::Damaged { seq })? = line;
         }
         journal.replace(&crate::erase::Snapshot::new(key.clone(), lines, batches)?)?;
+        journal.edited = true;
         Ok(count)
     }
 }

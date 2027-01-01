@@ -111,6 +111,23 @@ impl Purge for Eraser {
             work.await.unwrap_or_else(|_| Err(ours()))
         })
     }
+
+    fn edited<'a>(&'a self, writer: &'a Writer) -> BoxFuture<'a, Result<Option<Vec<Json>>>> {
+        Box::pin(async move {
+            let inner = self.inner.upgrade().ok_or(StoreError::Taken)?;
+            let state = self.state.upgrade().ok_or(StoreError::Taken)?;
+            let mine = Writer::issue(writer.key().clone(), writer.fence());
+            let work = inner.handle()?.spawn(async move {
+                let mut state = state.lock().await;
+                let after = state.after;
+                if !state.writes(&mine, after) {
+                    return Err(StoreError::Taken);
+                }
+                state.edited().await
+            });
+            work.await.unwrap_or_else(|_| Err(ours()))
+        })
+    }
 }
 
 async fn purge(inner: &Inner, state: &mut State, fallen: &[SourceRef]) -> Result<Vec<Json>> {
@@ -165,6 +182,7 @@ async fn purge(inner: &Inner, state: &mut State, fallen: &[SourceRef]) -> Result
         tx.execute(sql, &[&journal.id, &(journal.lines.len() as i64), &texts])
             .await
             .map_err(failed)?;
+        journal.edition += 1;
         journal.lines = swept.lines;
     }
     if let Some(leftovers) = &leftovers {
@@ -176,5 +194,7 @@ async fn purge(inner: &Inner, state: &mut State, fallen: &[SourceRef]) -> Result
         let lines = all.iter().map(|journal| (&journal.key, &journal.lines[..]));
         block_in_place(|| leftovers.clear(lines))?;
     }
-    Ok(all.swap_remove(0).lines)
+    let own = all.swap_remove(0);
+    state.edition = own.edition;
+    Ok(own.lines)
 }

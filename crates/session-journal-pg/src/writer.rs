@@ -29,6 +29,9 @@ pub(crate) struct State {
     pub id: i64,
     pub fence: Option<u64>,
     pub after: u64,
+    /// Of the rows this writer has read or written. Another one is in the
+    /// database once someone deleted text.
+    pub edition: i64,
 }
 
 impl PgStore {
@@ -39,6 +42,7 @@ impl PgStore {
             id: 0,
             fence: None,
             after: 0,
+            edition: 0,
         };
         Self {
             inner,
@@ -109,7 +113,7 @@ impl State {
         let link = self.link.as_mut().ok_or_else(ours)?;
         let tx = link.client.transaction().await.map_err(failed)?;
         let sql = "UPDATE psyche_session.sessions SET fence=fence+1 WHERE id=$1
-            RETURNING fence,last,doubtful_tail";
+            RETURNING fence,last,doubtful_tail,edition";
         let row = tx.query_opt(sql, &[&self.id]).await.map_err(failed)?;
         let row = row.ok_or_else(missing)?;
         let lines = in_order(&tx.query(LINES, &[&self.id]).await.map_err(failed)?)?;
@@ -121,7 +125,24 @@ impl State {
         let fence = row.get::<_, i64>(0) as u64;
         self.fence = Some(fence);
         self.after = after;
+        self.edition = row.get(3);
         Ok((fence, lines, row.get::<_, Option<i64>>(2).map(|n| n as u64)))
+    }
+
+    /// The lines, if the rows changed without this writer.
+    pub async fn edited(&mut self) -> Result<Option<Vec<Json>>> {
+        let link = self.link.as_ref().ok_or_else(ours)?;
+        // Read the edition first. A change after it shows at the next look.
+        let sql = "SELECT edition FROM psyche_session.sessions WHERE id=$1";
+        let row = link.client.query_opt(sql, &[&self.id]).await;
+        let edition = row.map_err(failed)?.ok_or_else(missing)?.get(0);
+        if edition == self.edition {
+            return Ok(None);
+        }
+        let rows = link.client.query(LINES, &[&self.id]).await;
+        let lines = in_order(&rows.map_err(failed)?)?;
+        self.edition = edition;
+        Ok(Some(lines))
     }
 
     async fn append(&mut self, lines: &[Json]) -> Result<u64> {
@@ -148,6 +169,7 @@ impl State {
             return Err(StoreError::Taken);
         }
         self.after = end;
+        self.edition += 1;
         self.fence = Some(fence);
         Ok(end)
     }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 
-fn history(subject: &str) -> MemoryView {
+pub(super) fn history(subject: &str) -> MemoryView {
     let mut claims = Vec::new();
     let mut lines = Vec::new();
     let mut page = claim(10, "");

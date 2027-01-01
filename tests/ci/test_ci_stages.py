@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -130,7 +131,7 @@ def test_checks_and_classification_start_together_then_each_lane_runs_independen
         ("pull_request", ["crates/loop/src/lib.rs"], None, _FAST | {"rust-workspace", "rust-umbrella"}, False),
         ("pull_request", ["tests/icarus-kit/Cargo.toml"], None, _FAST | {"rust-kits-icarus"}, False),
         ("pull_request", ["tests/ledger-kit/Cargo.toml"], None, _FAST | {"rust-kits-storage"}, False),
-        ("pull_request", ["tests/seat-kit/tests/postgres.rs"], None, _FAST | {"rust-kits-storage", *_POSTGRES}, False),
+        ("pull_request", ["tests/seat-kit/tests/postgres.rs"], None, _FAST | {"rust-kits-storage", "postgres-seat-run"}, False),
         ("pull_request", ["crates/packs/psys-pack-coding/skills/follow-playbook/scripts/watch-pr.ts"], None, _FAST, True),
         ("pull_request", [], None, _FULL, True),
         ("push", ["README.md"], None, _FULL, True),
@@ -181,6 +182,33 @@ def test_script_suite_runs_without_exclusions_in_the_step_used_for_rollback():
     assert "python3 -m pytest tests/ci/scope_canary_report.py" in commands
 
 
+@pytest.mark.parametrize("results, expected", [
+    ("0", ["install"]),
+    ("1 0 0", ["install", "update", "install"]),
+    ("1 1", ["install", "update"]),
+    ("1 0 1", ["install", "update", "install"]),
+])
+def test_linker_refreshes_stale_indexes_once_and_propagates_failure(results, expected):
+    commands = set()
+    for job in _HEAVY:
+        step, = [s for s in _JOBS[job]["steps"] if s.get("name") == "Install mold linker"]
+        commands.add(step["run"])
+    command, = commands
+    stub = """
+    results=($RESULTS)
+    sudo() {
+        echo "$2"
+        local status=${results[0]}
+        results=("${results[@]:1}")
+        return "$status"
+    }
+    """
+    run = subprocess.run(["bash", "-eu", "-c", stub + command], env={"RESULTS": results},
+                         capture_output=True, text=True)
+    assert run.stdout.splitlines() == expected
+    assert run.returncode == int(results[-1])
+
+
 @pytest.mark.parametrize("event", _STAGES)
 def test_workspace_checks_run_once_and_cover_all_partitions(event):
     job = _JOBS["rust-workspace"]
@@ -193,7 +221,7 @@ def test_workspace_checks_run_once_and_cover_all_partitions(event):
     for name, partition in (
         ("Check formatting", 1),
         ("Check dependencies", 1),
-        ("Test workspace doctests", 3),
+        ("Test workspace doctests", 1),
         ("Lint workspace", 2),
     ):
         active = [n for n in shards if gha.condition(steps[name].get("if"), {**ctx, "matrix": {"shard": n}})]
@@ -202,9 +230,17 @@ def test_workspace_checks_run_once_and_cover_all_partitions(event):
         context = {**ctx, "matrix": {"shard": n}}
         test, = [step for step in job["steps"] if "cargo nextest run" in step.get("run", "")
                  and gha.condition(step.get("if"), context)]
-        assert gha.render(test["env"]["PARTITION"], context) == f"hash:{n}/4"
-        assert '--partition "$PARTITION" --no-tests fail' in test["run"]
-        assert "--locked --workspace --features psys-mind-cli/test-embed,psyche-system/full" in test["run"]
+        env = {key: str(gha.render(expr, context)) for key, expr in test["env"].items()}
+        command = 'cargo() { printf "%s\\n" "$@"; }\n' + test["run"]
+        args = subprocess.check_output(["bash", "-eu", "-c", command], env=env, text=True).splitlines()
+        if n > 2:
+            # An executable test can run before any suite that builds the worker.
+            assert args[:6] == ["build", "--locked", "-p", "psys-tools", "--bin", "psyche-worker"]
+            args = args[6:]
+        scope = (["--workspace", "--exclude", "psys", "--features", "psys-mind-cli/test-embed,psyche-system/full"]
+                 if n <= 2 else ["-p", "psys"])
+        assert args == ["nextest", "run", "--locked", *scope,
+                        "--partition", f"hash:{(n - 1) % 2 + 1}/2", "--no-tests", "fail"]
     core, = [step for step in _JOBS["rust-umbrella"]["steps"] if "--test-second-core" in step.get("run", "")]
     assert "if" not in core and not core.get("continue-on-error")
 
@@ -234,3 +270,50 @@ def test_revert_requires_every_matrix_job_by_its_exact_name(event):
             ctx = {"github": {"event_name": event}, "matrix": {"shard": n}, "strategy": {"job-total": len(shards)}}
             expected.append((gha.render(job["name"], ctx), "Rust" if key in _RUST else "PostgreSQL seat"))
     assert sorted(expected) == sorted(revert_status.RUST_LANES.values())
+
+
+@pytest.mark.parametrize("paths, expected", [
+    ([], _HEAVY),
+    (["docs/guide.md"], set()),
+    (["tests/seat-kit/tests/postgres.rs"], {"postgres-seat-run", "rust-kits-storage"}),
+    (["apps/psyche-core/tests/git.rs"], {"rust-workspace", "rust-umbrella", "postgres-seat-run"}),
+    (["apps/psyche-core/tests/git.rs", "apps/psyche-core/src/update.rs"],
+     {"rust-workspace", "rust-umbrella", *_POSTGRES}),
+    (["Cargo.lock"], _HEAVY),
+])
+@pytest.mark.parametrize("event", _STAGES)
+def test_summaries_require_exactly_the_selected_jobs(paths, expected, event):
+    if event != "pull_request":
+        expected = _HEAVY
+    lanes = psyche_lanes.classify(paths, event=event).outputs()
+    needs = {"changes": {"result": "success", "outputs": lanes}}
+    ctx = {"github": {"event_name": event}, "inputs": {"only": "all"}, "needs": needs}
+    for job in _HEAVY:
+        assert gha.condition(_JOBS[job]["if"], ctx) == (job in expected)
+        needs[job] = {"result": "success" if job in expected else "skipped"}
+    for gate in ("rust", "postgres-seat"):
+        step, = _JOBS[gate]["steps"]
+        for job in _JOBS[gate]["needs"]:
+            wanted = needs[job]["result"]
+            for result in ("success", "skipped", "failure", "cancelled"):
+                needs[job]["result"] = result
+                env = {key: gha.render(expr, ctx) for key, expr in step["env"].items()}
+                status = subprocess.run(["bash", "-eu", "-c", step["run"]], env=env, capture_output=True)
+                assert (status.returncode == 0) == (wanted == result), (gate, job, result)
+            needs[job]["result"] = wanted
+
+
+def test_revert_probe_checks_an_older_checkout_without_an_update_output():
+    # A dispatch uses today's workflow and the suspect revision's classifier.
+    lanes = psyche_lanes.classify([], event="workflow_dispatch").outputs()
+    del lanes["postgres_update"]
+    steps = {"lanes": {"outputs": lanes}}
+    outputs = {key: gha.render(expr, {"steps": steps}) for key, expr in _JOBS["changes"]["outputs"].items()}
+    needs = {"changes": {"outputs": outputs, "result": "success"}}
+    ctx = {"github": {"event_name": "workflow_dispatch"}, "inputs": {"only": "rust"}, "needs": needs}
+    for job in _POSTGRES:
+        assert gha.condition(_JOBS[job]["if"], ctx)
+        needs[job] = {"result": "success"}
+    step, = _JOBS["postgres-seat"]["steps"]
+    env = {key: gha.render(expr, ctx) for key, expr in step["env"].items()}
+    subprocess.run(["bash", "-eu", "-c", step["run"]], env=env, check=True)

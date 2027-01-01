@@ -5,6 +5,7 @@
 use super::tiers::Connections;
 use crate::{
     calls::{self, Endpoint, Plan},
+    completion::advice::Tier,
     subscription, windows,
 };
 use psys_model::{Gateway, Provider, coralbricks, stencil};
@@ -33,6 +34,9 @@ struct Placement {
     /// The first of these that can answer takes the work.
     models: &'static [&'static str],
     effort: &'static str,
+    /// Its weight when a judge suggests a role for a step. None leaves it out,
+    /// because the name of a step does not show that it needs this role.
+    tier: Option<Tier>,
 }
 
 const FAST: &str = stencil::CHAT_MODELS[0];
@@ -45,36 +49,42 @@ const PLACEMENTS: [Placement; 7] = [
         work: "simple sorting, lookups and small edits",
         models: &["gpt-6-luna"],
         effort: "medium",
+        tier: Some(Tier::Lightweight),
     },
     Placement {
         role: "operator",
         work: "exact file sync, settings and shell work",
         models: &["gpt-6.2-sol"],
         effort: "medium",
+        tier: Some(Tier::Lightweight),
     },
     Placement {
         role: "scout",
         work: "quick searches, many at once",
         models: &[FAST, coralbricks::VALUE],
         effort: "high",
+        tier: Some(Tier::Lightweight),
     },
     Placement {
         role: "batch",
         work: "bulk work that can wait",
         models: &[coralbricks::VALUE, FAST],
         effort: "high",
+        tier: Some(Tier::Lightweight),
     },
     Placement {
         role: "builder",
         work: "implementation, design and mixed or unclear work",
         models: &["claude-opus-5-6"],
         effort: "high",
+        tier: Some(Tier::Complex),
     },
     Placement {
         role: "reviewer",
         work: "blind review, security, concurrency and CI",
         models: &["gpt-6.3-astra"],
         effort: "medium",
+        tier: Some(Tier::Complex),
     },
     Placement {
         role: "reverser",
@@ -84,8 +94,15 @@ const PLACEMENTS: [Placement; 7] = [
             "deepseek-v4.1-flash-abliterated-value",
         ],
         effort: "high",
+        tier: None,
     },
 ];
+
+/// The roles that can be suggested, with what each is for.
+pub(super) fn weights() -> impl Iterator<Item = (&'static str, &'static str, Tier)> {
+    let weighed = |known: &Placement| Some((known.role, known.work, known.tier?));
+    PLACEMENTS.iter().filter_map(weighed)
+}
 
 fn placement(role: Option<&str>) -> Option<&'static Placement> {
     let role = role?.trim();

@@ -141,10 +141,26 @@ pub(super) async fn select(
     let mut dependencies = row.claim.rests_on();
     dependencies.extend(material.near.iter().flat_map(|k| k.claim.rests_on()));
     query.check(&dependencies).await.ok()?;
-    excerpt(row, &material, query)
+    // A step that the judge ruled out does not come back with the timeline. One
+    // that also rests on a match stays.
+    let fits = |index| {
+        page::trace(&row.claim, index, &material).is_none_or(|support| {
+            let claims = support.claims.iter().map(|k| Item::Claim(k.seq));
+            let lines = support.lines.iter().map(|l| Item::Said(l.source.clone()));
+            let items: Vec<_> = claims.chain(lines).collect();
+            !items.iter().any(|item| evidence.unfit.contains(item))
+                || ranking.hits.iter().any(|hit| items.contains(&hit.item))
+        })
+    };
+    excerpt(row, &material, query, fits)
 }
 
-fn excerpt(row: &Kept, material: &Material, query: &Query<'_>) -> Option<Excerpt> {
+fn excerpt(
+    row: &Kept,
+    material: &Material,
+    query: &Query<'_>,
+    fits: impl Fn(usize) -> bool,
+) -> Option<Excerpt> {
     if query.once && query.given.iter().any(|q| q.line == record(row.seq)) {
         return None;
     }
@@ -158,7 +174,8 @@ fn excerpt(row: &Kept, material: &Material, query: &Query<'_>) -> Option<Excerpt
     }
     let mut budget = limit.checked_sub(value.to_string().chars().count())?;
     let lines = loop {
-        let lines = page::excerpt(page, budget);
+        let mut lines = page::excerpt(page, budget);
+        lines.retain(|(index, _)| fits(*index));
         if lines.len() < 2 {
             return None;
         }

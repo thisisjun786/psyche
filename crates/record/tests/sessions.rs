@@ -723,6 +723,40 @@ async fn a_trace_counts_the_parts_of_an_answer_as_the_past_does() {
 }
 
 #[tokio::test]
+async fn a_trace_ends_before_an_answer_that_waits_to_be_shown() {
+    use psys_session_journal::publication::{DISCARDED, PENDING, RELEASED};
+    let folder = Folder::new("trace-waits");
+    let db = Sessions::at(&folder.0);
+    drop(start(&db).await);
+    let gate = Gate::new(Box::new(Deny));
+    let last = || db.trace(&key()).unwrap().items.pop().unwrap();
+    for (run, decision) in [(4, RELEASED), (5, DISCARDED)] {
+        let before = last();
+        let mut session = Session::open(key(), RunId(run), &gate, db.resume(&key()).unwrap())
+            .await
+            .unwrap();
+        session.note(PENDING).await.unwrap();
+        let answer = Entry::Answer {
+            request: run,
+            attempt: 1,
+            answer: Answer {
+                blocks: vec![Block::Text("words".into())],
+                end: Some(Stop::Done),
+                native_stop: None,
+            },
+        };
+        session.record_at(At(7), answer).await.unwrap();
+        assert_eq!(last(), before);
+        session.note(decision).await.unwrap();
+        let Entry::Answer { answer, .. } = last().event else {
+            panic!("no answer");
+        };
+        let shown = decision == RELEASED;
+        assert_eq!(answer.blocks.len(), usize::from(shown));
+    }
+}
+
+#[tokio::test]
 async fn ended_runs_are_ordered_by_end_time_and_isolated_by_owner() {
     let folder = Folder::new("ordered");
     let db = Sessions::at(&folder.0);

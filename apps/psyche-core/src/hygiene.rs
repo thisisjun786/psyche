@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Keeps Moirai's durable memories in order beside a PostgreSQL seat: what was
-//! really used, what leaves the working set, and when pages are drawn. The seat
+//! really used, what leaves the working set, and when it is reflected on. The seat
 //! stays the only source. Everything here can be derived from it again, except
 //! the counts and the archive flag.
 use crate::recall::MemoryStore;
@@ -9,9 +9,9 @@ use psys_cognition::mind::{
     engine::{self, Engine},
     external::{arrivals::Arrivals, documents::Documents},
     hygiene::{LastRank, Memory, Opening, Retention, Signal},
-    page::Page,
     ports::Item,
     recall::{Habits, RankAudit, UsageLedger, Withdrawals},
+    thought::reflections,
 };
 use psys_kit::seat::CoreSeat;
 use psys_outlets::{
@@ -22,7 +22,7 @@ use psys_outlets::{
     run::{Asked, Private, Todo, Worker, WorkerError},
 };
 use psys_recall_pg::memory::{MemoryBook, Report, Settled};
-use psys_types::{At, Owner, SourceRef, StepKey, Unsure};
+use psys_types::{At, Owner, SourceRef, Unsure};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::{
@@ -43,10 +43,8 @@ const PROJECT: &str = "conversation";
 /// [`psys_cognition::mind::hygiene::EVENTS_KEPT`] events of a kind. That is
 /// twice as many, so a run seen twice counts once.
 const RECENT_RUNS: usize = 32;
-/// The conversation has to rest this long before pages are drawn.
+/// Every conversation has to rest this long before anything is built on it.
 const REST_MS: u64 = 10 * 60 * 1_000;
-/// Pages that may ask a model before the next conversation.
-const PAGES_PER_REST: usize = 4;
 /// An absence must not keep a conversation from opening for longer.
 const OPEN_WITHIN: Duration = Duration::from_secs(30);
 const ATTEMPTS: u32 = 3;
@@ -582,20 +580,26 @@ fn repeated<'a>(
 
 #[derive(Default)]
 struct Rest {
-    /// The later of the last exchange and the start of this process.
-    since: u64,
-    /// Page steps handed out. A retry has the same key and counts once.
-    asked: HashSet<StepKey>,
+    /// The last exchange in the journal, whichever process had it. Unknown
+    /// until the first look.
+    since: Option<u64>,
+    /// The latest of everything that was learned from.
+    learned: u64,
+    /// Nothing is left to build on what was said and learned so far.
     done: bool,
 }
 
-/// The memory worker with its upkeep. New statements always come first. Pages
-/// are drawn once the conversation rests, so writing a memory costs no more
-/// than before and a page never delays an answer.
+/// The memory worker with its upkeep. New statements always come first. Names,
+/// readings and pages follow once the conversation rests, so writing a memory
+/// costs no more than before and a page never delays an answer. A process that
+/// ended too early leaves them to the next one.
 pub(crate) struct Tended {
     engine: Engine,
-    pages: Engine,
+    /// One engine for each, so that the later ones read what the earlier wrote.
+    reflections: [Engine; 3],
     past: Arc<dyn Past>,
+    /// The conversations alone. Mail or a screen does not disturb a rest.
+    talks: Arc<dyn Past>,
     hygiene: Option<Arc<Hygiene>>,
     documents: Option<Documents>,
     /// One for each store of originals that it learns from.
@@ -606,25 +610,24 @@ pub(crate) struct Tended {
 }
 
 impl Tended {
-    pub fn new(
-        engine: Engine,
-        past: Arc<dyn Past>,
-        hygiene: Option<Arc<Hygiene>>,
-        started: At,
-    ) -> Self {
+    pub fn new(engine: Engine, past: Arc<dyn Past>, hygiene: Option<Arc<Hygiene>>) -> Self {
         Self {
-            pages: engine.clone().with_thought(Arc::new(Page)),
+            reflections: reflections().map(|thought| engine.clone().with_thought(thought)),
             engine,
+            talks: past.clone(),
             past,
             hygiene,
             documents: None,
             arrivals: vec![],
             waiting: AtomicBool::new(false),
-            rest: Mutex::new(Rest {
-                since: started.0,
-                ..Rest::default()
-            }),
+            rest: Mutex::default(),
         }
+    }
+
+    /// Where the conversations stand alone, if `past` also holds originals.
+    pub fn with_talks(mut self, talks: Arc<dyn Past>) -> Self {
+        self.talks = talks;
+        self
     }
 
     /// Also learns from these documents, after the conversations.
@@ -656,35 +659,34 @@ impl Tended {
         self.rest.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    async fn page(&self, owner: &Owner, now: At) -> Result<Option<Todo>, WorkerError> {
-        let ended = self.past.ended(owner).await.map_err(|e| WorkerError(e.0))?;
-        let last = ended.last().map_or(0, |(_, at)| at.0);
+    async fn reflect(&self, owner: &Owner, now: At) -> Result<Option<Todo>, WorkerError> {
+        let last = async |past: &dyn Past| {
+            let ended = past.ended(owner).await.map_err(|e| WorkerError(e.0))?;
+            Ok::<_, WorkerError>(ended.iter().map(|(_, at)| at.0).max().unwrap_or(0))
+        };
+        let talked = last(self.talks.as_ref()).await?;
+        let learned = last(self.past.as_ref()).await?;
         {
             let mut rest = self.rest();
-            if last > rest.since {
+            if rest.since.is_none_or(|since| talked > since) || learned > rest.learned {
                 *rest = Rest {
-                    since: last,
-                    ..Rest::default()
+                    since: rest.since.max(Some(talked)),
+                    learned: learned.max(rest.learned),
+                    done: false,
                 };
             }
-            if rest.done || now.0 < rest.since.saturating_add(REST_MS) {
+            let since = rest.since.unwrap_or(0);
+            if rest.done || now.0 < since.saturating_add(REST_MS) {
                 return Ok(None);
             }
         }
-        let todo = self.pages.next(owner, now).await?;
-        let mut rest = self.rest();
-        match &todo {
-            Some(Todo::Ask(step, _)) => {
-                if !rest.asked.contains(&step.key) && rest.asked.len() == PAGES_PER_REST {
-                    rest.done = true;
-                    return Ok(None);
-                }
-                rest.asked.insert(step.key.clone());
+        for engine in &self.reflections {
+            if let Some(todo) = engine.next(owner, now).await? {
+                return Ok(Some(todo));
             }
-            Some(_) => {}
-            None => rest.done = true,
         }
-        Ok(todo)
+        self.rest().done = true;
+        Ok(None)
     }
 }
 
@@ -724,7 +726,7 @@ impl Worker for Tended {
                     return Ok(Some(todo));
                 }
             }
-            self.page(owner, now).await
+            self.reflect(owner, now).await
         })
     }
 
@@ -734,13 +736,14 @@ impl Worker for Tended {
         _: At,
     ) -> BoxFuture<'a, Result<Option<At>, WorkerError>> {
         Box::pin(async move {
-            let page = {
+            let reflection = {
                 let rest = self.rest();
-                (!rest.done).then(|| At(rest.since.saturating_add(REST_MS)))
+                let since = rest.since.filter(|_| !rest.done);
+                since.map(|since| At(since.saturating_add(REST_MS)))
             };
             let upkeep = self.hygiene.as_ref().and_then(|h| h.wake_at());
             let learning = self.arrivals.iter().filter_map(Arrivals::wake_at);
-            Ok(page.into_iter().chain(upkeep).chain(learning).min())
+            Ok(reflection.into_iter().chain(upkeep).chain(learning).min())
         })
     }
 

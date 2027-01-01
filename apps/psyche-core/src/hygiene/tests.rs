@@ -110,18 +110,26 @@ impl Past for Diary {
 }
 
 /// Let the worker finish everything it has at this time, with statements
-/// extracted by a script.
-async fn work(worker: &Tended, seat: &dyn CoreSeat, now: At) {
+/// extracted by a script. Returns the questions that a model got, by label.
+async fn work(worker: &Tended, seat: &dyn CoreSeat, now: At) -> Vec<(String, Value)> {
+    let mut questions = vec![];
     while let Some(todo) = worker.next(&owner(), now).await.unwrap() {
         let (step, rows) = match todo {
             Todo::Ready(step, rows) => (step, rows),
             Todo::Ask(step, runs) => {
                 let run = &*runs.first;
-                assert_eq!(run.label, "form_draw", "{}", run.input);
                 let input: Value = serde_json::from_str(&run.input).unwrap();
-                let lines = input["new"].as_array().unwrap();
-                let claims: Vec<_> = lines.iter().filter_map(statement).collect();
-                let answer = Json(json!({ "claims": claims }).to_string());
+                let answer = match &*run.label {
+                    "form_draw" => {
+                        let lines = input["new"].as_array().unwrap();
+                        let claims: Vec<_> = lines.iter().filter_map(statement).collect();
+                        json!({ "claims": claims })
+                    }
+                    "moirai_reading" => impression(&input),
+                    label => panic!("{label}: {input}"),
+                };
+                questions.push((run.label.clone(), input));
+                let answer = Json(answer.to_string());
                 let asked = [Asked {
                     run,
                     answer: &answer,
@@ -139,16 +147,32 @@ async fn work(worker: &Tended, seat: &dyn CoreSeat, now: At) {
             .unwrap();
         assert!(matches!(done, Committed::Written(_)), "{done:?}");
     }
+    questions
+}
+
+/// A guess about the person, if an observation names them.
+fn impression(input: &Value) -> Value {
+    let rows = input["claims"].as_array().unwrap();
+    let fresh = |row: &&Value| row["fresh"] == true && row["about"][0] == "Mira";
+    let found = rows.iter().find(fresh).map(|row| {
+        json!({"about":["Mira"],"guess":"Mira may want a quieter life.",
+            "because":"The move.","sources":[row["id"]],"replaces":null})
+    });
+    json!({"readings": found.into_iter().collect::<Vec<_>>()})
 }
 
 /// Statements of the person. Questions and answers state nothing new.
 fn statement(line: &Value) -> Option<Value> {
     let text = line["text"].as_str().unwrap();
-    if line["speaker"] != "sam" || text.ends_with('?') {
+    if !["sam", "Mira"].contains(&line["speaker"].as_str().unwrap()) || text.ends_with('?') {
         return None;
     }
     let (kind, about) = if text.starts_with("Orchard") {
         ("event", json!(["Orchard"]))
+    } else if text.starts_with("Mira is also known as") {
+        ("fact", json!(["Mira", "Mimi"]))
+    } else if text.starts_with("Mira") {
+        ("event", json!(["Mira"]))
     } else if let Some((grove, _)) = text.split_once(" grove ") {
         ("fact", json!([grove]))
     } else {
@@ -421,7 +445,7 @@ impl UsageLedger for Seen {
 }
 
 #[tokio::test]
-async fn an_offer_that_was_not_stored_does_not_use_up_the_pages_of_a_rest() {
+async fn a_rest_finishes_a_backlog_and_offers_again_what_was_not_stored() {
     let dir = tempfile::tempdir().unwrap();
     let seat: Arc<dyn CoreSeat> = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
     seat.start(engine::NAME).await.unwrap();
@@ -432,7 +456,7 @@ async fn an_offer_that_was_not_stored_does_not_use_up_the_pages_of_a_rest() {
         Arc::new(MemoryView::default()),
         "scripted".into(),
     );
-    let worker = Tended::new(engine, diary.clone(), None, At(1_000));
+    let worker = Tended::new(engine, diary.clone(), None);
     let groves = ["Birch", "Cedar", "Maple", "Willow", "Aspen", "Alder"];
     let said = |state: &str| {
         let line = |name: &&str| person(&format!("{name} grove {state}."));
@@ -444,20 +468,23 @@ async fn an_offer_that_was_not_stored_does_not_use_up_the_pages_of_a_rest() {
     work(&worker, seat.as_ref(), At(9_000)).await;
 
     let now = At(9_000 + REST_MS);
-    let mut stored = 0;
+    let mut stored = BTreeMap::new();
     while let Some(todo) = worker.next(&owner(), now).await.unwrap() {
         let (step, rows) = match todo {
-            // Pages that need no model do not count.
             Todo::Ready(step, rows) => (step, rows),
             Todo::Ask(offered, _) => {
-                // The first offer is lost, so the same page comes back.
+                // The first offer is lost, so the same step comes back.
                 let again = worker.next(&owner(), now).await.unwrap();
                 let Some(Todo::Ask(step, runs)) = again else {
-                    panic!("the page is still due")
+                    panic!("the step is still due")
                 };
                 assert_eq!(step.key, offered.key);
-                stored += 1;
-                let answer = Json(json!({"groups":[]}).to_string());
+                *stored.entry(runs.first.label.clone()).or_insert(0) += 1;
+                let answer = match &*runs.first.label {
+                    "moirai_reading" => json!({"readings":[]}),
+                    _ => json!({"groups":[]}),
+                };
+                let answer = Json(answer.to_string());
                 let asked = [Asked {
                     run: &runs.first,
                     answer: &answer,
@@ -474,7 +501,12 @@ async fn an_offer_that_was_not_stored_does_not_use_up_the_pages_of_a_rest() {
             .await
             .unwrap();
     }
-    assert_eq!(stored, PAGES_PER_REST);
+    // Twelve statements are one reading, and every grove gets its page.
+    let expected = [("moirai_page", groves.len()), ("moirai_reading", 1)];
+    assert_eq!(
+        stored,
+        expected.map(|(label, n)| (label.to_owned(), n)).into()
+    );
 }
 
 #[tokio::test]
@@ -492,14 +524,14 @@ async fn pages_wait_until_the_conversation_rests_and_then_stop() {
         "scripted".into(),
     )
     .with_usage(ledger.clone());
-    let worker = Tended::new(engine.clone(), diary.clone(), None, At(1_000));
+    let worker = Tended::new(engine.clone(), diary.clone(), None);
     let pages = async || {
         let all = claims(seat.as_ref()).await;
         all.iter().filter(|c| c.kind == Kind::Page).count()
     };
     let wake = async |now| worker.wake_at(&owner(), At(now)).await.unwrap();
-    // Nothing is known, and the next look is after the first rest.
-    assert_eq!(wake(1_000).await, Some(At(1_000 + REST_MS)));
+    // Nobody has said anything yet.
+    assert_eq!(wake(1_000).await, None);
 
     let said = |n| vec![person(&format!("Orchard parcel {n} was planted."))];
     diary.add("a", At(5_000), said(1));
@@ -537,4 +569,112 @@ async fn pages_wait_until_the_conversation_rests_and_then_stop() {
             .iter()
             .any(|(_, r)| r.selection == Selection::Selected)
     );
+}
+
+#[tokio::test]
+async fn a_short_process_leaves_names_readings_and_pages_to_the_next_one() {
+    use psys_cognition::mind::claim::Kind;
+    use psys_outlets::outlets::{Opening as OpeningNote, OpeningIn};
+    let dir = tempfile::tempdir().unwrap();
+    let seat: Arc<dyn CoreSeat> = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
+    seat.start(engine::NAME).await.unwrap();
+    let diary = Arc::new(Diary::default());
+    // Each process has an index and a worker of its own.
+    let process = || {
+        let engine = crate::live::memory_engine(
+            seat.clone(),
+            diary.clone(),
+            Arc::new(MemoryView::default()),
+            "scripted".into(),
+        )
+        .with_person_label(owner(), "Mira".into());
+        (Tended::new(engine.clone(), diary.clone(), None), engine)
+    };
+    let kinds = async || {
+        let all = claims(seat.as_ref()).await;
+        let built = all.into_iter().filter(|c| !c.derived_from.is_empty());
+        built.map(|c| (c.kind, c.text)).collect::<Vec<_>>()
+    };
+    let labels = |asked: &[(String, Value)]| -> Vec<_> {
+        asked.iter().map(|(label, _)| label.clone()).collect()
+    };
+    let said = ["Mira is also known as Mimi.", "Mira sold the flat in town."];
+    diary.add("a", At(4_000), said.map(person).into());
+    diary.add("b", At(5_000), vec![person("Mira moved to the coast.")]);
+    let asked = work(&process().0, seat.as_ref(), At(5_001)).await;
+    assert!(labels(&asked).iter().all(|label| label == "form_draw"));
+    assert_eq!(asked[0].1["new"][0]["speaker"], "Mira");
+    let stored = claims(seat.as_ref()).await;
+    assert!(stored.len() == 3 && stored.iter().all(|c| c.holder == "Mira"));
+    let early = process().0;
+    assert!(
+        work(&early, seat.as_ref(), At(5_000 + REST_MS - 1))
+            .await
+            .is_empty()
+    );
+    assert!(kinds().await.is_empty());
+
+    // It opens after the rest, and does not wait another ten minutes.
+    let (worker, mind) = process();
+    let now = At(5_000 + REST_MS);
+    let asked = work(&worker, seat.as_ref(), now).await;
+    // The stated alias and the page took no model.
+    assert_eq!(labels(&asked), ["moirai_reading"]);
+    let built = kinds().await;
+    assert_eq!(built[0].1, "Mira is another name for Mimi.");
+    assert!(built[1].1.contains("Mira may want a quieter life."));
+    let pages = |built: &[(Kind, String)]| {
+        let pages = built.iter().filter(|(kind, _)| *kind == Kind::Page);
+        pages.map(|(_, text)| text.clone()).collect::<Vec<_>>()
+    };
+    let first = pages(&built);
+    assert!(built[2].0 == Kind::Page && first.len() == 1, "{built:?}");
+    assert!(first[0].contains("sold the flat"), "{first:?}");
+    let input = OpeningIn {
+        owner: owner(),
+        session: "next".into(),
+    };
+    let at = cx(now, OpeningNote::LIMIT_MS);
+    let notes = Plug::<OpeningNote>::at(&mind, &input, &at).await.unwrap();
+    assert!(notes[0].text.contains("quieter life"), "{notes:?}");
+    // Nothing is left, here or in another process.
+    assert!(work(&process().0, seat.as_ref(), now).await.is_empty());
+    assert_eq!(kinds().await, built);
+
+    // A later fact revises the page after the next rest.
+    let later = At(now.0 + 1);
+    diary.add("c", later, vec![person("Mira bought a small boat.")]);
+    work(&process().0, seat.as_ref(), later).await;
+    assert_eq!(pages(&kinds().await), first);
+    work(&process().0, seat.as_ref(), At(later.0 + REST_MS)).await;
+    let revised = pages(&kinds().await);
+    assert!(
+        revised.len() == 2 && revised[1].contains("small boat"),
+        "{revised:?}"
+    );
+}
+
+#[tokio::test]
+async fn mail_that_arrives_does_not_disturb_the_rest_of_the_conversation() {
+    let dir = tempfile::tempdir().unwrap();
+    let seat: Arc<dyn CoreSeat> = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
+    seat.start(engine::NAME).await.unwrap();
+    let (talks, all) = (Arc::new(Diary::default()), Arc::new(Diary::default()));
+    let view = Arc::new(MemoryView::default());
+    let engine = crate::live::memory_engine(seat.clone(), all.clone(), view, "scripted".into());
+    let worker = Tended::new(engine, all.clone(), None).with_talks(talks.clone());
+    for diary in [&talks, &all] {
+        diary.add("a", At(5_000), vec![person("Mira sold the flat in town.")]);
+    }
+    let now = At(5_000 + REST_MS);
+    all.add("mail", now, vec![person("Mira moved to the coast.")]);
+    work(&worker, seat.as_ref(), now).await;
+    let stored = async || claims(seat.as_ref()).await.len();
+    // Two statements, an impression and a page.
+    assert_eq!(stored().await, 4);
+    // What arrives later in the same rest is still built on.
+    let later = At(now.0 + 1);
+    all.add("mail/2", later, vec![person("Mira bought a small boat.")]);
+    work(&worker, seat.as_ref(), later).await;
+    assert!(stored().await > 5);
 }

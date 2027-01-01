@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use super::identity::{assertion, comparable, label};
+use super::identity::{assertion, comparable, label, stated};
 use super::*;
 use crate::mind::claim::record;
 
@@ -71,8 +71,10 @@ fn usable(row: &Kept) -> bool {
 }
 
 fn direct(predicate: &str) -> Option<&'static str> {
-    match predicate {
-        "alias_of" | "nickname_of" | "also_known_as" => Some("same_as"),
+    // An extraction words the predicate freely.
+    let words = predicate.to_lowercase().replace([' ', '-'], "_");
+    match words.strip_prefix("is_").unwrap_or(&words) {
+        "alias_of" | "an_alias_of" | "nickname_of" | "also_known_as" | "aka" => Some("same_as"),
         "different_from" | "distinct_from" | "revision_of" | "not_same_as" => Some("not_same_as"),
         "instance_of" | "subclass_of" => Some("kind_of"),
         _ => None,
@@ -89,7 +91,16 @@ pub(super) fn explicit(material: &Material) -> impl Iterator<Item = (Candidate<'
         .iter()
         .filter(|r| usable(r))
         .filter_map(|row| {
-            let rel = row.claim.relation.as_ref()?;
+            let Some(rel) = &row.claim.relation else {
+                let (subject, peer) = stated(&row.claim)?;
+                let candidate = Candidate {
+                    row,
+                    other: None,
+                    subject,
+                    peer: Some(peer),
+                };
+                return Some((candidate, "same_as"));
+            };
             let predicate = direct(&rel.predicate)?;
             Some((
                 Candidate {
@@ -186,7 +197,7 @@ fn aliases(material: &Material) -> impl Iterator<Item = Result<Candidate<'_>, u6
         let labels = mentions(row);
         let is_fresh = fresh.contains(&row.seq);
         let alias = eligible(row) && assertion(claim);
-        if alias && is_fresh {
+        if alias && is_fresh && stated(claim).is_none() {
             if let Some((&a, &b)) = labels.first().zip(labels.last()) {
                 local.push(Candidate {
                     row,

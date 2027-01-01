@@ -344,7 +344,7 @@ impl Engine {
                             });
                         }
                         let candidates = opening::candidates(
-                            (owner.agent(), self.person_label(owner)),
+                            (owner.agent(), [owner.person(), self.person_label(owner)]),
                             last,
                             &rows,
                             prefix,

@@ -336,7 +336,11 @@ impl Engine {
                             let entry = super::peer::PeerEntry::stored(owner, &row.proposal)?;
                             peers.extend(entry.map(|entry| (row.seq, entry)));
                         }
+                        let known = batch.claims.len();
                         append(batch, owner, row)?;
+                        for (_, claim, _) in &mut batch.claims[known..] {
+                            self.relabel(owner, claim);
+                        }
                     } else {
                         batch.upto.record = row.seq;
                     }

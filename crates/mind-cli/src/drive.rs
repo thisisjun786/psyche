@@ -4,13 +4,11 @@ use anyhow::{Result, anyhow, ensure};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use psys_cognition::mind::{
     authority::{Role, publish_past},
-    concept::Concept,
     engine::{Engine, NAME, kind},
-    page::Page,
     period::{Duplicate, Period},
     ports::View,
-    reading::Reading,
     recall::MemoryView,
+    thought::reflections,
 };
 use psys_outlets::{
     At,
@@ -238,11 +236,10 @@ pub async fn run(
         engine = engine.with_embed(embed.clone());
     }
     if !no_think {
-        engine = engine
-            .with_thought(Arc::new(Duplicate))
-            .with_thought(Arc::new(Concept::default()))
-            .with_thought(Arc::new(Reading))
-            .with_thought(Arc::new(Page));
+        engine = engine.with_thought(Arc::new(Duplicate));
+        for thought in reflections() {
+            engine = engine.with_thought(thought);
+        }
     }
     if depth == Depth::Compare {
         engine = engine.with_thought(Arc::new(Period));

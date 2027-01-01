@@ -177,7 +177,10 @@ impl super::Engine {
         Ok(rows
             .into_iter()
             .filter(|row| seqs.contains(&row.seq) && visible(row, owner, &fallen))
-            .map(|row| (row.seq, row))
+            .map(|mut row| {
+                self.relabel(owner, &mut row.claim);
+                (row.seq, row)
+            })
             .collect())
     }
 

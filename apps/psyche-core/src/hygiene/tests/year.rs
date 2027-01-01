@@ -222,7 +222,7 @@ async fn live(url: String) {
             .with_usage(hygiene.clone());
     let start = psys_model::Clock::now(&crate::live::Wall).0;
     let kept = Some(hygiene.clone());
-    let worker = Tended::new(engine.clone(), diary.clone(), kept, At(start));
+    let worker = Tended::new(engine.clone(), diary.clone(), kept);
     let year = Year {
         diary,
         seat: seat.clone(),
@@ -255,7 +255,7 @@ async fn live(url: String) {
         // The process ends right after it wrote its statements down, and then
         // nobody comes back for three weeks.
         if day == 240 {
-            let killed = Tended::new(year.engine.clone(), year.diary.clone(), None, morning);
+            let killed = Tended::new(year.engine.clone(), year.diary.clone(), None);
             work(&killed, year.seat.as_ref(), morning).await;
         }
         if (240..261).contains(&day) {

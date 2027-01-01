@@ -73,6 +73,30 @@ pub(super) fn assertion(claim: &Claim) -> bool {
     identifies(&claim.text, a, b)
 }
 
+/// The two names of a sentence that says nothing but that they are names of
+/// one thing. No model has to confirm it.
+pub(super) fn stated(claim: &Claim) -> Option<(&str, &str)> {
+    const SAYS: [&str; 5] = [
+        "is also known as",
+        "is another name for",
+        "is an alias of",
+        "is an alias for",
+        "aka",
+    ];
+    if !assertion(claim) {
+        return None;
+    }
+    let [a, b] = claim.about.as_slice() else {
+        return None;
+    };
+    let text = claim.text.trim().trim_end_matches(['.', '!']);
+    [(a, b), (b, a)].into_iter().find_map(|(first, last)| {
+        let between = text.strip_prefix(&**first)?.strip_suffix(&**last)?;
+        let between = between.strip_prefix(' ')?.strip_suffix(' ')?;
+        SAYS.contains(&between).then_some((&**first, &**last))
+    })
+}
+
 pub(super) fn identifies(text: &str, a: &str, b: &str) -> bool {
     // Scripts without case may attach a particle or verb directly to a name,
     // so only a cased letter or a digit shows that the name continues.

@@ -202,6 +202,8 @@ fn odd(name: &str) -> Error {
 
 /// A later version can keep something in these stores that this one would leave out
 /// of a backup. So every table there, and every version, has to be a known one.
+/// A store that lacks a table would look like one that was never installed, and
+/// take the rows of its other tables with it.
 pub(super) async fn check_known(db: &Transaction<'_>) -> Result<()> {
     for store in super::known() {
         let schema = store.schema;
@@ -214,21 +216,30 @@ pub(super) async fn check_known(db: &Transaction<'_>) -> Result<()> {
                 return Err(odd(name));
             }
         }
-        let history = format!("{schema}.migrations");
-        if !found.iter().any(|(name, _)| *name == history) {
+        if found.is_empty() {
             continue;
         }
-        let newest: i32 = db
-            .query_one(
-                &*format!("SELECT coalesce(max(version),0) FROM {history}"),
-                &[],
-            )
-            .await?
-            .try_get(0)?;
-        if usize::try_from(newest).is_ok_and(|newest| newest > store.versions) {
+        let there = |table: &&str| found.iter().any(|(name, _)| name == table);
+        let history = format!("{schema}.migrations");
+        let mut newest = store.versions;
+        if there(&history.as_str()) {
+            let sql = format!("SELECT coalesce(max(version),0) FROM {history}");
+            let version: i32 = db.query_one(&*sql, &[]).await?.try_get(0)?;
+            newest = usize::try_from(version).unwrap_or_default();
+        }
+        if newest > store.versions {
             return Err(Error::Mismatch(format!(
                 "{schema} is newer than this version"
             )));
+        }
+        let missing = store.tables.iter().find(|table| !there(table));
+        if let Some(missing) = missing
+            && newest == store.versions
+        {
+            return Err(Error::Mismatch(format!("missing table {missing}")));
+        }
+        if missing.is_some() {
+            check_whole(db, &store.tables).await?;
         }
     }
     Ok(())
@@ -722,13 +733,33 @@ pub(super) async fn keep_out(tx: &Transaction<'_>, store: &super::Optional) -> R
     Ok(())
 }
 
+/// Whether all of these tables are there. An update can bring more of them. Until
+/// then the older ones must be empty, because a backup cannot name them alone.
+async fn check_whole(tx: &Transaction<'_>, tables: &[&str]) -> Result<bool> {
+    let sql = "SELECT name FROM unnest($1::text[]) name WHERE to_regclass(name) IS NOT NULL";
+    let rows = tx.query(sql, &[&tables]).await?;
+    let there: Vec<&str> = rows.iter().map(|row| row.get(0)).collect();
+    let data: Vec<_> = there
+        .iter()
+        .copied()
+        .filter(|table| !table.ends_with(".migrations"))
+        .collect();
+    if there.len() < tables.len() && !data.is_empty() && has_rows(tx, &data).await? {
+        let schema = tables[0].split('.').next().unwrap_or_default();
+        return Err(Error::Mismatch(format!(
+            "{schema} is at an earlier version; open its records once to bring them up to date"
+        )));
+    }
+    Ok(there.len() == tables.len())
+}
+
 async fn has_rows(tx: &Transaction<'_>, tables: &[&str]) -> Result<bool> {
     let any: Vec<_> = tables
         .iter()
         .map(|table| format!("EXISTS (SELECT FROM {table})"))
         .collect();
     let sql = format!("SELECT {}", any.join(" OR "));
-    let sessions = tables == super::SESSIONS;
+    let sessions = super::SESSIONS.contains(&tables[0]);
     if sessions {
         see_every_session(tx, true).await?;
     }
@@ -799,23 +830,13 @@ async fn guard_backend(tx: &Transaction<'_>, on: bool) -> Result<()> {
 /// Version 2 of the tables brought the links. A database that never opened them
 /// since holds the older ones, whose rows a backup cannot name yet.
 pub(super) async fn has_backend_tables(tx: &Transaction<'_>) -> Result<bool> {
-    if has_tables(tx, &super::BACKEND[1..]).await? {
-        return Ok(true);
-    }
-    if has_tables(tx, &super::BACKEND).await? && has_rows(tx, &super::BACKEND[..1]).await? {
-        return Err(Error::Mismatch(
-            "psyche_backend is at an earlier version; open its records once to bring them up to date"
-                .into(),
-        ));
-    }
-    Ok(false)
+    check_whole(tx, &super::BACKEND).await
 }
 
 /// An installation that never opened the Git server since an update has the
 /// older tables only.
 pub(crate) async fn has_forge_tables(tx: &Transaction<'_>) -> Result<bool> {
-    let sql = "SELECT to_regclass('psyche_forge.versions') IS NOT NULL";
-    Ok(tx.query_one(sql, &[]).await?.get(0))
+    check_whole(tx, &super::FORGE).await
 }
 
 async fn has_backend_rows(tx: &Transaction<'_>) -> Result<bool> {

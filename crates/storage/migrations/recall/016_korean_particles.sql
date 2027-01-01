@@ -13,23 +13,23 @@ BEGIN
       AND name !~ '(휴가|평가|참가|허가|증가|추가|사랑|집들이|나들이|놀이|맞이|풀이|고양이|호랑이|어린이|회의|강의|주의)$'
     LOOP
         -- What the syllable before has to end with: a (c)onsonant, a (v)owel, a
-        -- vowel or ㄹ (o), anything but a (d)igit, or nothing in particular.
+        -- vowel or ㄹ (o), anything but a (n)umber, or nothing in particular.
         SELECT shorter INTO rest FROM unnest(
             ARRAY['은','이','을','는','가','를','와','랑','에','엔','에서','한테','께',
                   '의','과','으로','로','에게','에게서','한테서','께서','까지','부터','처럼','도','만'],
             ARRAY['c','c','c','v','v','v','v','v','','','','','',
-                  '','c','c','o','','','','','','','','d','d']
+                  '','c','c','o','','','','','','','','n','n']
         ) AS rules(particle,before)
         CROSS JOIN LATERAL (SELECT left(name,-length(particle)) AS shorter) s
         CROSS JOIN LATERAL (SELECT right(shorter,1) AS last) l
         CROSS JOIN LATERAL (SELECT CASE WHEN ascii(last) BETWEEN 44032 AND 55203
                                         THEN (ascii(last)-44032)%28 END AS final) f
         WHERE right(name,length(particle))=particle
-          AND last<>'' AND last !~ '[[:space:][:punct:]]'
+          AND last<>'' AND last !~ '\s'
           AND CASE before WHEN 'c' THEN final IS DISTINCT FROM 0
                           WHEN 'v' THEN coalesce(final,0)=0
                           WHEN 'o' THEN coalesce(final,0) IN (0,8)
-                          WHEN 'd' THEN last !~ '[0-9]'
+                          WHEN 'n' THEN shorter !~ '([0-9]|(^|\s)[0-9수몇일이삼사오육칠팔구십백천만억조]*[십백천][일이삼사오육칠팔구]?)$'
                           ELSE true END
         ORDER BY length(particle) DESC LIMIT 1;
         EXIT WHEN rest IS NULL;

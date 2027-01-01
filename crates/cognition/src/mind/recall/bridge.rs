@@ -121,6 +121,12 @@ impl Hydrated {
     }
 }
 
+/// Neighbouring words, without Korean particles.
+fn pairs(text: &str) -> BTreeSet<[String; 2]> {
+    let pairs = wording::pairs(text).into_iter();
+    pairs.map(|pair| pair.map(|word| fold(&word))).collect()
+}
+
 /// Other entries about the same unnamed thing. "The passport is in the green
 /// tin" leads to "I moved the green tin", though neither noun is a name.
 async fn things(
@@ -129,8 +135,8 @@ async fn things(
     seed: &Hydrated,
     known: &HashSet<String>,
 ) -> Result<Vec<Item>, Unsure> {
-    let mut pairs = wording::pairs(&seed.text);
-    pairs.retain(|pair| !pair.iter().all(|w| known.contains(stem(w))));
+    let mut pairs = pairs(&seed.text);
+    pairs.retain(|pair| !pair.iter().all(|w| known.contains(w)));
     if pairs.is_empty() {
         return Ok(vec![]);
     }
@@ -148,7 +154,7 @@ async fn things(
         .into_iter()
         // The original of a claim says nothing new about the thing.
         .filter(|other| other.text != seed.text)
-        .filter(|other| !pairs.is_disjoint(&wording::pairs(&other.text)))
+        .filter(|other| !pairs.is_disjoint(&self::pairs(&other.text)))
         .map(|other| other.item)
         .collect())
 }

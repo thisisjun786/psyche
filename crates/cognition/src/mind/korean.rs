@@ -32,8 +32,8 @@ enum Before {
     /// A vowel or ㄹ.
     Open,
     Any,
-    /// "2만" is a number and "3도" a temperature.
-    NoDigit,
+    /// "2만" and "이천만" are numbers and "3도" and "이십도" temperatures.
+    NoNumber,
 }
 
 /// Particles that show that a word is not a name of an event.
@@ -67,8 +67,8 @@ const MORE: &[(&str, Before)] = &[
     ("까지", Before::Any),
     ("부터", Before::Any),
     ("처럼", Before::Any),
-    ("도", Before::NoDigit),
-    ("만", Before::NoDigit),
+    ("도", Before::NoNumber),
+    ("만", Before::NoNumber),
 ];
 
 /// The number of the final consonant of a syllable, or 0 without one. `None`
@@ -88,9 +88,24 @@ fn without<'a>(word: &'a str, (particle, before): (&str, Before)) -> Option<&'a 
         Before::Vowel => sound.is_none_or(|sound| sound == 0),
         Before::Open => sound.is_none_or(|sound| matches!(sound, 0 | 8)),
         Before::Any => true,
-        Before::NoDigit => !last.is_ascii_digit(),
+        Before::NoNumber => !number(stem),
     };
-    (fits && last.is_alphanumeric()).then_some(stem)
+    (fits && !last.is_whitespace()).then_some(stem)
+}
+
+/// Whether the last word is a number that 만 or 도 can follow. Written out, a
+/// last digit needs a unit before it, because 이사 and 오이 are nouns.
+fn number(text: &str) -> bool {
+    let word = text.rsplit(char::is_whitespace).next().unwrap_or(text);
+    let mut last = word.chars().rev();
+    let unit = |c: Option<char>| c.is_some_and(|c| "십백천".contains(c));
+    let ends = match last.next() {
+        Some(c) if c.is_ascii_digit() => return true,
+        Some(c) if "일이삼사오육칠팔구".contains(c) => unit(last.next()),
+        end => unit(end),
+    };
+    let written = |c: char| c.is_ascii_digit() || "수몇일이삼사오육칠팔구십백천만억조".contains(c);
+    ends && word.chars().all(written)
 }
 
 fn noun(word: &str) -> bool {
@@ -169,6 +184,13 @@ mod tests {
             ("선생님께서", "선생님"),
             ("고양이를", "고양이"),
             ("우리 프로젝트를", "우리 프로젝트"),
+            ("C++를", "C++"),
+            ("행복🍀가", "행복🍀"),
+            ("이사만", "이사"),
+            ("오이도", "오이"),
+            ("인천만", "인천"),
+            ("구조도", "구조"),
+            ("이천만을", "이천만"),
         ] {
             assert_eq!(stem(word), name);
         }
@@ -189,6 +211,11 @@ mod tests {
             "에서",
             "100만",
             "3도",
+            "3천만",
+            "삼천만",
+            "총 수십만",
+            "이십삼만",
+            "이십도",
             "내 차를",
             "orchid",
             "",

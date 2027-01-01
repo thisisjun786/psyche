@@ -312,6 +312,37 @@ fn who_comes_to_see_someone_joins_their_talk_and_a_bystander_does_not() {
         assert_eq!(all.iter().collect::<BTreeSet<_>>().len(), all.len());
         assert!(!people.contains(&"moss") && people.len() == 3, "{talks:?}");
     }
+    // Strangers who came for each other are not split into chance pairs, in whatever order
+    // their names stand, and neither is a chain of visits.
+    for came in [
+        [("fern", "reed"), ("kite", "reed"), ("moss", "reed")],
+        [("kite", "fern"), ("moss", "fern"), ("reed", "fern")],
+        [("fern", "moss"), ("moss", "kite"), ("kite", "reed")],
+    ] {
+        let mut life = awake(&s, at(0, 8, 0));
+        for id in ["fern", "kite", "moss", "reed"] {
+            let with: Vec<_> = came.iter().filter(|(by, _)| *by == id).collect();
+            let with: Vec<_> = with.into_iter().map(|(_, to)| *to).collect();
+            plan(&mut life, id, visit("pier", t, &with));
+        }
+        let talks = tick(&s, &life, t).encounters;
+        assert_eq!(talks.len(), 1, "{talks:?}");
+        assert_eq!(talks[0].people().count(), 4);
+    }
+    // One who only happens to be there is left out even if they know nobody yet.
+    let mut life = awake(&s, at(0, 8, 0));
+    for (id, with) in [
+        ("reed", None),
+        ("kite", Some("reed")),
+        ("moss", Some("reed")),
+        ("fern", None),
+    ] {
+        let with: Vec<_> = with.into_iter().collect();
+        plan(&mut life, id, visit("pier", t, &with));
+    }
+    let talks = tick(&s, &life, t).encounters;
+    assert_eq!(talks.len(), 1, "{talks:?}");
+    assert!(talks[0].people().count() == 3 && talks[0].people().all(|id| id != "fern"));
     // Without a visitor there are only pairs.
     let mut life = awake(&s, at(0, 8, 0));
     for id in ["fern", "kite", "moss", "reed"] {

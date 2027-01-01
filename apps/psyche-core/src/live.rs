@@ -1560,7 +1560,9 @@ impl Backend for App {
         } else {
             let (db, key) = (db.clone(), key.clone());
             let folder = std::path::PathBuf::from(&opening.grant.folder);
-            let (packs, project) = (product.packs.clone(), folder.clone());
+            // Every conversation of the project reads the same pages.
+            let project = psys_kit::project::top(&folder);
+            let packs = product.packs.clone();
             crate::goals::Goals::new(crate::goals::Desk {
                 seat: seat.clone(),
                 owner: key.owner.clone(),

@@ -770,15 +770,22 @@ fn a_conversation_in_a_deeper_folder_finishes_the_same_goal() {
     let mut rpc = scene.open(&gateway, "top", false);
     let (ok, text) = goal(&mut rpc, json!({"open":{"name":"quay","cards":[FIRST]}}));
     assert!(ok, "{text}");
-    let step = json!({"id":"write","task":"Write","done_when":["It is there (file)","So is the map (file)"]});
+    let skill = scene.work.join(".agents/skills/offers");
+    fs::create_dir_all(&skill).unwrap();
+    let page = "---\nname: offers\ndescription: Write an offer.\n---\nName the price first.\n";
+    fs::write(skill.join("SKILL.md"), page).unwrap();
+    let lines = ["It is there (file)", "So is the map (file)"];
+    let step = json!({"id":"write","task":"Write","done_when":lines,"skills":["offers"]});
     let open = json!({"open":{"name":"letter","goal":"An offer","steps":[step]}});
     assert!(goal(&mut rpc, open).0);
-    assert!(goal(&mut rpc, begin("letter", "write")).0);
     let before = goal(&mut rpc, json!("status")).1;
     rpc.finish(0);
 
     let mut rpc = scene.open_in("apps/desk", &gateway, "deeper", false);
     assert_eq!(goal(&mut rpc, json!("status")).1, before);
+    // The page of the project is there as well.
+    let (ok, text) = goal(&mut rpc, begin("letter", "write"));
+    assert!(ok, "{text}");
     // A file is named from here or from the top of the project.
     let files = ["offer.md", ".design-map/map.json"];
     let done = json!({"goal":"letter","step":"write","files":files});
@@ -786,6 +793,8 @@ fn a_conversation_in_a_deeper_folder_finishes_the_same_goal() {
     assert!(ok, "{text}");
     assert!(goal(&mut rpc, begin("quay", FIRST)).0);
     turn(&mut rpc, "Check it.");
+    let told = gateway.requests()[0]["input"].to_string();
+    assert!(told.contains("Name the price first."), "{told}");
     let done = json!({"goal":"quay","step":FIRST,"run":"test -e offer.md"});
     assert!(goal(&mut rpc, json!({"done":done})).0);
     let (ok, text) = goal(&mut rpc, json!({"accept":{"goal":"quay"}}));

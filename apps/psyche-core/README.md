@@ -434,7 +434,8 @@ brings some, such as `tdd`, and `steps` from your own list:
 ```
 
 A step `id` is one word. `skills` names up to two skills whose pages come with the
-step. The steps of a method bring the page of that method.
+step. The steps of a method bring the page of that method. A project's own skills for a
+goal are those at the top of the repository.
 
 A child that the agent delegates to under the name of a running step gets that
 step alone, with its skills and the kit that the conversation opened for it. When

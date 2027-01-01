@@ -370,7 +370,7 @@ fn an_invalid_table_stops_the_start_before_a_session_or_request_exists() {
     for (table, reason) in [
         (json!({"unknown":{}}), "unknown call kind"),
         (
-            json!({"extract":{"thinking":"extreme"}}),
+            json!({"extract":{"thinking":"very high"}}),
             "extract.thinking must be",
         ),
     ] {

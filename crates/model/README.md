@@ -241,8 +241,6 @@ here. Image trials read the returned pixels: an edit has to change the picture,
 a mask has to protect its side and every reference has to show. To add another
 implementation, provide [`Subject`](../outlets/src/capability.rs).
 
-Psyche Core does not.
-
 A record holds the lane, route kind, protocol, client version, model, your name
 for it and the verdicts. An endpoint and the metadata appear only as SHA-256
 digests. Someone who guesses an address can confirm it by its digest. Keys and

@@ -156,6 +156,9 @@ impl Steps {
             .arg(&self.sessions)
             .current_dir(folder)
             .env(INSIDE, "1")
+            // Ctrl-C in a terminal reaches it only from here. A second signal would cut short how
+            // it ends its tools.
+            .process_group(0)
             .env_remove(crate::pieria::reports::ORIGIN)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

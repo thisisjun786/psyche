@@ -2,7 +2,9 @@
 //! `psyche scenario`: see the scenarios, start one and run what is due, for a computer on which
 //! no conversation stays open. They are made and agreed to in a conversation.
 use super::{Here, Scenarios, failed};
-use crate::{cli::Exit, connections::Connections, pieria::Product, program::Failure};
+use crate::{
+    cli::Exit, connections::Connections, pieria::Product, program::Failure, signals::Stops,
+};
 use psys_outlets::BoxFuture;
 use std::{
     io::Write,
@@ -74,44 +76,69 @@ pub fn execute(args: &[String], out: &mut (impl Write + Send)) -> Result<Exit, F
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    let wrong = |cause: String| Failure::new(Exit::Failed, cause);
-    let once = |scenarios: &Scenarios, out: &mut dyn Write| -> Result<(), Failure> {
-        let lines = Arc::new(Mutex::new(Vec::new()));
-        let kept = lines.clone();
-        let tell = move |_, text| -> BoxFuture<'static, ()> {
-            kept.lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(text);
-            Box::pin(async {})
+    rt.block_on(async {
+        let mut stops = Stops::new()?;
+        let ended = tokio::select! {
+            done = work(&scenarios, asked, out) => return done.map(|()| Exit::Success),
+            exit = stops.next() => exit,
         };
-        rt.block_on(scenarios.due(&tell)).map_err(wrong)?;
-        for line in lines.lock().unwrap_or_else(PoisonError::into_inner).iter() {
-            writeln!(out, "{line}")?;
+        // The steps end before this does. A second signal does not wait for them.
+        let gone = tokio::select! {
+            gone = scenarios.steps.ending.over() => gone,
+            () = stops.again() => false,
+        };
+        if gone {
+            return Ok(ended);
         }
-        Ok(out.flush()?)
-    };
+        Err(Failure::new(Exit::Failed, "a tool may still be running"))
+    })
+}
+
+async fn work(
+    scenarios: &Scenarios,
+    asked: Asked,
+    out: &mut (impl Write + Send),
+) -> Result<(), Failure> {
+    let wrong = |cause: String| Failure::new(Exit::Failed, cause);
     match asked {
         Asked::List => {
-            let all = rt.block_on(scenarios.all()).map_err(wrong)?;
+            let all = scenarios.all().await.map_err(wrong)?;
             for one in all["scenarios"].as_array().into_iter().flatten() {
                 writeln!(out, "{one}")?;
             }
         }
         Asked::Start(id) => {
-            let run = rt.block_on(scenarios.start(&id)).map_err(wrong)?;
+            let run = scenarios.start(&id).await.map_err(wrong)?;
             writeln!(out, "{run}")?;
         }
         Asked::Again(run) => {
-            let run = rt.block_on(scenarios.go_on(&run, None)).map_err(wrong)?;
+            let run = scenarios.go_on(&run, None).await.map_err(wrong)?;
             writeln!(out, "{run}")?;
         }
-        Asked::Due => once(&scenarios, out)?,
+        Asked::Due => once(scenarios, out).await?,
         Asked::Watch => loop {
-            if let Err(Failure(_, cause)) = once(&scenarios, out) {
+            if let Err(Failure(_, cause)) = once(scenarios, out).await {
                 eprintln!("psyche: {}", failed(cause));
             }
-            std::thread::sleep(super::LOOK);
+            tokio::time::sleep(super::LOOK).await;
         },
     }
-    Ok(Exit::Success)
+    Ok(())
+}
+
+async fn once(scenarios: &Scenarios, out: &mut (impl Write + Send)) -> Result<(), Failure> {
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let kept = lines.clone();
+    let tell = move |_, text| -> BoxFuture<'static, ()> {
+        kept.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(text);
+        Box::pin(async {})
+    };
+    let due = scenarios.due(&tell).await;
+    due.map_err(|cause| Failure::new(Exit::Failed, cause))?;
+    for line in lines.lock().unwrap_or_else(PoisonError::into_inner).iter() {
+        writeln!(out, "{line}")?;
+    }
+    Ok(out.flush()?)
 }

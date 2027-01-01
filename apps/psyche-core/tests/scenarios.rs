@@ -531,33 +531,65 @@ fn a_tool_of_a_connected_server_counts_as_an_act_while_the_scenario_runs() {
     assert_eq!(run["standing"]["waiting"]["step"], "book", "{run}");
 }
 
+impl Here {
+    /// Turn on a scenario whose one step takes a while.
+    fn count(&self) {
+        made(
+            self,
+            json!({"id":"weekly","name":"Count","tools":["shell"],
+                "steps":[{"id":"count","task":"Count the ferries.","uses":"shell","gives":["count"]}],
+                "until":[{"artifact":"count"}]}),
+            0,
+        );
+    }
+
+    fn until_counted(&self) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !self.root().join("work/count").exists() {
+            assert!(Instant::now() < end, "the step did not start");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Whether the program of a step is there.
+    fn steps(&self) -> bool {
+        let all = Command::new("ps").args(["-eo", "args"]).output().unwrap();
+        let steps = self.store().join("steps").display().to_string();
+        String::from_utf8_lossy(&all.stdout).contains(&steps)
+    }
+}
+
+#[test]
+fn a_signal_ends_the_step_of_a_run_without_a_conversation_first() {
+    let here = Here::new(true);
+    here.count();
+    for (signal, code) in [("-TERM", 143), ("-INT", 130)] {
+        let _ = fs::remove_file(here.root().join("work/count"));
+        let gateway = gateway(vec![], 2);
+        let mut start = here.scenario(&gateway, &["start", "weekly"]);
+        let mut start = start.stdout(Stdio::null()).spawn().unwrap();
+        here.until_counted();
+        assert!(here.steps());
+        let id = start.id().to_string();
+        let sent = Command::new("kill").args([signal, &id]).status().unwrap();
+        assert!(sent.success());
+        assert_eq!(start.wait().unwrap().code(), Some(code));
+        assert!(!here.steps());
+    }
+}
+
 #[test]
 fn a_stop_is_told_only_after_the_step_and_its_tools_are_gone() {
     let here = Here::new(true);
-    made(
-        &here,
-        json!({"id":"weekly","name":"Count","tools":["shell"],
-            "steps":[{"id":"count","task":"Count the ferries.","uses":"shell","gives":["count"]}],
-            "until":[{"artifact":"count"}]}),
-        0,
-    );
-    let running = || {
-        let all = Command::new("ps").args(["-eo", "args"]).output().unwrap();
-        let steps = here.store().join("steps").display().to_string();
-        String::from_utf8_lossy(&all.stdout).contains(&steps)
-    };
+    here.count();
     let gateway = gateway(vec![json!({"do":"start","id":"weekly"})], 3);
     let mut rpc = here.talk(&gateway);
     let run = rpc.prompt("Start it.");
-    let end = Instant::now() + Duration::from_secs(20);
-    while !here.root().join("work/count").exists() {
-        assert!(Instant::now() < end, "the step did not start");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(running());
+    here.until_counted();
+    assert!(here.steps());
     rpc.send(json!({"type":"stop","id":3,"run":run}));
     rpc.until("stopped");
-    assert!(!running());
+    assert!(!here.steps());
     rpc.finish(130);
 }
 

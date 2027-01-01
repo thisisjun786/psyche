@@ -415,34 +415,46 @@ fn a_recurring_taste_is_asked_about_once_and_a_yes_makes_it_a_rule() {
 #[test]
 fn an_unclear_conflict_is_asked_about_once_and_the_pick_settles_it() {
     block(async {
-        let desk = Desk::new();
-        let judge = Script::new(|q| {
-            let clash = q.prompt.contains("conflict");
-            let same = q.prompt.contains("exactly the same thing");
-            Ok(Judgment::Noul {
-                yes: if clash && !same { 1.0 } else { 0.0 },
-            })
-        });
-        let one = Agent::open(&desk, "one", &judge, settings("ada", None)).await;
-        one.say("From now on, use tabs in lists").await;
-        one.rule("Use spaces in lists", Kind::Method).await;
-        let two = Agent::open(&desk, "two", &judge, settings("ada", None)).await;
-        two.rule("Use spaces in lists", Kind::Method).await;
-        *two.talk.answered.lock().unwrap() = Some("Noted.".into());
-        two.engine.after_turn(&Cancel::default()).await.unwrap();
-        let notes = texts_of(&two.say("List this").await);
-        let ask = notes
-            .iter()
-            .find(|n| n.starts_with("Two requests"))
-            .unwrap();
-        assert!(ask.contains("1. Use spaces in lists 2. From now on, use tabs in lists"));
-        let asked =
-            "Which one holds: 1. Use spaces in lists, or 2. From now on, use tabs in lists?";
-        *two.talk.answered.lock().unwrap() = Some(asked.into());
-        two.say("1").await;
-        *two.talk.answered.lock().unwrap() = Some("Good.".into());
-        let notes = texts_of(&two.say("List that").await);
-        assert!(notes.iter().all(|n| !n.contains("tabs")), "{notes:?}");
+        for (pick, holds, gone) in [("1", "spaces", "tabs"), ("2", "tabs", "spaces")] {
+            let desk = Desk::new();
+            let judge = Script::new(|q| {
+                let clash = q.prompt.contains("conflict");
+                let same = q.prompt.contains("exactly the same thing");
+                Ok(Judgment::Noul {
+                    yes: if clash && !same { 1.0 } else { 0.0 },
+                })
+            });
+            let one = Agent::open(&desk, "one", &judge, settings("ada", None)).await;
+            one.say("From now on, use tabs in lists").await;
+            one.rule("Use spaces in lists", Kind::Method).await;
+            let two = Agent::open(&desk, "two", &judge, settings("ada", None)).await;
+            two.rule("Use spaces in lists", Kind::Method).await;
+            *two.talk.answered.lock().unwrap() = Some("Noted.".into());
+            two.engine.after_turn(&Cancel::default()).await.unwrap();
+            let notes = texts_of(&two.say("List this").await);
+            let ask = notes
+                .iter()
+                .find(|n| n.starts_with("Two requests"))
+                .unwrap();
+            assert!(ask.contains("1. Use spaces in lists 2. From now on, use tabs in lists"));
+            let asked =
+                "Which one holds: 1. Use spaces in lists, or 2. From now on, use tabs in lists?";
+            *two.talk.answered.lock().unwrap() = Some(asked.into());
+            two.say(pick).await;
+            *two.talk.answered.lock().unwrap() = Some("Good.".into());
+            let notes = texts_of(&two.say("List that").await);
+            assert!(notes.iter().all(|n| !n.contains(gone)), "{notes:?}");
+            // The pick also holds in a conversation that never heard of either.
+            let three = Agent::open(&desk, "three", &judge, settings("ada", None)).await;
+            *three.talk.answered.lock().unwrap() = Some("Hello!".into());
+            let notes = texts_of(&three.say("List these").await);
+            assert!(notes.iter().any(|n| n.contains(holds)), "{pick}: {notes:?}");
+            assert!(
+                notes
+                    .iter()
+                    .all(|n| !n.contains(gone) && !n.starts_with("Two"))
+            );
+        }
     });
 }
 

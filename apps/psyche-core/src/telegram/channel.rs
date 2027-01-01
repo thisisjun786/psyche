@@ -154,7 +154,7 @@ mod tests {
         let (bot, seen) = server(Some(r#"{"ok":true,"result":{"message_id":77}}"#));
         let mut message = Outbound::text(Scope::Topic(-7, 3).address(), "Three jars");
         message.silent = true;
-        let State::Confirmed(receipt) = deliver(&bot, &message, 2).await else {
+        let State::Delivered(receipt) = deliver(&bot, &message, 2).await else {
             panic!("not confirmed");
         };
         assert_eq!(receipt.message, "77");
@@ -170,7 +170,7 @@ mod tests {
         let message = Outbound::text(Scope::Private(5).address(), "Three jars");
         let (bot, seen) = server(None);
         let state = deliver(&bot, &message, 3).await;
-        assert!(matches!(state, State::Unknown { .. }), "{state:?}");
+        assert!(matches!(state, State::Uncertain { .. }), "{state:?}");
         assert_eq!(seen.lock().unwrap().len(), 1, "sent again without a look");
 
         let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr();

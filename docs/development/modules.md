@@ -6,7 +6,7 @@
 
 ## First public release
 
-The packages carry their public names and version `0.0.1-alpha.1`. On 2026-12-30, 22 packages were published on [crates.io](https://crates.io/crates/psyche-system) with that version. `psys-fleet`, `psys-fleet-pg`, `psys-backend`, `psys-model-relay`, `psys-surface`, `psys-surface-browser`, `psys-capture`, `psys-capture-pg` and `psys-git-sync` are newer than that upload and come with the next one. For what this page describes, build the [local commands](../../README.md#try-it) from this checkout.
+The packages carry their public names and version `0.0.1-alpha.1`. On 2026-12-30, 22 packages were published on [crates.io](https://crates.io/crates/psyche-system) with that version. `psys-fleet`, `psys-fleet-pg`, `psys-backend`, `psys-model-relay`, `psys-surface`, `psys-surface-browser`, `psys-capture`, `psys-capture-pg`, `psys-git-sync`, `psys-pack-coding` and `psys-pack-general` are newer than that upload and come with the next one. For what this page describes, build the [local commands](../../README.md#try-it) from this checkout.
 
 | To get | Package |
 | --- | --- |
@@ -35,7 +35,7 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | Moirai, the agent engine | **Atropos** | Moirai | Records and recalls memories, tracks sources and ranks evidence in `crates/cognition/src/mind/` and `crates/cognition/src/moirai/`. |
 | Moirai, the agent engine | **Clotho** | Clotho, and Cradle in stored records and files | Runs separate spaces under one kernel in `crates/world/src/space/`, among them daily life and drawing through `crates/world/src/life/` and `crates/world/src/draw/`. |
 | Gaia, the foundation engine | **Mnemosyne** | Mnemosyne | Owns every database table and migration, including those of products, with backup, restore, deletion, the bundled PostgreSQL build and large files. |
-| Gaia, the foundation engine | **Themis** | Larnax | Selects reviewed methods and pins a version for each run. Hosts supply the tools and verify results. |
+| Gaia, the foundation engine | **Themis** | Larnax | Selects reviewed methods and pins a version for each run. It is empty until a product names a pack. Hosts supply the tools and verify results. |
 | Gaia, the foundation engine | **Rhea** | RIYA | The [built-in gateway](../../model-gateway/README.md) in `psys-model` calls OpenAI-compatible providers and signed-in subscriptions. `psys-model-relay` lends them to worker computers. `psys-embed` runs embedding and reranking models on this computer. The mock server supplies scripted replies for tests. |
 | Gaia, the foundation engine | **Theia** | `theia::surface`, `theia::capture` | The contract for seeing and operating a screen, and browser pages over the DevTools protocol. No application uses it yet. `psys-capture` holds the originals of what was on a screen or heard. Desktops are planned. |
 | Gaia, the foundation engine | **Phoebe** | `fleet` | A hub, the workers that connect out to it, leases and confirmed stops. |
@@ -47,6 +47,7 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | --- | --- | --- |
 | Contracts | `psys-types`, `psys-outlets` | Only a lower contract |
 | Modules of Moirai and Gaia | `psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`, `psys-embed`, `psys-storage`, `psys-method`, `psys-capture` | Contracts, never another of these modules or the runtime |
+| Packs | `psys-pack-coding`, `psys-pack-general` | `psys-method` only, and never another pack |
 | Runtime and adapters | `psys-runtime` with its helper crates, `psys-ledger-pg`, `psys-recall-pg`, `psys-capture-pg` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage. `psys-ledger-pg` also keeps the rows of `psys-backend`, which it knows only by the contract `outlets::rows` |
 | Harness | `psys-harness` | Contracts, never the runtime or a module of Moirai or Gaia |
 | Several computers | `psys-fleet`, `psys-fleet-pg` | `psys-fleet` uses no other Psyche package. Its PostgreSQL ledger uses only it and storage |
@@ -55,7 +56,7 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | Hub | `psys-model-relay` | Contracts and Rhea in `psys-model` |
 | Assembly | `psys-kit`, `psys-backend` | Contracts, the runtime and its helper crates. They name no engine. `psys-backend` uses only the contracts and `psys-permission` |
 | Applications | `psys`, `psys-second-core`, `psys-mind-cli` | Everything they assemble |
-| Umbrella | `psyche-system` | Contracts, the assembly kit, `psys-fleet`, `psys-fleet-pg`, `psys-surface`, `psys-git-sync`, the runtime, the harness, `psys-ledger-pg` and every engine. It only re-exports them, and no other package uses it |
+| Umbrella | `psyche-system` | Contracts, the assembly kit, `psys-fleet`, `psys-fleet-pg`, `psys-surface`, `psys-git-sync`, the runtime, the harness, `psys-ledger-pg`, every engine and, as features, the packs. It only re-exports them, and no other package uses it |
 
 [The layer check](ci.md#the-crates) lists the exact edges of every package. Inside the kernel, use goes one way: `permission → Icarus → kit`, so each part may be used only by those to its right.
 
@@ -141,6 +142,8 @@ Code that only the runtime uses is a module of `psys-runtime`. Two small package
 | `psys-capture` | [`crates/capture/`](../../crates/capture/README.md) | Theia | AGPL-3.0-only | Originals of what was on a screen or heard by a device, the time they cover and the contract of their store |
 | `psys-capture-pg` | [`crates/capture-pg/`](../../crates/capture-pg/README.md) | Mnemosyne, Theia | AGPL-3.0-only | PostgreSQL store for those originals |
 | `psys-method` | [`crates/method/`](../../crates/method/README.md) | Daedalus, Themis | AGPL-3.0-only | Themis method selection, package review, kit checks and the design map |
+| `psys-pack-coding` | [`crates/packs/psys-pack-coding/`](../../crates/packs/psys-pack-coding/README.md) | Themis | AGPL-3.0-only | The coding pack: skills and work kits for software |
+| `psys-pack-general` | [`crates/packs/psys-pack-general/`](../../crates/packs/psys-pack-general/README.md) | Themis | AGPL-3.0-only | The general pack: skills, work kits and scenarios for research, screens, media and everyday work |
 | `psys-surface` | [`crates/surface/`](../../crates/surface/README.md) | Theia | AGPL-3.0-only | The contract for a screen: looks with their `completeness`, acts, and the lease on keyboard and pointer |
 | `psys-surface-browser` | [`crates/surface-browser/`](../../crates/surface-browser/README.md) | Theia | AGPL-3.0-only | Browser pages over the Chrome DevTools Protocol, with sign-ins that last |
 | `psys-mock-gateway` | [`crates/mock-gateway/`](../../crates/mock-gateway/README.md) | Rhea | AGPL-3.0-only | Local HTTP server for deterministic model tests |

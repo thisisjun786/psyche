@@ -153,7 +153,7 @@ def collect_files(root: Path) -> dict[Scope, list[Path]]:
 
     sources = (
         root / "contracts/host",
-        *(root / "crates/method/skills").glob("*/scripts"),
+        *(root / "crates/packs").glob("*/skills/*/scripts"),
     )
     for source in sources:
         if not source.is_dir():

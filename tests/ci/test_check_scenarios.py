@@ -11,7 +11,8 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "ci" / "check_scenarios.py"
-DIR = "crates/method/scenarios"
+DIR = "crates/packs/psys-pack-general/scenarios"
+OTHER = "crates/packs/psys-pack-coding/scenarios"
 RETIRED = f"{DIR}/retired.txt"
 
 
@@ -69,16 +70,29 @@ def test_a_release_that_adds_changes_and_retires_passes(repo: Path):
     assert "2 definition(s), 2 retired" in done.stdout
 
 
-@pytest.mark.parametrize("legacy", ["method-engine", "toolbox"])
+@pytest.mark.parametrize("legacy", ["crates/method", "method-engine", "toolbox"])
 def test_moving_the_catalog_keeps_versions_and_retirements(repo: Path, legacy: str):
-    (repo / "crates/method").rename(repo / legacy)
+    pack, old = repo / DIR, repo / legacy / "scenarios"
+    old.parent.mkdir(parents=True)
+    pack.rename(old)
     _commit(repo, {})
-    (repo / legacy).rename(repo / "crates/method")
+    old.rename(pack)
     _commit(repo, {**_definition("kept", 1, "Changed."), RETIRED: ""})
     done = _run(repo)
     assert done.returncode == 1, done.stdout + done.stderr
     assert "raise its version above 1" in done.stdout
     assert "gone was retired and stays" in done.stdout
+
+
+def test_the_packs_share_one_set_of_ids(repo: Path):
+    definition = _definition("kept", 1)[f"{DIR}/kept.yaml"]
+    _commit(repo, {f"{DIR}/kept.yaml": None, f"{OTHER}/kept.yaml": definition})
+    assert _run(repo).returncode == 0, "a scenario may move to another pack"
+    _commit(repo, {f"{DIR}/kept.yaml": definition, f"{OTHER}/gone.yaml": "id: gone\nversion: 1\n"})
+    done = _run(repo)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert f"{DIR}/kept.yaml uses the ID of a scenario in another pack" in done.stdout
+    assert f"{OTHER}/gone.yaml uses a retired ID" in done.stdout
 
 
 def test_a_base_without_a_catalog_passes(tmp_path: Path):
@@ -116,7 +130,7 @@ def test_a_change_that_makes_an_id_or_a_version_mean_two_things_fails(repo: Path
 def test_a_link_in_place_of_a_file_fails(repo: Path):
     (repo / "elsewhere.txt").write_text("gone\n", encoding="utf-8")
     (repo / RETIRED).unlink()
-    (repo / RETIRED).symlink_to("../../../elsewhere.txt")
+    (repo / RETIRED).symlink_to("../../../../elsewhere.txt")
     _commit(repo, {})
     done = _run(repo)
     assert done.returncode == 1, done.stdout + done.stderr

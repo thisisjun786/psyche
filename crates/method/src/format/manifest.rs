@@ -12,7 +12,6 @@ pub struct Manifest {
     pub secrets: Vec<String>,
     pub spend_limit: SpendLimit,
     pub paid_tools: Vec<PaidTool>,
-    pub ask_first: Vec<String>,
     pub checks: Checks,
     pub artifacts: Vec<String>,
     pub origin: Origin,
@@ -316,7 +315,6 @@ impl Manifest {
                 "secrets",
                 "spend_limit",
                 "paid_tools",
-                "ask_first",
                 "checks",
                 "result",
                 "origin",
@@ -376,7 +374,6 @@ impl Manifest {
                 .transpose()?
                 .unwrap_or_default(),
             secrets: list(&v["secrets"], name)?,
-            ask_first: list(&v["ask_first"], name)?,
             artifacts: list(&v["result"]["artifacts"], name)?,
             origin: origin(&v["origin"])?,
             context: v.get("context").map(context).transpose()?,

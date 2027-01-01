@@ -1,22 +1,22 @@
 //! Larnax selects and pins methods for a host-authorized agent. The host owns
 //! access to files, test execution, durable records and all run decisions.
+//! Methods come from the [packs](pack) a product chooses and from its own files.
 //!
 //! ```
 //! use psys_method::{Asset, Layer, Library, Package, Publisher};
 //!
+//! // Without a pack there is no method.
 //! let mut methods = Library::default();
-//! let request = "tdd";
-//! let first = methods.select("code", request)?;
-//! let run_record = (first.summary().name.clone(), first.layer(), first.hash());
-//! let again = methods.select("code", request)?;
-//! assert_eq!(run_record, (request.to_owned(), Layer::Official, again.hash()));
+//! assert!(methods.catalog("code").is_empty());
 //!
 //! let page = b"---\nname: tdd\ndescription: Test a patch\n---\nReproduce the issue.";
 //! let files = [("SKILL.md".into(), Asset::from(page.to_vec()))].into();
 //! methods.install(Publisher::Team, Package::index("tdd", files)?)?;
-//! let next = methods.select("code", request)?;
-//! assert_eq!(next.body(), "Reproduce the issue.");
-//! assert_ne!(next.hash(), first.hash());
+//! let pin = methods.select("code", "tdd")?;
+//! assert_eq!(pin.body(), "Reproduce the issue.");
+//! let run_record = (pin.summary().name.clone(), pin.layer(), pin.hash());
+//! let again = methods.select("code", "tdd")?;
+//! assert_eq!(run_record, ("tdd".to_owned(), Layer::Team, again.hash()));
 //! # Ok::<(), psys_method::Error>(())
 //! ```
 #![forbid(unsafe_code)]
@@ -27,10 +27,11 @@ use std::sync::Arc;
 pub mod compose;
 pub mod design_map;
 pub mod format;
-mod harness;
 pub mod kit;
+pub mod pack;
 mod package;
 pub mod start;
+use pack::{Open, Packs};
 use package::normalize;
 pub use package::{Asset, Draft, Package, Summary};
 use psys_types::Door;
@@ -47,6 +48,9 @@ pub enum Error {
     /// A kit that an agent declares cannot be used as written.
     #[error("kit {0:?} {1}")]
     Kit(String, &'static str),
+    /// Two chosen packs carry the same name, or one pack was chosen twice.
+    #[error("{0} {1:?} comes twice")]
+    Twice(&'static str, String),
     #[error("no such skill or resource")]
     Missing,
     #[error("a skill with this name already exists in this layer")]
@@ -167,33 +171,35 @@ const PRECEDENCE: [Layer; 4] = [Layer::User, Layer::Team, Layer::Official, Layer
 
 /// Use one library per authorized agent. A help request does not change
 /// ownership. A permanent transfer produces independent, unverified files.
+/// The default has no pack and is empty.
+#[derive(Default)]
 pub struct Library {
+    packs: Packs,
     published: BTreeMap<String, BTreeMap<Layer, Arc<Package>>>,
     by_domain: BTreeMap<String, BTreeMap<String, History>>,
 }
 
-impl Default for Library {
-    fn default() -> Self {
+impl Library {
+    /// The release of the chosen packs, before anything is installed or learned.
+    ///
+    /// # Errors
+    /// Fails if a catalog skill of a pack is not a valid package.
+    pub fn new(packs: &Packs) -> Result<Self, Error> {
         let mut library = Self {
-            published: BTreeMap::new(),
-            by_domain: BTreeMap::new(),
+            packs: packs.clone(),
+            ..Self::default()
         };
-        for (name, bytes) in [
-            ("aim", include_bytes!("../skills/aim/SKILL.md").as_slice()),
-            ("tdd", include_bytes!("../skills/tdd/SKILL.md").as_slice()),
-        ] {
-            let package = Package::builtin(name, bytes);
+        for skill in packs.skills().filter(|skill| skill.open == Open::Catalog) {
+            let package = Arc::new(Package::released(skill)?);
             library
                 .published
-                .entry(name.into())
+                .entry(package.summary.name.clone())
                 .or_default()
-                .insert(Layer::Official, Arc::new(package));
+                .insert(Layer::Official, package);
         }
-        library
+        Ok(library)
     }
-}
 
-impl Library {
     pub fn install(&mut self, publisher: Publisher, package: Package) -> Result<(), Error> {
         let layer = match publisher {
             Publisher::User => Layer::User,
@@ -248,7 +254,7 @@ impl Library {
             .collect()
     }
 
-    /// Every skill a person can ask for by name, including the bundled ones
+    /// Every skill a person can ask for by name, including those of a pack
     /// that no catalog lists. Show this to people only. A skill whose files
     /// changed or broke since it was indexed is left out.
     pub fn offered(&self, domain: &str) -> Vec<Pinned> {
@@ -256,7 +262,12 @@ impl Library {
             .into_iter()
             .map(|summary| summary.name.as_str())
             .map(|name| Door::parse(name).map_or(name, |door| door.name()))
-            .chain(harness::BUNDLED.iter().map(|skill| skill.name))
+            .chain(
+                self.packs
+                    .skills()
+                    .filter(|skill| skill.open != Open::Catalog)
+                    .map(|skill| skill.name),
+            )
             .collect::<BTreeSet<_>>()
             .into_iter()
             .filter_map(|name| self.on_request(domain, name).ok())
@@ -290,7 +301,7 @@ impl Library {
                 .min_by_key(|name| rank(*name).unwrap_or(PRECEDENCE.len()));
             name = best.unwrap_or(door.name()).into();
         }
-        let Some(bundled) = harness::find(&name) else {
+        let Some(bundled) = self.packs.requested(&name) else {
             return self.select(domain, &name);
         };
         if domain.trim().is_empty() {
@@ -307,8 +318,10 @@ impl Library {
             pinned.shadowed.insert(above.len() - 1, Layer::Official);
             return Ok(pinned);
         }
-        if let Some((kind, manifest)) = bundled.kit {
-            let skills = format::Manifest::parse(kind, manifest)
+        if let Open::OnRequestFrom(kind) = bundled.open {
+            let kit = self.packs.kits().find(|kit| kit.kind == kind);
+            let kit = kit.ok_or_else(|| Error::Unknown("kit", kind.into()))?;
+            let skills = format::Manifest::parse(kind, kit.manifest)
                 .map_err(|_| Error::Invalid("bundled kit"))?
                 .skills;
             let mut offered = skills.entry.iter().chain(&skills.on_request);

@@ -599,17 +599,13 @@ impl Relay {
     }
 }
 
-/// After a restore: a yes counted for what the person knew then, so open questions
-/// and given permissions go. Every other ending stays.
+/// After a restore: a yes may have been used since the backup, so it goes and the
+/// core asks again. Open questions and every other ending stay.
 pub(crate) async fn settle_restored(store: &dyn Store) -> Result<(), Error> {
-    let mut changes = Vec::new();
-    for (key, row) in store.scan("approval/").await? {
-        // An open question has a second row without a card.
-        let over = serde_json::from_str::<Card>(&row.body)
-            .is_ok_and(|card| !matches!(card.ending, None | Some(Ending::Allowed)));
-        if !over {
-            changes.push(Change::remove(key, row.version));
-        }
-    }
-    Ok(store.commit(changes).await?)
+    let cards = list::<Card>(store, CARDS).await?;
+    let used = cards
+        .into_iter()
+        .filter(|(.., card)| card.ending == Some(Ending::Allowed));
+    let changes = used.map(|(key, version, _)| Change::remove(key, version));
+    Ok(store.commit(changes.collect()).await?)
 }

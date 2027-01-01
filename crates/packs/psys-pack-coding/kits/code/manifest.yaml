@@ -1,0 +1,32 @@
+kind: code
+skills:
+  entry: [follow-playbook]
+  # Every skill of the chosen packs, so a new skill joins the kit without an edit here.
+  listed: all
+  # Given only when the task names them.
+  on_request: [arena, swarm, interrogate]
+  # Meant for a machine's human user, for a person at the terminal (the doors `dw` to `dc` and the pages they use), or for the core's own report tools: never given to a run, even when named.
+  never: [which-skill, automate-me, ketchup-video, recall, reflect, report-document, dw, du, dg, dc, devkit, cook, verdict, evalcheck, redteam, trim, clean-v0]
+tools: [code-engine]
+machine: {}
+# The node, not the run, pushes the branch to the task's repository after the run; the run sends nowhere.
+outbound: []
+writes: [git_push, pull_request, merge]
+secrets: []
+spend_limit: none
+paid_tools: []
+checks:
+  proof: [forge]
+  judged: []
+result:
+  artifacts: []
+origin:
+  approval: merge
+  sandbox: true
+# How a conversation or a dedicated run opens with this kit.
+context:
+  about: Change, run and check code in a project
+  tools: {needs: [read, edit, shell], also: [write, find, grep, ls, web_fetch, web_search]}
+  opening: {budget: 1400, include: [working.md]}
+  run: [working.md, handoff.md]
+  tiers: {run: high, background: low}

@@ -10,7 +10,6 @@ use psys_method::design_map::{
     Checkout, Decision, DecisionKind, DesignMap, Dialogue, Error, Format, Issue, Proof, Status,
 };
 use psys_method::kit::{Check, Evidence, Judgment, Scenario};
-use psys_method::{Layer, Library};
 use serde_json::{Value, json};
 
 const DRAFT: &str = "berths/assign-by-draft";
@@ -559,15 +558,6 @@ fn a_file_line_needs_the_file_and_a_test_line_needs_a_judgment() {
     ] {
         assert!(matches!(refused, Err(Error::Unverified(_))));
     }
-}
-
-#[test]
-fn the_dialogue_method_opens_on_request_only() {
-    let library = Library::default();
-    assert!(library.select("harbor", "design-dialogue").is_err());
-    let pin = library.on_request("harbor", "design-dialogue").unwrap();
-    assert_eq!(pin.layer(), Layer::Official);
-    assert!(pin.body().contains("psyche-design-map record"));
 }
 
 #[test]

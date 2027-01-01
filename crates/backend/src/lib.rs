@@ -48,6 +48,11 @@ pub enum Error {
     NoChannel(String),
     #[error("the channel could not be read: {0}")]
     Channel(String),
+    /// The ledger of attempts was not read or written. Before an attempt this means
+    /// that nothing was sent, and the delivery waits. After one, its result is in the
+    /// record of the delivery alone.
+    #[error("the delivery ledger did not take this: {0}")]
+    Ledger(String),
     /// Nothing was sent. The delivery stays as it is.
     #[error("the words of the message could not be read: {0}")]
     Payload(String),

@@ -23,6 +23,16 @@ pub use psys_runtime as icarus;
 pub use psys_storage as mnemosyne;
 pub use psys_world as clotho;
 
+/// The official packs this core was built with, one for each feature
+/// `pack-<name>`. Hand them to [`themis::pack::Packs::choose`].
+#[cfg(any(feature = "pack-coding", feature = "pack-general"))]
+pub mod packs {
+    #[cfg(feature = "pack-coding")]
+    pub use psys_pack_coding as coding;
+    #[cfg(feature = "pack-general")]
+    pub use psys_pack_general as general;
+}
+
 /// Sees and operates screens, and keeps what a device sees and hears.
 pub mod theia {
     pub use psys_capture as capture;

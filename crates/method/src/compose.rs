@@ -5,9 +5,10 @@
 //! kit ahead of the model, grants a tool or takes one away.
 use crate::Error;
 use crate::format::{self, Manifest, Tier, Tiers};
+use crate::pack::{self, Packs};
 
 /// A kit as a product declares it. With neither `about` nor `instructions` the
-/// name stands for a bundled kit.
+/// name stands for a kit of a chosen pack.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Declared<'a> {
     pub kind: &'a str,
@@ -33,36 +34,12 @@ pub struct WorkKit {
     run: String,
 }
 
-macro_rules! bundled {
-    ($($kind:literal: $($page:literal),+;)+) => {
-        /// The manifest of a bundled kit and the pages it can include.
-        fn bundled(kind: &str) -> Option<(&'static str, &'static [(&'static str, &'static str)])> {
-            Some(match kind {
-                $($kind => (
-                    include_str!(concat!("../kits/", $kind, "/manifest.yaml")),
-                    &[$(($page, include_str!(concat!("../kits/", $kind, "/", $page)))),+],
-                ),)+
-                _ => return None,
-            })
-        }
-        /// The bundled kits that an agent can name.
-        pub const BUNDLED: &[&str] = &[$($kind),+];
-    };
-}
-
-bundled! {
-    "browser": "working.md";
-    "code": "working.md", "handoff.md";
-    "operations": "working.md";
-    "research": "working.md";
-}
-
 impl WorkKit {
-    fn read(declared: Declared<'_>) -> Result<Self, Error> {
+    fn read(packs: &Packs, declared: Declared<'_>) -> Result<Self, Error> {
         let kind = declared.kind;
         let refuse = |why| Error::Kit(kind.into(), why);
         let own = !declared.about.trim().is_empty() || !declared.instructions.trim().is_empty();
-        let Some((manifest, pages)) = bundled(kind) else {
+        let Some(kit) = packs.kit(kind) else {
             if !own {
                 return Err(Error::Unknown("kit", kind.into()));
             }
@@ -70,10 +47,17 @@ impl WorkKit {
         };
         // A product that means its own kit must not get another text by accident.
         if own {
-            return Err(refuse("is a bundled kit, so give yours another name"));
+            return Err(refuse("belongs to a pack, so give yours another name"));
         }
+        Self::packed(kit)
+    }
+
+    /// The kit as its pack describes it.
+    pub(crate) fn packed(kit: &pack::Kit) -> Result<Self, Error> {
+        let (kind, pages) = (kit.kind, kit.pages);
+        let refuse = |why| Error::Kit(kind.into(), why);
         let invalid = |_| refuse("has an invalid manifest");
-        let context = Manifest::parse(kind, manifest)
+        let context = Manifest::parse(kind, kit.manifest)
             .map_err(invalid)?
             .context
             .ok_or_else(|| refuse("has no context"))?;
@@ -178,10 +162,13 @@ pub struct Kits(Vec<WorkKit>);
 impl Kits {
     /// # Errors
     /// Names a kit that does not exist, is declared twice or cannot be used.
-    pub fn read<'a>(declared: impl IntoIterator<Item = Declared<'a>>) -> Result<Self, Error> {
+    pub fn read<'a>(
+        packs: &Packs,
+        declared: impl IntoIterator<Item = Declared<'a>>,
+    ) -> Result<Self, Error> {
         let mut kits: Vec<WorkKit> = Vec::new();
         for entry in declared {
-            let kit = WorkKit::read(entry)?;
+            let kit = WorkKit::read(packs, entry)?;
             if kits.iter().any(|known| known.kind == kit.kind) {
                 return Err(Error::Kit(kit.kind, "is declared twice"));
             }
@@ -238,6 +225,41 @@ impl Kits {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pack::{Kit, Pack};
+
+    fn packs() -> Packs {
+        macro_rules! kit {
+            ($kind:literal, $needs:literal) => {
+                Kit {
+                    kind: $kind,
+                    manifest: concat!(
+                        "{kind: ",
+                        $kind,
+                        ", skills: {entry: [start], listed: [], on_request: [], never: []}, ",
+                        "tools: [], machine: {}, outbound: [], secrets: [], spend_limit: none, ",
+                        "paid_tools: [], checks: {proof: [artifacts], judged: []}, ",
+                        "result: {artifacts: [out]}, origin: {approval: merge, sandbox: true}, ",
+                        "context: {about: Some work, tools: {needs: ",
+                        $needs,
+                        ", also: [grep, web_fetch]}, ",
+                        "opening: {budget: 40, include: [page.md]}, run: [page.md]}}"
+                    ),
+                    pages: &[("page.md", "Do it well.")],
+                }
+            };
+        }
+        static PACK: Pack = Pack {
+            name: "desk",
+            skills: &[],
+            kits: &[
+                kit!("code", "[read, edit, shell]"),
+                kit!("research", "[read, web_search]"),
+            ],
+            scenarios: &[],
+            retired: "",
+        };
+        Packs::choose(&[&PACK], ["desk"]).unwrap()
+    }
 
     fn named(kind: &str) -> Declared<'_> {
         Declared {
@@ -247,26 +269,9 @@ mod tests {
     }
 
     #[test]
-    fn every_bundled_kit_opens_within_its_budget_and_shows_one_line() {
-        let kits = Kits::read(BUNDLED.iter().map(|kind| named(kind))).unwrap();
-        assert_eq!(kits.iter().count(), BUNDLED.len());
-        let contents = kits.contents().unwrap();
-        assert_eq!(contents.lines().count(), BUNDLED.len());
-        // Every conversation pays for these lines, so all of them stay short.
-        assert!(contents.len() < 300, "{contents}");
-        for kit in kits.iter() {
-            assert!(kit.run().starts_with(kit.opening()));
-            assert!(!contents.contains(kit.opening()));
-        }
-        let code = kits.get("code").unwrap();
-        assert!(code.run().len() > code.opening().len());
-        assert_eq!(code.tiers.run, Some(Tier::High));
-    }
-
-    #[test]
     fn a_kit_that_cannot_be_used_is_refused_by_name() {
         let refused = |declared: &[Declared<'_>]| {
-            Kits::read(declared.iter().copied())
+            Kits::read(&packs(), declared.iter().copied())
                 .unwrap_err()
                 .to_string()
         };
@@ -280,14 +285,14 @@ mod tests {
             instructions: "Ask about allergies first.",
             ..named("menu")
         };
-        Kits::read([menu]).unwrap();
+        Kits::read(&packs(), [menu]).unwrap();
         for (declared, why) in [
             (
                 Declared {
                     kind: "code",
                     ..menu
                 },
-                "kit \"code\" is a bundled kit",
+                "kit \"code\" belongs to a pack",
             ),
             (
                 Declared {
@@ -318,7 +323,7 @@ mod tests {
 
     #[test]
     fn a_session_offers_what_it_can_open_and_nothing_twice() {
-        let kits = Kits::read(["code", "research"].map(named)).unwrap();
+        let kits = Kits::read(&packs(), ["code", "research"].map(named)).unwrap();
         let tools = ["read", "edit", "shell", "grep"];
         let offered = kits.offered(&tools, None);
         assert_eq!(offered.single().unwrap().kind, "code");

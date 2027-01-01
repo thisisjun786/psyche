@@ -16,13 +16,16 @@
 //! [`PgStore::made_from`] ties a record to its source, and the withdrawal of the
 //! source removes it. A backup holds the records. The first opening after a restore
 //! makes sure that nothing in them happens for a second time.
+use crate::LedgerAttempts;
 pub use psys_outlets::rows::Subject;
 use psys_outlets::{
     BoxFuture,
+    delivery::Attempts,
     rows::{Change, Row, RowError as Error, RowStore as Store, Settle},
 };
 use psys_storage::{
     pg::{Session, Unavailable, begin, bits, connect, number},
+    recovery::Ledger,
     schema,
 };
 use psys_types::At;
@@ -220,6 +223,7 @@ async fn save(tx: &Transaction<'_>, name: &str, changes: &[Change]) -> Result<()
 pub struct PgStore {
     config: Config,
     name: String,
+    attempts: Option<LedgerAttempts>,
     session: Mutex<Option<Session>>,
 }
 
@@ -264,6 +268,32 @@ impl PgStore {
     /// Fails if PostgreSQL cannot be reached, a newer version made the tables, or
     /// this login was not granted the store.
     pub async fn open(config: Config, name: &str, restored: &dyn Settle) -> Result<Self, Error> {
+        Self::open_as(config, name, restored, None).await
+    }
+
+    /// As [`Self::open`], and keep every attempt of a delivery in the recovery ledger
+    /// too, which a restore leaves as it is. What went out after a backup is then
+    /// known once that backup is restored, and never goes out again. Every program
+    /// that sends from this store has to open it like this.
+    ///
+    /// # Errors
+    /// As there.
+    pub async fn open_with_ledger(
+        config: Config,
+        name: &str,
+        restored: &dyn Settle,
+        ledger: Ledger,
+    ) -> Result<Self, Error> {
+        let attempts = LedgerAttempts::new(ledger, name);
+        Self::open_as(config, name, restored, Some(attempts)).await
+    }
+
+    async fn open_as(
+        config: Config,
+        name: &str,
+        restored: &dyn Settle,
+        attempts: Option<LedgerAttempts>,
+    ) -> Result<Self, Error> {
         nameless(name)?;
         let mut session = open_session(&config, name).await?;
         if !schema::backend_ready(&session).await.map_err(refused)? {
@@ -278,11 +308,12 @@ impl PgStore {
             return Err(no_right());
         }
         let tx = begin(&mut session.client).await.map_err(unsure)?;
-        settle_restored(&tx, name, restored).await?;
+        settle_restored(&tx, name, restored, attempts.as_ref()).await?;
         tx.commit().await.map_err(failed)?;
         Ok(Self {
             config,
             name: name.into(),
+            attempts,
             session: Mutex::new(Some(session)),
         })
     }
@@ -290,7 +321,10 @@ impl PgStore {
     /// The same rows inside a transaction the product has open on this database.
     #[must_use]
     pub fn within<'a>(&'a self, tx: &'a Transaction<'a>) -> TxStore<'a> {
-        TxStore::new(tx, &self.name)
+        TxStore {
+            attempts: self.attempts.as_ref(),
+            ..TxStore::new(tx, &self.name)
+        }
     }
 
     /// Tie a record to the source that it was made from, in the seat with the number
@@ -371,6 +405,9 @@ impl Store for Settling<'_> {
     fn durable(&self) -> bool {
         true
     }
+    fn attempts(&self) -> Option<&dyn Attempts> {
+        self.0.attempts()
+    }
 }
 
 /// Whoever takes the mark settles the store once, and another program that opens it
@@ -379,6 +416,7 @@ async fn settle_restored(
     tx: &Transaction<'_>,
     name: &str,
     restored: &dyn Settle,
+    attempts: Option<&LedgerAttempts>,
 ) -> Result<(), Error> {
     let sql = "DELETE FROM psyche_backend.restored WHERE store=$1";
     if tx.execute(sql, &[&name]).await.map_err(failed)? == 0 {
@@ -387,9 +425,11 @@ async fn settle_restored(
     let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
     let ms = since.map_or(0, |time| time.as_millis());
     let now = At(u64::try_from(ms).unwrap_or(u64::MAX));
-    restored
-        .settle(&Settling(TxStore::new(tx, name)), now)
-        .await
+    let store = TxStore {
+        attempts,
+        ..TxStore::new(tx, name)
+    };
+    restored.settle(&Settling(store), now).await
 }
 
 impl Store for PgStore {
@@ -415,6 +455,10 @@ impl Store for PgStore {
     fn durable(&self) -> bool {
         true
     }
+
+    fn attempts(&self) -> Option<&dyn Attempts> {
+        self.attempts.as_ref().map(|log| log as &dyn Attempts)
+    }
 }
 
 /// The rows of a [`PgStore`] inside the product's open transaction. Use the
@@ -431,6 +475,7 @@ pub struct TxStore<'a> {
     tx: &'a Transaction<'a>,
     turn: Arc<Mutex<()>>,
     name: &'a str,
+    attempts: Option<&'a LedgerAttempts>,
 }
 
 /// The chosen store and the savepoint belong to the transaction, so its stores
@@ -457,6 +502,7 @@ impl<'a> TxStore<'a> {
             tx,
             turn: turn(tx),
             name,
+            attempts: None,
         }
     }
 
@@ -516,6 +562,10 @@ impl Store for TxStore<'_> {
 
     fn durable(&self) -> bool {
         false
+    }
+
+    fn attempts(&self) -> Option<&dyn Attempts> {
+        self.attempts.map(|log| log as &dyn Attempts)
     }
 }
 

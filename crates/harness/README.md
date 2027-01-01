@@ -76,7 +76,8 @@ assert!(!ledger.standing().can_be_accepted());
   result that fails its check is `NotMet`.
 - **A skipped step stays visible.** It keeps its reason and never reads as
   passed. One reported as done that left nothing behind shows as skipped. Only a
-  step that the method calls optional lets the next one go on, and a plan whose goal
+  step that the method calls optional lets the next one go on, once the steps it
+  needed itself have passed, and a plan whose goal
   or card rests on such a step alone is refused.
 - **Changed input counts.** A result made from something that has changed since
   is made again. An act that already went out is not. It shows as `Outdated`.

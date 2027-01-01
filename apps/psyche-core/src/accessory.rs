@@ -2,10 +2,25 @@
 //! Where the key of an optional service comes from. Without one this program
 //! does what it always did.
 use psys_model::keychain::Entry;
+use psys_outlets::receipt::Receipts;
+use psys_runtime::drive::receipts::FileLanes;
+use psys_types::Owner;
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
+    sync::Arc,
 };
+
+/// Where every send of an optional service for this owner leaves its receipt.
+/// `psyche cache` shows them. A lost one costs a line of warning only.
+pub(crate) fn receipts(dir: &Path, owner: &Owner) -> Receipts {
+    let (files, owner) = (FileLanes::at(dir), owner.clone());
+    Arc::new(move |receipt| {
+        if let Err(cause) = files.append(&owner, &receipt) {
+            crate::report()(&format!("missing a usage receipt ({})", cause.0));
+        }
+    })
+}
 
 /// The places of one key, in the order they count.
 pub(crate) struct Keys {

@@ -325,7 +325,9 @@
       "crates": {
         "psys-fleet": {
           "path": "crates/fleet",
-          "uses": []
+          "uses": [
+            "psys-contract"
+          ]
         }
       }
     },

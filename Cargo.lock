@@ -2538,6 +2538,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hmac",
  "proptest",
+ "psys-contract",
  "rcgen",
  "reqwest",
  "rusqlite",

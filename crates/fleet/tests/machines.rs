@@ -783,6 +783,7 @@ async fn a_stop_ends_when_the_offer_never_arrived() {
         key: who.key.digest(),
     };
     let poll = Poll {
+        version: Some(env!("CARGO_PKG_VERSION").into()),
         held: Vec::new(),
         room: 1,
         wait: 0,
@@ -800,6 +801,105 @@ async fn a_stop_ends_when_the_offer_never_arrived() {
     site.wait_for("build", Shown::Stopped).await;
     quit.send_replace(true);
     assert_eq!(work.await.unwrap(), Ok(Quit::Asked));
+}
+
+/// Let the test use the running task, then report its exit on stop.
+struct WaitForStop(tokio::sync::mpsc::UnboundedSender<Task>, Exit);
+
+impl Runner for WaitForStop {
+    fn run(&self, task: Task) -> BoxFuture<'static, Ended> {
+        self.0.send(task.clone()).unwrap();
+        let exit = self.1.clone();
+        Box::pin(async move {
+            task.stopping().await;
+            Ended::Terminated(exit)
+        })
+    }
+
+    fn recover(&self, _: Left) -> BoxFuture<'static, Ended> {
+        Box::pin(async { Ended::Terminated(Exit::default()) })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_begins_grant_one_caller_even_after_a_lost_reply() {
+    let site = Site::new().await;
+    let (send, mut tasks) = tokio::sync::mpsc::unbounded_channel();
+    let machine = site
+        .machine("box", Arc::new(WaitForStop(send, Exit::default())))
+        .await;
+    site.run("order", "", None).await;
+    let task = timeout(LONG, tasks.recv()).await.unwrap().unwrap();
+    let other = task.clone();
+
+    // The hub grants one request, but neither caller hears the answer.
+    machine.cable.send_replace(Cable::Deaf);
+    let restore = async {
+        until("the hub recorded the act", || async {
+            site.hub
+                .job("order")
+                .await
+                .unwrap()
+                .acts
+                .contains_key("send")
+        })
+        .await;
+        machine.cable.send_replace(Cable::Whole);
+    };
+    let (a, b, ()) = timeout(LONG, async {
+        tokio::join!(task.begin("send"), other.begin("send"), restore)
+    })
+    .await
+    .unwrap();
+    assert!(
+        matches!(
+            (a, b),
+            (Ok(()), Err(Refusal::ActedBefore)) | (Err(Refusal::ActedBefore), Ok(()))
+        ),
+        "{a:?}, {b:?}"
+    );
+    let events = site.receipts().await;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(event, Event::Act { .. }))
+            .count(),
+        1
+    );
+    machine.leave().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_oversized_exit_note_still_confirms_a_stop() {
+    let site = Site::new().await;
+    let (send, mut tasks) = tokio::sync::mpsc::unbounded_channel();
+    // The note fits as plain text, but escaping it for the wire takes more room.
+    let exit = Exit {
+        code: Some(1),
+        signal: Some(15),
+        note: Some(format!(
+            "child stopped: {}",
+            "🧾\0".repeat(psys_fleet::ledger::BODY / 8)
+        )),
+    };
+    let machine = site.machine("box", Arc::new(WaitForStop(send, exit))).await;
+    site.run("build", "", None).await;
+    let _task = timeout(LONG, tasks.recv()).await.unwrap().unwrap();
+    site.hub.stop("build").await.unwrap();
+    site.wait_for("build", Shown::Stopped).await;
+    let events = site.receipts().await;
+    let exit = events
+        .iter()
+        .find_map(|event| match event {
+            Event::RunEnded { exit, .. } => Some(exit),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!((exit.code, exit.signal), (Some(1), Some(15)));
+    let note = exit.note.as_deref().unwrap();
+    assert!(note.starts_with("child stopped: ") && note.ends_with('…'));
+    assert!(serde_json::to_vec(exit).unwrap().len() < psys_fleet::ledger::BODY);
+    machine.leave().await;
 }
 
 /// A hub that is quick to answer but slow to hear reports.
@@ -821,8 +921,9 @@ impl Link for SlowReports {
         job: String,
         epoch: u64,
         act: String,
+        attempt: String,
     ) -> BoxFuture<'_, Result<(), LinkError>> {
-        Link::begin(&*self.0, auth, job, epoch, act)
+        Link::begin(&*self.0, auth, job, epoch, act, attempt)
     }
     fn report(
         &self,
@@ -925,6 +1026,7 @@ async fn a_pass_ends_with_its_run_its_key_or_its_worker() {
     // It cannot speak for the worker.
     let (node, rest) = pass.split_once('.').unwrap();
     let poll = Poll {
+        version: Some(env!("CARGO_PKG_VERSION").into()),
         held: vec![],
         room: 1,
         wait: 0,

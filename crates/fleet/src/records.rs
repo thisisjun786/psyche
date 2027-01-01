@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the hub keeps, and what changes it.
 use crate::key::Digest;
+use psys_contract::compatibility::Tested;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
 pub type Labels = BTreeMap<String, String>;
 
-/// How long things last, in milliseconds. The hub's clock alone decides.
+/// The hub selects the tested builds and measures durations in milliseconds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Policy {
+    /// The release tested together, or a replacement rehearsed by the host.
+    pub tested: Tested,
     /// A holder that says nothing for this long loses its lease.
     pub lease: u64,
     /// Added to the lease before the hub gives up on the holder.
@@ -26,6 +29,7 @@ pub struct Policy {
 impl Default for Policy {
     fn default() -> Self {
         Self {
+            tested: Tested::bundled(),
             lease: 60_000,
             grace: 30_000,
             key_grace: 600_000,
@@ -63,7 +67,10 @@ pub struct Node {
     pub previous: Option<Previous>,
     /// Set by the owner. Jobs are matched against these.
     pub labels: Labels,
-    /// What the machine says about itself. Nothing is decided by it.
+    /// Set only when the host joins its own machine without an invitation.
+    #[serde(default)]
+    pub local: bool,
+    /// The version is checked before new work. Only owner labels match job needs.
     pub facts: Labels,
     /// Off means that the machine gets no new work until the owner turns it on.
     pub enabled: bool,
@@ -203,6 +210,10 @@ pub struct Run {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Act {
     pub epoch: u64,
+    /// Only the original request may repeat a begin after a lost answer.
+    /// Older records have no ID, so no new request can match them.
+    #[serde(default)]
+    pub attempt: String,
     pub state: ActState,
 }
 
@@ -409,6 +420,9 @@ pub struct Held {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Poll {
+    /// The running worker can change while its identity stays the same.
+    #[serde(default)]
+    pub version: Option<String>,
     pub held: Vec<Held>,
     /// How many more jobs the worker can take.
     pub room: usize,
@@ -565,6 +579,7 @@ pub enum Command {
         job: String,
         epoch: u64,
         act: String,
+        attempt: String,
     },
     Report {
         by: Proof,

@@ -71,6 +71,7 @@ fn words(id: u64, text: &str) -> Entry {
         id: MessageId(id),
         delivery: Delivery::Boundary,
         text: text.into(),
+        files: vec![],
     })
 }
 

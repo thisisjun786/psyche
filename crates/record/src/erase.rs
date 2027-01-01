@@ -76,6 +76,10 @@ pub(crate) struct Copies {
     /// not keep them.
     #[serde(skip)]
     fresh: BTreeSet<Token>,
+    /// Hashes of the files that go with withdrawn words. A saved tail that
+    /// names one still holds the message.
+    #[serde(skip)]
+    files: BTreeSet<String>,
 }
 
 /// Read the tokens from the first line. A journal from before the counts were
@@ -443,6 +447,9 @@ impl Copies {
     // Check every string token, including escaped strings and duplicate keys.
     // Refuse a protected block as a unit instead of editing signed bytes.
     pub(super) fn copied_json(&self, raw: &str) -> bool {
+        if self.files.iter().any(|sha256| raw.contains(sha256)) {
+            return true;
+        }
         if self.is_empty() {
             return false;
         }

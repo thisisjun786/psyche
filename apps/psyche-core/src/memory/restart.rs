@@ -38,6 +38,7 @@ fn words(id: u64) -> Entry {
         id: MessageId(id),
         delivery: Delivery::Boundary,
         text: "Remember Monday".into(),
+        files: vec![],
     })
 }
 

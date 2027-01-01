@@ -1020,6 +1020,7 @@ dependencies = [
 name = "psys-record"
 version = "0.0.1-alpha.1"
 dependencies = [
+ "base64 0.23.1",
  "psys-outlets",
  "psys-permission",
  "psys-types",

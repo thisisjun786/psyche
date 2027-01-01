@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Session records grow by appending. Only the store can erase withdrawn text.
-use crate::{BoxFuture, Json};
-use psys_types::SourceRef;
+use crate::{BoxFuture, Json, media::Attachment};
+use psys_types::{FileRef, SourceRef};
 use std::sync::Arc;
 
 pub use psys_types::SessionKey;
@@ -12,6 +12,7 @@ pub struct Writer {
     fence: u64,
     doubtful_tail: Option<u64>,
     purge: Option<Arc<dyn Purge>>,
+    files: Option<Arc<dyn Files>>,
 }
 impl PartialEq for Writer {
     fn eq(&self, other: &Self) -> bool {
@@ -21,6 +22,9 @@ impl PartialEq for Writer {
     }
 }
 impl Eq for Writer {}
+
+/// The saved files, and what keeps them until their message is recorded.
+pub type Stored = (Vec<FileRef>, Box<dyn Hold>);
 
 /// A store-issued capability. The store checks the writer and sequence, applies
 /// the confirmed withdrawals and returns the current journal after syncing.
@@ -33,6 +37,22 @@ pub trait Purge: std::fmt::Debug + Send + Sync {
         fallen: &'a [SourceRef],
     ) -> BoxFuture<'a, Result<Vec<Json>, StoreError>>;
 }
+/// Originals of the files that came with messages. They stand beside the
+/// journals of their owner and never in them. Only the store deletes one, when
+/// no journal of the owner names it any more.
+pub trait Files: std::fmt::Debug + Send + Sync {
+    /// Save the originals. Until the returned hold goes, none is deleted.
+    /// Commit it once the message that names them is recorded.
+    fn put(&self, files: Vec<Attachment>) -> BoxFuture<'_, Result<Stored, StoreError>>;
+    /// The unchanged original in Base64. `None` if it is gone or damaged.
+    fn load<'a>(&'a self, file: &'a FileRef)
+    -> BoxFuture<'a, Result<Option<Arc<str>>, StoreError>>;
+}
+/// Keeps new originals until their message is recorded. Without a commit the
+/// store looks for orphans when a session of this owner opens next.
+pub trait Hold: Send {
+    fn commit(self: Box<Self>);
+}
 impl Writer {
     pub fn issue(key: SessionKey, fence: u64) -> Self {
         Self {
@@ -40,20 +60,31 @@ impl Writer {
             fence,
             doubtful_tail: None,
             purge: None,
+            files: None,
         }
     }
     pub fn with_purge(mut self, purge: Arc<dyn Purge>) -> Self {
         self.purge = Some(purge);
         self
     }
-    /// Transfer erasure to the token issued by a staging wrapper.
+    /// Transfer erasure and originals to the token issued by a staging wrapper.
     pub fn take_token(&mut self) -> Self {
         Self {
             key: self.key.clone(),
             fence: self.fence,
             doubtful_tail: self.doubtful_tail,
             purge: self.purge.take(),
+            files: self.files.take(),
         }
+    }
+    #[must_use]
+    pub fn with_files(mut self, files: Arc<dyn Files>) -> Self {
+        self.files = Some(files);
+        self
+    }
+    /// `None` if this store has no place for originals.
+    pub fn files(&self) -> Option<&Arc<dyn Files>> {
+        self.files.as_ref()
     }
     pub fn purge(&self) -> Option<&dyn Purge> {
         self.purge.as_deref()

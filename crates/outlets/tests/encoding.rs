@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psys_outlets::wire::{affinity, cache_key, front, wire};
+use psys_outlets::wire::{affinity, cache_key, front, messages_block, responses_block, wire};
 use psys_types::*;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -251,10 +251,9 @@ fn append_only_scenes_keep_every_prior_message_boundary() {
 #[test]
 fn identifiers_arguments_and_notes_follow_the_record() {
     let mut r = request();
-    r.messages[0].blocks.push(Block::Image {
-        mime: "image/png".into(),
-        base64: "YQ==".into(),
-    });
+    r.messages[0]
+        .blocks
+        .push(Block::inline_image("image/png", "YQ=="));
     r.messages
         .push(assistant(vec![call("z", ARGS), call("a", "{}")]));
     r.messages.push(user(vec![
@@ -525,4 +524,42 @@ fn new_gpt_models_get_the_shared_text_first_and_the_sessions_own_text_apart() {
     let old = body(&sent("gpt-6-luna", "shared", "first"));
     assert!(old["instructions"].as_str().unwrap().starts_with("shared"));
     assert_eq!(old["input"][0]["role"], "user");
+}
+
+#[test]
+fn each_format_has_its_own_form_for_a_file_and_says_so_without_one() {
+    let media = |name: &str, mime: &str, data: Option<&str>| Block::Media {
+        file: FileRef {
+            sha256: "0".repeat(64),
+            size: 1,
+            mime: mime.into(),
+            name: name.into(),
+        },
+        data: data.map(Into::into),
+    };
+    let parse = |text: String| serde_json::from_str::<Value>(&text).unwrap();
+    let messages = |block: &Block| parse(messages_block(block).unwrap());
+    let responses = |block: &Block| parse(responses_block(block).unwrap());
+    let pdf = media("a.pdf", "application/pdf", Some("YQ=="));
+    assert_eq!(
+        messages(&pdf),
+        json!({"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"YQ=="}})
+    );
+    assert_eq!(
+        responses(&pdf),
+        json!({"type":"input_file","filename":"a.pdf","file_data":"data:application/pdf;base64,YQ=="})
+    );
+    let sound = media("a.mp3", "audio/mpeg", Some("YQ=="));
+    assert_eq!(
+        responses(&sound),
+        json!({"type":"input_audio","audio_url":"data:audio/mpeg;base64,YQ=="})
+    );
+    assert_eq!(
+        messages(&sound),
+        json!({"type":"text","text":"[a.mp3 · audio · unsupported by this model]"})
+    );
+    let gone = json!("[a.pdf · PDF · original not available]");
+    let missing = media("a.pdf", "application/pdf", None);
+    assert_eq!(messages(&missing)["text"], gone);
+    assert_eq!(responses(&missing)["text"], gone);
 }

@@ -9,12 +9,14 @@ use crate::session::Input;
 use psys_kit::forget::user_source;
 use psys_model::budget::{Budget, Totals};
 use psys_outlets::budget::Task;
+use psys_outlets::media::Attachment;
 use psys_outlets::thinking::EFFORTS;
 use psys_record::{Entries, Sessions};
 use psys_runtime::{Decision, Error, EventKind, Live, Module, RunHealth, Status, Stopped};
 use psys_types::{
     At, Block, ChildStarted, Delivery, Entry, Item, MessageId, QuestionId, RunId, SessionKey,
 };
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io;
 use std::sync::mpsc::{SyncSender, TrySendError};
@@ -51,6 +53,8 @@ type Durable = (
 pub struct Bridge {
     budget: Arc<Budget>,
     forget: psys_kit::forget::Requests,
+    /// Files of the command line that go with the first message of a chat.
+    attachments: Mutex<Vec<Attachment>>,
     /// Withdrawals in progress, and the index if PostgreSQL holds engine records.
     requested: Option<(psys_kit::forget::Requested, Option<Durable>)>,
     pending_folder: Option<String>,
@@ -546,8 +550,10 @@ impl Bridge {
         files: psys_kit::forget::Files,
         requested: psys_kit::forget::Requested,
         index: Option<Durable>,
+        attachments: Vec<Attachment>,
     ) -> Self {
         self.forget.files = files;
+        self.attachments = Mutex::new(attachments);
         self.requested = Some((requested, index));
         self
     }
@@ -772,6 +778,7 @@ impl Bridge {
         Ok(Self {
             budget,
             forget: Default::default(),
+            attachments: Mutex::default(),
             requested: None,
             pending_folder,
             exclusions,
@@ -1182,11 +1189,17 @@ impl Bridge {
                 .inspect_err(|_| self.exclusions.take_back(None))
                 .map_err(Error::Invalid)?;
         }
+        let files = std::mem::take(&mut *self.attachments.lock().expect("attached files"));
         let message = self
             .live
-            .say(text, delivery)
+            .say_with(text, files, delivery)
             .await
-            .inspect_err(|_| self.exclusions.take_back(None))?;
+            .inspect_err(|error| {
+                self.exclusions.take_back(None);
+                if matches!(error, Error::Files(_)) {
+                    self.forget.files.discard_pending();
+                }
+            })?;
         self.exclusions.sent(message.0);
         let (run, _) = self
             .journal
@@ -1362,13 +1375,16 @@ fn refused(id: u64, cause: String) -> Event {
     }
 }
 
-fn request_cause(error: Error) -> &'static str {
+fn request_cause(error: Error) -> Cow<'static, str> {
     const REJECTED: &str = "Runtime rejected the request.";
     match error {
-        Error::Busy => "A run is in progress.",
-        Error::Invalid(reason) => reason,
-        Error::Store(e) => psys_record::FileStore::path_message(&e).unwrap_or(REJECTED),
-        _ => REJECTED,
+        Error::Busy => "A run is in progress.".into(),
+        Error::Invalid(reason) => reason.into(),
+        Error::Files(reason) => reason.into(),
+        Error::Store(e) => psys_record::FileStore::path_message(&e)
+            .unwrap_or(REJECTED)
+            .into(),
+        _ => REJECTED.into(),
     }
 }
 
@@ -1661,6 +1677,7 @@ mod tests {
                 id: MessageId(5),
                 delivery: Delivery::Immediate,
                 text: "hello".into(),
+                files: vec![],
             }),
         };
         let private = Item {

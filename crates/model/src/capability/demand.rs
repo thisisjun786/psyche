@@ -99,9 +99,7 @@ fn read(format: Format, bytes: &[u8]) -> Option<(String, Vec<Capability>)> {
                 }
             }
             ("messages" | "input", _) => {
-                if shows_image(raw)? {
-                    options.push(Capability::Vision);
-                }
+                options.extend(files(raw)?);
             }
             ("thinking", _) => options.push(UNKNOWN),
             (name, _) if PLAIN.contains(&name) => {}
@@ -115,7 +113,9 @@ fn budget(tokens: &Value) -> Option<u32> {
     tokens.as_u64()?.try_into().ok()
 }
 
-fn shows_image(messages: &RawValue) -> Option<bool> {
+/// What the files of a conversation ask for. No record proves a document or a
+/// recording yet, so those stay unknown.
+fn files(messages: &RawValue) -> Option<Vec<Capability>> {
     #[derive(Deserialize)]
     struct Message<'a> {
         #[serde(borrow)]
@@ -128,29 +128,32 @@ fn shows_image(messages: &RawValue) -> Option<bool> {
         #[serde(borrow)]
         content: Option<&'a RawValue>,
     }
-    fn any(content: &RawValue) -> Option<bool> {
+    fn read(content: &RawValue, found: &mut Vec<Capability>) -> Option<()> {
         // A plain string has no parts.
         if !content.get().starts_with('[') {
-            return Some(false);
+            return Some(());
         }
         let parts: Vec<Part> = serde_json::from_str(content.get()).ok()?;
         for part in parts {
+            let asks = match part.kind.as_str() {
+                "image" | "input_image" => Some(Capability::Vision),
+                "document" | "input_file" | "input_audio" => Some(UNKNOWN),
+                _ => None,
+            };
+            found.extend(asks.filter(|one| !found.contains(one)));
             // A tool result can hold parts of its own.
-            if matches!(part.kind.as_str(), "image" | "input_image")
-                || part.content.map_or(Some(false), any)?
-            {
-                return Some(true);
+            if let Some(content) = part.content {
+                read(content, found)?;
             }
         }
-        Some(false)
+        Some(())
     }
     let messages: Vec<Message> = serde_json::from_str(messages.get()).ok()?;
-    for message in messages {
-        if message.content.map_or(Some(false), any)? {
-            return Some(true);
-        }
+    let mut found = Vec::new();
+    for content in messages.iter().filter_map(|message| message.content) {
+        read(content, &mut found)?;
     }
-    Some(false)
+    Some(found)
 }
 
 #[cfg(test)]
@@ -213,5 +216,14 @@ mod tests {
         }
         let nested = r#"{"model":"m","messages":[{"content":[{"type":"tool_result","content":[{"type":"image"}]}]}]}"#;
         assert_eq!(asked(Format::Messages, nested), [Capability::Vision]);
+    }
+
+    #[test]
+    fn a_document_or_recording_is_more_than_a_record_proves() {
+        let both = r#"{"model":"m","messages":[{"role":"user","content":[{"type":"image"},{"type":"document"},{"type":"image"}]}]}"#;
+        let asks = asked(Format::Messages, both);
+        assert_eq!(asks, [Capability::Vision, UNKNOWN]);
+        let sound = r#"{"model":"m","input":[{"role":"user","content":[{"type":"input_audio"}]}]}"#;
+        assert_eq!(asked(Format::Responses, sound), [UNKNOWN]);
     }
 }

@@ -9,6 +9,7 @@ use psys_outlets::{
     BoxFuture, Cancel,
     budget::{Completion, Task},
     capability::Record,
+    media::Reads,
     model::{Answering, Diagnostic, Model, ModelError, Piece, Wire},
     thinking::{self, Protocol},
     usage::{MeasuredModel, Measurement},
@@ -227,6 +228,9 @@ impl Model for Gateway {
         let wire = wire::encode(request, self.format, &self.affinity, prior, dialect)?;
         self.admits(&wire)?;
         Ok(wire)
+    }
+    fn reads(&self, model: &str) -> Reads {
+        self.reading(model)
     }
     fn diagnostic(&self, error: &ModelError) -> Option<Diagnostic> {
         match error {

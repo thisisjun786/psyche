@@ -32,7 +32,7 @@ fn extract(messages: &[ConversationItem]) -> String {
                     Role::Assistant => ("Assistant", text),
                 },
                 Block::Result { text, .. } => ("Result", text),
-                Block::Call { .. } | Block::Image { .. } | Block::Opaque { .. } => continue,
+                Block::Call { .. } | Block::Media { .. } | Block::Opaque { .. } => continue,
             };
             if text.trim().is_empty() {
                 continue;
@@ -199,6 +199,12 @@ impl Driver {
         .map_err(|error| match &seat {
             Some(seat) => seat.cause(error),
             None => error,
+        })
+        .map(|(format, mut request, reset)| {
+            // A file that this model gets only by name must not count as one.
+            let reads = self.app.model(self.session.key()).reads(&request.model);
+            psys_outlets::media::admit(&mut request.messages, reads);
+            (format, request, reset)
         })
     }
 }

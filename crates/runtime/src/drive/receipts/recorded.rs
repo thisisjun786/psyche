@@ -3,6 +3,7 @@
 use super::{ClaimLog, Outlet, SendGuard};
 use psys_outlets::{
     BoxFuture, Cancel, Owner,
+    media::Reads,
     model::{Answering, Diagnostic, Model, ModelError, Piece, Receipt, Request, Wire},
     usage::MeasuredModel,
 };
@@ -83,6 +84,10 @@ impl Model for Recorded {
 
     fn wire_after(&self, request: &Request, prior: Option<&Receipt>) -> Result<Wire, ModelError> {
         self.model.wire_after(request, prior)
+    }
+
+    fn reads(&self, model: &str) -> Reads {
+        self.model.reads(model)
     }
 
     fn diagnostic(&self, error: &ModelError) -> Option<Diagnostic> {

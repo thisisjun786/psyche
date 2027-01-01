@@ -105,6 +105,13 @@ An unfinished run cannot resume with a required engine removed. Only an engine
 declared `with_worker()`, or a scheduled world, can hold back a saved answer
 until its worker reports. An engine that works only when asked never does.
 
+`Live::say_with` attaches files to a message. It refuses a file the current
+model cannot read, or a message no request could hold, with `Error::Files`
+before anything is stored or recorded. A file already in the conversation
+never stops it: a model that cannot read one gets a line of text. Each send
+reads the originals again and checks their hashes, so its bytes are the same
+after a restart.
+
 When a host supplies an optional graph index, wrap its primary recall Plug
 in `host::graph::GraphRecall`. Matching notes always come from primary
 storage. Graph checks and link repairs run separately, using a second

@@ -298,9 +298,12 @@ pub struct Finished {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Block {
     Text(String),
-    Image {
-        mime: String,
-        base64: String,
+    /// A picture, document, recording or film.
+    Media {
+        file: crate::FileRef,
+        /// The original in Base64, filled in right before encoding. Only an
+        /// inline picture, whose reference has no hash, carries it earlier.
+        data: Option<Arc<str>>,
     },
     Call {
         item_id: Option<String>,
@@ -319,6 +322,21 @@ pub enum Block {
         provider: String,
         raw: Json,
     },
+}
+impl Block {
+    /// A picture that no store holds, such as the one a probe asks about.
+    pub fn inline_image(mime: impl Into<String>, base64: impl Into<Arc<str>>) -> Self {
+        let data = base64.into();
+        Self::Media {
+            file: crate::FileRef {
+                sha256: String::new(),
+                size: data.len() as u64 / 4 * 3,
+                mime: mime.into(),
+                name: String::new(),
+            },
+            data: Some(data),
+        }
+    }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Role {

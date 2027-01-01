@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Use the provider's input total up to the last accepted request. Only
 //! estimate unmetered additions and the distribution across indivisible groups.
+use psys_outlets::media;
 use psys_types::*;
 use std::collections::HashMap;
 
@@ -16,7 +17,7 @@ fn blocks(blocks: &[Block]) -> u64 {
                 Block::Text(text) => tokens(text),
                 Block::Result { id, text, .. } => tokens(id) + tokens(text),
                 Block::Call { id, tool, args, .. } => tokens(id) + tokens(tool) + tokens(&args.0),
-                Block::Image { base64, .. } => tokens(base64),
+                Block::Media { file, .. } => media::estimate(file),
                 Block::Opaque { raw, .. } => tokens(&raw.0),
             }
         })
@@ -50,7 +51,10 @@ impl<'a> Costs<'a> {
         let words = items
             .iter()
             .filter_map(|i| match &i.event {
-                Entry::Words(m) => Some((m.id, tokens(&m.text) + 8)),
+                Entry::Words(m) => {
+                    let files: u64 = m.files.iter().map(|file| media::estimate(file) + 4).sum();
+                    Some((m.id, tokens(&m.text) + files + 8))
+                }
                 _ => None,
             })
             .collect();

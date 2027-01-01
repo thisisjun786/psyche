@@ -2136,6 +2136,7 @@ dependencies = [
  "psys-contract",
  "psys-fleet",
  "psys-git-sync",
+ "psys-harness",
  "psys-ingest",
  "psys-kit",
  "psys-ledger-pg",
@@ -2173,6 +2174,7 @@ dependencies = [
  "psys-embed",
  "psys-fleet",
  "psys-git-sync",
+ "psys-harness",
  "psys-kit",
  "psys-ledger-pg",
  "psys-method",
@@ -2353,6 +2355,20 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+]
+
+[[package]]
+name = "psys-harness"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "base16ct",
+ "proptest",
+ "psys-outlets",
+ "psys-types",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror",
 ]
 
 [[package]]
@@ -2588,6 +2604,7 @@ dependencies = [
  "psys-contract",
  "psys-fleet",
  "psys-git-sync",
+ "psys-harness",
  "psys-kit",
  "psys-outlets",
  "psys-runtime",

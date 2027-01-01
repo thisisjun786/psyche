@@ -25,6 +25,7 @@ EXPECTED_MODULES = frozenset({
     "core",
     "fleet",
     "git-sync",
+    "harness",
     "icarus",
     "ingest",
     "method-engine",

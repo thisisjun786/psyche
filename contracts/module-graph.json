@@ -98,6 +98,7 @@
       "allowed_dependencies": [
         "contracts",
         "icarus",
+        "harness",
         "assembly-kit",
         "fleet"
       ]
@@ -113,6 +114,7 @@
         "method-engine",
         "world-engine",
         "icarus",
+        "harness",
         "assembly-kit",
         "postgres-seat",
         "fleet",
@@ -142,6 +144,12 @@
         "crates/record",
         "crates/tools"
       ],
+      "allowed_dependencies": [
+        "contracts"
+      ]
+    },
+    "harness": {
+      "path": "crates/harness",
       "allowed_dependencies": [
         "contracts"
       ]
@@ -176,6 +184,7 @@
         "method-engine",
         "world-engine",
         "icarus",
+        "harness",
         "assembly-kit",
         "postgres-seat",
         "fleet",

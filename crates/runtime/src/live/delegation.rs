@@ -14,6 +14,10 @@ pub type ChildHands =
 /// What the product wants to have back when this child ends. The parent's key and the approved call come in.
 pub type ChildCarry = dyn Fn(&SessionKey, &Call) -> Option<Json> + Send + Sync;
 
+/// Words the child's first message from what the host knows of the whole work. The parent's history and the
+/// request come in. None passes the task on as it is. An error starts nothing, and the model reads it.
+pub type ChildBrief = dyn Fn(&[Item], &WorkerSpec) -> Result<Option<String>, String> + Send + Sync;
+
 /// Whether a call to this tool runs in a session of its own.
 pub(super) fn opens_session(tool: &str) -> bool {
     tool == NAME || tool == CODE_TOOL
@@ -26,6 +30,7 @@ pub(super) struct Offer {
     pub resumed: Option<SessionKey>,
     /// The model settings to record, if they are not simply the parent's.
     pub route: Option<ChildRoute>,
+    pub brief: Option<String>,
 }
 
 /// Why a delegation cannot start.
@@ -116,6 +121,7 @@ impl Driver {
                 grant,
                 resumed: None,
                 route: None,
+                brief: None,
             });
         }
         // A pending approval cannot authorize a different task after erasure.
@@ -130,10 +136,16 @@ impl Driver {
         if let Some(who) = &spec.resume {
             return self.continued(&spec, who, opening);
         }
+        // The host names a request that is too wide. The grant would only say no.
+        let brief = match &self.app.parts.child_brief {
+            Some(word) => word(self.session.items().map_err(|_| UNAVAILABLE)?, &spec)?,
+            None => None,
+        };
         Ok(Offer {
             grant: self.fresh_grant(&spec, opening).ok_or(UNAVAILABLE)?,
             resumed: None,
             route: self.fresh_route(&spec, opening)?,
+            brief,
         })
     }
 
@@ -309,6 +321,7 @@ impl Driver {
             grant: grant.clone(),
             resumed: Some(last.start.child.clone()),
             route,
+            brief: None,
         })
     }
 
@@ -341,6 +354,7 @@ impl Driver {
             grant: offer.grant,
             carry,
             route: offer.route,
+            brief: offer.brief,
         };
         let mut book = self.children_book(self.session.items()?)?;
         match self.session.begin(vec![allowed]).await {

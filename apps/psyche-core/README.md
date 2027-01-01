@@ -183,6 +183,7 @@ In `chat` and the full screen, switch without leaving the conversation:
 /skills        list the skills you can ask for
 /skill tdd     give one to the model
 /map           show the folder's design map
+/goal          show the open goals of the project
 ```
 
 Four doors cover most work. Type one alone or with your message:
@@ -194,8 +195,15 @@ Four doors cover most work. Type one alone or with your message:
 | `/dg` | finish the agreed work and check it | yes, ends plan mode |
 | `/dc the last change` | fact-check a result | no, turns on plan mode |
 
-Plan mode also blocks commands, so `/dc` names a check it could not run. Use
-`/plan off` to let it run tests.
+A door also writes down how far the work reaches, what it must show and when it
+stops. That envelope is still there after a restart. Every child the agent
+delegates to gets its own piece of it with your request, and one that asks for
+more than the door allows does not start. `/dg` adds no question of its own.
+
+Through `/dc` the agent itself only reads. To run tests or try a change, it
+hands that to a child, which works in a disposable copy of the folder. The copy
+holds your uncommitted changes, but not the files Git ignores, and it goes away
+with the session. Use `/plan off` to run commands in the folder itself.
 
 End a door with `sw` to add the `swarm` skill or with `vs` to add `arena`:
 `/dwsw`, `/dgvs` and so on. The mode stays that of the door.
@@ -364,7 +372,7 @@ stays in their place, and every backup holds issues, commits and files of the sa
 
 ## Work from a design map
 
-A folder with a [design map](../../crates/method/README.md#design-map) in
+A folder with a [design map](../../crates/harness/README.md#design-map) in
 `.design-map/` needs no other program:
 
 ```text
@@ -378,6 +386,46 @@ A folder with a [design map](../../crates/method/README.md#design-map) in
 `/map record` saves only when the changed map passes every check. When a session
 opens, the model learns how many cards there are and which ones still wait for a
 decision. In a folder without a map, nothing is added.
+
+## Open a goal
+
+Work that takes several steps or days can keep a ledger. It belongs to the
+project, so any later conversation in the same repository goes on with it:
+
+```text
+/goal                                   open goals, their cards and what is next
+/goal open quay berths/a berths/b       one step for each card of the design map
+/goal begin quay berths/a               start a step and tell the agent about it
+/goal done quay berths/a --run cargo test -p berths
+/goal skip quay berths/a/tidy REASON    leave out a step that may be left out
+/goal again quay berths/a               run a step that failed once more
+/goal accept quay                       close the goal once all is proved
+```
+
+A card that the map does not have is named before anything starts. Each line of
+a card needs its own kind of evidence:
+
+| Line ends in | Prove it with |
+|---|---|
+| `(test)`, `(check)` | `--run COMMAND`, which the agent ran here since the step began. It must come last |
+| `(file)` | `--file PATH`. For a named output of a step, use `--file NAME=PATH` |
+| `(receipt)` | `--receipt ID` |
+| nothing | `--seen`, once you looked yourself |
+
+Psyche looks up the run and the file itself, and records nothing while something
+is missing. A goal with all its evidence stays open until you accept it. The
+state of a card is the one in the map, and `/goal` shows the same.
+
+To choose the steps, give a plan as JSON. `method` takes them from a skill that
+brings some, such as `tdd`, and `steps` from your own list:
+
+```text
+/goal open {"name":"quay","cards":["berths/a"],"method":"tdd"}
+/goal open {"name":"letter","goal":"Send the offer","steps":[{"id":"write","task":"Write it","done_when":["It is in offer.md (file)"]}]}
+```
+
+A child that the agent delegates to under the name of a running step gets that
+step alone.
 
 ## Choose a product
 

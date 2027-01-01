@@ -434,7 +434,8 @@ fn late_outcomes_follow_the_uninformed_answer_across_every_reopen() {
                     grant: grant(),
                     carry: None,
                     route: None,
-                })
+brief: None,
+})
             } else {
                 Entry::Question {
                     why: QuestionWhy::Permission,
@@ -982,7 +983,8 @@ fn duplicate_child_settlement_never_reaches_disk_even_after_reopen() {
         grant: grant(),
         carry: None,
         route: None,
-    })))
+brief: None,
+})))
     .unwrap();
     let settled = Entry::ChildSettled(ChildSettled {
         call_id,

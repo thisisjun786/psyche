@@ -13,6 +13,8 @@
 //! job marked with [`Slot::retain`], and Git changes that were not committed
 //! or sent. Those move to `kept` with a reason until [`Slots::discard`].
 //! Nothing outside the root is ever removed, and links are not followed.
+//! [`Slots::throwaway`] is for copies of something that is safe elsewhere. It
+//! keeps nothing.
 use psys_tools::outbound::Outbound;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -110,6 +112,8 @@ struct Record {
 struct Inner {
     root: PathBuf,
     max: u32,
+    /// Everything here is a copy, so nothing of it is kept.
+    throwaway: bool,
     /// Slot by job.
     live: Mutex<BTreeMap<String, String>>,
     /// Held as long as anything here can change the folder.
@@ -137,6 +141,18 @@ impl Slots {
     /// that could not be cleared is reported in the list instead. It stays, and
     /// [`Self::reclaim`] tries again.
     pub fn open(root: &Path, max: u32) -> Result<(Self, Vec<Reclaimed>), SlotError> {
+        Self::take(root, max, false)
+    }
+
+    /// The same for disposable copies. A finished slot goes with all it holds.
+    ///
+    /// # Errors
+    /// As for [`Self::open`].
+    pub fn throwaway(root: &Path, max: u32) -> Result<(Self, Vec<Reclaimed>), SlotError> {
+        Self::take(root, max, true)
+    }
+
+    fn take(root: &Path, max: u32, throwaway: bool) -> Result<(Self, Vec<Reclaimed>), SlotError> {
         private(root)?;
         let root = root.canonicalize()?;
         for name in ["active", "kept", "trash"] {
@@ -155,6 +171,7 @@ impl Slots {
         let slots = Self(Arc::new(Inner {
             root,
             max,
+            throwaway,
             live: Mutex::default(),
             lock,
         }));
@@ -301,6 +318,10 @@ impl Slots {
             processes::Left::Running(pids) => SlotError::StillRunning(pids),
             processes::Left::Unknown(error) => SlotError::Io(error),
         })?;
+        if self.0.throwaway {
+            self.throw("active", id)?;
+            return Ok(Finished::Removed);
+        }
         let why = asked.or_else(|| unsent::find(&path.join("work"), sent).map(Keep::Unsent));
         let results = !empty(&path.join("out"))?;
         let Some(why) = why.or(results.then_some(Keep::Results)) else {

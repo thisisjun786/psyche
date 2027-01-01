@@ -205,7 +205,12 @@ async fn two_drivers_never_start_the_same_step() {
         Ok(ledger.stop())
     });
     both.await.unwrap();
+    let works = Book::works(shared.as_ref(), &owner()).await.unwrap();
+    assert_eq!(works, ["sandbank", "sand"]);
     let read = Book::open(shared, owner(), "sandbank").await.unwrap();
+    let first = read.ledger().plan().steps[0].id.clone();
+    assert_eq!(read.started(&first), Some(NOW));
+    assert_eq!(read.started("none"), None);
     assert_eq!(read.ledger().events(), one.ledger().events());
     assert_eq!(read.ledger().halt(), Halt::Stopping);
 }

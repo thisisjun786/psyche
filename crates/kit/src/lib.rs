@@ -9,6 +9,7 @@ pub mod boundary;
 pub mod children;
 pub mod code_mode;
 pub mod contexts;
+pub mod copies;
 pub mod core;
 pub mod engines;
 pub mod evidence;

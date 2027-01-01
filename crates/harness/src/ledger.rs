@@ -280,7 +280,33 @@ impl Ledger {
         mut now: impl FnMut(&Input) -> Option<String>,
     ) -> Result<Assignment, Refusal> {
         self.startable(step)?;
-        let of = self.step(step)?;
+        let mut assignment = self.assigned(self.step(step)?)?;
+        assignment.attempt += 1;
+        for input in &assignment.inputs {
+            if now(input).as_ref() != Some(&input.digest) {
+                return Err(Refusal::Changed {
+                    step: input.step.clone(),
+                    name: input.name.clone(),
+                });
+            }
+        }
+        self.apply(Event::Started {
+            step: step.into(),
+            attempt: assignment.attempt,
+        })?;
+        Ok(assignment)
+    }
+
+    /// What a step that runs now was started with, such as for a core that opened
+    /// the ledger again.
+    #[must_use]
+    pub fn assignment(&self, step: &str) -> Option<Assignment> {
+        let of = self.step(step).ok()?;
+        let running = matches!(self.records[step].phase, Phase::Running);
+        running.then(|| self.assigned(of).ok()).flatten()
+    }
+
+    fn assigned(&self, of: &Step) -> Result<Assignment, Refusal> {
         let mut inputs = Vec::new();
         let mut absent = Vec::new();
         for id in &of.needs {
@@ -291,33 +317,21 @@ impl Ledger {
             }
             for slot in &self.step(id)?.gives {
                 let handed = record.reports.handed.iter().find(|h| h.name == slot.name);
-                let input = Input {
+                inputs.push(Input {
                     step: id.clone(),
                     name: slot.name.clone(),
                     digest: handed.map(|h| h.digest.clone()).unwrap_or_default(),
-                };
-                if now(&input).as_ref() != Some(&input.digest) {
-                    return Err(Refusal::Changed {
-                        step: input.step,
-                        name: input.name,
-                    });
-                }
-                inputs.push(input);
+                });
             }
         }
-        let record = &self.records[step];
-        let assignment = Assignment {
-            step: step.into(),
-            attempt: record.attempt + 1,
+        let record = &self.records[&of.id];
+        Ok(Assignment {
+            step: of.id.clone(),
+            attempt: record.attempt,
             inputs,
             absent,
             faults: record.faults.clone(),
-        };
-        self.apply(Event::Started {
-            step: step.into(),
-            attempt: assignment.attempt,
-        })?;
-        Ok(assignment)
+        })
     }
 
     /// The worker has ended. Its evidence decides what that is worth.

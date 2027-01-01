@@ -200,6 +200,11 @@ impl WorkerSpec {
     /// The worker's first message. A worker in a deeper folder learns where it
     /// is, since the task often names files as the parent sees them.
     pub fn prompt(&self) -> String {
+        self.preface() + &self.task
+    }
+
+    /// What the worker learns before its task or the host's brief.
+    pub(crate) fn preface(&self) -> String {
         let mut text = String::new();
         if let Some(role) = &self.role {
             text.push_str(&format!("Your role: {}\n\n", role.trim()));
@@ -209,7 +214,7 @@ impl WorkerSpec {
                 "You are already inside the project's {folder:?} folder. Paths start there.\n\n"
             ));
         }
-        text + &self.task
+        text
     }
 
     /// Whether the call asks for a restriction of its own.

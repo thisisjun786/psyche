@@ -69,8 +69,7 @@
       "alias": "Daedalus (Pieria · L1)",
       "role": "여러 단계 작업의 원장·의존성·유일한 단계 상태 기계·증거 자리를 맡는다. 수락 가능까지만 알리고 목표는 코어가 닫는다",
       "live_paths": [
-        "crates/harness/",
-        "crates/method/src/design_map/"
+        "crates/harness/"
       ],
       "ignore_paths": []
     },

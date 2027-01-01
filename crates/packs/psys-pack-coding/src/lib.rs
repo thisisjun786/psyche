@@ -63,7 +63,12 @@ const fn skill(name: &'static str, page: &'static [u8], open: Open) -> Skill {
 
 const SKILLS: &[Skill] = &[
     skill("aim", page!("aim"), Open::Catalog),
-    skill("tdd", page!("tdd"), Open::Catalog),
+    Skill {
+        name: "tdd",
+        page: page!("tdd"),
+        files: &[("steps.yaml", include_bytes!("../skills/tdd/steps.yaml"))],
+        open: Open::Catalog,
+    },
     skill("arena", page!("arena"), Open::OnRequestFrom("code")),
     skill("backprop", page!("backprop"), Open::OnRequest),
     skill("blast-radius", page!("blast-radius"), Open::OnRequest),

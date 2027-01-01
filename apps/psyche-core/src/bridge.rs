@@ -1038,6 +1038,10 @@ impl Bridge {
                 let (ok, text) = self.workflow()?.map(&self.live, action).await;
                 Event::Map { id, ok, text }
             }
+            Request::Goal { action, .. } => {
+                let (ok, text) = self.workflow()?.goal(&self.live, *action).await;
+                Event::Goal { id, ok, text }
+            }
             Request::Close { .. } => Event::Closed { id },
             Request::SetCase { .. }
             | Request::Correct { .. }

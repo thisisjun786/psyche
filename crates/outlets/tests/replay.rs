@@ -1294,6 +1294,7 @@ fn a_child_result_names_its_session_only_where_a_later_call_can_continue_it() {
             },
             carry: None,
             route: None,
+            brief: None,
         })
     };
     let settled = |id: &str, how, result: &str| {

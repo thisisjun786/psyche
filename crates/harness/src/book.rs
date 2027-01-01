@@ -41,7 +41,8 @@ pub struct Book {
     owner: Owner,
     work: String,
     ledger: Ledger,
-    saved: usize,
+    /// When each event was saved.
+    times: Vec<At>,
 }
 
 impl Book {
@@ -68,7 +69,7 @@ impl Book {
             owner,
             work: work.into(),
             ledger: ledger.clone(),
-            saved: 0,
+            times: Vec::new(),
         };
         book.save(ledger, now).await?;
         Ok(book)
@@ -84,6 +85,7 @@ impl Book {
             .await
             .map_err(|e| BookError::Unsure(e.0))?;
         let mut events: Vec<Event> = Vec::new();
+        let mut times = Vec::new();
         let mut after = 0;
         loop {
             let page = seat.read(ENGINE, &owner, after, PAGE).await;
@@ -103,19 +105,54 @@ impl Book {
                 }
                 let change: Result<Vec<Event>, _> = serde_json::from_str(&record.proposal.body.0);
                 events.extend(change.map_err(|e| BookError::Damaged(e.to_string()))?);
+                times.resize(events.len(), record.proposal.at);
             }
         }
         if events.is_empty() {
             return Err(BookError::NotFound);
         }
-        let saved = events.len();
         let ledger = Ledger::replay(events).map_err(|e| BookError::Damaged(e.to_string()))?;
         Ok(Self {
             seat,
             owner,
             work: work.into(),
             ledger,
-            saved,
+            times,
+        })
+    }
+
+    /// The names of all work that this owner has a ledger for, oldest first.
+    ///
+    /// # Errors
+    /// The ledgers cannot be read.
+    pub async fn works(seat: &dyn Commit, owner: &Owner) -> Result<Vec<String>, BookError> {
+        let unsure = |e: psys_types::Unsure| BookError::Unsure(e.0);
+        seat.start(ENGINE).await.map_err(unsure)?;
+        let mut works = Vec::new();
+        let mut after = 0;
+        loop {
+            let page = seat
+                .read(ENGINE, owner, after, PAGE)
+                .await
+                .map_err(unsure)?;
+            let Some(last) = page.last() else { break };
+            after = last.seq;
+            // Each ledger begins with one record of this number.
+            let begun = page
+                .iter()
+                .filter_map(|record| record.key.0.strip_suffix("/0"));
+            works.extend(begun.map(String::from));
+        }
+        Ok(works)
+    }
+
+    /// When a step last started. Evidence from before then belongs to something else.
+    #[must_use]
+    pub fn started(&self, step: &str) -> Option<At> {
+        let mut events = self.ledger.events().iter().zip(&self.times).rev();
+        events.find_map(|(event, at)| match event {
+            Event::Started { step: started, .. } if started == step => Some(*at),
+            _ => None,
         })
     }
 
@@ -140,7 +177,7 @@ impl Book {
     }
 
     async fn save(&mut self, next: Ledger, now: At) -> Result<(), BookError> {
-        let fresh = &next.events()[self.saved..];
+        let fresh = &next.events()[self.times.len()..];
         if fresh.is_empty() {
             return Ok(());
         }
@@ -155,7 +192,7 @@ impl Book {
         let step = Step {
             engine: ENGINE.into(),
             owner: self.owner.clone(),
-            key: StepKey(format!("{}/{}", self.work, self.saved)),
+            key: StepKey(format!("{}/{}", self.work, self.times.len())),
             basis: Vec::new(),
             seen: None,
         };
@@ -173,7 +210,7 @@ impl Book {
             .await;
         match written.map_err(unsure)? {
             Committed::Written(_) => {
-                self.saved = next.events().len();
+                self.times.resize(next.events().len(), now);
                 self.ledger = next;
                 Ok(())
             }

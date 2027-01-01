@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The harbour joins the two modules that never meet: Themis gives a method and
 //! the cards of a map, and Daedalus keeps the steps and their evidence.
+use psys_harness::design_map::{Checkout, DesignMap, Error, Proof, Status};
 use psys_harness::{
     Assignment, Blocker, Book, Ending, Envelope, Fault, Input, Ledger, Method, Outcome, Plan,
     PlanError, Refusal, Reports, Route, Slot, State, Step, Target, Verdict, Why, digest,
 };
-use psys_method::design_map::{Checkout, DesignMap, Error, Proof, Status};
-use psys_method::kit::{Evidence, Judgment, Scenario};
 use psys_method::{Asset, Library, Package, Publisher};
 use psys_outlets::commit::Commit;
 use psys_runtime::drive::seat::FileSeat;
 use psys_types::{At, Owner};
-use std::{collections::BTreeMap, fs, io, path::Path, sync::Arc};
+use std::{fs, io, path::Path, sync::Arc};
 
 const NOW: At = At(1_000);
 const DRAFT: &str = "berths/assign-by-draft";
@@ -217,7 +216,7 @@ struct Folder(tempfile::TempDir);
 
 impl Folder {
     fn new() -> Self {
-        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../method/tests/design_map");
+        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../harness/tests/design_map");
         let root = tempfile::tempdir().unwrap();
         for folder in [
             ".design-map/evidence",
@@ -356,25 +355,12 @@ async fn a_goal_goes_on_in_another_session_and_stays_open_until_the_core_accepts
     );
 
     // The core accepts one card, and both places show it from then on.
-    let done = &map.item(DRAFT).unwrap().done_when;
-    let evidence = Evidence {
-        kit_id: DRAFT,
-        scenario: Scenario {
-            domain: "harbor",
-            kind: "design-map",
-        },
-        artifacts: BTreeMap::new(),
-        judgments: done
-            .iter()
-            .map(|c| (c.as_str(), Judgment::Passed))
-            .collect(),
-    };
     let proof = Proof {
         commit: "4567def".into(),
         checked_at: "2026-02-20".into(),
         evidence: "run 3".into(),
     };
-    let next = map.verify(&folder, DRAFT, &evidence, &proof, None).unwrap();
+    let next = map.verify(&folder, &board[0].0, &proof, None).unwrap();
     let path = folder.0.path().join(".design-map/map.json");
     fs::write(path, next.map_json()).unwrap();
     let book = Book::open(folder.seat(), owner(), "quay").await.unwrap();

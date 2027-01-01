@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Interactive line input and terminal output for the public protocol.
 use crate::protocol::{
-    Arrives, Event, MapAction, Outcome, QuestionReason, Request, Role, SkillView, When, WorkMode,
-    WorkPart, provider_title,
+    Arrives, Event, GoalAction, GoalPlan, MapAction, Outcome, QuestionReason, Request, Role,
+    SkillView, When, WorkMode, WorkPart, provider_title,
 };
 use psys_types::Door;
 use std::fmt;
@@ -145,6 +145,14 @@ files: Vec::new(),
             action: map_action(args).ok_or(
                 "expected /map, /map check, /map brief ID or /map record [--aligned] followed by a decision as JSON or its file",
             )?,
+        }),
+        "/goal" => Ok(Request::Goal {
+            id,
+            action: Box::new(goal_action(args).ok_or(
+                "expected /goal, /goal open NAME CARD... (or a plan as JSON), /goal begin NAME STEP, \
+                 /goal done NAME STEP [--seen] [--file [OUTPUT=]PATH] [--receipt ID] [--run COMMAND], \
+                 /goal skip NAME STEP REASON, /goal again NAME STEP or /goal accept NAME",
+            )?),
         }),
         "/case" => {
             let mut fields = args.split_whitespace().map(str::to_owned);
@@ -302,6 +310,85 @@ fn map_action(args: &str) -> Option<MapAction> {
             (!entry.is_empty() && !entry.starts_with("--")).then(|| MapAction::Record {
                 entry: entry.into(),
                 aligned,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn goal_action(args: &str) -> Option<GoalAction> {
+    let cut = |text: &str| {
+        let (word, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+        (word.to_owned(), rest.trim().to_owned())
+    };
+    let (word, rest) = cut(args);
+    if word.is_empty() {
+        return Some(GoalAction::Status);
+    }
+    if word == "open" && rest.starts_with('{') {
+        return serde_json::from_str(&rest).ok().map(GoalAction::Open);
+    }
+    let (goal, rest) = cut(&rest);
+    if goal.is_empty() {
+        return None;
+    }
+    match word.as_str() {
+        "open" => {
+            let cards: Vec<_> = rest.split_whitespace().map(str::to_owned).collect();
+            return (!cards.is_empty()).then(|| {
+                GoalAction::Open(GoalPlan {
+                    name: goal,
+                    cards,
+                    ..GoalPlan::default()
+                })
+            });
+        }
+        "accept" => return rest.is_empty().then_some(GoalAction::Accept { goal }),
+        _ => {}
+    }
+    let (step, mut rest) = cut(&rest);
+    if step.is_empty() {
+        return None;
+    }
+    match word.as_str() {
+        "begin" if rest.is_empty() => Some(GoalAction::Begin { goal, step }),
+        "again" if rest.is_empty() => Some(GoalAction::Again { goal, step }),
+        "skip" if !rest.is_empty() => Some(GoalAction::Skip {
+            goal,
+            step,
+            reason: rest,
+        }),
+        "done" => {
+            let (mut run, mut files, mut seen, mut receipt) = (None, Vec::new(), false, None);
+            while !rest.is_empty() {
+                let (flag, after) = cut(&rest);
+                if flag == "--seen" {
+                    (seen, rest) = (true, after);
+                    continue;
+                }
+                if after.is_empty() {
+                    return None;
+                }
+                if flag == "--run" {
+                    // A command has words of its own, so it comes last.
+                    run = Some(after);
+                    break;
+                }
+                let (value, after) = cut(&after);
+                match flag.as_str() {
+                    "--file" => files.push(value),
+                    "--receipt" => receipt = Some(value),
+                    _ => return None,
+                }
+                rest = after;
+            }
+            Some(GoalAction::Done {
+                goal,
+                step,
+                run,
+                files,
+                seen,
+                receipt,
             })
         }
         _ => None,
@@ -662,7 +749,7 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
         Event::SkillAdded { skill, project, .. } => {
             writeln!(out, "{}", Safe(&skill_added(skill, *project)))?;
         }
-        Event::Map { text, .. } => {
+        Event::Map { text, .. } | Event::Goal { text, .. } => {
             write_answer(out, text)?;
             writeln!(out)?;
         }
@@ -908,6 +995,56 @@ mod tests {
             "/dwswvs", "/fwswvs", "/dwswarm", "/dgx", "/sw", "/vs", "/swfw",
         ] {
             assert!(ask(name).is_err(), "{name}");
+        }
+        let goal = |action| {
+            let action = Box::new(action);
+            Ok(Request::Goal { id: 2, action })
+        };
+        let (name, step) = (|| "quay".to_owned(), || "a/b".to_owned());
+        assert_eq!(ask("/goal"), goal(GoalAction::Status));
+        let plan = GoalPlan {
+            name: name(),
+            cards: vec![step()],
+            ..GoalPlan::default()
+        };
+        assert_eq!(
+            ask("/goal open quay a/b"),
+            goal(GoalAction::Open(plan.clone()))
+        );
+        let line = r#"/goal open {"name": "quay", "cards": ["a/b"]}"#;
+        assert_eq!(ask(line), goal(GoalAction::Open(plan)));
+        let begin = GoalAction::Begin {
+            goal: name(),
+            step: step(),
+        };
+        assert_eq!(ask("/goal begin quay a/b"), goal(begin));
+        let done = GoalAction::Done {
+            goal: name(),
+            step: step(),
+            run: Some("cargo test --seen -p berths".into()),
+            files: vec!["table=a.csv".into(), "b.md".into()],
+            seen: true,
+            receipt: None,
+        };
+        let line = "/goal done quay a/b --file table=a.csv --seen --file b.md --run cargo test --seen -p berths";
+        assert_eq!(ask(line), goal(done));
+        assert_eq!(
+            ask("/goal accept quay"),
+            goal(GoalAction::Accept { goal: name() })
+        );
+        for line in [
+            "/goal x",
+            "/goal open",
+            "/goal open quay",
+            "/goal open {",
+            "/goal begin quay",
+            "/goal begin quay a b",
+            "/goal done quay a/b --file",
+            "/goal done quay a/b --sure",
+            "/goal skip quay a/b",
+            "/goal accept quay now",
+        ] {
+            assert!(ask(line).is_err(), "{line}");
         }
         let map = |action| Ok(Request::Map { id: 2, action });
         let entry = r#"{"id": "a"}"#;

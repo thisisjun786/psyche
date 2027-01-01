@@ -38,7 +38,6 @@ fn scene(mode: &str, name: &str, exit: i32) {
         .env("ICARUS_BASE_URL", gateway.base_url())
         .env("ICARUS_API_KEY", "test-only-auth")
         .env("PSYCHE_ENGINES", "none")
-        .env("PSYCHE_BACKGROUND_TOKENS", "0")
         .env("PSYCHE_FORMAT", "anthropic-messages")
         .env("PSYCHE_MODEL", "test-opus")
         .arg(mode)

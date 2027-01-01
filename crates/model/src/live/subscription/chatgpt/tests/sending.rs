@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use crate::{Gateway, Provider, SignIn, Subscription, subscription_diagnostic};
+use crate::{Gateway, Provider, SignIn, Subscription, live::Cutoff, subscription_diagnostic};
 use psys_outlets::model::Model;
 use psys_outlets::{model::Diagnostic, usage::Measurement};
 use psys_types::{
@@ -118,6 +118,12 @@ fn setup(server: &Server, names: &[&str]) -> Setup {
         log,
         folder,
     }
+}
+
+/// Leave accounts that could pay at this percentage, as an owner can choose.
+fn cut_off(setup: &mut Setup, server: &Server, percent: Option<f64>) {
+    setup.settings.cutoff = percent.and_then(Cutoff::percent);
+    setup.gateway = open(&setup.settings, server, &setup.log);
 }
 
 fn open(settings: &Subscription, server: &Server, log: &Log) -> Gateway {
@@ -340,7 +346,7 @@ async fn every_used_up_sign_in_stops_the_request_and_later_processes() {
     .await;
     let setup = setup(&server, &["one", "two"]);
     let stop = stopped(ask(&setup.gateway).await);
-    assert!(stop.text.contains("Extra usage stays off"));
+    assert!(stop.text.contains("reached its limit"));
     assert!(stop.resumes.is_some());
     let reopened = open(&setup.settings, &server, &setup.log);
     assert_eq!(stopped(ask(&reopened).await), stop);
@@ -386,7 +392,7 @@ async fn a_limit_on_one_model_leaves_the_others_open() {
 }
 
 #[tokio::test]
-async fn a_nearly_full_allowance_of_one_model_leaves_the_others_open() {
+async fn a_cutoff_on_the_allowance_of_one_model_leaves_the_others_open() {
     let server = Server::start(|seen| match seen.path.as_str() {
         "/wham/usage" => usage(10),
         _ if seen.body.contains("gpt-6.2-sol") => status(
@@ -396,18 +402,23 @@ async fn a_nearly_full_allowance_of_one_model_leaves_the_others_open() {
         _ => answer(),
     })
     .await;
-    let setup = setup(&server, &["one"]);
-    let _ = ask(&setup.gateway).await;
+    let mut setup = setup(&server, &["one"]);
+    for _ in 0..2 {
+        let _ = ask(&setup.gateway).await;
+    }
+    // Nothing stops the next request until the owner says so.
+    assert_eq!(server.count("/codex/responses"), 2);
+    cut_off(&mut setup, &server, Some(98.0));
     stopped(ask(&setup.gateway).await);
     let mut other = request();
     other.model = "gpt-6-luna".into();
     let wire = setup.gateway.wire(&other).unwrap();
     assert!(send(&setup.gateway, &wire).await.is_ok());
-    assert_eq!(server.count("/codex/responses"), 2);
+    assert_eq!(server.count("/codex/responses"), 3);
 }
 
 #[tokio::test]
-async fn a_separate_allowance_is_checked_before_credits_could_pay_for_it() {
+async fn only_a_cutoff_checks_a_separate_allowance_before_credits_could_pay() {
     // The name, its use, whether credits exist, then which models may go on.
     for (name, percent, credits, sol, luna) in [
         ("GPT-6.2-Sol", 98, true, false, true),
@@ -429,8 +440,17 @@ async fn a_separate_allowance_is_checked_before_credits_could_pay_for_it() {
             _ => answer(),
         })
         .await;
-        let setup = setup(&server, &["one"]);
-        for (model, open) in [("gpt-6.2-sol", sol), ("gpt-6-luna", luna)] {
+        let mut setup = setup(&server, &["one"]);
+        // Answers report the shared plan only, so the cutoff reads first.
+        for (cutoff, model, open) in [
+            (Some(98.0), "gpt-6.2-sol", sol),
+            (Some(98.0), "gpt-6-luna", luna),
+            (None, "gpt-6.2-sol", true),
+            (None, "gpt-6-luna", true),
+        ] {
+            let state = setup.folder.path().join(format!("{model} {cutoff:?}"));
+            setup.settings.state = Some(state);
+            cut_off(&mut setup, &server, cutoff);
             let before = server.count("/codex/responses");
             let mut request = request();
             request.model = model.into();
@@ -471,7 +491,8 @@ async fn a_new_sign_in_never_inherits_what_the_last_one_had_left() {
             _ => answer(),
         })
         .await;
-        let setup = setup(&server, &["one"]);
+        let mut setup = setup(&server, &["one"]);
+        cut_off(&mut setup, &server, Some(98.0));
         assert!(ask(&setup.gateway).await.is_ok());
         replace(&setup, account, "second");
         stopped(ask(&setup.gateway).await);
@@ -486,9 +507,11 @@ async fn a_new_sign_in_never_inherits_what_the_last_one_had_left() {
 }
 
 #[tokio::test]
-async fn a_nearly_full_plan_stops_before_credits_pay() {
-    for (percent, credits, sends) in [
-        (100, false, 0),
+async fn a_full_plan_is_asked_unless_the_owner_set_a_cutoff() {
+    for (percent, credits, guarded) in [
+        (100, true, 0),
+        (100, false, 1),
+        (99, true, 0),
         (98, true, 0),
         (97, true, 1),
         (98, false, 1),
@@ -502,21 +525,39 @@ async fn a_nearly_full_plan_stops_before_credits_pay() {
             _ => answer(),
         })
         .await;
-        let setup = setup(&server, &["one"]);
-        let result = ask(&setup.gateway).await;
-        assert_eq!(result.is_ok(), sends == 1);
-        assert_eq!(server.count("/codex/responses"), sends);
+        let mut setup = setup(&server, &["one"]);
+        for _ in 0..2 {
+            ask(&setup.gateway).await.unwrap();
+        }
+        // The plan is not even read before a request.
+        assert_eq!(server.count("/wham/usage"), 0);
+        assert_eq!(server.count("/codex/responses"), 2);
+        // Forget what the answers said, as on a new computer.
+        setup.settings.state = None;
+        cut_off(&mut setup, &server, Some(98.0));
+        assert_eq!(ask(&setup.gateway).await.is_ok(), guarded == 1);
+        assert_eq!(server.count("/codex/responses"), 2 + guarded);
     }
 }
 
 #[tokio::test]
-async fn an_unknown_plan_state_sends_nothing() {
-    for reply in [status("500 Internal Server Error", ""), ok("{}")] {
-        let server = Server::start(move |_| reply.clone()).await;
-        let setup = setup(&server, &["one"]);
-        let error = ask(&setup.gateway).await.unwrap_err();
-        assert!(matches!(error, ModelError::Later { .. }));
-        assert_eq!(server.count("/codex/responses"), 0);
+async fn a_plan_that_cannot_be_read_stops_nothing() {
+    for reply in [
+        status("500 Internal Server Error", ""),
+        status("401 Unauthorized", ""),
+        ok("{}"),
+    ] {
+        let server = Server::start(move |seen| match seen.path.as_str() {
+            "/wham/usage" => reply.clone(),
+            _ => answer(),
+        })
+        .await;
+        let mut setup = setup(&server, &["one", "two"]);
+        for cutoff in [None, Some(98.0)] {
+            cut_off(&mut setup, &server, cutoff);
+            ask(&setup.gateway).await.unwrap();
+        }
+        assert_eq!(server.count("/codex/responses"), 2);
     }
 }
 
@@ -677,24 +718,37 @@ async fn chatgpt_requires_a_terminal_answer_before_releasing_calls() {
 }
 
 #[tokio::test]
-async fn chatgpt_sol_rejects_unsupported_effort_before_sending() {
-    let server = Server::start(|_| usage(10)).await;
-    let setup = setup(&server, &["one"]);
-    let mut req = request();
-    for effort in ["none", "minimal"] {
-        req.effort = effort.into();
-        assert!(matches!(setup.gateway.wire(&req), Err(ModelError::Fatal(s)) if s.contains("low")));
+async fn every_effort_goes_out_unchanged_and_a_refusal_can_be_read() {
+    let server = Server::start(|seen| match seen.path.as_str() {
+        "/wham/usage" => usage(10),
+        _ if seen.json()["reasoning"]["effort"] == "minimal" => status(
+            "400 Bad Request",
+            json!({"error":{"type":"invalid_request_error","param":"reasoning.effort",
+                "message":"leaked-detail"}}),
+        ),
+        _ => answer(),
+    })
+    .await;
+    let setup = setup(&server, &["one", "two"]);
+    for effort in ["", "none", "minimal", "low", "ultra"] {
+        let mut request = request();
+        request.effort = effort.into();
+        let wire = setup.gateway.wire(&request).unwrap();
+        let result = send(&setup.gateway, &wire).await;
+        let sent = server.to("/codex/responses").pop().unwrap().json();
+        let chosen = (!effort.is_empty()).then_some(effort);
+        assert_eq!(sent["reasoning"]["effort"].as_str(), chosen);
+        if effort == "minimal" {
+            let Err(ModelError::Refused(reason)) = result else {
+                panic!("{result:?}");
+            };
+            assert!(reason.contains("thinking setting") && !reason.contains("leaked"));
+        } else {
+            result.unwrap();
+        }
     }
-    for effort in ["", "low"] {
-        req.effort = effort.into();
-        let wire = setup.gateway.wire(&req).unwrap();
-        let body: Value = serde_json::from_slice(&wire.bytes).unwrap();
-        assert_eq!(
-            body["reasoning"]["effort"].as_str(),
-            (!effort.is_empty()).then_some(effort)
-        );
-    }
-    assert_eq!(server.count("/codex/responses"), 0);
+    // Another account would refuse the same choice.
+    assert!(asked(&server).iter().all(|account| account == "one"));
 }
 
 #[tokio::test]

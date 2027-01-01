@@ -194,11 +194,14 @@ default folder. Without a list, Psyche uses the client's current sign-in,
 including one selected with `CLAUDE_CONFIG_DIR`. `PSYCHE_CLAUDE_CLI` names the
 executable when it is not in a usual place. Every sign-in stays on this computer.
 
-At a limit Psyche moves to the next sign-in without a warning. After the last
-one it stops and says when the first limit resets. It never asks for paid extra usage. Also turn extra
-usage off in the account settings, because the provider alone decides how it
-bills the request that crosses a limit. Check that the provider's terms allow
-your use of several accounts. See
+When the provider refuses an account for a limit, Psyche moves to the next
+sign-in without a warning. After the last one it stops and says when the first
+limit resets. Until a refusal it keeps sending, whatever share of the plan is
+used. Plans that bill every request, extra usage, credits and models with the
+`[1m]` window work as the account allows, so an account with extra usage turned
+on can be charged past its limit. Turn that off in the account settings, or
+[choose when to leave it](#choose-when-to-leave-an-account). Check that the
+provider's terms allow your use of several accounts. See
 [how the connection works](../crates/model/README.md#official-subscriptions).
 
 ### ChatGPT over HTTP
@@ -229,18 +232,17 @@ export PSYCHE_SUBSCRIPTIONS='{"chatgpt": {
 }}'
 ```
 
-`pin`, `order` and limits work as above. Psyche stops at the
-[cutoff](#where-psyche-stops-before-paid-usage) of a plan whose account has
-credits, and at 100% otherwise. Background work defaults to
-`gpt-6-luna`.
+`pin`, `order` and limits work as above. Credits in the account are used like the
+plan itself. Background work defaults to `gpt-6-luna`.
 
-### Where Psyche stops before paid usage
+### Choose when to leave an account
 
-Psyche leaves an account that could go on with paid extra usage once 98% of an
-allowance is used. `PSYCHE_SUBSCRIPTION_LIMIT_PCT` moves this cutoff for every
-provider. It takes a number from 1 to 100 and refuses anything else. At 100 a
-request that crosses the limit can cost money. An account without paid usage is
-always used up to its limit.
+Psyche sets no limit of its own. To leave accounts before paid extra usage or
+credits pay, set `PSYCHE_SUBSCRIPTION_LIMIT_PCT` to a number from 1 to 100. Psyche
+then reads the use before a request and leaves an account that could be charged
+once that percentage of an allowance is used. This counts for every provider. At
+100 a request that crosses the limit can still cost money. An account without paid
+usage goes on to its limit, and so does one whose use cannot be read.
 
 ### ChatGPT through the `codex` client
 
@@ -267,9 +269,10 @@ sign-in must be in that folder's `auth.json`. One kept in the system keyring is
 not found, so run `psyche login codex` once. `PSYCHE_CODEX_CLI` names the
 executable when it is not in a usual place.
 
-Psyche refuses an API key sign-in and plans that bill every request. When an
-account holds credits, Psyche closes it at the [cutoff](#where-psyche-stops-before-paid-usage), because the
-provider would go on with the credits after that.
+This connection uses a ChatGPT sign-in, and not one with an API key. Plans that bill
+every request and accounts with credits work too. The provider goes on with the
+credits past a limit, unless you
+[choose when to leave the account](#choose-when-to-leave-an-account).
 
 ### Use a Grok subscription
 
@@ -282,9 +285,8 @@ psyche run --model grok-4.6 --effort high "Say hello."
 ```
 
 `psyche login grok` runs `grok login --device-auth` and prints a code to enter in
-any browser. Skip it if the client is already signed in. Turn off pay-as-you-go and
-prepaid credits in the account first. Psyche sends nothing while they are on. Add
-several accounts with `psyche login grok ACCOUNT`, or list them under `"grok"` in `PSYCHE_SUBSCRIPTIONS` with one `config_dir` each,
+any browser. Skip it if the client is already signed in. Pay-as-you-go and prepaid
+credits are used if they are on in the account. Add several accounts with `psyche login grok ACCOUNT`, or list them under `"grok"` in `PSYCHE_SUBSCRIPTIONS` with one `config_dir` each,
 which the client knows as `GROK_HOME`. `PSYCHE_GROK_CLI` names the executable. Psyche never uses
 `XAI_API_KEY` here, even at a limit. Each request starts the client anew and
 sends the whole conversation, so long sessions use more of the allowance
@@ -295,14 +297,12 @@ that xAI issued to you or your product. Never use the ID of another program.
 
 ```sh
 export PSYCHE_GATEWAY=grok-direct-subscription
-export PSYCHE_GROK_OAUTH='{"client_id": "YOUR_CLIENT_ID", "paid_usage_off": ["grok-direct"]}'
+export PSYCHE_GROK_OAUTH='{"client_id": "YOUR_CLIENT_ID"}'
 psyche login grok-direct            # or add --device on a remote computer
 ```
 
-List an account under `paid_usage_off` only after you turned off pay-as-you-go and
-prepaid credits in it. A single account without a label of its own is `grok-direct`.
-Psyche opens no connection while one is missing, because xAI documents no way to check.
-Use `scopes` and `callback_port` if your registration requires them, and `issuer`
+xAI documents no way to check whether an account can be charged here. An older setting
+with `paid_usage_off` still works, and that part has no effect. Use `scopes` and `callback_port` if your registration requires them, and `issuer`
 with `api` for other xAI addresses. Tokens stay in
 `PSYCHE_HOME/subscriptions/grok-direct` or the account's `config_dir`, readable only by
 you. A shell command you approve can still read them.
@@ -330,7 +330,8 @@ gateway that you chose always comes first, and an installed client without a sig
 as nothing. `psyche accounts` then says `no sign-in found`.
 
 Models are the ones `agy models` lists, without the level at the end of the name. Use
-`--effort` for the level. Psyche refuses a level that the model does not offer.
+`--effort` for the level. The client refuses a level that the model does not offer, and
+Psyche shows that.
 Background work defaults to `gemini-4-hydrogen`. Add several accounts with
 `psyche login antigravity ACCOUNT`, or list them under `"antigravity"` in `PSYCHE_SUBSCRIPTIONS` with one `config_dir` each, which stands in for
 `~/.gemini`. Separate accounts were tested only where the client keeps its sign-in in that
@@ -342,8 +343,9 @@ runs `agy logout`, which knows only the usual folder. For an account that Psyche
 logout removes its folder, and a sign-in in a system keyring can remain.
 
 Keep `useG1Credits` off in the client's settings if you want no paid credits. While it is
-on, Psyche closes the sign-in at the [cutoff](#where-psyche-stops-before-paid-usage). Conversations also appear in the
-client's own history.
+on, the client goes on with them past a limit, unless you
+[choose when to leave the account](#choose-when-to-leave-an-account). Conversations also
+appear in the client's own history.
 
 ## Lend accounts to worker computers
 
@@ -392,6 +394,8 @@ work included.
   authority in `RIYA_HUB_CA`. A public address is always refused.
 - **`psyche hub revoke ID`** ends a token and its running calls within a second. Other
   workers go on. `psyche hub status` lists the tokens and what each one used.
+- **No limit on model tokens** applies unless you add `--budget TOKENS` to `psyche hub token`.
+  Everything a worker uses is counted either way.
 - **A broken connection** never repeats a call by itself. The worker asks the hub what
   happened. If the answer had begun, the outcome stays unknown and is reported.
 
@@ -401,9 +405,10 @@ The worker never sends hub traffic through a proxy from its environment. The
 ## Register a model
 
 A host can register each model once. Rhea then tries its options with short
-requests and refuses every option that did not really work, before sending. A
-newer client or another endpoint marks the result as stale and warns, while
-calls continue. It tries again only on request. See
+requests and records which ones really worked. The record is information: an option
+that failed or was never tried is still sent if somebody chooses it, and the
+provider answers. A newer client or another endpoint marks the record as stale and
+warns. Rhea tries again only on request. See
 [Verified capabilities](../crates/model/README.md#verified-capabilities).
 The `psyche` command does not register models yet.
 

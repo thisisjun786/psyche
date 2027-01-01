@@ -99,49 +99,31 @@ fn background_model(endpoint: Option<&Endpoint>) -> &'static str {
     }
 }
 
-const ONLY_LEVELS: &str = "This provider's official client takes only thinking levels. Use low or default instead of off or a token budget.";
-
-const NO_LEVEL: &str = "This provider's official client does not offer this thinking level for the model. Use low, medium, high or default.";
-
-/// Known limits of a model on its connection. `None` is the shared address,
-/// which speaks `shared`. An official client adapts its own requests.
-fn check_model(
-    endpoint: Option<&Endpoint>,
-    shared: Protocol,
-    model: &str,
-    (effort, object): (&str, Option<&Json>),
-) -> Result<(), &'static str> {
+/// Whether this model goes on thinking there when it is told not to. Only a
+/// setting that nobody chose gives way to this. `None` is the shared address,
+/// which speaks `shared`.
+fn always_thinks(endpoint: Option<&Endpoint>, shared: Protocol, model: &str) -> bool {
     match endpoint {
-        Some(Endpoint::Subscription(s)) if s.provider == Provider::ChatGpt => {
-            psys_model::chatgpt::check_effort(model, effort)
+        Some(Endpoint::Subscription(s)) => match s.provider {
+            Provider::ChatGpt | Provider::Codex => model == "gpt-6.2-sol",
+            // Their clients offer levels and no switch.
+            Provider::Antigravity | Provider::Grok => true,
+            Provider::Claude | Provider::GrokDirect => false,
+        },
+        endpoint => {
+            endpoint.map_or(shared, Endpoint::protocol) == Protocol::Messages
+                && thinking::always_thinks(model)
         }
-        // These clients have no switch to turn thinking off and take no budget,
-        // so they refuse both before anything is sent.
-        Some(Endpoint::Subscription(s))
-            if matches!(s.provider, Provider::Antigravity | Provider::Grok)
-                && (effort == "none" || object.is_some()) =>
-        {
-            Err(ONLY_LEVELS)
-        }
-        Some(Endpoint::Subscription(s)) if s.provider == Provider::Antigravity => {
-            let highest = model.starts_with("gemini-") && model != "gemini-4-carbon";
-            match effort {
-                "" | "low" | "medium" | "high" => Ok(()),
-                "xhigh" if highest => Ok(()),
-                _ => Err(NO_LEVEL),
-            }
-        }
-        Some(Endpoint::Subscription(s))
-            if s.provider == Provider::Claude && effort == "minimal" =>
-        {
-            Err(NO_LEVEL)
-        }
-        Some(Endpoint::Subscription(_)) => Ok(()),
-        endpoint if endpoint.map_or(shared, Endpoint::protocol) == Protocol::Messages => {
-            thinking::check_claude(model, effort, object)
-        }
-        _ => Ok(()),
     }
+}
+
+/// Whether the client may offer no levels at all for this model. It refuses a
+/// level then, so one that nobody chose stays out.
+fn levels_unknown(endpoint: Option<&Endpoint>, model: &str) -> bool {
+    matches!(endpoint, Some(Endpoint::Subscription(s)) if s.provider == Provider::Antigravity)
+        && !["gemini-4-", "claude-"]
+            .iter()
+            .any(|known| model.starts_with(known))
 }
 
 /// One row of the table. Unset fields fall through to the next level.
@@ -214,22 +196,38 @@ impl Plan {
             .map_or(self.format, |endpoint| endpoint.protocol().format())
     }
 
-    /// Whether a connection takes these settings for a model.
-    pub fn takes(
+    /// Whether a model is known to take these settings on a connection. This
+    /// only fits a setting to a model that nobody chose it for, and tells a
+    /// person what to expect. It never holds back a chosen setting.
+    pub fn suits(
         &self,
         endpoint: &Option<Endpoint>,
         model: &str,
         effort: &str,
         thinking: Option<&Json>,
     ) -> bool {
-        let fits = match endpoint {
-            Some(Endpoint::Subscription(s)) if s.provider == Provider::Codex => {
-                psys_model::chatgpt::check_effort(model, effort).is_ok()
-            }
+        let known = match endpoint {
+            Some(Endpoint::Subscription(s)) => match s.provider {
+                Provider::Claude => effort != "minimal",
+                Provider::ChatGpt | Provider::Codex => {
+                    model != "gpt-6.2-sol" || effort != "minimal"
+                }
+                Provider::Antigravity => {
+                    let highest = model.starts_with("gemini-") && model != "gemini-4-carbon";
+                    let known = matches!(effort, "" | "low" | "medium" | "high");
+                    thinking.is_none() && (known || (effort == "xhigh" && highest))
+                }
+                Provider::Grok => thinking.is_none(),
+                Provider::GrokDirect => true,
+            },
             Some(Endpoint::Service(Service::Coral(_))) => thinking.is_none(),
-            _ => true,
+            endpoint => {
+                let protocol = endpoint.as_ref().map_or(self.shared, Endpoint::protocol);
+                let budget = thinking::budget(thinking).is_some();
+                !(budget && protocol == Protocol::Messages && thinking::only_levels(model))
+            }
         };
-        fits && check_model(endpoint.as_ref(), self.shared, model, (effort, thinking)).is_ok()
+        known && (effort != "none" || !always_thinks(endpoint.as_ref(), self.shared, model))
     }
 }
 
@@ -244,16 +242,16 @@ impl Route {
     }
 }
 
-/// Thinking and output tokens when nobody chose them.
-fn built_in(call: CallKind, chat: u32) -> (Thinking, u32) {
+/// Thinking when nobody chose it.
+fn built_in(call: CallKind) -> Thinking {
     let effort = |level: &str| Thinking::Effort(level.into());
     match call {
-        CallKind::Chat => (Thinking::Default, chat),
-        CallKind::Summary => (effort("low"), chat),
-        CallKind::Extract => (Thinking::Off, MEMORY),
-        CallKind::Organize => (effort("low"), MEMORY),
-        CallKind::Dreamer | CallKind::Reaction => (effort("high"), MEMORY),
-        CallKind::World | CallKind::WorldMeeting => (effort("low"), WORLD),
+        CallKind::Chat => Thinking::Default,
+        CallKind::Extract => Thinking::Off,
+        CallKind::Dreamer | CallKind::Reaction => effort("high"),
+        CallKind::Summary | CallKind::Organize | CallKind::World | CallKind::WorldMeeting => {
+            effort("low")
+        }
     }
 }
 
@@ -484,34 +482,25 @@ impl Calls {
         Ok(())
     }
 
-    /// Resolve every kind and reject settings its connection cannot carry.
-    /// Use the resolved session settings, including any recorded model change.
+    /// Resolve every kind. Chosen settings stay as they are, and the provider
+    /// says at the call whether it takes them. The session's own settings
+    /// therefore decide nothing here.
     pub fn plan(
         &self,
         format: Format,
-        model: &str,
-        effort: &str,
-        recorded: Option<&Json>,
-        max_output: u32,
+        _model: &str,
+        _effort: &str,
+        _recorded: Option<&Json>,
+        _max_output: u32,
     ) -> Result<Plan, String> {
         let selected = env::var("PSYCHE_FORMAT").ok();
         let riya = env::var("PSYCHE_GATEWAY").is_ok_and(|v| v == "RIYA" || v == "riya");
-        self.plan_with(
-            format,
-            model,
-            (effort, recorded),
-            max_output,
-            selected.as_deref(),
-            riya,
-        )
+        self.plan_with(format, selected.as_deref(), riya)
     }
 
     pub(crate) fn plan_with(
         &self,
         session: Format,
-        model: &str,
-        (effort, recorded): (&str, Option<&Json>),
-        max_output: u32,
         selected: Option<&str>,
         riya: bool,
     ) -> Result<Plan, String> {
@@ -537,51 +526,14 @@ impl Calls {
             Format::Responses if riya => Protocol::Chat,
             Format::Responses => Protocol::Responses,
         };
-        let speaks =
-            |endpoint: &Option<Endpoint>| endpoint.as_ref().map_or(shared, Endpoint::protocol);
-        let refuse = |name: &str, why: String| format!("{SETTING}: {name}: {why}");
-
-        let protocol = speaks(&chat);
+        let protocol = chat.as_ref().map_or(shared, Endpoint::protocol);
         if protocol.format() != session {
             return Err(format!(
                 "{SETTING}: chat.endpoint uses a different wire format than this session. Start a new session or restore the endpoint"
             ));
         }
-        if effort != "none"
-            && let Some(tokens) = thinking::budget(recorded)
-        {
-            Thinking::BudgetTokens(tokens)
-                .check(protocol, max_output)
-                .map_err(|why| refuse("chat", why))?;
-        }
-        // A changed model takes this setting under the session's own limit.
-        if let Some(chosen) = self.chat().and_then(|entry| entry.thinking.as_ref()) {
-            chosen
-                .check(protocol, max_output)
-                .map_err(|why| refuse("chat", why))?;
-        }
-
-        check_model(chat.as_ref(), shared, model, (effort, recorded))
-            .map_err(|why| refuse("chat", why.into()))?;
-
-        let most = |endpoint: &Option<Endpoint>| match endpoint {
-            Some(Endpoint::Service(service)) => service.max_output(),
-            _ => None,
-        };
-        let fits = |name: &str, endpoint: &Option<Endpoint>, asked: u32| match most(endpoint) {
-            Some(most) if asked > most => {
-                let why = format!("this connection takes at most {most} output tokens");
-                Err(refuse(name, why))
-            }
-            _ => Ok(()),
-        };
-        fits("chat", &chat, max_output)?;
-
-        let resolve = |name: &str,
-                       entry: &Entry,
-                       (usual, standing_in): (&Entry, bool),
-                       built: (Thinking, u32)| {
-            let ((default, limit), protocol, shared) = (built, shared, usual);
+        let resolve = |entry: &Entry, (usual, standing_in): (&Entry, bool), default: Thinking| {
+            let (protocol, shared) = (shared, usual);
             let endpoint = entry
                 .endpoint
                 .as_ref()
@@ -590,25 +542,23 @@ impl Calls {
             let chosen = entry.thinking.as_ref().or(shared.thinking.as_ref());
             let max_output = entry.max_output.or(shared.max_output);
             let thinking = chosen.unwrap_or(&default);
-            thinking
-                .check(speaks(&endpoint), max_output.unwrap_or(limit))
-                .map_err(|why| refuse(name, why))?;
-            fits(name, &endpoint, max_output.unwrap_or(limit))?;
             let model = entry
                 .model
                 .as_ref()
                 .or(shared.model.as_ref())
                 .cloned()
                 .unwrap_or_default();
-            let (mut effort, mut object) = thinking.settings();
-            let settings = (effort.as_str(), object.as_ref());
-            if let Err(why) = check_model(endpoint.as_ref(), protocol, &model, settings) {
-                // The owner chose the setting for the service in front of a
-                // spare. Only that choice may stop the session.
-                if chosen.is_some() && !standing_in {
-                    return Err(refuse(name, why.into()));
-                }
-                (effort, object) = ("low".into(), None);
+            let (mut effort, object) = thinking.settings();
+            // The owner chose a setting for the service in front of a spare,
+            // and not for the spare.
+            if effort == "none"
+                && (chosen.is_none() || standing_in)
+                && always_thinks(endpoint.as_ref(), protocol, &model)
+            {
+                effort = "low".into();
+            }
+            if chosen.is_none() && levels_unknown(endpoint.as_ref(), &model) {
+                effort.clear();
             }
             // The service holds a request back until it has room.
             let queues =
@@ -616,7 +566,7 @@ impl Calls {
             let wait = |own: Option<u64>, other: Option<u64>, least| {
                 own.or((queues && other.is_none()).then_some(least))
             };
-            Ok::<_, String>(Route {
+            Route {
                 profile: CallProfile {
                     model,
                     effort,
@@ -628,19 +578,19 @@ impl Calls {
                 endpoint,
                 chosen: chosen.is_some(),
                 spare: None,
-            })
+            }
         };
         let spare = self.spare.as_ref().map(|spare| Entry {
             thinking: self.background.thinking.clone(),
             max_output: self.background.max_output,
             ..spare.clone()
         });
-        let resolve = |name: &str, entry: &Entry, built: (Thinking, u32)| {
-            let mut route = resolve(name, entry, (&self.background, false), built.clone())?;
+        let resolve = |entry: &Entry, default: Thinking| {
+            let mut route = resolve(entry, (&self.background, false), default.clone());
             if let Some(spare) = spare.as_ref().filter(|_| entry.endpoint.is_none()) {
-                route.spare = Some(Box::new(resolve(name, entry, (spare, true), built)?));
+                route.spare = Some(Box::new(resolve(entry, (spare, true), default)));
             }
-            Ok::<_, String>(route)
+            route
         };
         let mut kinds = BTreeMap::new();
         for call in CallKind::ALL {
@@ -654,13 +604,11 @@ impl Calls {
             {
                 entry = entry.or(world);
             }
-            let route = resolve(call.name(), &entry, built_in(call, max_output))?;
-            kinds.insert(call, route);
+            kinds.insert(call, resolve(&entry, built_in(call)));
         }
         // Whether to speak first and whether a correction holds in general.
         // The host sends its other checks with settings of their own.
-        let light = (Thinking::Effort("low".into()), max_output);
-        let background = resolve(BACKGROUND, &Entry::default(), light)?;
+        let background = resolve(&Entry::default(), Thinking::Effort("low".into()));
         Ok(Plan {
             background,
             chat,
@@ -710,7 +658,7 @@ impl Entry {
                     Some(thinking) => entry.thinking = Some(thinking),
                     None => {
                         return refuse(format!(
-                            ".thinking must be default, off, {} or {{\"budget_tokens\": N}}",
+                            ".thinking must be default, off, a level such as {} or {{\"budget_tokens\": N}}",
                             EFFORTS.join(", ")
                         ));
                     }

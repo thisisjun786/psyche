@@ -8,9 +8,7 @@ mod openai;
 use super::{Attempt, Fault, Lost, Reply, Route, fault, fetch, refused_unbilled};
 use psys_outlets::{
     BoxFuture, Cancel,
-    capability::{
-        Capability, InvalidRoute, Lane, Output, RouteKey, Subject, Trial, Trouble, digest,
-    },
+    capability::{InvalidRoute, Lane, Output, RouteKey, Subject, Trial, Trouble, digest},
     image::{ImageError, ImageRequest, ImageResult, Images, Job, JobError, Jobs, Picture, Ticket},
     receipt::Outcome,
 };
@@ -94,7 +92,6 @@ const fn unsupported(why: &'static str) -> ImageError {
 fn failure(fault: Fault) -> ImageError {
     match fault {
         Fault::Invalid(why) => ImageError::Invalid(why),
-        Fault::Unproven(refusal) => ImageError::Unproven(refusal),
         Fault::Deferred(stop) => ImageError::Deferred(stop),
         Fault::Cancelled => ImageError::Cancelled,
         Fault::Access => ImageError::Access,
@@ -194,13 +191,6 @@ impl ImageGateway {
         cancel: &Cancel,
     ) -> Result<ImageResult, ImageError> {
         request.check()?;
-        self.route
-            .permit(
-                Lane::Image,
-                self.protocol.name(),
-                &Capability::of_image(request),
-            )
-            .map_err(ImageError::Unproven)?;
         let model = &self.route.model;
         let call = match self.protocol {
             ImageProtocol::OpenAi => openai::encode(model, &request.prompt, request),
@@ -469,9 +459,6 @@ impl ImageGateway {
         if !entry.request.starts_with(&format!("{}-", self.owner())) {
             return Err(ImageError::Invalid("This job belongs to another provider"));
         }
-        self.route
-            .permit(Lane::Image, self.protocol.name(), &[])
-            .map_err(ImageError::Unproven)?;
         let job = match entry.job {
             Some(job) if self.protocol == ImageProtocol::Flux => job,
             // Nothing can be asked without a name for the job.
@@ -528,9 +515,7 @@ impl Subject for ImageGateway {
             let Trial::Image(request) = trial else {
                 return Err(Trouble::Refused);
             };
-            let mut subject = self.clone();
-            subject.route = self.route.for_trial();
-            match subject.make(request, cancel).await {
+            match self.make(request, cancel).await {
                 // Nobody needs the picture of a trial again.
                 Ok(result) if self.jobs.settle(&result.ticket).is_err() => {
                     Err(Trouble::Inconclusive)

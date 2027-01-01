@@ -155,7 +155,8 @@ class Client:
 
     def answer(self, reply):
         usage = {"input_tokens": 10, "cache_creation_input_tokens": 5, "cache_read_input_tokens": 3, "output_tokens": 1}
-        message = {"model": reply.get("model", option("--model")), "usage": usage}
+        model = option("--model").removesuffix("[1m]")
+        message = {"model": reply.get("model", model), "usage": usage}
         self.event("message_start", message=message)
         waiting = []
         for index, block in enumerate(reply["content"]):
@@ -213,6 +214,8 @@ def main():
     if ARGS == ["--version"]:
         print(WHOLE.get("version", "2.1.358") + " (Claude Code)")
         return
+    if option("--effort") not in (None, "low", "medium", "high", "xhigh", "max"):
+        print("Warning: Unknown --effort value: person@example.invalid", file=sys.stderr, flush=True)
     log("launch", args=ARGS, env=dict(os.environ), cwd=os.getcwd(), mode=os.stat(".").st_mode & 0o777)
     if ARGS[:2] == ["auth", "status"]:
         signed_in = {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty"}

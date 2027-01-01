@@ -147,7 +147,7 @@ impl Xai {
             order: accounts.iter().map(|name| (*name).into()).collect(),
             program: None,
             state: Some(self.root.path().join("state")),
-            oauth: Some(Box::new(self.client().paid_usage_is_off(accounts))),
+            oauth: Some(Box::new(self.client())),
             cutoff: Default::default(),
         }
     }
@@ -644,7 +644,7 @@ async fn spent_and_revoked_accounts_hand_over_and_never_to_an_api_key() {
     let before = xai.bearers().len();
     let error = ask(&xai.open(&["spent", "revoked"])).await.unwrap_err();
     let (text, resumes) = stop(error);
-    assert!(text.contains("Extra usage stays off") && resumes.is_some());
+    assert!(text.contains("reached its limit") && resumes.is_some());
     assert_eq!(xai.bearers().len(), before);
 }
 
@@ -672,20 +672,16 @@ async fn a_limit_inside_an_answer_closes_the_account() {
 }
 
 #[tokio::test]
-async fn no_connection_opens_without_a_statement_that_paid_usage_is_off() {
-    let xai = Xai::new(|_, _| answer("no")).await;
+async fn a_connection_needs_its_own_registration_and_no_word_about_payment() {
+    let xai = Xai::new(|_, _| answer("ok")).await;
     xai.sign_in("work", 3600);
     let mut settings = xai.settings(&["work"]);
-    // A statement about one account says nothing about another.
-    let mut other = xai.settings(&["work", "home"]);
-    other.oauth = Some(Box::new(xai.client().paid_usage_is_off(&["work"])));
-    let opened = Gateway::open_subscription(&other, String::new(), Arc::new(Still), |_| {}).err();
-    assert!(stop(opened.unwrap()).0.contains("charged"));
-    settings.oauth = Some(Box::new(xai.client()));
+    ask(&xai.open(&["work"])).await.unwrap();
+    settings.oauth = None;
     let opened =
         Gateway::open_subscription(&settings, String::new(), Arc::new(Still), |_| {}).err();
-    assert!(stop(opened.unwrap()).0.contains("Grok"));
-    assert!(xai.seen.lock().unwrap().is_empty());
+    assert!(stop(opened.unwrap()).0.contains("Sign in"));
+    assert_eq!(xai.bearers().len(), 1);
 }
 
 #[tokio::test]

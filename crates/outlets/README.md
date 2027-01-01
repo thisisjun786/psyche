@@ -55,7 +55,8 @@ share, so that neither depends on the other. Engines do not need it.
 - [`receipt`](src/receipt.rs) is what one embed, rerank, decision or image send
   leaves behind.
 - [`budget`](src/budget.rs) has the `Allowance` a sender asks before background
-  work. The host supplies the ledger, such as `psys_model::budget::Budget`.
+  work. The host supplies the count, such as `psys_model::meter::Meter`, which
+  refuses nothing because of its size. A product that wants a limit brings its own.
 
 ## Collect for training
 

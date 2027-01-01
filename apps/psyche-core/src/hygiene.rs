@@ -762,9 +762,7 @@ impl Worker for Tended {
                 since.map(|since| At(since.saturating_add(REST_MS)))
             };
             let upkeep = self.hygiene.as_ref().and_then(|h| h.wake_at());
-            let documents = self.documents.as_ref().and_then(Documents::wake_at);
-            let arrivals = self.arrivals.iter().filter_map(Arrivals::wake_at);
-            let learning = documents.into_iter().chain(arrivals);
+            let learning = self.arrivals.iter().filter_map(Arrivals::wake_at);
             Ok(reflection.into_iter().chain(upkeep).chain(learning).min())
         })
     }

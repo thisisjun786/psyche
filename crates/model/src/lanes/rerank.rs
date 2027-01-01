@@ -3,7 +3,7 @@
 use super::{Attempt, Fault, Route, decimal};
 use psys_outlets::{
     BoxFuture, Cancel, PortError, Ranked, Rerank,
-    capability::{Capability, InvalidRoute, Lane, Output, RouteKey, Subject, Trial, Trouble},
+    capability::{InvalidRoute, Lane, Output, RouteKey, Subject, Trial, Trouble},
     receipt::Outcome,
     rerank::ordered,
 };
@@ -69,13 +69,6 @@ impl RemoteRerank {
         top: Option<usize>,
         cancel: &Cancel,
     ) -> Result<Vec<Ranked>, Fault> {
-        self.route
-            .permit(
-                Lane::Rerank,
-                self.protocol.name(),
-                &[top.map_or(Capability::Rank, Capability::Top)],
-            )
-            .map_err(Fault::Unproven)?;
         if documents.is_empty() {
             return Ok(vec![]);
         }
@@ -196,8 +189,7 @@ impl Subject for RemoteRerank {
             else {
                 return Err(Trouble::Refused);
             };
-            let subject = Self::new(self.route.for_trial(), self.protocol);
-            let ranking = subject.ranking(question, documents, *top, cancel).await?;
+            let ranking = self.ranking(question, documents, *top, cancel).await?;
             let scores = ranking.into_iter().map(|place| (place.index, place.score));
             Ok(Output::Ranking(scores.collect()))
         })

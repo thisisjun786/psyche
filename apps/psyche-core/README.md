@@ -242,7 +242,15 @@ says why.
 
 ```text
 .agents/skills/deploy/SKILL.md
+.agents/skills/deploy/steps.yaml
 ```
+
+A product can bring skills in the same form, in its
+[`methods/skills`](../../crates/contract/README.md#skills-of-the-product), with or
+without a pack. Of several skills with one name, the project's wins, then the
+product's, then the pack's. This holds for `/skills`, `/skill`, `--skill`, the steps of
+a goal and the page that a worker gets. With a `steps.yaml` beside its page, a skill
+of the project or the product gives a [goal](#open-a-goal) its steps.
 
 The host records the name, layer, revision hash and body of each requested
 skill after the fixed instructions and tools. Only an explicit request loads
@@ -301,13 +309,14 @@ start the hub, and name what each job may use:
 # On the first computer, with PSYCHE_HUB set. It also prints the accounts it lends.
 psyche fleet serve --listen 192.168.1.10:7433
 psyche fleet assign --id fix-1 --node builder --dir /srv/project \
-  --model deepseek-flash-latest --account research --budget 500000 \
+  --model deepseek-flash-latest --account research \
   -- psyche run "Fix the failing test."
 ```
 
 `psyche` on the worker then finds its gateway, format and model by itself. The first `--model` is
 the main one and the second the background model. Without `--model` and `--account` a job gets no
-access. `psyche fleet job ID` shows the `model_tokens` of each run.
+access. `psyche fleet job ID` shows the `model_tokens` of each run. Nothing limits them unless you
+add `--budget TOKENS`, which then holds for each run.
 
 The access belongs to one run. It ends with the run, after 168 hours, or as soon as you stop the
 job or `revoke` the computer. `rotate` also ends it when the new key arrives: a running job goes
@@ -448,13 +457,16 @@ a card needs its own kind of evidence:
 
 | Line ends in | Prove it with |
 |---|---|
-| `(test)`, `(check)` | `--run COMMAND`, which the agent ran here since the step began. It must come last |
+| `(test)`, `(check)` | `--run COMMAND`, which the agent or a child of the step ran since the step began. It must come last |
 | `(file)` | `--file PATH`. For a named output of a step, use `--file NAME=PATH` |
 | `(receipt)` | `--receipt ID` |
 | nothing | `--seen`, once you looked yourself |
 
 Psyche looks up the run and the file itself, and records nothing while something
-is missing. Name a file from the folder of the conversation or from the top of
+is missing. A child belongs to a step when it has the name of the step, such as `sweep`
+or `quay:sweep`. Its command counts with the result it really had, and the newest run
+decides. What a child only says proves nothing, and neither does a run in a disposable
+copy of the folder. Name a file from the folder of the conversation or from the top of
 the repository. A run that was cut off proves nothing, even after one that passed. A goal with all its evidence stays open until you accept it. The
 state of a card is the one in the map, and `/goal` shows the same.
 
@@ -575,9 +587,9 @@ follows the documents in the folder of the conversation. Without such a space no
   `tsv` or `html`, the first 64 KB of each and 1,000 files at most. What lay there before is the
   starting point and no news. A deleted file is not reported. Your exclusions apply.
 - **The quick look.** The [background model](#model-settings) reads each changed document
-  once and notes what it is about, 100 times a day at most. While nothing changes, no model is called.
+  once and notes what it is about. While nothing changes, no model is called.
 - **The long look.** A question that needs more thinking goes to CoralBricks as a delayed batch, which
-  answers within hours for less, eight times a day at most. `PSYCHE_RESEARCH_MODEL` chooses its
+  answers within hours for less. `PSYCHE_RESEARCH_MODEL` chooses its
   model or `off`. Without a CoralBricks key there is none. Nothing waits for it.
 - **Memory.** Sentences that stand word for word in the document join the memory of this project,
   with the document as their source. After a change the new words answer, and the old ones stay
@@ -732,8 +744,9 @@ the model name supplied by your gateway. `PSYCHE_FORMAT` selects
 Psyche shortens a long conversation before it reaches the model's context
 size. It knows the size for the exact names of current Claude, GPT-6, DeepSeek
 Flash, Grok and Gemini 4 models, with or without a gateway's provider prefix. GPT-6
-models count as 272,000 tokens, since longer requests cost more, and every model
-of a Claude subscription as 200,000. Set `PSYCHE_CONTEXT_WINDOW` to the total
+models count as 272,000 tokens, since longer requests cost more. A Claude
+subscription has the same sizes as the API, and a name that ends in `[1m]` counts as
+1,000,000. Set `PSYCHE_CONTEXT_WINDOW` to the total
 size in tokens for any other model or to replace a known size. Without either,
 Psyche shortens only after the provider rejects a request for length.
 Lasting memories and the character's day are chosen again at each cut and kept
@@ -766,42 +779,21 @@ comes first. An unavailable route never switches to the chat model. With Rhea, b
 To give one kind of work its own model or provider, see
 [Settings for each kind of call](#settings-for-each-kind-of-call).
 
-Each session shares these background limits across restarts. They renew in
-fixed windows aligned to Unix time, by default at midnight UTC. Work that a
-limit deferred continues in the next window. A send belongs to the window in
-which it starts. Lifetime receipts survive renewal. Set these values to
-nonnegative integers. A zero window keeps one allowance for the lifetime of
-the session. A zero token or call limit pauses background sends. A typed
-judgment route reserves half of each call, token and cost allowance for
-itself, rounded up. Other work uses the remaining half. Without this route
-workers have the full allowance.
+Psyche puts no limit on the calls, tokens or money of background work. A
+provider's own limit is reported as it is. Only a kind of work that keeps failing
+rests: after the first failure and two more in a row it is left alone for 15
+minutes, and then one send finds out whether it works again. The conversation
+and the judgments never rest. `PSYCHE_BACKGROUND_RETRIES` changes the number of
+further failures. It takes a nonnegative integer.
 
-| Setting | Default | Applies to |
-| --- | --- | --- |
-| `PSYCHE_BACKGROUND_WINDOW_SECONDS` | 86400 | Length of one window |
-| `PSYCHE_BACKGROUND_TOKENS` | 2000000 | Reported prompt and output tokens |
-| `PSYCHE_BACKGROUND_COST_MICROS` | unset | Millionths of a US dollar |
-| `PSYCHE_BACKGROUND_CALLS` | 512 | Sends including retries and judgment chunks |
-| `PSYCHE_BACKGROUND_RETRIES` | 2 | Retries after consecutive failures in one task class |
-
-One judgment and one other background send can run at the same time.
-Each admission counts before sending. A final receipt can cross a limit,
-so the core checks the overall ceiling as well as each share before the
-next send. It counts partial usage on failure or cancellation. Missing
-counts stay marked incomplete. With a cost limit, an unknown charge
-pauses both slots. Each decimal charge rounds up to a whole microdollar.
-Cancelled sends consume usage and call allowance without adding a
-provider failure.
-
-The private `budget-*.ledger` files in the sessions directory record admissions
-and receipts without prompts or answers. Keep them with the journals. An
-unsettled admission after a crash holds its slot until reconciliation.
-It holds both slots when the allowance is undivided or a cost cap is set.
-Damaged records always suspend both slots. The next `psyche world` command
-settles its own abandoned call once the sending process is gone. The call counts, and its use stays unknown.
-Chat, cancellation and safety alerts remain available. The host can inspect
-usage by task with `Bridge::usage` and bind a dedicated probability provider
-with `Bridge::judgments`. Release the runner before reopening the session.
+One judgment and one other background send can run at the same time. The core
+counts what each kind of work used since the process began, also for failed and
+cancelled sends. Missing counts stay marked incomplete, and an unknown charge
+stays unknown. What lasts are the receipts, one for every send, which hold no
+prompts or answers. The host can read the count with `Bridge::usage` and bind a
+dedicated probability provider with `Bridge::judgments`. Earlier versions kept
+`budget-*.ledger` files in the sessions directory. Nothing reads them any more, and
+they can be deleted.
 
 #### Output limit
 
@@ -839,12 +831,11 @@ call you want to change:
 | `world` | Clotho simulation | `low` | 32768 |
 | `world_meeting` | Held meetings in Clotho | as `world` | as `world` |
 
-On the direct ChatGPT subscription, `gpt-6.2-sol` uses `low` for extraction
-when thinking is unset. Explicit `off` and `minimal` are rejected before
-sending. Choose `default` to leave the effort to the provider. The official
-Antigravity and Grok clients take only thinking levels, so extraction uses
-`low` there too, and an explicit `off` or token budget is rejected at the start.
-So is a level that a client does not offer: `minimal` on Claude, `minimal` or `max` on Antigravity.
+While thinking is unset, extraction uses `low` where a model is known to have no
+off: `gpt-6.2-sol` on a ChatGPT subscription, newer Claude models, and the official
+Antigravity and Grok clients, which take only thinking levels. A value that you set
+goes out as it is, also an `off` there. Choose `default` to leave the effort to the
+provider. If a provider or client refuses a value, that call fails and says so.
 
 An extra `background` entry applies to every kind except `chat`. Each empty
 field takes the value from `background`, then the default above. Without the
@@ -852,7 +843,7 @@ setting, requests stay as they were. Typed judgments keep their own route.
 Without a dedicated judge the background model answers them, with
 `background.thinking` or else `low`, within `background.max_output_tokens` or
 else the session's limit. They use the slot
-for judgments and up to half of each background allowance. They wait for
+for judgments. They wait for
 another judgment to finish, and retry a passing failure twice, for at most a
 minute in total. `cache --jsonl` lists each of their sends.
 
@@ -877,14 +868,14 @@ export PSYCHE_CALL_KINDS='{
 - `model` overrides `PSYCHE_BACKGROUND_MODEL`. For `chat` it overrides
   `PSYCHE_MODEL`, and `--model` overrides both.
 - `thinking` is `default`, `off`, `minimal`, `low`, `medium`, `high`, `xhigh`,
-  `max` or `{"budget_tokens": N}`. `default` sends no setting. A provider may
-  support only some of the levels.
+  `max`, another level of the provider or `{"budget_tokens": N}`. `default` sends
+  no setting. A provider may support only some of the levels. Psyche sends your choice and reports a refusal.
 - `max_output_tokens` includes thinking. For `chat` it overrides
   `PSYCHE_MAX_OUTPUT`, and `--max-output` overrides both.
 - `world_meeting` takes each empty field from `world` first. Give it a stronger
   `model` to have the turns and accounts of held meetings written by that one,
-  while days, nights and passing exchanges stay with `world`. Both share the
-  background budget.
+  while days, nights and passing exchanges stay with `world`. Both are
+  counted as background work.
 - `attempt_seconds` and `total_seconds` apply only to `world` and
   `world_meeting`, from 1 to 3600.
   The first limits one send, the second a request with all its retries. Unset,
@@ -904,11 +895,14 @@ export PSYCHE_CALL_KINDS='{
 | --- | --- | --- | --- |
 | `off` | `thinking.type: disabled` | `reasoning.effort: none` | `thinking.type: disabled`, or `reasoning_effort: none` for Google and CoralBricks |
 | level | `output_config.effort` | `reasoning.effort` | `reasoning_effort` |
-| budget | `thinking.budget_tokens`, at least 1024 | refused | `reasoning.max_tokens` |
+| budget | `thinking.budget_tokens` | no field | `reasoning.max_tokens` |
 
-Psyche stops before opening a session if a kind, level or endpoint is unknown,
-or if its connection cannot carry the setting. A budget must be smaller than
-the output limit. `ICARUS_BASE_URL` and `ICARUS_API_KEY` stay required
+Psyche stops before opening a session if the table names an unknown kind or level or
+an incomplete endpoint. It does not judge whether a model takes a setting. A call
+with a token budget fails where nothing can carry one: on `openai-responses`, on
+Google and CoralBricks, and through the `codex`, `grok` and `agy` clients. The
+`claude` client would silently change a budget below 1024 or not below the output
+limit, so that call fails too. `ICARUS_BASE_URL` and `ICARUS_API_KEY` stay required
 unless `PSYCHE_GATEWAY` selects a subscription. `RIYA` can take the key from the
 keychain instead. If
 `chat` has its own endpoint, set `PSYCHE_FORMAT` for `ICARUS_BASE_URL` or give
@@ -979,7 +973,8 @@ below also compares corrections that look alike and joins those that ask for the
 same thing. `/rules` shows the latest wording.
 
 Psyche repeats every correction that applies beside each new message, also after
-reopening, until it is changed or withdrawn. If two disagree, the later one wins.
+reopening, until it is changed or withdrawn. A child gets those about the work with
+its task, and none about how the agent speaks. If two disagree, the later one wins.
 The wording stays the same from message to message, and the fixed instructions
 never change. While corrections are on, openings from Atropos leave out the requests
 that Psyche keeps this way, so none reaches the model twice there, and one that you
@@ -1042,7 +1037,7 @@ export PSYCHE_CONTACTS='{"cap":1,"window_ms":86400000,"first_gap_ms":3600000,
   silent if they asked for quiet, turned such help down, are in a meeting,
   concentrating or asleep, or if the message is small talk, repeated, unrelated or
   only comments on what they are doing. The dedicated judgment route answers it or,
-  without one, the background model within the background limits. If nobody answers
+  without one, the background model. If nobody answers
   or the answer is uncertain, nothing is said. Use `host` only if your own scheduler
   has already decided. The person's preference, quiet hours and limits apply either
   way.
@@ -1196,6 +1191,9 @@ emptied as a whole, and so are the words the model searched for.
 A conversation opened before this tool existed keeps the tools it has. A product
 that names its own `tools` has it only if it includes `look_back`.
 
+A child has it too, for its own conversation alone, so its long results are shown in
+part as well. A `delegate` call that lists `tools` gives the child only those.
+
 ### Deleting messages
 
 Say what should go in your own words, such as "drop what I said about the
@@ -1337,9 +1335,12 @@ A new session lists the roles that have a model there. Any other role, and a cal
 without one, stays on the parent's model. A `model` in the call comes before the role.
 With `PSYCHE_GATEWAY` or `ICARUS_BASE_URL` set, roles choose nothing.
 
-If a model is unknown, signed out, at its limit or does not take the requested
-effort, or no model of a role can answer now, the child runs on the parent's model. The result then says what was
-requested, why it was not available and which model ran. If a connection fails
+A model that Psyche does not know goes to the connection that the call names, to a
+subscription of its maker or else to the conversation's own connection. A named
+effort goes out unchanged. If a provider is signed out or every account of it is at its
+limit, or no model of a role can answer now, the child runs on the parent's model. The
+result then says what was requested, why it was not available and which model ran. If
+the provider refuses a model or an effort, or a connection fails
 later, only that child fails. The side panel shows a child's model if it is not
 the conversation's own. The child can use file, web and
 shell tools and starts in its granted directory. It cannot delegate, change
@@ -1809,7 +1810,7 @@ and needs neither the village nor `--engines`. The decision stays with you.
 ```sh
 psyche advise question.json
 psyche advise forget server-move-1a2b3c4d
-psyche advise pair apps/psyche-core/evaluation/advisory/cases.json --max-calls 100
+psyche advise pair apps/psyche-core/evaluation/advisory/cases.json
 ```
 
 `-` reads the question from standard input. `by` names a deadline in Unix
@@ -1822,7 +1823,7 @@ Asking the same question again prints the earlier advice without another call. A
 that was stopped goes on from its last record. If the model gave no usable answer, asking
 again starts a new attempt, and its `matter` ends with `~2`, `~3` and so on. `forget` takes the `matter` of the
 printed line and withdraws the question with everything made from it in every attempt, also while the
-room is switched off. Village events stay as they are. The room uses the `chat` model and the background budget.
+room is switched off. Village events stay as they are. The room uses the `chat` model.
 `PSYCHE_ADVISORY=off` switches it off and nothing else.
 
 `pair` takes a list of questions, each with an `expect` list of conditions that an
@@ -1836,8 +1837,7 @@ the wall time in `elapsed_ms`. `input` leaves out both cache counts. A kind that
 never reported is `null`, and a send without a report adds nothing.
 `alone_cost_share` is the cost of the single model as a share of the room's. From 0.8
 to 1.25 the case is `comparable`. The last line adds up the results and costs of those cases
-only, with the cost of the whole run in `spent`. `--max-calls` counts every call that is sent, retries included,
-and no new day renews it. The three
+only, with the cost of the whole run in `spent`. The three
 bundled [cases](evaluation/advisory/cases.json) are a pilot for the runner and no
 basis for a verdict. Nothing of a comparison is kept. The larger comparison once planned and any
 further advisory room are stopped
@@ -1847,8 +1847,7 @@ further advisory room are stopped
 
 `psyche world` needs `PSYCHE_PRESET=companion` or a product with a village, the
 village object in `cradle.json` and the usual gateway settings. It uses the
-`world` and `world_meeting` settings of `PSYCHE_CALL_KINDS` and the background
-budget.
+`world` and `world_meeting` settings of `PSYCHE_CALL_KINDS`.
 
 ```sh
 psyche world tick
@@ -1865,8 +1864,7 @@ on from there. World time never goes back. An earlier `--at` exits 2.
 
 After a kill during a model call, `tick` and `meet` keep every recorded step
 and wait until the claim on the open one ends, about 12 minutes by default.
-Then they ask for that step again. With `PSYCHE_BACKGROUND_COST_MICROS` set,
-the unknown cost of the lost call pauses the world until the next window.
+Then they ask for that step again.
 
 `meet` first does the same and then brings an `outside` character to a
 resident who is awake and free. Each output line is an event: `opened`,
@@ -2118,9 +2116,7 @@ files is forgotten.
 Core captures the default `PSYCHE_HOME/sessions` directory together with
 the PostgreSQL seat, registered tables, published Git repositories and large
 files. It includes the conversations with their titles, which are part of the
-database snapshot, attached files, the seat binding, do-not-keep rules
-and each session's model usage ledger. The restored budget retains spending
-at the snapshot and blocks background calls with an unresolved admission.
+database snapshot, attached files, the seat binding, and do-not-keep rules.
 It skips private Git drafts, gateway settings and unrelated files. A busy
 journal, an unregistered table or a second journal binding stops capture.
 Use an absolute `sessions` setting if you run with `--sessions DIR`.
@@ -2513,8 +2509,7 @@ learned by its background worker. Every question then opens a new session in a
 private copy of that home. The same questions go to the default memory and to
 `PSYCHE_MIND=off`. Set `PSYCHE_EMBED_CACHE` to a fetched folder to include the
 [search models](#memory-search-models), because each question runs in a fresh
-home. Learning a month at once gets a larger background budget
-than Core's default, and the report names it. A pass needs the right value and
+home. A pass needs the right value and
 every gold line behind the memory notes in the session journal. It also
 withdraws a learned message with the product's own command and checks that
 another person's or agent's words never arrive.
@@ -2635,10 +2630,10 @@ corrected or replaced unless the question asks about the past or about a part
 that did not change. It never sends lines the conversation still shows. Set
 `PSYCHE_MIND=off` for the earlier short-fact worker. Facts saved by either stay readable and
 editable in the other. After the switch, Mind also reads earlier conversations
-once, within the background budget.
+once.
 
 Ten minutes after the last exchange, a `chat` or `rpc` session draws the pages that
-summarize one subject each. A page that needs a model shares the memory budget, and
+summarize one subject each. Of the pages that need a model,
 at most four of them ask before the next exchange. `psyche run` does not wait for them.
 
 With [PostgreSQL storage](#engine-storage), Psyche also keeps account of its memories:

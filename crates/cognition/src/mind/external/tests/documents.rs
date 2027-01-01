@@ -61,26 +61,16 @@ fn point(run: &Private) -> Json {
 impl Fixture {
     /// Does what the driver of the host does, each step as a process of its own. Returns what
     /// the model was sent.
-    fn learn(&self, shelf: &Arc<Shelf>, per_day: usize) -> Vec<Vec<String>> {
-        self.learn_at(shelf, per_day, At(9 * DAY)).0
-    }
-
-    /// The same at some time, and when to go on.
-    fn learn_at(
-        &self,
-        shelf: &Arc<Shelf>,
-        per_day: usize,
-        now: At,
-    ) -> (Vec<Vec<String>>, Option<At>) {
+    fn learn(&self, shelf: &Arc<Shelf>) -> Vec<Vec<String>> {
+        let now = At(9 * DAY);
         let mut sent = vec![];
         loop {
             let originals = Arc::new(Originals::new(self.seat.clone()));
             let profile = CallProfile::new("m", "low");
-            let documents = Documents::new(originals, shelf.clone(), "harbor".into(), profile)
-                .with_per_day(per_day);
+            let documents = Documents::new(originals, shelf.clone(), "harbor".into(), profile);
             block(documents.settle(&owner(), now)).unwrap();
             let Some(todo) = block(documents.next(&owner(), now)).unwrap() else {
-                return (sent, documents.wake_at());
+                return sent;
             };
             let (step, proposals) = match todo {
                 Todo::Ready(step, proposals) => (step, proposals),
@@ -134,7 +124,7 @@ fn each_version_is_learned_from_its_own_text_and_the_older_one_stays_history() {
     let first = "Ferries.\n\nThe ferry to Oslo\nleaves on Monday. Ropes are cheap.";
     let second = format!("Ferries.\n\n{TUESDAY} Ropes are cheap.");
     let shelf = shelf(&[("a.md", Some(first)), ("a.md", Some(&second))]);
-    assert_eq!(f.learn(&shelf, 100).len(), 2);
+    assert_eq!(f.learn(&shelf).len(), 2);
     let named = |text: &str, number: u64| {
         let source = format!("git:research/a.md/{number}@c{number}");
         (text.to_owned(), source)
@@ -146,7 +136,7 @@ fn each_version_is_learned_from_its_own_text_and_the_older_one_stays_history() {
 
     // Nothing is read twice, in this process or in another one.
     let opened = shelf.opened.load(Ordering::Relaxed);
-    assert!(f.learn(&shelf, 100).is_empty());
+    assert!(f.learn(&shelf).is_empty());
     assert_eq!(shelf.opened.load(Ordering::Relaxed), opened);
 }
 
@@ -157,7 +147,7 @@ fn a_long_text_is_read_to_its_end_and_later_only_where_it_changed() {
     let text = |last: &str| format!("{}\n\n{}\n\n{last}", filler(1), filler(2));
     let (first, second) = (text(BERTH), text(&format!("{BERTH} {MONDAY}")));
     let shelf = shelf(&[("a.md", Some(&first)), ("a.md", Some(&second))]);
-    let sent = f.learn(&shelf, 100);
+    let sent = f.learn(&shelf);
     assert_eq!((sent[0].len(), sent[1].len()), (2, 1));
     let texts: Vec<_> = f.learned().into_iter().map(|(text, _)| text).collect();
     assert_eq!(texts, [BERTH, MONDAY]);
@@ -167,7 +157,7 @@ fn a_long_text_is_read_to_its_end_and_later_only_where_it_changed() {
 fn a_deleted_document_is_history_without_asking_anybody() {
     let f = Fixture::new();
     let shelf = shelf(&[("a.md", Some(BERTH)), ("a.md", None)]);
-    assert_eq!(f.learn(&shelf, 100).len(), 1);
+    assert_eq!(f.learn(&shelf).len(), 1);
     assert_eq!(f.current(), [format!("a.md no longer says: {BERTH}")]);
 }
 
@@ -175,7 +165,7 @@ fn a_deleted_document_is_history_without_asking_anybody() {
 fn what_was_to_be_forgotten_is_not_learned_again_and_does_not_hold_up_the_rest() {
     let f = Fixture::new();
     let old = shelf(&[("a.md", Some(MONDAY)), ("a.md", Some(TUESDAY))]);
-    f.learn(&old, 100);
+    f.learn(&old);
     f.forget("git:research/a.md/1@c1");
     assert_eq!(f.current(), [TUESDAY]);
     f.forget("git:research/a.md");
@@ -187,22 +177,8 @@ fn what_was_to_be_forgotten_is_not_learned_again_and_does_not_hold_up_the_rest()
         versions,
         ..Shelf::default()
     });
-    assert_eq!(f.learn(&shelf, 100).len(), 1);
+    assert_eq!(f.learn(&shelf).len(), 1);
     assert_eq!(f.current(), [BERTH]);
-}
-
-#[test]
-fn a_day_has_a_limit_and_what_is_left_waits_for_the_next() {
-    let f = Fixture::new();
-    let shelf = shelf(&[("a.md", Some(MONDAY)), ("b.md", Some(BERTH))]);
-    let (sent, next) = f.learn_at(&shelf, 1, At(9 * DAY));
-    assert_eq!((sent.len(), next), (1, Some(At(10 * DAY))));
-    assert_eq!(f.current(), [MONDAY]);
-    let (sent, _) = f.learn_at(&shelf, 1, At(10 * DAY - 1));
-    assert!(sent.is_empty());
-    let (sent, next) = f.learn_at(&shelf, 1, At(10 * DAY));
-    assert_eq!((sent.len(), next), (1, None));
-    assert_eq!(f.current().len(), 2);
 }
 
 #[test]
@@ -210,7 +186,7 @@ fn a_sentence_at_the_end_of_a_part_stays_whole() {
     let f = Fixture::new();
     // One paragraph with a line break after every word, so that a line says nothing.
     let text = format!("{MONDAY} ").repeat(1500).replace(' ', "\n");
-    let sent = f.learn(&shelf(&[("a.md", Some(&text))]), 100);
+    let sent = f.learn(&shelf(&[("a.md", Some(&text))]));
     assert!(sent[0].len() > 1);
     for input in &sent[0] {
         let input: serde_json::Value = serde_json::from_str(input).unwrap();
@@ -225,6 +201,6 @@ fn what_lay_past_the_limit_is_read_once_it_moves_up() {
     let filler = "Rope is rope and nothing else here. ".repeat(12_000);
     let first = format!("{filler}\n\n{BERTH}");
     let shelf = shelf(&[("a.md", Some(&first)), ("a.md", Some(BERTH))]);
-    f.learn(&shelf, 100);
+    f.learn(&shelf);
     assert_eq!(f.current(), [BERTH]);
 }

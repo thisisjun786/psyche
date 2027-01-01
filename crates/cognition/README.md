@@ -156,7 +156,7 @@ read: messages that were read in, or what was on a screen or heard. As with docu
 points at sentences and code finds them in the text.
 
 - Several short originals go into one request. After a request a few words wait 15 minutes, so that
-  more can come along. Each shelf has at most 100 requests within 24 hours.
+  more can come along.
 - Each memory has the `OriginalRef` that it came from in `made_from`. A newer version of a message,
   or its deletion at the source, ends what it no longer says and costs no request if nothing is new.
 - Deleting an original ends no memory. Withdrawing one does, and it is not read again.
@@ -174,7 +174,7 @@ work, and hands it the steps that it `owns`.
 - Every version is read once, in order. So each memory names the version that said it, and an older one stays as history.
 - A long text goes out in parts of 24 KB, up to 384 KB. Parts that the version before already had are not sent again.
 - The model only points at sentences. Code keeps those that the text really has. Line breaks do not count.
-- A deleted document ends what it said and costs no request. Within 24 hours at most 100 requests go out, and the rest waits.
+- A deleted document ends what it said and costs no request.
 - Withdrawing one version or the whole document removes what came from it, and it is not read again.
 
 ## What a recalled note shows

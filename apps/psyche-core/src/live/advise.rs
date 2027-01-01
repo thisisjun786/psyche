@@ -3,19 +3,18 @@
 //! evidence, and then the evidence is compared. What comes out is a proposal. `advise pair` asks
 //! one model by itself for the same cost, the gate of decision 0012 for any further room.
 use super::{
-    steps::{Moved, Routed, Walk, routed, settle_abandoned, stopped},
-    tiers::{self, Tiers},
+    steps::{Moved, Routed, Walk, deferred, routed, stopped},
+    tiers::Tiers,
 };
 use crate::{
     cli::Exit,
     config,
     declared::question::{self, Expected, Member, Question, source},
-    index,
     pieria::{Product, people::Cast},
     program::Failure,
 };
 use psys_behavior::people::Person;
-use psys_model::{Clock, budget::Totals};
+use psys_model::{Clock, meter::Totals};
 use psys_outlets::{
     budget::Task,
     commit::{Record, RecordReader},
@@ -33,11 +32,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const USAGE: &str = "expected advise FILE [--sessions DIR], advise forget MATTER [--sessions DIR] or advise pair FILE [--max-calls N]";
+const USAGE: &str = "expected advise FILE [--sessions DIR], advise forget MATTER [--sessions DIR] or advise pair FILE";
 /// The names of its sources begin with this.
 const ROOM: &str = "advise";
-/// What a comparison may ask in all, unless the person allows more.
-const MAX_CALLS: u64 = 100;
 /// A model by itself is asked at most this often about one question.
 const MAX_ALONE: u64 = 12;
 
@@ -46,8 +43,7 @@ enum Action {
     Ask(PathBuf),
     /// Withdraws a question by the name its advice was printed with.
     Forget(String),
-    /// The most calls of the whole comparison.
-    Pair(PathBuf, u64),
+    Pair(PathBuf),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -58,7 +54,7 @@ struct Request {
 
 fn parse(args: &[String]) -> Result<Request, &'static str> {
     let mut words = vec![];
-    let (mut sessions, mut calls) = (None, None);
+    let mut sessions = None;
     let mut args = args.iter().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -66,18 +62,14 @@ fn parse(args: &[String]) -> Result<Request, &'static str> {
                 let dir = args.next().filter(|dir| !dir.trim().is_empty());
                 sessions = Some(PathBuf::from(dir.ok_or(USAGE)?));
             }
-            "--max-calls" if calls.is_none() => {
-                let count = args.next().and_then(|n| n.parse().ok());
-                calls = Some(count.filter(|n| *n > 0).ok_or(USAGE)?);
-            }
             flag if flag != "-" && flag.starts_with('-') => return Err(USAGE),
             word => words.push(word),
         }
     }
-    let action = match (words.as_slice(), &sessions, calls) {
-        (["pair", file], None, calls) => Action::Pair(file.into(), calls.unwrap_or(MAX_CALLS)),
-        (["forget", matter], _, None) => Action::Forget((*matter).into()),
-        ([file], _, None) if !["pair", "forget"].contains(file) => Action::Ask(file.into()),
+    let action = match (words.as_slice(), &sessions) {
+        (["pair", file], None) => Action::Pair(file.into()),
+        (["forget", matter], _) => Action::Forget((*matter).into()),
+        ([file], _) if !["pair", "forget"].contains(file) => Action::Ask(file.into()),
         _ => return Err(USAGE),
     };
     Ok(Request { action, sessions })
@@ -226,7 +218,7 @@ enum Outcome {
 
 impl Desk {
     fn used(&self) -> Totals {
-        self.tiers.budget.totals(Task::World)
+        self.tiers.meter.totals(Task::World)
     }
 
     fn mark(&self) -> Mark {
@@ -241,7 +233,6 @@ impl Desk {
         let (before, after) = (start.totals, self.used());
         let known = !after.unknown_cost && after.cost_micros > before.cost_micros;
         Spent {
-            // A question asked over midnight ends in an allowance that began again.
             calls: after.calls.saturating_sub(before.calls),
             tokens: after.tokens.saturating_sub(before.tokens),
             cost_micros: known.then(|| after.cost_micros - before.cost_micros),
@@ -379,7 +370,7 @@ impl Desk {
                     return Err(Failure::new(Exit::Failed, "stopped by local policy"));
                 }
                 PrivateEnd::BudgetDeferred(reason) => {
-                    let why = format!("deferred by background budget ({reason:?})");
+                    let why = format!("the model {}", deferred(reason));
                     return Err(Failure::new(Exit::Failed, why));
                 }
                 PrivateEnd::ModelLater { after_ms } => Duration::from_millis(after_ms),
@@ -525,7 +516,7 @@ pub fn execute(
     };
     let wrong = |e: serde_json::Error| Failure::new(Exit::Usage, format!("invalid question: {e}"));
     let questions: Vec<Question> = match &request.action {
-        Action::Pair(file, _) => serde_json::from_str(&read(file)?).map_err(wrong)?,
+        Action::Pair(file) => serde_json::from_str(&read(file)?).map_err(wrong)?,
         Action::Ask(file) => vec![serde_json::from_str(&read(file)?).map_err(wrong)?],
         Action::Forget(_) => vec![],
     };
@@ -607,18 +598,7 @@ pub fn execute(
         &mut hidden,
     ))?;
     let cast = super::cast(&product, &dir, seat.clone(), policy, views)?;
-    // No conversation can have a name with a slash, so none shares this allowance.
-    let key = index::session(&product.owner, &space().engine());
-    let ledger = dir.join(tiers::budget_name(&key));
-    settle_abandoned(&ledger)
-        .map_err(|_| Failure::new(Exit::Session, "cannot confirm the session model budget"))?;
-    let max_calls = match request.action {
-        Action::Pair(_, max_calls) => Some(max_calls),
-        _ => None,
-    };
-    let tiers = Tiers::open_up_to(&dir, &key, plan, "advisory", max_calls)?;
-    // The person asks. Failures of an earlier command are no reason to refuse.
-    tiers.budget.ask_anew(Task::World);
+    let tiers = Tiers::open(&dir, plan, "advisory")?;
     let mut desk = Desk {
         cast,
         walk: Walk::new(
@@ -634,15 +614,8 @@ pub fn execute(
         let cancel = desk.walk.cancel.clone();
         super::world::signals(cancel, Arc::new(AtomicBool::new(false)))?;
         desk.walk.open(&space().engine()).await?;
-        if let Some(max_calls) = max_calls {
-            let done = pair(&mut desk, &questions, out).await;
-            return done.map_err(|failure| match desk.used().calls < max_calls {
-                true => failure,
-                false => Failure::new(
-                    Exit::Failed,
-                    format!("stopped at the limit of {max_calls} calls. Raise it with --max-calls"),
-                ),
-            });
+        if let Action::Pair(_) = request.action {
+            return pair(&mut desk, &questions, out).await;
         }
         let before = desk.mark();
         let (matter, outcome) = desk.room(&questions[0], on).await?;

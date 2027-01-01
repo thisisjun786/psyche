@@ -523,10 +523,6 @@ fn check_ins_return_as_soon_as_the_model_can_judge_again() {
     check_in(&mut rpc, "Lunch?");
     assert_eq!(rpc.wait("check_in")["text"], "Lunch?");
     rpc.close();
-    assert_eq!(
-        holding(desk.root.path(), r#""task":"Periodic""#),
-        Vec::<std::path::PathBuf>::new()
-    );
     // Three sends for each lost check-in, then one for the judgment. A check-in
     // that is already being judged does not restart it by announcing itself.
     let rows = receipts(&desk);
@@ -586,10 +582,9 @@ fn receipts(desk: &Desk) -> Vec<Value> {
         .collect()
 }
 
-/// The ledger alone holds only a sum. Each judgment also leaves the receipt
-/// that any other call leaves, without the question or the answer.
+/// It is the receipt that any other call leaves, without the question or the answer.
 #[test]
-fn a_judgment_leaves_a_detailed_receipt_for_each_entry_in_the_ledger() {
+fn each_judgment_leaves_a_detailed_receipt() {
     let mut desk = Desk::new(9, 1);
     desk.policy.as_object_mut().unwrap().remove("decision");
     let writer = judging(|kind, _| match kind {
@@ -606,20 +601,6 @@ fn a_judgment_leaves_a_detailed_receipt_for_each_entry_in_the_ledger() {
     }
     rpc.close();
 
-    let ledgers = holding(desk.root.path(), r#""task":"Judgment""#);
-    let [ledger] = ledgers.as_slice() else {
-        panic!("{ledgers:?}")
-    };
-    let entries: Vec<Value> = fs::read_to_string(ledger)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    let charged: Vec<_> = entries
-        .iter()
-        .filter(|entry| entry["Receipt"]["task"] == "Judgment")
-        .map(|entry| entry["Receipt"]["charge"]["tokens"].as_u64().unwrap())
-        .collect();
     let rows = receipts(&desk);
     let counted: Vec<_> = rows
         .iter()
@@ -630,8 +611,7 @@ fn a_judgment_leaves_a_detailed_receipt_for_each_entry_in_the_ledger() {
                 .sum::<u64>()
         })
         .collect();
-    // A restarted judgment can add an entry that was cut off before its counts.
-    assert_eq!(charged, counted);
+    // A restarted judgment can add a receipt that was cut off before its counts.
     let complete = counted.iter().filter(|tokens| **tokens == 34).count();
     assert!(complete >= texts.len(), "{counted:?}");
     let steps: std::collections::BTreeSet<_> =

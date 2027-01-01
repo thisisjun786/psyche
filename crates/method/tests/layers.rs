@@ -174,6 +174,22 @@ fn portable_release_is_stable_under_learning_and_user_beats_team_beats_official_
 }
 
 #[test]
+fn a_products_page_stands_between_the_persons_and_teams_and_the_packs() {
+    let mut library = release();
+    let mut layers = vec![library.select("harbor", "tdd").unwrap().layer()];
+    for publisher in [Publisher::Product, Publisher::Team, Publisher::User] {
+        library
+            .install(publisher, package("tdd", "## Workflow\n\nAnother way."))
+            .unwrap();
+        layers.push(library.select("harbor", "tdd").unwrap().layer());
+    }
+    assert_eq!(
+        layers,
+        [Layer::Official, Layer::Product, Layer::Team, Layer::User]
+    );
+}
+
+#[test]
 fn lowercase_fallback_unicode_limits_and_typed_fields_are_uniform() {
     let index = |folder: &str, name: &str, desc: &str, compat: &str| {
         let page = format!(

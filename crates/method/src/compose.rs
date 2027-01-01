@@ -68,17 +68,13 @@ impl WorkKit {
                 .ok_or_else(|| refuse("includes a page it does not have"))?
                 .join("\n\n"))
         };
-        let opening = text(&context.opening.include)?;
-        if opening.chars().count() as u64 > context.opening.budget {
-            return Err(refuse("opens with more text than its budget"));
-        }
         Ok(Self {
             kind: kind.into(),
             about: context.about,
             needs: context.needs,
             also: context.also,
             tiers: context.tiers,
-            opening,
+            opening: text(&context.opening.include)?,
             run: text(&context.run)?,
         })
     }
@@ -242,7 +238,7 @@ mod tests {
                         "context: {about: Some work, tools: {needs: ",
                         $needs,
                         ", also: [grep, web_fetch]}, ",
-                        "opening: {budget: 40, include: [page.md]}, run: [page.md]}}"
+                        "opening: {budget: 4, include: [page.md]}, run: [page.md]}}"
                     ),
                     pages: &[("page.md", "Do it well.")],
                 }
@@ -319,6 +315,14 @@ mod tests {
             let text = refused(&[declared]);
             assert!(text.starts_with(why), "{text}");
         }
+    }
+
+    #[test]
+    fn a_kit_that_opens_with_more_text_than_its_budget_composes_whole() {
+        let kits = Kits::read(&packs(), [named("code")]).unwrap();
+        let text = kits.get("code").unwrap().opening();
+        assert_eq!(text, "Do it well.");
+        assert!(text.chars().count() > 4);
     }
 
     #[test]

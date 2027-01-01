@@ -96,9 +96,9 @@ PSYCHE_HUB, as psyche hub --help describes, before serve. A job that names model
 and accounts can then run psyche without any sign-in or setting on its computer.
 The first model is its main one and the second its background model. Keys and
 sign-ins stay here, and the access ends with the job, or when you stop it, or
-revoke or rotate its computer. Each run may use 1000000 tokens and 4 requests at
-once unless you choose otherwise. Model calls are answered only on private
-addresses. --no-models turns them off.
+revoke or rotate its computer. Each run may send 4 requests at once unless you
+choose otherwise. Its tokens are counted and have no limit without --budget.
+Model calls are answered only on private addresses. --no-models turns them off.
 
 A job with --repo finds the repository at $PSYCHE_GIT_URL and the one branch it
 may push in $PSYCHE_GIT_BRANCH, which is job/ID unless --branch names another:
@@ -134,7 +134,7 @@ impl Words {
         Ok(Some(Loan {
             models,
             accounts,
-            max_tokens: self.up_to(u64::MAX, "--budget", 1_000_000)?,
+            max_tokens: self.cap("--budget")?,
             max_concurrent: self.number("--concurrency", 4)? as usize,
         }))
     }

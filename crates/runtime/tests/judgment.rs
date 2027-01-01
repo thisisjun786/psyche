@@ -182,7 +182,6 @@ struct Ledger {
 
 #[derive(Default)]
 struct LedgerState {
-    reserved: bool,
     calls: u64,
     pending: Vec<Task>,
     settled: Vec<(Task, Charge, Completion)>,
@@ -215,10 +214,6 @@ impl Ledger {
 }
 
 impl Allowance for Ledger {
-    fn reserve_judgments(&self) {
-        self.state.lock().unwrap().reserved = true;
-    }
-
     fn admit(self: Arc<Self>, task: Task) -> Result<Box<dyn Settle>, Deferred> {
         let mut state = self.state.lock().unwrap();
         // One judgment and one other send may be outstanding together.
@@ -283,7 +278,6 @@ async fn cancelling_a_judgment_frees_only_its_slot_while_memory_is_running() {
     );
 
     let results = ready.judge(batch(3), &Cancel::default()).await.unwrap();
-    assert!(budget.state.lock().unwrap().reserved);
     assert_eq!(
         budget.completions(),
         [Completion::Interrupted, Completion::Completed]

@@ -292,8 +292,13 @@ fn a_reading_keeps_windows_and_notices_credits() {
     ] {
         assert!(usage(credits).payable);
     }
-    let closed = Reading::usage(&json!({"rate_limit":{"allowed":false}})).unwrap();
+    let closed = Reading::usage(&json!({"rate_limit":{"allowed":false},
+        "credits":{"has_credits":false}}))
+    .unwrap();
     assert_eq!(closed.reached, [(None, None)]);
+    // An account that can go on with credits has not reached its end.
+    let paid = json!({"rate_limit":{"allowed":false},"credits":{"has_credits":true}});
+    assert!(Reading::usage(&paid).unwrap().reached.is_empty());
     assert_eq!(Reading::usage(&json!({"unexpected":true})), None);
 }
 
@@ -309,7 +314,7 @@ fn a_cutoff_on_an_unnamed_allowance_follows_the_setting() {
             program: None,
             state: Some(folder.path().into()),
             oauth: None,
-            cutoff: crate::live::subscription::Cutoff::percent(percent).unwrap(),
+            cutoff: crate::live::subscription::Cutoff::percent(percent),
         };
         let sign_in = crate::live::SignIn {
             account: "a".into(),

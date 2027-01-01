@@ -121,7 +121,7 @@ fn a_run_stops_after_the_last_account_and_names_the_reset() {
     let output = setup.run("stopped");
     assert!(!output.status.success());
     let stderr = text(&output.stderr);
-    assert!(stderr.contains("Extra usage stays off"), "{stderr}");
+    assert!(stderr.contains("has reached its limit"), "{stderr}");
     assert!(stderr.contains(&date(*RESET)) && !stderr.contains("marker"));
     assert_eq!(setup.launches().len(), 2);
     let accounts = setup.command().arg("accounts").output().unwrap();
@@ -137,8 +137,9 @@ fn a_run_stops_after_the_last_account_and_names_the_reset() {
 #[test]
 fn the_direct_route_names_what_it_needs_before_a_session_opens() {
     let setup = Setup::new(json!({}));
-    let unregistered = r#"{"client_id":"ours"}"#;
-    for registration in [None, Some(unregistered)] {
+    // The client ID is all it needs. The next thing missing is the sign-in.
+    let registered = r#"{"client_id":"ours"}"#;
+    for (registration, code) in [(None, 3), (Some(registered), 1)] {
         let mut command = setup.command();
         command
             .env("PSYCHE_GATEWAY", "grok-direct-subscription")
@@ -150,10 +151,14 @@ fn the_direct_route_names_what_it_needs_before_a_session_opens() {
             .args(["run", "--model", "grok-4", "Hello"])
             .output()
             .unwrap();
-        assert_eq!(output.status.code(), Some(3));
         let stderr = text(&output.stderr);
-        assert!(stderr.contains("PSYCHE_GROK_OAUTH"), "{stderr}");
-        assert!(!setup.root.path().join("home/sessions").exists());
+        assert_eq!(output.status.code(), Some(code), "{stderr}");
+        assert_eq!(stderr.contains("PSYCHE_GROK_OAUTH"), code == 3, "{stderr}");
+        if code == 3 {
+            assert!(!setup.root.path().join("home/sessions").exists());
+        } else {
+            assert!(stderr.contains("sign"), "{stderr}");
+        }
     }
     let login = |args: &[&str]| setup.command().arg("login").args(args).output().unwrap();
     assert_eq!(login(&["grok-direct"]).status.code(), Some(3));

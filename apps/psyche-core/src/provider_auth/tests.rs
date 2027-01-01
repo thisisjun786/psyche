@@ -440,8 +440,7 @@ async fn xai() -> String {
 async fn a_device_code_from_the_provider_ends_in_a_file_that_only_the_owner_reads() {
     let home = Home::new();
     let server = xai().await;
-    let client = json!({"client_id":"test","issuer":server,"api":format!("{server}/v1"),
-        "paid_usage_off":["grok-direct"]});
+    let client = json!({"client_id":"test","issuer":server,"api":format!("{server}/v1")});
     let plain = home.accounts();
     let accounts = Accounts::reading(Arc::new(move |name| {
         if name == "PSYCHE_GROK_OAUTH" {
@@ -468,7 +467,8 @@ async fn a_device_code_from_the_provider_ends_in_a_file_that_only_the_owner_read
     );
     assert!(!said.contains("secret-marker") && !status.contains("secret-marker"));
     let another = accounts.act(&login("grok-direct", Some("work"))).await;
-    assert!(another.unwrap_err().contains("paid_usage_off"));
+    // Another account needs no statement about its billing.
+    assert!(another.unwrap().contains("ABCD-1234"));
     accounts.act(&logout("grok-direct", None)).await.unwrap();
     let status = accounts.act(&Request::Status).await.unwrap();
     assert!(

@@ -80,7 +80,7 @@ struct Chat {
 }
 
 fn invalid() -> ModelError {
-    ModelError::Fatal("Invalid or unsupported RIYA chat request".into())
+    ModelError::Fatal("Invalid or unsupported Rhea chat request".into())
 }
 
 fn string(value: &Value) -> Result<&str, ModelError> {
@@ -228,7 +228,11 @@ fn encode(wire: &Wire, effort_only: bool) -> Result<Vec<u8>, ModelError> {
         Some(Reasoning {
             max_tokens: Some(_),
             ..
-        }) if effort_only => return Err(invalid()),
+        }) if effort_only => {
+            return Err(ModelError::Fatal(
+                "This model service accepts only thinking effort levels, not a token budget".into(),
+            ));
+        }
         Some(Reasoning {
             max_tokens: Some(tokens),
             ..

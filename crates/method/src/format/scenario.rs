@@ -228,7 +228,7 @@ fn effects(v: &Value, inputs: &[Input], kits: &[String], catalog: &Catalog<'_>) 
             .ok_or(Invalid("kit reference"))?;
         writes.extend(kit.writes.iter().copied());
         delivers |= !kit.writes.is_empty() || !kit.outbound.is_empty();
-        charges |= kit.spend_limit == SpendLimit::Budget;
+        charges |= !kit.paid_tools.is_empty();
     }
     let documents = inputs
         .iter()

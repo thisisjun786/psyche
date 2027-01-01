@@ -1,4 +1,4 @@
-//! Larnax selects and pins methods for a host-authorized agent. The host owns
+//! Themis selects and pins methods for a host-authorized agent. The host owns
 //! access to files, test execution, durable records and all run decisions.
 //! Methods come from the [packs](pack) a product chooses and from its own files.
 //!
@@ -75,6 +75,8 @@ pub enum Error {
 pub enum Layer {
     User,
     Team,
+    /// What the product itself brings.
+    Product,
     Official,
     Agent,
 }
@@ -85,6 +87,7 @@ pub enum Layer {
 pub enum Publisher {
     User,
     Team,
+    Product,
 }
 
 /// Host evidence from real cases in one domain, bound to the tested bytes.
@@ -194,7 +197,13 @@ struct History {
 
 /// Highest first. A user's own method always wins, and learning can never
 /// supersede a reviewed release.
-const PRECEDENCE: [Layer; 4] = [Layer::User, Layer::Team, Layer::Official, Layer::Agent];
+const PRECEDENCE: [Layer; 5] = [
+    Layer::User,
+    Layer::Team,
+    Layer::Product,
+    Layer::Official,
+    Layer::Agent,
+];
 
 /// Use one library per authorized agent. A help request does not change
 /// ownership. A permanent transfer produces independent, unverified files.
@@ -231,6 +240,7 @@ impl Library {
         let layer = match publisher {
             Publisher::User => Layer::User,
             Publisher::Team => Layer::Team,
+            Publisher::Product => Layer::Product,
         };
         let sources = self
             .published

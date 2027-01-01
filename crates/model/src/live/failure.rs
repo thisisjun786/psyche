@@ -25,6 +25,8 @@ const CROWDED_MS: u64 = 2_000;
 /// Only the owner of the account can change this, so nothing asks again.
 const NO_CREDITS: &str = "This model service has no credits left. Add credits there, or choose another model. Psyche does not change the model by itself.";
 const LIMITED: &str = "The usage limit of this model service is reached. Choose another model, or wait. Psyche does not change the model by itself.";
+/// The provider's own words stay out of it, so it names the setting instead.
+pub(super) const THINKING: &str = "The provider refused the thinking setting of this request. Choose another effort, or leave it to the provider.";
 /// Between a fixed text and the time when the limit ends.
 const RESET: &str = " It ends: ";
 
@@ -50,9 +52,27 @@ const UNKNOWN_MODEL: &str = "Unknown model";
 const CONTENT: &str = "Content refused";
 const INPUT: &str = "Invalid model input";
 
+/// What an official client cannot be asked at all.
+pub(super) const BUDGET_RANGE: &str = "The Claude client changes a thinking budget below 1024 or not below the output limit. Choose one in between or an effort";
+pub(super) const CLAUDE_THINKING: &str =
+    "The Claude client accepts only a thinking budget, adaptive or off";
+pub(super) const ANTIGRAVITY_LEVELS: &str =
+    "The Antigravity client accepts only thinking effort levels";
+pub(super) const GROK_LEVELS: &str = "The Grok client accepts only thinking effort levels";
+
+/// Reasons of Psyche's own. They already say what to change.
+const OWN: [&str; 5] = [
+    THINKING,
+    BUDGET_RANGE,
+    CLAUDE_THINKING,
+    ANTIGRAVITY_LEVELS,
+    GROK_LEVELS,
+];
+
 /// What a person is told about a request that the service turned down.
 pub(super) fn refusal(reason: &str) -> Diagnostic {
-    let text = match reason {
+    let own = OWN.into_iter().find(|known| *known == reason);
+    let text = own.unwrap_or(match reason {
         UNKNOWN_MODEL => {
             "The model service does not have this model. Check the model name, or choose another model."
         }
@@ -60,7 +80,7 @@ pub(super) fn refusal(reason: &str) -> Diagnostic {
             "The model service did not accept the form of this request. The model may not support a setting or an attachment."
         }
         _ => "The model service declined to answer this request.",
-    };
+    });
     Diagnostic {
         text,
         resumes: None,
@@ -247,7 +267,7 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
             | "invalid_parameter"
             | "unsupported_parameter"
     ) {
-        return ModelError::Refused(INPUT.into());
+        return invalid_input(error, &message);
     }
     if matches!(status, 408 | 425 | 429 | 500 | 502..=504 | 529)
         || matches!(
@@ -267,9 +287,23 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
     // A provider-specific code can accompany a definitive request rejection.
     // Prefer the specific diagnoses above, including context and service errors.
     if status == 400 && matches!(kind, "invalid_request_error" | "invalid_request") {
-        return ModelError::Refused(INPUT.into());
+        return invalid_input(error, &message);
     }
     unexplained(status)
+}
+
+/// A request that the provider refused for what it asks. Psyche sends every
+/// thinking setting as it was chosen, so this says when that was the reason.
+pub(super) fn invalid_input(error: &Value, message: &str) -> ModelError {
+    let setting = error["param"].as_str().unwrap_or_default();
+    let named = setting.contains("effort")
+        || setting.starts_with("thinking")
+        || setting.starts_with("reasoning")
+        // Thinking blocks of earlier answers are input and no setting.
+        || ["effort", "budget_tokens", "thinking.", "adaptive thinking"]
+            .iter()
+            .any(|sign| message.contains(sign));
+    ModelError::Refused(if named { THINKING } else { INPUT }.into())
 }
 
 /// A failure nobody can place. Repeating the request may not help.
@@ -358,6 +392,13 @@ mod tests {
         }
         let address = json!({"error":{"type":"invalid_request_error","message":"Invalid URL"}});
         assert_eq!(classify(404, &address, None), unexplained(404));
+        // A refused setting is named, and a reason of our own stays as it is.
+        let effort = json!({"error":{"type":"invalid_request_error","param":"reasoning.effort"}});
+        let ModelError::Refused(why) = classify(400, &effort, None) else {
+            panic!("the request was refused");
+        };
+        assert!(refusal(&why).text.contains("thinking setting"));
+        assert_eq!(refusal(GROK_LEVELS).text, GROK_LEVELS);
         // No words of a provider get through.
         assert!(!refusal("private words").text.contains("private"));
     }

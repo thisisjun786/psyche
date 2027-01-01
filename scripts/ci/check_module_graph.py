@@ -24,6 +24,7 @@ EXPECTED_MODULES = frozenset({
     "contracts",
     "core",
     "fleet",
+    "fleet-postgres",
     "git-sync",
     "harness",
     "icarus",

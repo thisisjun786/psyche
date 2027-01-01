@@ -37,7 +37,7 @@ These three only group modules. The module is the unit that is replaced, owns re
 | Built-in Psyche Core CLI, terminal, T3 and presets (`psyche`) | `apps/psyche-core/` |
 | Product declaration contract (`made_for`, agents, features) | `crates/contract/` |
 | Assembly any core can use: privacy exclusions, background supervision, engine rights, withdrawal, job slots | `crates/kit/` |
-| Hub, workers on other computers, job leases and stops (Phoebe) | `crates/fleet/` (PostgreSQL ledger in `crates/seat-pg/src/fleet.rs`) |
+| Hub, workers on other computers, job leases and stops (Phoebe) | `crates/fleet/`, `crates/fleet-pg/` (tables in `crates/storage/migrations/fleet/`) |
 | Scheduler clock and approval relay, messenger channels and delivery ledger (Tethys) | `crates/backend/` |
 | Reading messages in without sending (Tethys) | `crates/ingest/`, `crates/ingest-pg/` |
 | Connector programs of the owner, for Tethys and Theia | `crates/connector-runner/` |
@@ -74,7 +74,7 @@ During local iteration, stay fast with crate-scoped builds instead of rebuilding
 - Type-check a single crate: `cargo check -p <crate>`
 - Run unit tests for one crate: `cargo nextest run -p <crate>` (or `cargo test -p <crate>`)
 - Cache compilations locally when installed: `RUSTC_WRAPPER=sccache`
-- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 34 workspace crates and doctests.
+- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 35 workspace crates and doctests.
 
 See [current gaps](docs/development/not-running-yet.md) for builds and checks that do not run yet.
 

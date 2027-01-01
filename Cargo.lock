@@ -2262,7 +2262,6 @@ dependencies = [
  "blocking",
  "futures-lite",
  "ort",
- "psys-cognition",
  "psys-outlets",
  "sha2 0.10.9",
  "tempfile",

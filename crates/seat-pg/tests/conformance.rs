@@ -2,6 +2,8 @@
 #[path = "conformance/backend.rs"]
 mod backend;
 mod common;
+#[path = "conformance/deliveries.rs"]
+mod deliveries;
 #[path = "conformance/records.rs"]
 mod records;
 use common::{client, config, name};

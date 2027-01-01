@@ -290,6 +290,7 @@ impl Driver {
             cancel,
             stop,
             queue: Default::default(),
+            inbox: Default::default(),
             flight: None,
             program: None,
             unstarted: Default::default(),

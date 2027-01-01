@@ -7,6 +7,9 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+/// A refusal with a time from when it may be tried again.
+const AT_7: Stage = Stage::Failed { retry_ms: Some(7) };
+
 #[test]
 fn uncertain_deliveries_are_not_retried_even_after_reopen() {
     let dir = Temp::new();
@@ -48,7 +51,7 @@ fn a_later_attempt_leaves_the_earlier_ones_as_they_were() {
     // Begun and nothing else, as after the end of the program.
     assert_eq!(log.standing("mail").unwrap(), Some((1, Stage::Dispatching)));
     assert!(stopped(log.begin("mail", 2)));
-    log.record("mail", 1, Stage::Failed).unwrap();
+    log.record("mail", 1, AT_7).unwrap();
     assert!(stopped(log.begin("mail", 1)));
     log.begin("mail", 2).unwrap();
     log.record("mail", 2, Stage::Uncertain).unwrap();
@@ -57,12 +60,13 @@ fn a_later_attempt_leaves_the_earlier_ones_as_they_were() {
     log.record("mail", 3, Stage::Planned).unwrap();
     log.begin("mail", 3).unwrap();
     // News that says less, or comes twice, writes nothing.
-    log.record("mail", 3, Stage::Failed).unwrap();
+    log.record("mail", 3, Stage::Failed { retry_ms: None })
+        .unwrap();
     let length = || fs::metadata(dir.0.join("recovery.log")).unwrap().len();
     let before = length();
     for (number, stage) in [
         (2, Stage::Planned),
-        (3, Stage::Failed),
+        (3, Stage::Failed { retry_ms: Some(9) }),
         (3, Stage::Uncertain),
     ] {
         log.record("mail", number, stage).unwrap();
@@ -71,15 +75,15 @@ fn a_later_attempt_leaves_the_earlier_ones_as_they_were() {
     let log = Ledger::open(&dir.0, log.checkpoint().unwrap()).unwrap();
     let all: Vec<_> = log.attempts("mail").unwrap().into_iter().collect();
     let expected = [
-        (1, Stage::Failed),
+        (1, AT_7),
         (2, Stage::Uncertain),
-        (3, Stage::Failed),
+        (3, Stage::Failed { retry_ms: None }),
     ];
     assert_eq!(all, expected);
     // The proof for the second one comes late, and ends the delivery for good.
     let proof = Stage::Delivered("post-7\n\t".into());
     log.record("mail", 2, proof.clone()).unwrap();
-    log.record("mail", 2, Stage::Failed).unwrap();
+    log.record("mail", 2, AT_7).unwrap();
     assert_eq!(log.standing("mail").unwrap(), Some((2, proof)));
     assert!(matches!(log.begin("mail", 4), Err(Error::AlreadyDelivered)));
 }
@@ -112,8 +116,8 @@ fn an_old_start_is_uncertain_and_an_unknown_format_sends_nothing() {
     let again = log.dispatch::<()>("old", || panic!("sent again"));
     assert!(matches!(again, Err(Error::AlreadyStarted)));
 
-    let log = append(&dir, &log, "attempt\t2\tsomething\telse");
-    let unknown = |error: Error| matches!(&error, Error::Format(f) if f == "2");
+    let log = append(&dir, &log, "attempt\t3\tsomething\telse");
+    let unknown = |error: Error| matches!(&error, Error::Format(f) if f == "3");
     let sent = log.dispatch::<()>("new", || panic!("sent on an unknown format"));
     assert!(unknown(sent.unwrap_err()));
     assert!(unknown(log.begin("new", 1).unwrap_err()));
@@ -122,6 +126,56 @@ fn an_old_start_is_uncertain_and_an_unknown_format_sends_nothing() {
     log.withdraw(&log.id().to_string(), "seat", "source")
         .unwrap();
     assert_eq!(log.pending_review().unwrap(), None);
+}
+
+#[test]
+fn a_refusal_keeps_its_time_and_the_first_format_had_none() {
+    use sha2::{Digest, Sha256};
+    let dir = Temp::new();
+    let log = Ledger::create(&dir.0).unwrap();
+    let ends = [("never", None), ("later", Some(61_000))];
+    for (key, retry_ms) in ends {
+        log.begin(key, 1).unwrap();
+        log.record(key, 1, Stage::Failed { retry_ms }).unwrap();
+        // The same refusal once more does not move it.
+        let again = Stage::Failed {
+            retry_ms: Some(99_000),
+        };
+        log.record(key, 1, again).unwrap();
+    }
+    // As the version before wrote them.
+    let old = psys_storage::large_files::Sha256(Sha256::digest("old").into());
+    let proof = base16ct::lower::encode_string(b"post-7");
+    let mut log = log;
+    for (number, stage) in [
+        (1, "dispatching".to_owned()),
+        (1, "failed".into()),
+        (2, "planned".into()),
+        (2, "dispatching".into()),
+        (2, "uncertain".into()),
+        (3, "failed".into()),
+    ] {
+        log = append(&dir, &log, &format!("attempt\t1\t{old}\t{number}\t{stage}"));
+    }
+    let log = Ledger::open(&dir.0, log.checkpoint().unwrap()).unwrap();
+    for (key, retry_ms) in ends {
+        assert_eq!(
+            log.standing(key).unwrap(),
+            Some((1, Stage::Failed { retry_ms }))
+        );
+    }
+    assert!(matches!(log.begin("never", 2), Err(Error::AlreadyStarted)));
+    let again = log.dispatch::<()>("never", || panic!("sent after a final refusal"));
+    assert!(matches!(again, Err(Error::AlreadyStarted)));
+    let untimed = Stage::Failed { retry_ms: Some(0) };
+    let all: Vec<_> = log.attempts("old").unwrap().into_iter().collect();
+    let expected = [(1, untimed.clone()), (2, Stage::Uncertain), (3, untimed)];
+    assert_eq!(all, expected);
+    log.begin("old", 4).unwrap();
+    let line = format!("attempt\t1\t{old}\t4\tdelivered\t{proof}");
+    let log = append(&dir, &log, &line);
+    let arrived = Stage::Delivered("post-7".into());
+    assert_eq!(log.standing("old").unwrap(), Some((4, arrived)));
 }
 
 #[test]
@@ -234,7 +288,7 @@ fn an_append_that_was_cut_short_is_dropped_and_a_finished_one_is_kept() {
         };
         log.begin("mail", 1).unwrap();
         let (before, old) = (fs::read(&file).unwrap(), fs::read(&witness).unwrap());
-        log.record("mail", 1, Stage::Failed).unwrap();
+        log.record("mail", 1, AT_7).unwrap();
         let (after, new) = (fs::read(&file).unwrap(), fs::read(&witness).unwrap());
 
         for end in [before.len() + 1, before.len() + 70, after.len() - 1] {
@@ -248,7 +302,7 @@ fn an_append_that_was_cut_short_is_dropped_and_a_finished_one_is_kept() {
                 let standing = log.standing("mail").unwrap();
                 assert_eq!(standing, Some((1, Stage::Dispatching)));
                 assert_eq!(fs::read(&file).unwrap(), before);
-                log.record("mail", 1, Stage::Failed).unwrap();
+                log.record("mail", 1, AT_7).unwrap();
                 assert_eq!(fs::read(&file).unwrap(), after);
             }
             // The same cut in a line that had been confirmed is damage.
@@ -262,7 +316,7 @@ fn an_append_that_was_cut_short_is_dropped_and_a_finished_one_is_kept() {
         fs::write(&file, &after).unwrap();
         heads(&old);
         let log = open().unwrap();
-        assert_eq!(log.standing("mail").unwrap(), Some((1, Stage::Failed)));
+        assert_eq!(log.standing("mail").unwrap(), Some((1, AT_7)));
         assert_eq!(fs::read(&witness).unwrap(), new);
         log.begin("mail", 2).unwrap();
         // Two behind is no interruption of one append.

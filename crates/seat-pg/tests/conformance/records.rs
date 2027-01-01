@@ -698,7 +698,8 @@ async fn a_backup_brings_the_records_back_without_doing_anything_twice() {
 #[derive(Default)]
 struct Post {
     arrived: Mutex<Vec<String>>,
-    cut: Mutex<bool>,
+    /// What it says instead of taking a message.
+    trouble: Mutex<Option<Sent>>,
 }
 
 impl Sends for Post {
@@ -707,12 +708,11 @@ impl Sends for Post {
     }
     fn send<'a>(&'a self, id: &'a str, _: &'a Outbound) -> BoxFuture<'a, Sent> {
         Box::pin(async move {
-            self.arrived.lock().unwrap().push(id.into());
-            if *self.cut.lock().unwrap() {
-                let reason = "no answer".into();
-                return Sent::Unknown { reason };
+            let trouble = self.trouble.lock().unwrap().clone();
+            if !matches!(trouble, Some(Sent::Refused { .. })) {
+                self.arrived.lock().unwrap().push(id.into());
             }
-            Sent::Delivered(receipt(id))
+            trouble.unwrap_or_else(|| Sent::Delivered(receipt(id)))
         })
     }
     fn look_up<'a>(&'a self, _: &'a str, _: &'a Outbound) -> BoxFuture<'a, Found> {
@@ -754,7 +754,7 @@ async fn a_restore_takes_back_the_records_and_not_what_was_sent() {
 
     let store = open(&lab.config).await;
     let ledger = Deliveries::new(store.as_ref());
-    for id in ["morning", "lost", "never"] {
+    for id in ["morning", "lost", "never", "refused", "busy"] {
         ledger.enqueue(id, &message(id), NOW).await.unwrap();
     }
     let asking = relay(&store);
@@ -764,9 +764,23 @@ async fn a_restore_takes_back_the_records_and_not_what_was_sent() {
 
     // All of this happens after the backup.
     channels.deliver(&*store, "morning", NOW).await.unwrap();
-    *post.cut.lock().unwrap() = true;
-    channels.deliver(&*store, "lost", NOW).await.unwrap();
-    *post.cut.lock().unwrap() = false;
+    let refusal = |retry_after_ms| Sent::Refused {
+        reason: "not now".into(),
+        retry_after_ms,
+    };
+    let lost = Sent::Unknown {
+        reason: "no answer".into(),
+    };
+    for (id, answer) in [
+        ("lost", lost),
+        ("refused", refusal(None)),
+        ("busy", refusal(Some(60_000))),
+    ] {
+        *post.trouble.lock().unwrap() = Some(answer);
+        channels.deliver(&*store, id, NOW).await.unwrap();
+    }
+    *post.trouble.lock().unwrap() = None;
+    let due = NOW.0 + 60_000;
     let yes = Vote::new(&card, true, "phone", "ann").signed(&KEY);
     asking.decide(&yes, NOW).await.unwrap();
     ledger.enqueue("mail", &message("4"), NOW).await.unwrap();
@@ -792,6 +806,10 @@ async fn a_restore_takes_back_the_records_and_not_what_was_sent() {
     assert!(matches!(lost.state, State::Uncertain { .. }));
     assert_eq!(state("morning").await, State::Delivered(receipt("morning")));
     assert!(matches!(state("never").await, State::Uncertain { .. }));
+    let refused = state("refused").await;
+    assert!(matches!(refused, State::Failed { retry_ms: None, .. }));
+    let busy = state("busy").await;
+    assert!(matches!(busy, State::Failed { retry_ms: Some(at), .. } if at == due));
 
     // The card is open again, and another yes asks for the same mail.
     let asking = relay(&store);
@@ -806,18 +824,29 @@ async fn a_restore_takes_back_the_records_and_not_what_was_sent() {
     let held = channels.deliver(&*store, "fresh", NOW).await;
     assert!(matches!(held, Err(Error::Ledger(_))), "{held:?}");
     log.confirm(review).unwrap();
-    for id in ["morning", "lost", "never", "mail", "stopped", "fresh"] {
+    for id in [
+        "morning", "lost", "never", "mail", "stopped", "fresh", "refused",
+    ] {
         channels.deliver(&*store, id, NOW).await.unwrap();
+    }
+    assert_eq!(state("refused").await, refused);
+    for now in [NOW, At(due - 1)] {
+        let early = channels.deliver(&*store, "busy", now).await;
+        assert_eq!(early, Err(Error::NotYet(due)));
     }
     assert_eq!(state("mail").await, State::Delivered(receipt("mail")));
     assert!(matches!(state("stopped").await, State::Uncertain { .. }));
     let arrived = || post.arrived.lock().unwrap().join(" ");
     assert_eq!(arrived(), "morning lost mail fresh");
 
+    let busy = channels.deliver(&*store, "busy", At(due)).await.unwrap();
+    assert_eq!(busy.state, State::Delivered(receipt("busy")));
+    assert_eq!(arrived(), "morning lost mail fresh busy");
+
     // Only a person's word sends one again, as an attempt of its own.
     ledger.accept_duplicate("lost", NOW).await.unwrap();
     channels.deliver(&*store, "lost", NOW).await.unwrap();
-    assert_eq!(arrived(), "morning lost mail fresh lost");
+    assert_eq!(arrived(), "morning lost mail fresh busy lost");
     let key = LedgerAttempts::new(log.clone(), "one").key("lost");
     let attempts = log.attempts(&key).unwrap();
     assert_eq!(attempts.len(), 2);

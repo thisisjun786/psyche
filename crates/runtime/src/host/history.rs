@@ -72,7 +72,7 @@ impl Withdrawals {
         let acknowledged = items
             .iter()
             .rev()
-            .find(|item| matches!(&item.event, Entry::Used(r) if r.reset == Some(Reset::Withdrawn)))
+            .find(|item| matches!(&item.event, Entry::Used(r) if !r.beside() && r.reset == Some(Reset::Withdrawn)))
             .map_or(0, |receipt| session.request_through(receipt));
         let mut arrivals = std::collections::BTreeMap::new();
         let mut emptied = BTreeSet::new();
@@ -280,6 +280,38 @@ pub async fn prepare<S: Store, F: Future<Output = Result<String, ModelError>>>(
     seat: Option<&dyn Commit>,
     summarize: impl FnOnce(Vec<ConversationItem>) -> F,
 ) -> Result<(Format, Request, Option<Reset>), Error> {
+    match inspect(session, seat).await? {
+        Preparation::Ready(request) => Ok(request),
+        Preparation::Rebuild(view) => {
+            let replacement = view.summarize(session.key(), summarize).await?;
+            view.finish(session, seat, replacement).await
+        }
+    }
+}
+
+type Prepared = (Format, Request, Option<Reset>);
+
+pub(crate) enum Preparation {
+    Ready(Prepared),
+    Rebuild(Rebuild),
+}
+
+/// A frozen projection for the session writer. Receipts and private progress
+/// may be appended while this view is in use, but no new conversation lines.
+pub(crate) struct Rebuild {
+    pub items: Vec<Item>,
+    pub gone: Gone,
+    pub target: u64,
+    pub previous: Shortened,
+    refs: Vec<SourceRef>,
+    pub fresh: Gone,
+    withdrawn: Withdrawals,
+}
+
+pub(crate) async fn inspect<S: Store>(
+    session: &mut Session<S>,
+    seat: Option<&dyn Commit>,
+) -> Result<Preparation, Error> {
     let borrowed = session.items()?;
     let mut gone = known(borrowed);
     let mut refs = sources(borrowed, &gone);
@@ -289,24 +321,46 @@ pub async fn prepare<S: Store, F: Future<Output = Result<String, ModelError>>>(
     let fresh = check(seat, &refs).await?;
     gone.extend(fresh.iter().cloned());
     if gone.is_empty() {
-        let (format, request, reset) = replay(session.key(), session.items()?)?;
-        return Ok((format, request, reset));
+        return Ok(Preparation::Ready(replay(session.key(), borrowed)?));
     }
-    let mut items = session.items()?.to_vec();
-    let mut batch: Vec<_> = fresh
-        .iter()
-        .cloned()
-        .map(|source| Entry::Withdrawn { source })
-        .collect();
+    let mut items = borrowed.to_vec();
     let withdrawn = Withdrawals::including(session, &mut items, &fresh);
     let last = items.iter().rev().find_map(|i| match &i.event {
-        Entry::Shortened(s) => Some(s),
+        Entry::Shortened(s) => Some((i.seq, s)),
         _ => None,
     });
-    if let Some(old) = last
+    if let Some((target, old)) = last
         && (withdrawn.rebuild || !survives(&old.from, &gone))
     {
-        let (messages, from) = originals(session.key(), &items, old.cut, &gone)?;
+        return Ok(Preparation::Rebuild(Rebuild {
+            previous: old.clone(),
+            items,
+            gone,
+            target,
+            refs,
+            fresh,
+            withdrawn,
+        }));
+    }
+    let request = publish(session, items, fresh, withdrawn.pending, None).await?;
+    Ok(Preparation::Ready(request))
+}
+
+impl Rebuild {
+    pub async fn verify(&self, seat: Option<&dyn Commit>) -> Result<(), Error> {
+        if check(seat, &self.refs).await? != self.fresh {
+            return Err(Error::Changed);
+        }
+        Ok(())
+    }
+
+    pub async fn summarize<F: Future<Output = Result<String, ModelError>>>(
+        &self,
+        key: &SessionKey,
+        summarize: impl FnOnce(Vec<ConversationItem>) -> F,
+    ) -> Result<Shortened, Error> {
+        let old = &self.previous;
+        let (messages, from) = originals(key, &self.items, old.cut, &self.gone)?;
         let mut replacement = old.clone();
         replacement.from = from;
         replacement.summary = if messages.is_empty() {
@@ -317,20 +371,48 @@ pub async fn prepare<S: Store, F: Future<Output = Result<String, ModelError>>>(
         if replacement.summary.trim().is_empty() {
             return Err(Error::Empty);
         }
-        if check(seat, &refs).await? != fresh {
-            return Err(Error::Changed);
-        }
-        // The cut and its kept results are the same, and so is what they lack.
-        let notice = crate::compact::notice(&items, &replacement.views);
+        let notice = crate::compact::notice(&self.items, &replacement.views);
         if !replacement.summary.ends_with(notice) {
             replacement.summary.push_str(notice);
         }
-        replacement.reason = "withdrawal".into();
         replacement.marked = true;
-        replacement.notes.retain(|n| survives(&n.from, &gone));
-        withdrawn.redact(&mut replacement.summary);
-        batch.push(Entry::Shortened(replacement));
+        replacement.notes.retain(|n| survives(&n.from, &self.gone));
+        Ok(replacement)
     }
+
+    pub async fn finish<S: Store>(
+        self,
+        session: &mut Session<S>,
+        seat: Option<&dyn Commit>,
+        mut replacement: Shortened,
+    ) -> Result<Prepared, Error> {
+        self.verify(seat).await?;
+        // Keep the journal reason stable for both folded and excerpted handoffs.
+        replacement.reason = "withdrawal".into();
+        self.withdrawn.redact(&mut replacement.summary);
+        publish(
+            session,
+            self.items,
+            self.fresh,
+            self.withdrawn.pending,
+            Some(replacement),
+        )
+        .await
+    }
+}
+
+async fn publish<S: Store>(
+    session: &mut Session<S>,
+    mut items: Vec<Item>,
+    fresh: Gone,
+    pending: bool,
+    replacement: Option<Shortened>,
+) -> Result<Prepared, Error> {
+    let mut batch: Vec<_> = fresh
+        .into_iter()
+        .map(|source| Entry::Withdrawn { source })
+        .collect();
+    batch.extend(replacement.map(Entry::Shortened));
     if !batch.is_empty() {
         items.extend(session.record_batch(batch).await?);
     }
@@ -338,7 +420,7 @@ pub async fn prepare<S: Store, F: Future<Output = Result<String, ModelError>>>(
     Ok((
         format,
         request,
-        if withdrawn.pending {
+        if pending {
             Some(Reset::Withdrawn)
         } else {
             reset

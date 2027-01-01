@@ -415,8 +415,9 @@ fn paths_and_earlier_turns_come_by_what_the_work_needs() {
     rpc.until("forgotten");
     rpc.finish(0);
     assert!(!format!("{:?}", scene.items()).contains("opens at nine"));
-    let last = &scene.turn(false, "And now?", &[text("Fine.")])[0];
-    assert!(!last.to_string().contains("opens at nine"));
+    let sent = scene.turn(false, "And now?", &[text("Paths found."), text("Fine.")]);
+    assert!(!format!("{sent:?}").contains("opens at nine"));
+    assert!(sent[1].to_string().contains("Paths found."));
 }
 
 /// Four facts far apart in a log of ordinary lines.

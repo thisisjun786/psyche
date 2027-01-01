@@ -357,6 +357,7 @@ fn a_withdrawn_message_leaves_no_trace_in_searches_pages_restarts_or_forks() {
             false,
             "Look again.",
             &[
+                text("Only the acknowledgement remains."),
                 call("look_back", json!({"query":"combination"})),
                 call("look_back", json!({"seq":said})),
                 call("look_back", json!({"query":"shelf"})),
@@ -365,13 +366,18 @@ fn a_withdrawn_message_leaves_no_trace_in_searches_pages_restarts_or_forks() {
         );
         assert!(!format!("{sent:?}").contains("arigold"));
         assert!(
-            result(&sent[1]).contains("No match"),
-            "{}",
-            result(&sent[1])
+            sent[1]
+                .to_string()
+                .contains("Only the acknowledgement remains.")
         );
-        assert!(result(&sent[2]).contains("No message or result to read"));
+        assert!(
+            result(&sent[2]).contains("No match"),
+            "{}",
+            result(&sent[2])
+        );
+        assert!(result(&sent[3]).contains("No message or result to read"));
         // Earlier results of this tool are no source either.
-        assert!(!result(&sent[3]).contains("first shelf"));
+        assert!(!result(&sent[4]).contains("first shelf"));
     }
 }
 

@@ -241,3 +241,16 @@ fn a_local_excerpt_keeps_the_cause_that_a_failed_call_names_last() {
     let done = extract(&[result(format!("first {long} last"), false)]);
     assert!(done.contains("first") && !done.contains("last"), "{done}");
 }
+
+#[test]
+fn the_excerpt_budget_includes_speakers_and_line_breaks() {
+    for text in ["x".repeat(300), "波".repeat(100)] {
+        let message = ConversationItem {
+            role: Role::User,
+            blocks: vec![Block::Text(text)],
+        };
+        let excerpt = extract(&vec![message; 4]);
+        assert_eq!(excerpt.lines().count(), 4);
+        assert!(excerpt.len() <= 1024, "{}", excerpt.len());
+    }
+}

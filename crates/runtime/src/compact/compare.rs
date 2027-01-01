@@ -98,6 +98,18 @@ pub fn record(items: &[Item], probes: &[Probe<'_>]) -> Record {
     let mut last_cut = None;
     for (index, item) in items.iter().enumerate() {
         match &item.event {
+            Entry::Used(receipt)
+                if receipt.beside() && receipt.reset == Some(psys_types::Reset::Withdrawn) =>
+            {
+                if matches!(
+                    items.get(index + 1).map(|item| &item.event),
+                    Some(Entry::RebuildProgress { .. })
+                ) {
+                    record.summaries.add(receipt);
+                } else {
+                    record.discarded.add(receipt);
+                }
+            }
             Entry::Used(receipt) if receipt.beside() => {
                 if let Some(unused) = beside.replace(receipt) {
                     record.discarded.add(unused);

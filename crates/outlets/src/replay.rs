@@ -479,14 +479,34 @@ fn summarized_files(items: &[Item], cut: u64, keep: &HashSet<u64>) -> Option<Blo
     })
 }
 
+/// Replay a range of original groups without any handoff. Earlier lines still
+/// supply arrivals and pending calls. Signed history belongs to its old prefix.
+pub fn original_messages(
+    items: &[Item],
+    first: u64,
+    fallen: &[SourceRef],
+    display: &output::Display<'_>,
+) -> Result<Vec<ConversationItem>, ModelError> {
+    let open = opening(items).ok_or_else(|| invalid("missing opening"))?;
+    conversation(
+        items,
+        &open.tools,
+        None,
+        display,
+        &fallen.iter().collect(),
+        first,
+        (Some(u64::MAX), &[]),
+    )
+}
+
 fn conversation<'a>(
     items: &'a [Item],
     tools: &[Tool],
     summary: Option<(&Shortened, usize)>,
     display: &output::Display<'_>,
     fallen: &HashSet<&SourceRef>,
-    changed: Option<u64>,
-    edits: &[Edit],
+    first: u64,
+    (changed, edits): (Option<u64>, &[Edit]),
 ) -> Result<Vec<ConversationItem>, ModelError> {
     let mut c = Conversation::default();
     let mut pending: VecDeque<(&String, &String)> = VecDeque::new();
@@ -541,7 +561,8 @@ fn conversation<'a>(
             event if ends_attempt(event) => answering = false,
             _ => {}
         }
-        let include = summary.is_none_or(|(s, _)| item.seq > s.cut || keep.contains(&item.seq));
+        let include = item.seq >= first
+            && summary.is_none_or(|(s, _)| item.seq > s.cut || keep.contains(&item.seq));
         match &item.event {
             Entry::ChildStarted(start) => {
                 let tool = pending
@@ -824,8 +845,8 @@ pub fn replay(
         summary.map(|s| (s, summary_index)),
         &output::Display::new(Some(open), summary),
         &fallen,
-        changed,
-        &edits,
+        0,
+        (changed, &edits),
     )?;
     Ok((format, request, reset))
 }

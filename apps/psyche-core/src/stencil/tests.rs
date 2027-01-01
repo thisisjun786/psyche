@@ -2,6 +2,9 @@
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 
+#[path = "tests/paired.rs"]
+mod paired;
+
 const VALUE: &str = "stencil-pass-0001";
 
 fn read(set: &[(&str, &str)]) -> Result<Option<Pass>, String> {
@@ -183,8 +186,11 @@ mod reranking {
     }
 
     fn reranker(server: &MockGateway, local: Option<Arc<dyn Judge>>) -> Arc<dyn Judge> {
-        let url = server.base_url();
-        let pass = read(&[(KEYS[1], VALUE), ("STENCIL_CLOUD_URL", &url)]);
+        at(&server.base_url(), local)
+    }
+
+    fn at(url: &str, local: Option<Arc<dyn Judge>>) -> Arc<dyn Judge> {
+        let pass = read(&[(KEYS[1], VALUE), ("STENCIL_CLOUD_URL", url)]);
         let pass = pass.ok().unwrap().unwrap();
         let judge = pass
             .judge(Arc::new(Nobody), Arc::new(Nobody), Arc::new(|_| {}))
@@ -240,6 +246,58 @@ mod reranking {
         }
         let server = MockGateway::answering(|_| Reply::Limited(30));
         assert!(order(&server, false).await.is_err());
+    }
+
+    /// The default model of this computer reads Korean, so nothing that happens
+    /// to the pass may leave Korean memories in the order they came in.
+    #[tokio::test]
+    async fn korean_memories_are_ordered_here_while_the_pass_is_away() {
+        /// Likes memories that share a word with the question.
+        struct Korean;
+        impl Judge for Korean {
+            fn score<'a>(
+                &'a self,
+                question: &'a str,
+                texts: &'a [String],
+                _: &'a Cancel,
+            ) -> BoxFuture<'a, Result<Vec<f32>, PortError>> {
+                let fits = |text: &String| text.contains(&question[..9]);
+                let scores = texts.iter().map(|text| f32::from(fits(text))).collect();
+                Box::pin(async { Ok(scores) })
+            }
+        }
+        let owner = Owner::new("a", "b", "c").unwrap();
+        let passages = ["콩이는 산책했다.", "고양이는 잔다."].map(|text| Passage {
+            text: text.into(),
+            support: Support::Itself,
+        });
+        // Nobody listens at the first address. The others answer badly or never.
+        let replies: [fn() -> Reply; 4] = [
+            || Reply::Limited(30),
+            || Reply::Status(503, "{}".into()),
+            || Reply::Status(200, "prose".into()),
+            || Reply::Hold(vec![]),
+        ];
+        let servers = replies.map(|reply| MockGateway::answering(move |_| reply()));
+        let mut places = vec!["http://127.0.0.1:1".to_owned()];
+        places.extend(servers.iter().map(MockGateway::base_url));
+        for place in places {
+            let judge = at(&place, Some(Arc::new(Korean)));
+            assert!(judge.reads("고양이는 어디 있어?", &passages));
+            // The first question meets the outage, the second one the rest after it.
+            for _ in 0..2 {
+                let mut query = Query::new(&owner, "고양이는 어디 있어?", Moment(1));
+                let left = Duration::from_millis(1300);
+                query.score_by = Some(std::time::Instant::now() + left);
+                let scores = judge.score_recall(&query, &passages, &[]).await.unwrap();
+                let scores: Vec<_> = scores.into_iter().map(|score| score.score).collect();
+                assert_eq!(scores, [Some(0.0), Some(1.0)], "{place}");
+                assert!(
+                    std::time::Instant::now() < query.score_by.unwrap(),
+                    "{place}"
+                );
+            }
+        }
     }
 
     fn slow(millis: u64) -> MockGateway {

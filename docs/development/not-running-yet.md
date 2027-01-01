@@ -44,6 +44,12 @@ Without Accessibility the second command says that no window was tried.
 
 The offline model test in `crates/embed/tests/offline.rs` and the ignored test in `apps/psyche-core/tests/recall_models.rs` require both default models in `PSYCHE_EMBED_CACHE`. CI does not download them.
 
+Another ignored test orders the same Korean and English memories with the [OMP Pass](../../apps/psyche-core/README.md#omp-pass), the local reranker and both, and prints how each did. It needs the default models and the earlier reranker in `PSYCHE_EMBED_CACHE`. Without a key it leaves the pass out. Set `PAIRED_QUESTIONS=5` for a trial first:
+
+```sh
+cargo test --locked -p psys --lib paired -- --ignored --nocapture
+```
+
 ## Rhea
 
 Two ignored tests write one entry to the login keychain of a Mac and remove it. CI has no macOS job. Linux runs the same conversation test with a script in place of `secret-tool`, not against a real Secret Service. On a Mac with an unlocked login keychain, run:

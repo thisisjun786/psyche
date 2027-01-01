@@ -129,13 +129,14 @@ mod tests {
 
     #[test]
     fn an_english_judge_reads_no_korean_question_or_document() {
-        let judge = lookup(crate::DEFAULT_JUDGE).unwrap();
+        let judge = lookup(crate::PREVIOUS_JUDGE).unwrap();
         let english = ["The spare keys are in the drawer.".to_owned()];
         let mixed = [english[0].clone(), "열쇠는 서랍에 있다.".into()];
         assert!(judge.reads("Where are the keys?", &english));
         assert!(!judge.reads("열쇠는 어디에 있어?", &english));
         assert!(!judge.reads("Where are the keys?", &mixed));
-        let every = lookup("hindsight-ai/hs-rerank-1").unwrap();
+        let every = lookup(crate::DEFAULT_JUDGE).unwrap();
         assert!(every.reads("열쇠는 어디에 있어?", &mixed));
+        assert!(every.reads("열쇠는 어디에 있어?", &english));
     }
 }

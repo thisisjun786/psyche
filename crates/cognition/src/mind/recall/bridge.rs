@@ -7,6 +7,7 @@ use super::{
 };
 use crate::mind::{
     claim::Ref,
+    korean::stem,
     ports::{Hit, Item, View},
 };
 use psys_outlets::commit::Unsure;
@@ -24,6 +25,11 @@ const COMMON: usize = 12;
 fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
+}
+
+/// A word as a key, without its case and Korean particles.
+fn fold(word: &str) -> String {
+    stem(&word.to_lowercase()).to_owned()
 }
 
 /// What one hit says, before the evidence around it is loaded.
@@ -106,7 +112,7 @@ impl Hydrated {
                 proper
                     && name.chars().count() > 1
                     && name != self.speaker
-                    && !words(&name).all(|w| known.contains(w))
+                    && !words(&name).all(|w| known.contains(stem(w)))
                     && seen.insert(name)
             })
             .take(NAMES)
@@ -124,7 +130,7 @@ async fn things(
     known: &HashSet<String>,
 ) -> Result<Vec<Item>, Unsure> {
     let mut pairs = wording::pairs(&seed.text);
-    pairs.retain(|pair| !pair.iter().all(|w| known.contains(w)));
+    pairs.retain(|pair| !pair.iter().all(|w| known.contains(stem(w))));
     if pairs.is_empty() {
         return Ok(vec![]);
     }
@@ -156,9 +162,9 @@ pub(super) async fn follow(
     if q.per_path == 0 || q.scope.edition.is_some() || ranking.hits.is_empty() {
         return chain::Links::default();
     }
-    let mut known: HashSet<String> = words(q.question).map(str::to_lowercase).collect();
+    let mut known: HashSet<String> = words(q.question).map(fold).collect();
     for name in [q.owner.agent(), q.owner.person()] {
-        known.extend(words(name).map(str::to_lowercase));
+        known.extend(words(name).map(fold));
     }
     let mut votes = BTreeMap::<Item, u32>::new();
     let result = until(deadline, search(view, q, ranking, known, &mut votes)).await;
@@ -270,8 +276,8 @@ async fn search(
             .into_iter()
             .flatten()
             .filter(|(_, name)| {
-                let fresh = words(name).any(|w| !known.contains(&w.to_lowercase()));
-                known.extend(words(name).map(str::to_lowercase));
+                let fresh = words(name).any(|w| !known.contains(&fold(w)));
+                known.extend(words(name).map(fold));
                 fresh
             })
             .collect();

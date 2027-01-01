@@ -45,6 +45,83 @@ async fn shared_view_contract() {
     .await;
 }
 
+/// The database keeps what its own copy of the rules gave, so it has to agree
+/// with the one that the index in memory uses.
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database with vector"]
+async fn particles_are_cut_the_same_way_here_and_in_memory() {
+    let pool = pool();
+    PgView::new(pool.clone(), 2).await.unwrap();
+    let stems = [
+        "프시케",
+        "psyche",
+        "서울",
+        "부산",
+        "민준이",
+        "고양이",
+        "휴가",
+        "주간회의",
+        "집",
+        "나",
+        "가",
+        "100",
+        "gpt-5",
+        "우리 프로젝트",
+        "강원도",
+        "에서",
+        "",
+        " ",
+        "!",
+    ];
+    let particles = [
+        "",
+        "은",
+        "는",
+        "이",
+        "가",
+        "을",
+        "를",
+        "와",
+        "과",
+        "랑",
+        "이랑",
+        "에",
+        "엔",
+        "에서",
+        "에서는",
+        "한테",
+        "한테서",
+        "께",
+        "께서",
+        "에게",
+        "에게서",
+        "의",
+        "로",
+        "으로",
+        "으로는",
+        "까지",
+        "까지도",
+        "부터",
+        "처럼",
+        "도",
+        "만",
+        "만은",
+        "하고",
+        "입니다",
+    ];
+    let words: Vec<_> = stems
+        .iter()
+        .flat_map(|stem| particles.iter().map(move |end| format!("{stem}{end}")))
+        .collect();
+    let db = pool.get().await.unwrap();
+    let sql = "SELECT array_agg(psyche_atropos.stem(word) ORDER BY n)
+        FROM unnest($1::text[]) WITH ORDINALITY AS t(word,n)";
+    let cut: Vec<String> = db.query_one(sql, &[&words]).await.unwrap().get(0);
+    for (word, cut) in words.iter().zip(cut) {
+        assert_eq!(cut, psys_cognition::mind::korean::stem(word), "{word:?}");
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL database with vector"]
 async fn only_lines_and_claim_kinds_can_enter_search() {

@@ -45,6 +45,10 @@ Migration 014 gives each owner its own embedding dimension. Existing rows keep t
 
 Migration 015 adds the shadow index. Existing rows keep everything and count as its gaps.
 
+Migration 016 cuts Korean particles from names and search words, by the rules of
+`mind::korean::stem` in [`psys-cognition`](../cognition/README.md). It gives existing
+Korean rows new search keys and keeps their text and vectors.
+
 Migration 012 keeps peer entries outside search. The pool role should be a
 non-superuser without `BYPASSRLS`. Forced row security uses the authenticated
 owner and its agent as transaction-local settings. `peer_entries` reads the

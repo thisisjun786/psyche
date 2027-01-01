@@ -77,9 +77,13 @@
         "storage-engine"
       ]
     },
+    "git-sync": {
+      "path": "crates/git-sync",
+      "allowed_dependencies": []
+    },
     "second-core": {
       "path": "crates/second-core",
-      "allowed_dev_dependencies": ["storage-engine"],
+      "allowed_dev_dependencies": ["storage-engine", "git-sync"],
       "allowed_dependencies": [
         "contracts",
         "icarus",
@@ -100,7 +104,8 @@
         "icarus",
         "assembly-kit",
         "postgres-seat",
-        "fleet"
+        "fleet",
+        "git-sync"
       ]
     },
     "apps": {
@@ -160,7 +165,8 @@
         "assembly-kit",
         "postgres-seat",
         "fleet",
-        "fleet-postgres"
+        "fleet-postgres",
+        "git-sync"
       ]
     },
     "mock-gateway": {

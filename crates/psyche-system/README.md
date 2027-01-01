@@ -14,13 +14,14 @@ psyche-system = "=0.0.1-alpha.1"
 | Module | Package | What it does |
 | --- | --- | --- |
 | `types`, `outlets`, `permission`, `contract`, `kit`, `backend` | `psys-types`, `psys-outlets`, `psys-permission`, `psys-contract`, `psys-kit`, `psys-backend` | The **Core Slot**: shared data, Outlets and Plugs, permission checks, product declarations, the assembly kit, and the shared clock, messenger channels and approval relay |
+| `git_sync` | `psys-git-sync` | Part of the Core Slot: keeps branches in step with another Git host and merges there on exact checks |
 | `phoebe` | `psys-fleet` | **Phoebe**: a hub, the workers that connect to it, and the leases of their jobs |
 | `icarus` | `psys-runtime` | **Icarus** runs sessions, model calls, tools and child sessions |
 | `session_journal` | `psys-session-journal` | The session journal that Icarus writes |
 | `lachesis` | `psys-behavior` | **Lachesis** turns an agent's definition into instructions |
 | `atropos` | `psys-cognition` | **Atropos** records and recalls memories |
 | `clotho` | `psys-world` | **Clotho** runs the field agents live and work in: spaces that watch for change, a simulated village and a room for advice |
-| `mnemosyne` | `psys-storage` | **Mnemosyne** keeps the database schemas, backups and large files |
+| `mnemosyne` | `psys-storage` | **Mnemosyne** keeps the database schemas, the Git server, backups and large files |
 | `theia::capture` | `psys-capture` | **Theia**: the originals of what was on a screen or heard, and the contract of their store |
 | `ledger_pg` | `psys-ledger-pg` | The PostgreSQL adapter for the one ledger, its receipts and withdrawals |
 | `fleet_pg` | `psys-fleet-pg` | The PostgreSQL ledger of Phoebe's hub |

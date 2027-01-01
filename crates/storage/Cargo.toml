@@ -30,9 +30,11 @@ name = "links"
 required-features = ["neo4j-tests"]
 
 [dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
 base16ct = { version = "1.0.0", features = ["alloc"] }
 base64 = "0.23.1"
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+flate2 = "1.1.9"
 futures-util = "0.3.31"
 hmac = "0.13.0"
 psys-contract.workspace = true
@@ -49,6 +51,7 @@ tokio = { version = "1.49.0", features = [
     "io-util",
     "macros",
     "net",
+    "process",
     "rt-multi-thread",
     "sync",
     "time",

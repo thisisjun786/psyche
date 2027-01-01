@@ -4,8 +4,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, put};
 use axum::{Json, Router};
-use psys_storage::recovery::forge::github::GitHub;
-use psys_storage::recovery::forge::landing::*;
+use psys_git_sync::github::{GitHub, Offer};
+use psys_git_sync::journal::Journal;
+use psys_git_sync::landing::*;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -199,4 +200,72 @@ async fn a_wrong_token_or_address_merges_nothing_and_stays_secret() {
     assert!(host.proposal("7/merge").await.is_err());
     assert!(host.checks("main/../x").await.is_err());
     assert!(GitHub::new("https://api.github.com", "a/b", "c", String::new()).is_err());
+}
+
+/// How GitHub answers a request to open a pull request, and whether it opens it.
+type Opening = Arc<Mutex<(u16, bool, Vec<Value>)>>;
+
+async fn offers(answer: u16, opens: bool) -> (GitHub, Opening) {
+    async fn listed(
+        State(state): State<Opening>,
+        Query(query): Query<HashMap<String, String>>,
+    ) -> Json<Value> {
+        assert_eq!(
+            (&*query["head"], &*query["base"], &*query["state"]),
+            ("harbor:work", "main", "open")
+        );
+        let open = state.lock().unwrap().1;
+        Json(if open {
+            json!([{"number": 9}])
+        } else {
+            json!([])
+        })
+    }
+    async fn open(
+        State(state): State<Opening>,
+        Json(body): Json<Value>,
+    ) -> (StatusCode, Json<Value>) {
+        let mut state = state.lock().unwrap();
+        state.2.push(body);
+        let status = StatusCode::from_u16(state.0).unwrap();
+        // The next request finds it.
+        state.1 |= state.0 == 201 || state.0 == 502;
+        (status, Json(json!({"number": 9, "message": "no"})))
+    }
+    let state: Opening = Arc::new(Mutex::new((answer, opens, vec![])));
+    let router = Router::new()
+        .route("/repos/harbor/log/pulls", get(listed).post(open))
+        .with_state(state.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    (
+        GitHub::new(&api, "harbor", "log", TOKEN.into()).unwrap(),
+        state,
+    )
+}
+
+#[tokio::test]
+async fn a_pull_request_is_opened_once_even_if_the_answer_is_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut journal = Journal::open(&dir.path().join("outward")).unwrap();
+    let offer = Offer {
+        branch: "work",
+        commit: HEAD,
+        into: "main",
+        title: "t",
+        body: "b",
+    };
+    for (answer, already, asked) in [(201, false, 1), (502, false, 1), (201, true, 0)] {
+        let (host, state) = offers(answer, already).await;
+        for _ in 0..2 {
+            let number = host.offer(&mut journal, "log", &offer).await.unwrap();
+            assert_eq!(number, 9, "{answer} {already}");
+        }
+        assert_eq!(state.lock().unwrap().2.len(), asked, "{answer} {already}");
+        assert!(journal.unsettled("log").is_empty());
+    }
+    let (host, _) = offers(422, false).await;
+    assert!(host.offer(&mut journal, "log", &offer).await.is_err());
+    assert!(journal.unsettled("log").is_empty(), "nothing was opened");
 }

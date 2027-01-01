@@ -6,6 +6,7 @@
 pub use psys_backend as backend;
 pub use psys_contract as contract;
 pub use psys_fleet as fleet;
+pub use psys_git_sync as git_sync;
 pub use psys_kit as kit;
 pub use psys_outlets as outlets;
 pub use psys_permission as permission;

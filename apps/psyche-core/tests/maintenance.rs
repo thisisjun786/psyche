@@ -3,8 +3,9 @@ use std::process::Command;
 
 use psys_ledger_pg::PostgresSeat;
 use psys_storage::{
+    forge::{Forge, Kind},
     large_files::Sha256,
-    recovery::{Ledger, forge::Forge},
+    recovery::Ledger,
 };
 use sha2::Digest;
 use std::{fs, os::unix::fs::PermissionsExt, process::Output};
@@ -158,7 +159,7 @@ async fn exercise(urls: Vec<String>) {
     assert!(!checkpoint.exists());
     fs::write(&checkpoint, saved).unwrap();
     let source: Config = urls[0].parse().unwrap();
-    let (db, driver) = source.connect(NoTls).await.unwrap();
+    let (mut db, driver) = source.connect(NoTls).await.unwrap();
     let closed = tokio::spawn(driver);
     db.batch_execute(
         "INSERT INTO psyche_seat.seats(name) VALUES ('lab');
@@ -183,7 +184,7 @@ async fn exercise(urls: Vec<String>) {
     }
     let log = Ledger::open_tracked(&root.join("ledger"), &root.join("state/checkpoint")).unwrap();
     let git = Forge::new(root.join("data/git"), log.clone());
-    git.create(&db, "lab").await.unwrap();
+    git.create(&mut db, "lab", Kind::Code, None).await.unwrap();
     let mut branch = git.checkout(&db, "lab", "main", None).await.unwrap();
     branch.write("keep", b"the original").unwrap();
     branch
@@ -191,7 +192,7 @@ async fn exercise(urls: Vec<String>) {
         .await
         .unwrap();
     branch.commit().unwrap();
-    branch.push(&db).await.unwrap();
+    branch.push(&mut db).await.unwrap();
     // The long-running schedule must fire again without a second invocation.
     let watch_config = root.join("watch.json");
     let mut watch: serde_json::Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
@@ -238,7 +239,7 @@ async fn exercise(urls: Vec<String>) {
     .unwrap();
     branch.write("keep", b"later").unwrap();
     branch.commit().unwrap();
-    branch.push(&db).await.unwrap();
+    branch.push(&mut db).await.unwrap();
     let latest = success(invoke(&["backup", "run"]));
     assert_eq!(
         success(invoke(&["backup", "list"])),

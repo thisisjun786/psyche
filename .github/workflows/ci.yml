@@ -374,6 +374,10 @@ jobs:
         run: |
           cargo test --locked -p psys --lib recovery_sessions::tests -- --include-ignored
           cargo test --locked -p psys --test maintenance -- --include-ignored
+      - name: Take issues to their merge with the built-in Git server alone
+        env:
+          PSYCHE_RECOVERY_TEST_URL: postgresql://postgres@127.0.0.1/postgres
+        run: cargo test --locked -p psys --test git -- --include-ignored
       - name: Live through a year of memories, their archive and withdrawals
         env:
           PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres

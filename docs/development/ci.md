@@ -118,7 +118,7 @@ target-specific dependencies. The showroom can depend on the engines it assemble
 
 | Package | Allowed direct workspace dependencies |
 | --- | --- |
-| `psys-types`, `psys-masking`, `psys-contract`, `psys-fleet`, `psys-mock-gateway` | None |
+| `psys-types`, `psys-masking`, `psys-contract`, `psys-fleet`, `psys-git-sync`, `psys-mock-gateway` | None |
 | `psys-storage` | `psys-contract` |
 | `psys-loop`, `psys-outlets`, `psys-method` | `psys-types` |
 | `psys-permission`, `psys-model`, `psys-behavior`, `psys-cognition`, `psys-world`, `psys-capture` | `psys-types`, `psys-outlets` |
@@ -133,9 +133,9 @@ target-specific dependencies. The showroom can depend on the engines it assemble
 | `psys-model-relay` | The contracts and `psys-model` |
 | `psys-kit` | The contracts, `psys-contract`, `psys-permission`, `psys-session-journal`, `psys-runtime` and `psys-tools`. Its tests also use `psys-world` |
 | `psys-backend` | The contracts and `psys-permission` |
-| `psys-second-core` | The contracts, `psys-session-journal`, `psys-runtime`, `psys-kit`, `psys-backend` and `psys-fleet`. Its tests also use `psys-contract` and `psys-storage` |
+| `psys-second-core` | The contracts, `psys-session-journal`, `psys-runtime`, `psys-kit`, `psys-backend` and `psys-fleet`. Its tests also use `psys-contract`, `psys-storage` and `psys-git-sync` |
 | `psys`, `psys-mind-cli` | The packages they assemble |
-| `psyche-system` | The contracts, `psys-permission`, `psys-session-journal`, `psys-kit`, `psys-backend`, `psys-fleet`, `psys-fleet-pg`, `psys-ledger-pg` and every module that has code, which it only re-exports. Its tests also use `psys-mock-gateway` |
+| `psyche-system` | The contracts, `psys-permission`, `psys-session-journal`, `psys-kit`, `psys-backend`, `psys-fleet`, `psys-fleet-pg`, `psys-git-sync`, `psys-ledger-pg` and every module that has code, which it only re-exports. Its tests also use `psys-mock-gateway` |
 
 `psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`,
 `psys-embed`, `psys-storage`, `psys-method` and `psys-runtime` never depend on one

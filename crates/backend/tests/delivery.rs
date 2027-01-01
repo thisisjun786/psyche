@@ -150,7 +150,7 @@ async fn one_id_is_one_message() {
     for _ in 0..3 {
         queued(&store, "report-1").await;
         let sent = channels.deliver(&store, "report-1", NOW).await.unwrap();
-        assert_eq!(sent.state, State::Confirmed(receipt("report-1")));
+        assert_eq!(sent.state, State::Delivered(receipt("report-1")));
         assert_eq!(sent.message, None, "the ledger keeps no second copy");
     }
     assert_eq!(post.count(), 1);
@@ -162,7 +162,7 @@ async fn one_id_is_one_message() {
     // The provider confirms again, with other details. The first receipt stays.
     let again = Sent::Delivered(receipt("other"));
     let settled = ledger.settle("report-1", 1, again, NOW).await.unwrap();
-    assert_eq!(settled.state, State::Confirmed(receipt("report-1")));
+    assert_eq!(settled.state, State::Delivered(receipt("report-1")));
     assert_eq!(ledger.notices().await.unwrap().len(), 1);
 }
 
@@ -187,7 +187,7 @@ async fn a_crash_while_sending_is_looked_up_before_any_retry() {
 
         post.turn(Line::Good);
         let done = channels.deliver(&store, "a", NOW).await.unwrap();
-        assert_eq!(done.state, State::Confirmed(receipt("a")));
+        assert_eq!(done.state, State::Delivered(receipt("a")));
         assert_eq!(post.count(), 1);
         assert_eq!(done.attempts, if arrived { 1 } else { 2 });
     }
@@ -204,7 +204,7 @@ async fn nobody_can_tell_so_a_person_decides() {
         queued(&store, id).await;
         for _ in 0..3 {
             let sent = channels.deliver(&store, id, NOW).await.unwrap();
-            assert!(matches!(sent.state, State::Unknown { .. }));
+            assert!(matches!(sent.state, State::Uncertain { .. }));
         }
     }
     assert_eq!(post.count(), 2, "no blind retry");
@@ -565,7 +565,7 @@ async fn an_inbox_of_receipts_survives_a_crash_after_every_step() {
                 ledger.enqueue("goal-7", &message, NOW).await.unwrap();
                 step().then_some(())?;
                 let done = channels.deliver(&store, "goal-7", NOW).await.unwrap();
-                assert!(matches!(done.state, State::Confirmed(_)));
+                assert!(matches!(done.state, State::Delivered(_)));
                 step().then_some(())?;
                 for notice in ledger.notices().await.unwrap() {
                     step().then_some(())?;

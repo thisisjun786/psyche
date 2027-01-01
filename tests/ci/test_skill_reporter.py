@@ -16,7 +16,7 @@ def test_skill_failure_has_signature(tmp_path, monkeypatch, case):
     workflow = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
     steps = YAML(typ="safe").load(workflow)["jobs"]["toolbox"]["steps"]
     step = next(s for s in steps if s.get("name") == "Tests of the skills")
-    test = tmp_path / "crates/method/skills/example/scripts/example.test.mjs"
+    test = tmp_path / "crates/packs/psys-pack-coding/skills/example/scripts/example.test.mjs"
     test.parent.mkdir(parents=True)
     failure = "test('skill failure', () => { throw new Error('intentional failure'); });"
     if case != "single":

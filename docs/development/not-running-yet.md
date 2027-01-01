@@ -25,7 +25,7 @@ The archive runs on macOS and ARM64 Linux only when [its workflow](../../.github
 
 ## Themis
 
-The workspace runs the method library, `crates/method/tests/layers.rs` and `crates/method/tests/shipped.rs`. No test here parses every field of a kit manifest or scenario ([#353](https://github.com/thisisjun786/psyche/issues/353)).
+The workspace runs the method library, the tests of both packs, `crates/method/tests/layers.rs` and `crates/method/tests/shipped.rs`. No test here parses every field of a kit manifest or scenario ([#353](https://github.com/thisisjun786/psyche/issues/353)).
 
 ## Atropos
 

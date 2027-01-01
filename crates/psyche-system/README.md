@@ -28,7 +28,8 @@ psyche-system = "=0.0.1-alpha.1"
 | `fleet_pg` | `psys-fleet-pg` | The PostgreSQL ledger of Phoebe's hub |
 | `tethys::ingest` | `psys-ingest` | The half of **Tethys** that reads messages in and never sends |
 | `connector_runner` | `psys-connector-runner` | Runs a connector program that the owner installed |
-| `themis` | `psys-method` | **Themis** selects reviewed methods and pins their versions |
+| `themis` | `psys-method` | **Themis** selects reviewed methods and pins their versions. It starts empty |
+| `packs::coding`, `packs::general` | `psys-pack-coding`, `psys-pack-general` | The official packs of methods, behind the features `pack-coding` and `pack-general` |
 | `rhea` | `psys-model` | **Rhea** carries model calls to the provider and account the core chose |
 
 The names of `0.0.1-alpha.1` still work and go away in `0.1.0`. `pieria`, `moirai`,
@@ -42,9 +43,15 @@ memory search stay separate: `psys-tools`, `psys-capture-pg`, `psys-ingest-pg`,
 `psys-recall-pg` and `psys-embed`.
 
 ```rust
-use psyche_system::{lachesis::Definition, themis::Library};
+use psyche_system::{
+    lachesis::Definition,
+    themis::{Library, pack::Packs},
+};
 
-let methods = Library::default();
+// No pack, no methods. A product names the ones it wants.
+assert!(Library::default().catalog("").is_empty());
+let packs = Packs::choose(&[&psys_pack_coding::PACK], ["coding"])?;
+let methods = Library::new(&packs)?;
 assert!(methods.catalog("coding").iter().any(|method| method.name == "tdd"));
 
 let harbor = Definition {
@@ -57,8 +64,10 @@ let harbor = Definition {
     rules: "Report local times.",
 };
 assert!(harbor.compile(&["tides"])?.contains("Skipper"));
-# Ok::<(), psyche_system::lachesis::Invalid>(())
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+With the feature `pack-coding` the same pack is `psyche_system::packs::coding::PACK`.
 
 [`tests/harbor.rs`](tests/harbor.rs) builds a small core with seven modules
 and runs two conversations. The same core borrows habits, contact limits, quiet

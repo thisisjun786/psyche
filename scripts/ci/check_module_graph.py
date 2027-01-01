@@ -31,6 +31,7 @@ EXPECTED_MODULES = frozenset({
     "ingest",
     "method-engine",
     "mock-gateway",
+    "packs",
     "postgres-ingest",
     "postgres-seat",
     "second-core",

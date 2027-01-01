@@ -403,7 +403,7 @@ fn worker_receives_just_its_kit_and_authorized_tools() {
         fs::write(
             product.join("product.yaml"),
             format!(
-                "format: unstable-1\nname: Desk\nmade_for: {}\n",
+                "format: unstable-1\nname: Desk\nmade_for: {}\npacks: [coding, general]\n",
                 env!("CARGO_PKG_VERSION")
             ),
         )

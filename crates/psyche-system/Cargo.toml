@@ -12,6 +12,12 @@ keywords = ["agent", "llm", "memory", "runtime", "psyche"]
 categories = ["artificial-intelligence", "asynchronous"]
 publish = true
 
+[features]
+# The official packs. A core that is built with one still offers it only to the
+# products that name it under `packs:`.
+pack-coding = ["dep:psys-pack-coding"]
+pack-general = ["dep:psys-pack-general"]
+
 [dependencies]
 psys-backend.workspace = true
 psys-behavior.workspace = true
@@ -29,6 +35,8 @@ psys-ledger-pg.workspace = true
 psys-method.workspace = true
 psys-model.workspace = true
 psys-outlets = { workspace = true, features = ["requests"] }
+psys-pack-coding = { workspace = true, optional = true }
+psys-pack-general = { workspace = true, optional = true }
 psys-permission.workspace = true
 psys-runtime.workspace = true
 psys-session-journal.workspace = true
@@ -39,8 +47,13 @@ psys-world.workspace = true
 [dev-dependencies]
 futures-util = "0.3"
 psys-mock-gateway = { path = "../mock-gateway" }
+psys-pack-coding = { path = "../packs/psys-pack-coding" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[[test]]
+name = "packs"
+required-features = ["pack-coding", "pack-general"]

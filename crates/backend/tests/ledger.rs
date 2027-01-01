@@ -245,9 +245,9 @@ fn no_order_of_events_sends_twice_or_after_a_cancel_or_changed_words() {
                     let done = block(ledger.cancel(id, NOW));
                     let expected = match before {
                         None => Err(Error::NoSuch),
-                        Some(State::InFlight) => Err(Error::InFlight),
-                        Some(State::Unknown { .. }) => Err(Error::CheckFirst),
-                        Some(State::Pending | State::Cancelled) => Ok(State::Cancelled),
+                        Some(State::Dispatching) => Err(Error::InFlight),
+                        Some(State::Uncertain { .. }) => Err(Error::CheckFirst),
+                        Some(State::Planned | State::Cancelled) => Ok(State::Cancelled),
                         Some(State::Failed { retry_ms, .. }) if retry_ms.is_some() => {
                             Ok(State::Cancelled)
                         }
@@ -310,7 +310,7 @@ fn no_order_of_events_sends_twice_or_after_a_cancel_or_changed_words() {
                 if ended || dead.contains_key(id) {
                     assert_eq!(*dead.entry(id).or_insert(sent), sent, "seed {seed}: {id}");
                 }
-                if matches!(own.state, State::Confirmed(_)) {
+                if matches!(own.state, State::Delivered(_)) {
                     assert!(sent > 0, "seed {seed}: a receipt without a message");
                 }
             }
@@ -328,7 +328,7 @@ fn no_order_of_events_sends_twice_or_after_a_cancel_or_changed_words() {
         }
         for id in ["a", "b", "c"] {
             let name = match block(ledger.get(id)).unwrap().map(|own| own.state) {
-                Some(State::Confirmed(_)) => "confirmed",
+                Some(State::Delivered(_)) => "confirmed",
                 Some(State::Cancelled) => "cancelled",
                 Some(State::Altered { .. }) => "altered",
                 Some(State::Failed { .. }) => "failed",
@@ -389,7 +389,7 @@ fn a_cancelled_delivery_leaves_no_words_and_keeps_its_id() {
     block(ledger.cancel("b", NOW)).unwrap();
     let late = Sent::Delivered(receipt("b"));
     let end = state(block(ledger.settle("b", 1, late, NOW)));
-    assert_eq!(end, State::Confirmed(receipt("b")));
+    assert_eq!(end, State::Delivered(receipt("b")));
     assert_eq!(world.count("b"), 1);
 }
 
@@ -434,7 +434,7 @@ fn the_ledger_can_refer_to_words_it_never_holds() {
 
     world.keep("note-1", words);
     let done = state(block(channels.deliver(&store, "sent", NOW)));
-    assert_eq!(done, State::Confirmed(receipt("sent")));
+    assert_eq!(done, State::Delivered(receipt("sent")));
     assert_eq!(world.arrived.lock().unwrap()[0].1, words);
     world.keep("note-1", "Rin asked about nothing");
     let done = state(block(channels.deliver(&store, "changed", NOW)));
@@ -475,7 +475,7 @@ fn words_withdrawn_or_changed_during_a_look_up_are_not_sent_again() {
         block(ledger.enqueue("a", &message, NOW)).unwrap();
         *world.line.lock().unwrap() = Line::LosesMessage;
         let lost = state(block(channels.deliver(&store, "a", NOW)));
-        assert!(matches!(lost, State::Unknown { .. }));
+        assert!(matches!(lost, State::Uncertain { .. }));
         *world.line.lock().unwrap() = Line::Good;
         *world.meanwhile.lock().unwrap() = Some(happens);
         let end = state(block(channels.deliver(&store, "a", NOW)));

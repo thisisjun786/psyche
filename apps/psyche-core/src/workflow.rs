@@ -5,6 +5,7 @@
 use crate::lines::door_skills;
 use crate::protocol::{MapAction, SkillView, WorkMode};
 use psys_kit::hands::PlanMode;
+use psys_method::pack::Packs;
 use psys_method::{Asset, Layer, Library, Package, Publisher};
 use psys_runtime::{Error, Live};
 use psys_types::{Door, Note, Seen};
@@ -39,6 +40,8 @@ pub(crate) fn mode_note(mode: WorkMode) -> (&'static str, &'static str) {
 pub(crate) struct Workflow {
     pub plan: PlanMode,
     pub folder: PathBuf,
+    /// The packs of the product that this session runs.
+    pub packs: Packs,
 }
 
 impl Workflow {
@@ -67,7 +70,7 @@ impl Workflow {
     }
 
     pub fn skills(&self) -> (Vec<SkillView>, u64) {
-        let (library, skipped) = library(&self.folder);
+        let (library, skipped) = library(&self.packs, &self.folder);
         let mut offered = library.offered(DOMAIN);
         // The doors come first, in the order work goes through them.
         offered.sort_by_key(|skill| {
@@ -91,7 +94,7 @@ impl Workflow {
     /// not lift a restriction.
     pub async fn use_skill(&self, live: &Live, name: &str) -> Result<Added, Error> {
         const UNKNOWN: Error = Error::Invalid("Unknown skill. Use /skills to list them.");
-        let library = library(&self.folder).0;
+        let library = library(&self.packs, &self.folder).0;
         let find = |name: &str| library.on_request(DOMAIN, name).map_err(|_| UNKNOWN);
         let door = door_skills(name);
         let (base, playbook) = match (door, name.split_once('/')) {
@@ -166,11 +169,11 @@ async fn add(live: &Live, name: &str, text: String) -> Result<(), Error> {
     live.add_note(name.into(), note).await
 }
 
-/// The bundled skills and the project's own, which win over a bundled skill of
+/// The skills of the chosen packs and the project's own, which win over one of
 /// the same name. Nothing loads before the person asks for it, and the list and
 /// the receipt mark a project's skill. Also count the folders without a valid one.
-fn library(folder: &Path) -> (Library, u64) {
-    let mut library = Library::default();
+fn library(packs: &Packs, folder: &Path) -> (Library, u64) {
+    let mut library = Library::new(packs).expect("the packs in this program are valid");
     let mut skipped = 0;
     for name in folders(folder) {
         let path = folder.join(SKILLS).join(&name);
@@ -267,6 +270,7 @@ mod tests {
         let workflow = Workflow {
             plan: PlanMode::default(),
             folder: dir.path().join("work"),
+            packs: crate::packs::choose(&["coding".into()]).unwrap(),
         };
         let (skills, skipped) = workflow.skills();
         let project: Vec<_> = skills.iter().filter(|s| s.project).collect();
@@ -282,7 +286,7 @@ mod tests {
         for name in ["aim", "devkit", "interrogate", "swarm"] {
             assert!(skills.iter().any(|s| s.name == name && !s.project));
         }
-        let (library, _) = library(&workflow.folder);
+        let (library, _) = library(&workflow.packs, &workflow.folder);
         for name in ["tdd", "arena"] {
             let skill = library.on_request(DOMAIN, name).unwrap();
             assert_eq!(skill.layer(), Layer::Team);
@@ -330,7 +334,7 @@ mod tests {
         symlink("../.claude/skills", project.join(SKILLS)).unwrap();
 
         assert_eq!(folders(project), ["audit", "deploy", "notes"]);
-        let (library, skipped) = library(project);
+        let (library, skipped) = library(&Packs::default(), project);
         assert_eq!(skipped, 0);
         for name in ["audit", "deploy", "notes"] {
             let skill = library.on_request(DOMAIN, name).unwrap();

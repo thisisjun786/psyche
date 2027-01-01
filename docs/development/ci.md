@@ -152,7 +152,7 @@ the check against temporary Cargo workspaces.
 `cargo tree` what each one links. Without features that is the Core Slot and Icarus and
 nothing else. Every other package has to be optional behind the feature of its role, and
 `full` and `pg` have to name all of theirs. Add a new library package to the umbrella with
-its feature, and a new module to `MODULES` in the script.
+its feature, and a new module to `MODULES` in the script. `Checks` runs this on every change.
 
 With `--build` it also type-checks no features, `tools`, `pg`, `surface-browser`, each
 pack, `full`, and the system without each module in turn. Cargo resolves each of them

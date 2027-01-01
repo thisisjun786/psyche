@@ -122,6 +122,8 @@ jobs:
       - name: No engine reads the projection of another
         run: python3 scripts/ci/check_projections.py
       - run: rustup toolchain install
+      - name: Each feature of the umbrella links only its own parts
+        run: python3 scripts/ci/check_umbrella.py
       - name: Validate the design map and a temporary render
         run: bash scripts/ci/check_design_map.sh
       - name: Tests of the scripts
@@ -216,8 +218,6 @@ jobs:
       - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: nextest
-      - name: Link only what a feature asks for
-        run: python3 scripts/ci/check_umbrella.py
       - name: Lint the parts without their options
         run: |
           for package in psys-backend psys-kit psys-second-core psyche-system; do

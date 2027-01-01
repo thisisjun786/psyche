@@ -635,6 +635,26 @@ impl LargeFiles {
         }
     }
 
+    /// When an object last arrived, in seconds since 1970. `None` if it is not there or the store does not say.
+    pub async fn modified(
+        &self,
+        bucket: Bucket,
+        sha256: &Sha256,
+    ) -> Result<Option<i64>, LargeFilesError> {
+        match &self.backend {
+            Backend::S3(s3) => s3.modified(bucket, sha256).await,
+            Backend::BuiltIn(built_in) => match fs::metadata(built_in.object(bucket, sha256)).await
+            {
+                Ok(kept) => {
+                    let since = kept.modified()?.duration_since(std::time::UNIX_EPOCH);
+                    Ok(since.ok().map(|since| since.as_secs().cast_signed()))
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(error.into()),
+            },
+        }
+    }
+
     pub async fn delete(&self, bucket: Bucket, key: &str) -> Result<(), LargeFilesError> {
         match &self.backend {
             Backend::S3(s3) => s3.delete(bucket, key).await,
@@ -650,6 +670,29 @@ impl LargeFiles {
 }
 
 impl S3 {
+    async fn modified(
+        &self,
+        bucket: Bucket,
+        sha256: &Sha256,
+    ) -> Result<Option<i64>, LargeFilesError> {
+        let url = self.sign(
+            "HEAD",
+            self.address.object(bucket, &sha256.to_string()),
+            &[],
+        );
+        let answer = self.client.head(url).send().await?;
+        if answer.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let answer = answer.error_for_status()?;
+        let modified = answer
+            .headers()
+            .get("last-modified")
+            .and_then(|value| value.to_str().ok());
+        let modified = modified.and_then(|text| chrono::DateTime::parse_from_rfc2822(text).ok());
+        Ok(modified.map(|at| at.timestamp()))
+    }
+
     async fn holds(
         &self,
         bucket: Bucket,

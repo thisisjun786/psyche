@@ -286,7 +286,15 @@ impl Catalog {
             // Someone took hold of it since the list was made.
             let sql = "SELECT FROM psyche_files.objects WHERE bucket='files' AND sha256=$1 LIMIT 1";
             let named = tx.query_opt(sql, &[&name]).await?.is_some();
-            if !named && self.files.delete_if_unpinned(Bucket::Files, &name).await? {
+            if named {
+                continue;
+            }
+            // It arrived again since the list was made, and its row is still to come.
+            let modified = self.files.modified(Bucket::Files, &sha256).await?;
+            if modified.is_some_and(|at| at >= before.cast_signed()) {
+                continue;
+            }
+            if self.files.delete_if_unpinned(Bucket::Files, &name).await? {
                 // Ending here instead leaves released rows, which the next call reads again.
                 tx.commit().await?;
                 removed.push(sha256);

@@ -43,6 +43,13 @@ async fn contract(store: LargeFiles, damage: impl Fn(&Sha256, Option<Vec<u8>>)) 
         let (sha256, size) = store.add(Bucket::Files, &mut parts(&bytes)).await.unwrap();
         assert_eq!((sha256, size), (sha_of(&bytes), bytes.len() as u64));
         assert!(store.holds(Bucket::Files, &sha256, size).await.unwrap());
+        let now = std::time::UNIX_EPOCH
+            .elapsed()
+            .unwrap()
+            .as_secs()
+            .cast_signed();
+        let modified = store.modified(Bucket::Files, &sha256).await.unwrap();
+        assert!(modified.is_some_and(|at| (now - 60..=now + 1).contains(&at)));
         assert_eq!(read(&store, &sha256, size).await.unwrap(), bytes);
         // The same content again is the same object.
         let again = store.add(Bucket::Files, &mut parts(&bytes)).await.unwrap();

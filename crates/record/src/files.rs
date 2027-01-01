@@ -338,6 +338,14 @@ impl Vault {
         Ok((sha256, arriving.size))
     }
 
+    /// Whether the original is here and matches its hash.
+    pub fn intact(&self, sha256: &str) -> io::Result<bool> {
+        let Some(file) = self.open(sha256)? else {
+            return Ok(false);
+        };
+        Ok(read(file, |_| ())? == sha256)
+    }
+
     /// Start to read an original. `None` if it is not here.
     pub fn leave(&self, file: &FileRef) -> io::Result<Option<Leaving>> {
         let Some(found) = self.open(&file.sha256)? else {

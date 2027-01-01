@@ -163,7 +163,12 @@ impl Files for Shelf {
             let wanted = file.clone();
             let (here, shared) = pool::run(journal, move |journal| {
                 let vault = Vault::beside(&journal.path);
-                Ok((vault.leave(&wanted).map_err(unsure)?, journal.library()))
+                let shared = journal.library();
+                // Find out now whether the library has to stand in.
+                if shared.is_some() && !vault.intact(&wanted.sha256).map_err(unsure)? {
+                    return Ok((None, shared));
+                }
+                Ok((vault.leave(&wanted).map_err(unsure)?, shared))
             })
             .await?;
             if let Some(leaving) = here {

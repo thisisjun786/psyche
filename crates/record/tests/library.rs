@@ -303,4 +303,15 @@ async fn the_library_takes_new_originals_and_the_journals_decide_which_stay() {
     for (file, bytes) in [(&before, film(1)), (&after, film(2))] {
         assert_eq!(read(&session, file).await.unwrap(), bytes);
     }
+
+    // The library stands in for a damaged original beside the journals.
+    let mut paths = walk(root.path());
+    paths.retain(|path| path.ends_with(&before.sha256));
+    std::fs::write(&paths[0], film(7)).unwrap();
+    assert!(read(&session, &before).await.is_none());
+    let owner = key("ann", "old").owner;
+    let cut = Box::new(Cut(film(1), 9_000));
+    let part = shared.of(&owner);
+    part.add("a.mp4", "video/mp4", cut).await.unwrap();
+    assert_eq!(read(&session, &before).await.unwrap(), film(1));
 }

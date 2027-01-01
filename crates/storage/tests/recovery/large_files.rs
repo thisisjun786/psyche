@@ -210,6 +210,42 @@ async fn only_what_nobody_held_for_a_week_is_removed() {
 }
 
 #[tokio::test]
+async fn a_file_that_arrives_again_during_a_collection_stays() {
+    databases(|mut db, _, dir| async move {
+        let catalog = Arc::new(catalog(&db, &dir.0).await);
+        let chat = holder(Kind::Conversation, "ann", "chat");
+        let sha256 = add(&catalog, chat, b"again").await;
+        catalog.keep(chat, &[]).await.unwrap();
+        age(&db, &dir.0, WEEK * 2).await;
+        // Hold the collection back after it made its list.
+        let gate = db.transaction().await.unwrap();
+        gate.batch_execute("SELECT pg_advisory_xact_lock_shared(1886615909, 1818649957)")
+            .await
+            .unwrap();
+        let collecting = Arc::clone(&catalog);
+        let collecting =
+            tokio::spawn(async move { collecting.collect(&HashSet::new()).await.unwrap() });
+        let waits = "SELECT EXISTS (SELECT FROM pg_locks WHERE locktype='advisory' AND NOT granted
+            AND database=(SELECT oid FROM pg_database WHERE datname=current_database()))";
+        while !gate.query_one(waits, &[]).await.unwrap().get::<_, bool>(0) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let files = catalog.files();
+        files
+            .add(Bucket::Files, &mut pieces(b"again"[..].into()))
+            .await
+            .unwrap();
+        gate.commit().await.unwrap();
+        assert!(collecting.await.unwrap().is_empty());
+        let again = [(sha256, 5)];
+        let record = catalog.record(chat, About::default(), &again);
+        record.await.unwrap();
+        assert_eq!(read(&catalog, "ann", &sha256).await.unwrap(), b"again");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_backup_carries_the_held_files_and_protects_what_products_point_to() {
     databases(|mut db, mut target, dir| async move {
         let (log, _, hashes) = seed(&mut db, &dir).await;
@@ -344,6 +380,37 @@ async fn history_keeps_three_lines_for_a_large_file_and_every_read_gives_its_byt
         plan.restore(&mut target, &set, &dest, log).await.unwrap();
         let restored = dest.join("files").join(sha256.to_string());
         assert_eq!(&fs::read(restored).unwrap(), film);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_withdrawn_large_file_cannot_come_back_by_any_way_of_writing() {
+    databases(|mut db, target, dir| async move {
+        let repo = repo(&mut db, &target, &dir).await;
+        let work = main(&repo, &db).await;
+        let film = &repo.film;
+        work.write_from(&db, "film", film, "one", "message")
+            .await
+            .unwrap();
+        let log = repo.forge.ledger();
+        log.withdraw(&log.id().to_string(), "one", "message")
+            .unwrap();
+        let work = main(&repo, &db).await;
+        let text = format!(
+            "large-file 1\nsha256 {}\nsize {}\n",
+            repo.sha256,
+            film.len()
+        );
+        assert!(work.write("film", film).is_err());
+        assert!(work.write("film", text.as_bytes()).is_err());
+        let outside = dir.0.join("outside");
+        fs::write(&outside, film).unwrap();
+        assert!(work.write_file("film", &outside).is_err());
+        let mut other = film.clone();
+        other[0] ^= 1;
+        fs::write(&outside, other).unwrap();
+        work.write_file("film", &outside).unwrap();
     })
     .await;
 }

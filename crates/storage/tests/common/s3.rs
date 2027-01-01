@@ -33,7 +33,14 @@ async fn read(State(objects): State<Objects>, Path(key): Path<String>) -> Respon
     let sum: Vec<u8> = (0..32)
         .map(|at| u8::from_str_radix(&key[at * 2..at * 2 + 2], 16).unwrap())
         .collect();
+    let since = kept.modified.duration_since(SystemTime::UNIX_EPOCH);
+    let modified = i64::try_from(since.unwrap().as_secs()).unwrap();
+    let modified = chrono::DateTime::from_timestamp(modified, 0).unwrap();
     let headers = [
+        (
+            "last-modified",
+            modified.to_rfc2822().replace("+0000", "GMT"),
+        ),
         ("x-amz-checksum-sha256", STANDARD.encode(sum)),
         ("content-length", kept.bytes.len().to_string()),
     ];

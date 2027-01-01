@@ -240,6 +240,18 @@ impl Settings {
             ["restore", id, dest] => {
                 let dest = Path::new(dest);
                 sets.verify(id).await?;
+                // The folder is complete before an external store has its files.
+                // Until then the same command goes on with them.
+                let external = files.streamed().is_none();
+                let pending = self.state.join("large-files-pending");
+                let this = format!("{id}\n{}", std::path::absolute(dest)?.display());
+                let going_on = external
+                    && dest.try_exists()?
+                    && !dest.join(".psyche-restore-pending").try_exists()?
+                    && fs::read_to_string(&pending).is_ok_and(|text| text == this);
+                if going_on {
+                    return send(dest, &files, &pending).await;
+                }
                 if dest.try_exists()? && !dest.join(".psyche-restore-pending").try_exists()? {
                     return Err("restore requires a new folder".into());
                 }
@@ -248,19 +260,34 @@ impl Settings {
                     offline(&client(&live).await?).await?;
                 }
                 let (_lease, mut target) = target(!dest.try_exists()?).await?;
-                sets.restore(&mut target, id, dest).await?;
-                if files.streamed().is_none() {
-                    // The set brought its files back to the folder. The external
-                    // store can have lost some since.
-                    LargeFiles::built_in(dest.to_owned())
-                        .copy_missing(&files)
-                        .await?;
+                if external {
+                    let mut note = File::create(&pending)?;
+                    note.write_all(this.as_bytes())?;
+                    note.sync_all()?;
                 }
-                Ok("restored; delivery paused. Run psyche restore inspect before enabling delivery".into())
+                sets.restore(&mut target, id, dest).await?;
+                if external {
+                    return send(dest, &files, &pending).await;
+                }
+                Ok(RESTORED.into())
             }
             _ => Err("invalid maintenance command; see psyche --help".into()),
         }
     }
+}
+
+const RESTORED: &str =
+    "restored; delivery paused. Run psyche restore inspect before enabling delivery";
+
+/// A set brings its files back to the folder. Send the external store those it
+/// has lost since.
+async fn send(dest: &Path, files: &LargeFiles, pending: &Path) -> Result<String> {
+    let restored = LargeFiles::built_in(dest.to_owned());
+    restored.copy_missing(files).await.map_err(|error| {
+        format!("restored, but the external store lacks files; run the same command again: {error}")
+    })?;
+    fs::remove_file(pending)?;
+    Ok(RESTORED.into())
 }
 
 /// Remove large files that nothing has named for a week.

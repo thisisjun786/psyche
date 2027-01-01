@@ -10,7 +10,7 @@ use super::{
 use crate::recovery::{Error, Result};
 use std::{
     fs,
-    io::Read as _,
+    io::Read,
     path::{Path, PathBuf},
 };
 use tokio::io::AsyncWriteExt as _;
@@ -136,8 +136,7 @@ impl Worktree {
             return Err(Error::Ledger);
         }
         if self.large(bytes.len() as u64) {
-            let pointer = self.staged().add(bytes)?;
-            return self.place(file_name, pointer.text().as_bytes());
+            return self.point(file_name, bytes, guard);
         }
         self.place(file_name, bytes)
     }
@@ -160,9 +159,21 @@ impl Worktree {
             (&source).read_to_end(&mut bytes)?;
             return self.save(file_name, &bytes, &guard);
         }
-        let pointer = self.staged().add(source)?;
+        self.point(file_name, source, &guard)
+    }
+
+    /// Keep the bytes beside the worktree and put a pointer in their place. Both
+    /// the whole content and its pointer can have been withdrawn.
+    fn point(&self, file_name: &str, bytes: impl Read, guard: &Locked) -> Result<()> {
+        let staged = self.staged();
+        let pointer = staged.add(bytes)?;
+        let (sha256, size) = pointer.stored().ok_or_else(super::invalid)?;
+        let kept = staged.0.join(sha256.to_string());
+        let mut start = Vec::new();
+        fs::File::open(&kept)?.take(64).read_to_end(&mut start)?;
         let text = pointer.text();
-        if guard.blocked.contains(text.as_bytes()) {
+        if guard.blocked.is(&start, size, sha256) || guard.blocked.contains(text.as_bytes()) {
+            fs::remove_file(kept)?;
             return Err(Error::Ledger);
         }
         self.place(file_name, text.as_bytes())

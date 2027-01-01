@@ -72,6 +72,16 @@ enum Target {
     Person,
 }
 
+/// What a provider knows a conversation of this folder by.
+pub(crate) fn affinity(dir: &Path, name: &str) -> std::io::Result<String> {
+    let hash = Sha256::new()
+        .chain_update(dir.canonicalize()?.as_os_str().as_encoded_bytes())
+        .chain_update([0])
+        .chain_update(name.as_bytes())
+        .finalize();
+    Ok(base16ct::lower::encode_string(&hash))
+}
+
 impl PeerPolicy {
     async fn bind(
         self,
@@ -990,6 +1000,7 @@ impl Backend for App {
             corpus,
             db,
             place,
+            collection: _,
         } = rt
             .block_on(crate::seat::select_for_chat(
                 dir,
@@ -1304,18 +1315,14 @@ impl Backend for App {
                 external.read_only(),
             ),
         };
-        let affinity = Sha256::new()
-            .chain_update(dir.canonicalize()?.as_os_str().as_encoded_bytes())
-            .chain_update([0])
-            .chain_update(opening.affinity.name.as_bytes())
-            .finalize();
-        let affinity = base16ct::lower::encode_string(&affinity);
+        let affinity = affinity(dir, &opening.affinity.name)?;
         let windows = windows.through(routes.chat.as_ref());
         let tiers = Arc::new(tiers::Tiers::open(dir, &key, routes, &affinity)?);
         let collection = corpus.map(crate::corpus::Collection::new);
         let witness = collection
             .as_ref()
             .map(|all| all.witness(&key, &items, &db));
+        let recalled = witness.clone().map(crate::corpus::recall::Recall);
         let judgments = dedicated.map(|gateway| {
             Arc::new(judgments::route(
                 gateway,
@@ -1728,11 +1735,18 @@ impl Backend for App {
                 crate::memory::workspace::scope(&db, &opening.grant.folder, originals.clone())
                     .ok_or_else(|| Failure::new(Exit::Session, "session has no folder"))?;
             if switch_or("PSYCHE_MIND", true)? {
-                let own = |remote| {
+                let watched = |models, embed, local| match &recalled {
+                    Some(told) => told.watch(models, embed, local),
+                    None => models,
+                };
+                let own = |remote: Option<Arc<dyn psys_outlets::embed::Embed>>| {
+                    use crate::{corpus::recall::LOCAL, opengateway::ACCOUNT};
+                    let embed = if remote.is_some() { ACCOUNT } else { LOCAL };
                     // A typed judge takes the place of the local one.
                     let local = RecallModels::local(judgments.is_none(), remote)?;
+                    let local = watched(local, Some(embed), Some(LOCAL));
                     Ok::<_, Failure>(match crate::stencil::pass().zip(pass_judge.clone()) {
-                        Some((pass, judge)) => pass.rerank(local, judge),
+                        Some((pass, judge)) => pass.rerank(local, judge, recalled.clone()),
                         None => local,
                     })
                 };
@@ -1748,7 +1762,8 @@ impl Backend for App {
                 };
                 let chosen = remote.is_some();
                 let mut models = match &self.models {
-                    Some(models) => models.clone(),
+                    // The host does not say over which connection they answer.
+                    Some(models) => watched(models.clone(), None, None),
                     None => own(remote)?,
                 };
                 let mut kept = attach(&models);

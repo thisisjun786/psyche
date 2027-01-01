@@ -76,6 +76,8 @@ const SOURCES: &[Source] = &[
         Some(crate::git::HELP), &[]),
     ("git/setup", "the Git server step by step, and GitHub",
         None, &["Repositories on this computer"]),
+    ("corpus", "commands for training files of what was collected",
+        Some(crate::corpus::command::HELP), &[]),
     ("recovery", "back up and restore",
         None, &["Recover a PostgreSQL installation"]),
     ("recovery/update", "update and go back",

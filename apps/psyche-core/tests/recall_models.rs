@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Recall by meaning, end to end. Settings come from the environment, so a
 //! host with scripted models runs in a child process.
+#[path = "support/database.rs"]
+mod database;
 #[allow(dead_code)]
 mod support;
 
-use psys::{cli, live::App, models::RecallModels, program};
+use psys::{cli, corpus::command::replay, live::App, models::RecallModels, program};
 use psys_cognition::mind::ports::{Embed, Judge, PortError, Use};
+use psys_corpus::export::{Found, Originals};
+use psys_corpus_pg::{Archive, PgCorpus};
 use psys_embed::{DEFAULT_EMBED, DEFAULT_JUDGE};
-use psys_outlets::{BoxFuture, Cancel};
+use psys_outlets::{BoxFuture, Cancel, Ranked, Rerank, corpus::Original, outlets::SourceRef};
 use serde_json::{Value, json};
 use std::{
     path::Path,
@@ -85,6 +89,9 @@ impl Embed for Scripted {
 }
 
 impl Judge for Scripted {
+    fn name(&self) -> Option<&str> {
+        Some("scripted-judge")
+    }
     fn score<'a>(
         &'a self,
         question: &'a str,
@@ -146,12 +153,20 @@ fn done() -> String {
     format!("data: {event}\n\n")
 }
 
-struct Home(tempfile::TempDir);
+/// The folder and the address of its PostgreSQL, if it has one.
+struct Home(tempfile::TempDir, Option<String>);
 
 impl Home {
     /// Three earlier conversations, one line each.
     fn new() -> Self {
-        let home = Self(tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap());
+        Self::over(None)
+    }
+
+    fn over(address: Option<String>) -> Self {
+        let home = Self(
+            tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap(),
+            address,
+        );
         std::fs::create_dir(home.path().join("work")).unwrap();
         for (i, text) in [MEMORY, DISTRACTOR, UNRELATED].into_iter().enumerate() {
             let mut command = support::binary();
@@ -170,6 +185,7 @@ impl Home {
         // The background worker may also ask. It gets no usable answer.
         let gateway = Gateway::routed(1000, |_| Some(done()));
         let output = command
+            .envs(self.1.iter().map(|url| ("PSYCHE_SEAT_POSTGRES", url)))
             .current_dir(self.path().join("work"))
             .env("PSYCHE_HOME", self.path())
             .env("PSYCHE_FORMAT", "openai-responses")
@@ -247,6 +263,118 @@ fn vectors_find_and_the_judge_orders_what_shared_words_miss() {
         sent.contains(MEMORY) && !sent.contains(DISTRACTOR),
         "{sent}"
     );
+}
+
+/// A reranking model of this computer that likes short memories.
+struct Short;
+
+impl Rerank for Short {
+    fn name(&self) -> &str {
+        "short"
+    }
+    fn cap(&self) -> usize {
+        32
+    }
+    fn reads(&self, _: &str, _: &[String]) -> bool {
+        true
+    }
+    fn rerank<'a>(
+        &'a self,
+        _: &'a str,
+        documents: &'a [String],
+        _: Option<usize>,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<Ranked>, PortError>> {
+        let places = documents.iter().enumerate();
+        let ranked = places.map(|(index, text)| Ranked {
+            index,
+            score: -(text.len() as f32),
+        });
+        let ranked = ranked.collect();
+        Box::pin(async { Ok(ranked) })
+    }
+}
+
+/// Every address still has something, which no ranking needs the words of.
+struct Standing;
+
+impl Originals for Standing {
+    fn find<'a>(&'a self, _: Original, _: &'a SourceRef) -> BoxFuture<'a, Found> {
+        Box::pin(async { Found::Here })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires PostgreSQL"]
+async fn what_recall_asks_its_models_is_collected_and_can_be_run_again() {
+    database::database("recall", |url| async move {
+        let address = url.clone();
+        let asked = move || Home::over(Some(address)).ask("embed,judge");
+        let (sent, log) = tokio::task::spawn_blocking(asked).await.unwrap();
+        assert!(sent.contains(MEMORY), "{sent} {log}");
+        let db = database::connect(&url).await;
+        let embedded = "SELECT count(*) FROM psyche_corpus.steps WHERE kind='embedding'
+            AND module='rhea' AND model='scripted' AND outcome='done' AND body->>'purpose'=";
+        for purpose in ["'stored'", "'asked'"] {
+            let sql = format!("{embedded}{purpose}");
+            assert!(database::number(&db, &sql).await > 0, "{purpose}");
+        }
+        let row = db
+            .query_one(
+                "SELECT s.route, s.model, s.body, e.kind, e.id,
+                    (SELECT convert_from(b.content, 'UTF8') FROM psyche_corpus.refs r
+                     JOIN psyche_corpus.blobs b ON b.sha256=r.blob
+                     WHERE r.step=s.id AND r.role='query'),
+                    (SELECT count(*) FROM psyche_corpus.refs r
+                     WHERE r.step=s.id AND r.role='candidate'),
+                    (SELECT count(*) FROM psyche_corpus.refs r
+                     WHERE r.step=s.id AND r.role='made_from' AND r.store='session')
+                 FROM psyche_corpus.steps s JOIN psyche_corpus.episodes e ON e.id=s.episode
+                 WHERE s.kind='ranking' AND s.module='rhea' LIMIT 1",
+                &[],
+            )
+            .await
+            .unwrap();
+        // The host handed the model over and did not say how it is reached.
+        let (route, model): (&str, &str) = (row.get(0), row.get(1));
+        assert_eq!((route, model), ("unrecorded", "scripted-judge"));
+        let body: Value = row.get(2);
+        let candidates: i64 = row.get(6);
+        let scores = body["scores"].as_array().unwrap();
+        assert_eq!(i64::try_from(scores.len()).unwrap(), candidates);
+        assert!(scores.contains(&json!(1.0)) && scores.contains(&json!(0.0)));
+        assert_eq!(row.get::<_, &str>(3), "conversation");
+        assert_eq!(row.get::<_, &str>(5), QUESTION);
+        assert!(row.get::<_, i64>(7) > 0);
+        let first: String = row.get(4);
+
+        let ledger = "SELECT coalesce(sum(pg_total_relation_size(c.oid)), 0)::bigint
+            FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname='psyche_seat' AND c.relkind='r'";
+        let before = database::number(&db, ledger).await;
+        let (config, _) = psys_ledger_pg::local_config(&url).unwrap();
+        let mut archive = Archive::open(&config).await.unwrap();
+        let store = PgCorpus::new(config);
+        let pilot = ("pilot", 3);
+        let done = replay(&mut archive, &store, &Standing, pilot, &Short).await;
+        let done = done.ok().unwrap();
+        assert!(done.episodes == 1 && done.rankings > 0, "{done:?}");
+        assert_eq!(database::number(&db, ledger).await, before);
+        let row = db
+            .query_one(
+                "SELECT DISTINCT e.replay_of, e.generation, e.origin, s.route, s.model
+                 FROM psyche_corpus.episodes e JOIN psyche_corpus.steps s ON s.episode=e.id
+                 WHERE e.replay_of IS NOT NULL",
+                &[],
+            )
+            .await
+            .unwrap();
+        assert_eq!(row.get::<_, String>(0), first);
+        assert_eq!(row.get::<_, i32>(1), 1);
+        let said: [&str; 3] = [row.get(2), row.get(3), row.get(4)];
+        assert_eq!(said, ["replay", "local", "short"]);
+    })
+    .await;
 }
 
 #[test]

@@ -204,6 +204,9 @@ Rate the last answer of a conversation, if PostgreSQL keeps its records:
                                The latest conversation unless --session names one.
                                Rating it again replaces the earlier rating
 
+Take out what was collected for training, run it again or delete it:
+  psyche corpus --help
+
 Run only:
   --wait-engines               Wait for the selected engines before exiting
   --jsonl                      Stream events instead of printing the answer text
@@ -376,7 +379,7 @@ fn session_name(s: String) -> Result<String, &'static str> {
     Ok(s)
 }
 
-const COMMANDS: [&str; 36] = [
+const COMMANDS: [&str; 37] = [
     "guide",
     "chat",
     "run",
@@ -413,6 +416,7 @@ const COMMANDS: [&str; 36] = [
     "originals",
     "mail",
     "feedback",
+    "corpus",
 ];
 
 /// The help for a command line that asks for it. A person asks before anything
@@ -434,6 +438,9 @@ pub fn help(args: &[String]) -> Option<&'static str> {
     }
     if command == "hub" {
         return rest.iter().any(asks).then_some(crate::hub::HELP);
+    }
+    if command == "corpus" {
+        return (rest.is_empty() || rest.iter().any(asks)).then_some(crate::corpus::command::HELP);
     }
     let grouped = [
         "guide",

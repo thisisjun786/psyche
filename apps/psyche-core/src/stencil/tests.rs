@@ -194,7 +194,7 @@ mod reranking {
             judge: local,
             ..RecallModels::default()
         };
-        pass.rerank(models, judge).judge.unwrap()
+        pass.rerank(models, judge, None).judge.unwrap()
     }
 
     /// Scores that count for `left` more, or for an unknown time.

@@ -310,6 +310,7 @@ struct Member {
     parent: u32,
     group: u32,
     /// Names the process together with its number. 0 where unknown.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     start: u64,
     marked: bool,
 }

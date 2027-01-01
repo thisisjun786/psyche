@@ -15,7 +15,7 @@ use psys_outlets::{
     outlets::SourceRef,
     run::{Host, PrivateEnd, WorkerError},
 };
-use psys_types::{CallKind, CallProfile, Owner};
+use psys_types::{CallKind, CallProfile, Owner, Usage};
 use psys_world::{
     Ended, Scene, Voice, Voices,
     space::{Advice, Evidence, Kernel, Matter, Protocol, Reality, Room, Space, alone, read_alone},
@@ -28,7 +28,7 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, atomic::AtomicBool},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const USAGE: &str = "expected advise FILE [--sessions DIR], advise forget MATTER [--sessions DIR] or advise pair FILE [--max-calls N]";
@@ -229,16 +229,53 @@ struct Spent {
     tokens: u64,
     /// `None` when the provider did not say.
     cost_micros: Option<u64>,
+    #[serde(flatten)]
+    parts: Parts,
+    /// Wall time, with every wait between two calls.
+    elapsed_ms: u64,
 }
 
-fn between(before: Totals, after: Totals) -> Spent {
-    let known = !after.unknown_cost && after.cost_micros > before.cost_micros;
-    Spent {
-        // A question asked over midnight ends in an allowance that began again.
-        calls: after.calls.saturating_sub(before.calls),
-        tokens: after.tokens.saturating_sub(before.tokens),
-        cost_micros: known.then(|| after.cost_micros - before.cost_micros),
+/// The kinds of tokens. Input is what the cache neither gave nor took. Like the sum in
+/// [`Spent`], each count leaves out what a send did not report. `None` if no send did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+struct Parts {
+    input: Option<u64>,
+    cached_read: Option<u64>,
+    cache_write: Option<u64>,
+    output: Option<u64>,
+}
+
+impl Parts {
+    fn of(sends: &[Usage]) -> Self {
+        let one = |send: &Usage| Self {
+            input: send.input,
+            cached_read: send.cache_read,
+            cache_write: send.cache_write,
+            output: send.output,
+        };
+        sends.iter().map(one).fold(Self::default(), Self::plus)
     }
+
+    fn plus(self, other: Self) -> Self {
+        let sum = |a: Option<u64>, b: Option<u64>| match (a, b) {
+            (Some(a), Some(b)) => Some(a.saturating_add(b)),
+            (known, None) | (None, known) => known,
+        };
+        Self {
+            input: sum(self.input, other.input),
+            cached_read: sum(self.cached_read, other.cached_read),
+            cache_write: sum(self.cache_write, other.cache_write),
+            output: sum(self.output, other.output),
+        }
+    }
+}
+
+/// How much was used at one moment.
+#[derive(Clone, Copy)]
+struct Mark {
+    totals: Totals,
+    sends: usize,
+    at: Instant,
 }
 
 /// How far from the same cost two sides may be for their results to be compared.
@@ -279,6 +316,27 @@ enum Outcome {
 impl Desk {
     fn used(&self) -> Totals {
         self.tiers.budget.totals(Task::World)
+    }
+
+    fn mark(&self) -> Mark {
+        Mark {
+            totals: self.used(),
+            sends: self.walk.usage.len(),
+            at: Instant::now(),
+        }
+    }
+
+    fn since(&self, start: Mark) -> Spent {
+        let (before, after) = (start.totals, self.used());
+        let known = !after.unknown_cost && after.cost_micros > before.cost_micros;
+        Spent {
+            // A question asked over midnight ends in an allowance that began again.
+            calls: after.calls.saturating_sub(before.calls),
+            tokens: after.tokens.saturating_sub(before.tokens),
+            cost_micros: known.then(|| after.cost_micros - before.cost_micros),
+            parts: Parts::of(&self.walk.usage[start.sends..]),
+            elapsed_ms: u64::try_from(start.at.elapsed().as_millis()).unwrap_or(u64::MAX),
+        }
     }
 
     /// Takes one question through the room.
@@ -348,15 +406,15 @@ impl Desk {
     /// Asks one model with all of the evidence, and again about its own answer, until another
     /// call would no longer bring it closer to what the room cost.
     async fn alone(
-        &self,
+        &mut self,
         question: &Question,
         cost: Spent,
     ) -> Result<(Option<Advice>, Spent), Failure> {
         let matter = question.matter(&self.walk.owner, super::Wall.now());
-        let start = self.used();
+        let start = self.mark();
         let mut answer = None;
         let (mut asked, mut failures) = (0, 0_u32);
-        while asked < MAX_ALONE && (asked == 0 || between(start, self.used()).another(cost)) {
+        while asked < MAX_ALONE && (asked == 0 || self.since(start).another(cost)) {
             let run = alone(
                 &self.walk.owner,
                 &matter,
@@ -365,7 +423,9 @@ impl Desk {
                 CallKind::World,
             );
             let host: &dyn Host = self.walk.host.as_ref();
-            let wait = match host.private(run, None, &self.walk.cancel).await.end {
+            let done = host.private(run, None, &self.walk.cancel).await;
+            self.walk.usage.extend(done.usage);
+            let wait = match done.end {
                 PrivateEnd::Answer(raw) => {
                     asked += 1;
                     failures = 0;
@@ -395,7 +455,7 @@ impl Desk {
             let backoff = Duration::from_secs(1 << (failures - 1));
             self.walk.rest(wait.max(backoff)).await?;
         }
-        Ok((answer, between(start, self.used())))
+        Ok((answer, self.since(start)))
     }
 }
 
@@ -447,14 +507,14 @@ fn emit(out: &mut impl Write, value: &Value) -> Result<(), Failure> {
 /// Every case through the room and then past one model at the same cost. Only cases in which
 /// both really cost about the same count in the last line.
 async fn pair(desk: &mut Desk, cases: &[Question], out: &mut impl Write) -> Result<Exit, Failure> {
-    let start = desk.used();
+    let start = desk.mark();
     let mut comparable = 0;
     let mut expected = 0;
     let mut sums = [(Spent::default(), 0, 0, 0); 2];
     for case in cases {
-        let before = desk.used();
+        let before = desk.mark();
         let (_, outcome) = desk.room(case, true).await?;
-        let cost = between(before, desk.used());
+        let cost = desk.since(before);
         let (room, why) = match outcome {
             Outcome::Advice(advice) => (Some(advice), None),
             Outcome::None(why) => (None, Some(why)),
@@ -472,6 +532,8 @@ async fn pair(desk: &mut Desk, cases: &[Question], out: &mut impl Write) -> Resu
             if same {
                 sum.0.calls += spent.calls;
                 sum.0.tokens += spent.tokens;
+                sum.0.parts = sum.0.parts.plus(spent.parts);
+                sum.0.elapsed_ms += spent.elapsed_ms;
                 sum.1 += score.missed.len();
                 sum.2 += score.ungrounded;
                 sum.3 += usize::from(advice.is_none());
@@ -484,13 +546,16 @@ async fn pair(desk: &mut Desk, cases: &[Question], out: &mut impl Write) -> Resu
         emit(out, &line)?;
     }
     let sum = |(spent, missed, ungrounded, unanswered): (Spent, usize, usize, usize)| {
-        json!({"calls":spent.calls,"tokens":spent.tokens,"missed":missed,
+        let parts = spent.parts;
+        json!({"calls":spent.calls,"tokens":spent.tokens,"input":parts.input,
+            "cached_read":parts.cached_read,"cache_write":parts.cache_write,
+            "output":parts.output,"elapsed_ms":spent.elapsed_ms,"missed":missed,
             "ungrounded":ungrounded,"unanswered":unanswered})
     };
     emit(
         out,
         &json!({"cases":cases.len(),"comparable":comparable,"expected":expected,"model":desk.profile.model,
-            "effort":desk.profile.effort,"spent":between(start, desk.used()),"room":sum(sums[0]),"alone":sum(sums[1])}),
+            "effort":desk.profile.effort,"spent":desk.since(start),"room":sum(sums[0]),"alone":sum(sums[1])}),
     )?;
     Ok(Exit::Success)
 }
@@ -619,13 +684,13 @@ pub fn execute(
                 ),
             });
         }
-        let before = desk.used();
+        let before = desk.mark();
         let (matter, outcome) = desk.room(&questions[0], on).await?;
         match outcome {
             Outcome::Advice(advice) => {
                 let mut told = json!({"matter":matter,"standing":"proposal"});
                 told["advice"] = json!(advice);
-                told["spent"] = json!(between(before, desk.used()));
+                told["spent"] = json!(desk.since(before));
                 emit(out, &told)?;
                 Ok(Exit::Success)
             }

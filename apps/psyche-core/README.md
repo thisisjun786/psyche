@@ -1232,7 +1232,10 @@ answer has to mention. Every question goes through the room and then to the same
 model at the same effort by itself, which sees all of the evidence and improves its
 answer for as long as another call brings it closer to the cost of the room. Cost is money
 where the provider reports it and tokens otherwise. Each line shows for both sides the
-missed conditions, the points without a found quote and what was spent.
+missed conditions, the points without a found quote and what was `spent`: `calls`, `tokens`,
+`cost_micros`, the kinds of tokens as `input`, `cached_read`, `cache_write` and `output`, and
+the wall time in `elapsed_ms`. `input` leaves out both cache counts. A kind that the provider
+never reported is `null`, and a send without a report adds nothing.
 `alone_cost_share` is the cost of the single model as a share of the room's. From 0.8
 to 1.25 the case is `comparable`. The last line adds up the results and costs of those cases
 only, with the cost of the whole run in `spent`. `--max-calls` counts every call that is sent, retries included,

@@ -53,6 +53,10 @@ impl Purge for Eraser {
     ) -> BoxFuture<'a, Result<Option<Vec<Json>>, StoreError>> {
         Box::pin(async move {
             let handle = self.0.upgrade().ok_or(StoreError::Taken)?;
+            // Nearly every time nothing changed, and that needs no other thread.
+            if handle.try_lock().is_ok_and(|journal| !journal.edited) {
+                return Ok(None);
+            }
             let (key, fence) = (writer.key().clone(), writer.fence());
             pool::run(handle, move |journal| {
                 if !journal.edited {

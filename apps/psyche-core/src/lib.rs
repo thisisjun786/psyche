@@ -18,6 +18,7 @@ mod debug;
 mod declared;
 pub mod doctor;
 mod external;
+pub mod files;
 pub mod fleet;
 mod forget;
 pub mod git;

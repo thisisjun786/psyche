@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `psyche git`: what the person does with the repositories of this computer.
-use super::{Server, failed, outside, run};
+use super::{Server, failed, learned, outside, run};
 use crate::{
     cli::Exit,
     program::Failure,
@@ -31,6 +31,13 @@ Usage:
   psyche git files REPO [FOLDER] [--at COMMIT]
   psyche git show REPO PATH [--at COMMIT]
   psyche git restore REPO COMMIT  Bring back what this commit deleted
+
+  psyche git source SOURCE      Show the exact version that a memory of a research
+                                document names, such as git:research/a.md/1@COMMIT
+  psyche git unlearn SOURCE [--all]
+                                Forget what was learned from that version, or with
+                                --all from the document, now and later. The
+                                document and its history stay as they are
 
   psyche git issue open REPO TITLE [--body TEXT] [--card CARD]
   psyche git issue list REPO [--all]
@@ -155,6 +162,9 @@ fn question(action: &str, words: &mut Words) -> Result<Option<Ask>, Failure> {
             repo: words.name()?,
             path: words.name()?,
             at: words.one("--at")?,
+        },
+        "source" => Ask::Source {
+            source: words.name()?,
         },
         "restore" => Ask::Restore {
             repo: words.name()?,
@@ -349,6 +359,21 @@ async fn act(action: &str, mut words: Words, out: &mut impl Write) -> Result<Exi
                 .revoke(&db, &name)
                 .await
                 .map_err(failed)?;
+            writeln!(out, "done")?;
+        }
+        "unlearn" => {
+            let (source, all) = (words.name()?, words.flag("--all"));
+            words.done()?;
+            let server = Server::open().await?;
+            let db = server.service.connect().await.map_err(failed)?;
+            let version = server.service.forge.version_of(&db, &source).await;
+            let version = version.map_err(failed)?;
+            let gone = match all {
+                true => vec![version.document()],
+                // A memory from before its commit was rewritten has the older name.
+                false => vec![version.source(), source],
+            };
+            learned::forget(&gone).await?;
             writeln!(out, "done")?;
         }
         "serve" => {

@@ -40,6 +40,31 @@ async fn connect(config: &Config) -> Client {
     client
 }
 
+type Sent = std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>>;
+
+/// An empty bucket that takes files.
+async fn bucket() -> (String, Sent) {
+    let sent = Sent::default();
+    let kept = sent.clone();
+    let app = axum::Router::new().fallback(
+        move |method: axum::http::Method, uri: axum::http::Uri, body: axum::body::Bytes| {
+            let kept = kept.clone();
+            async move {
+                if method != axum::http::Method::PUT {
+                    return axum::http::StatusCode::NOT_FOUND;
+                }
+                let mut kept = kept.lock().unwrap();
+                kept.insert(uri.path().to_owned(), body.to_vec());
+                axum::http::StatusCode::OK
+            }
+        },
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/files", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (address, sent)
+}
+
 fn success(out: Output) -> String {
     assert!(
         out.status.success(),
@@ -309,7 +334,23 @@ case "$0" in */new) echo 'psyche 2.0' ;; *) exit 1 ;; esac
     assert!(!dest.exists());
     fs::write(&ledger, current.0).unwrap();
     fs::write(&witness, current.1).unwrap();
-    success(invoke(&restore));
+    // The external store is away when its turn comes. The same command goes on.
+    let external = |address: &str| {
+        let mut command = command(&restore);
+        command
+            .env("PSYCHE_LARGE_FILES", address)
+            .env("PSYCHE_LARGE_FILES_KEY_ID", "id")
+            .env("PSYCHE_LARGE_FILES_SECRET", "secret");
+        tokio::task::block_in_place(|| command.output().unwrap())
+    };
+    failure(external("http://127.0.0.1:1/files"), "same command again");
+    assert!(dest.exists());
+    failure(invoke(&restore), "new folder");
+    let (bucket, sent) = bucket().await;
+    success(external(&bucket));
+    let letter = format!("/files/{}", hash(b"a letter"));
+    assert_eq!(sent.lock().unwrap()[&letter], b"a letter");
+    failure(external(&bucket), "new folder");
     let preview = success(invoke(&["restore", "inspect"]));
     for change in [
         "lab.permissions",
@@ -368,8 +409,8 @@ case "$0" in */new) echo 'psyche 2.0' ;; *) exit 1 ;; esac
     assert!(log.pending_review().unwrap().is_some());
     let restored = Forge::new(dest.join("git"), log);
     let branch = restored.checkout(&db, "lab", "main", None).await.unwrap();
-    assert_eq!(branch.read("keep").unwrap(), b"the original");
-    assert!(branch.read("secret").is_err());
+    assert_eq!(branch.read("keep").await.unwrap(), b"the original");
+    assert!(branch.read("secret").await.is_err());
     failure(invoke(&restore), "new folder");
     drop(db);
     let changed = connect(&source).await;

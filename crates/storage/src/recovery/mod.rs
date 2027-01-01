@@ -37,6 +37,13 @@ const MEMORIES: &str = "psyche_seat.memories";
 /// Schedules, deliveries and approvals, then the sources that they came from.
 /// An installation has them only if a product keeps them in PostgreSQL.
 const BACKEND: [&str; 2] = ["psyche_backend.rows", "psyche_backend.links"];
+/// What a target makes for itself: its versions, the grants to its own logins and
+/// which stores came out of a backup.
+const BACKEND_LOCAL: [&str; 3] = [
+    "psyche_backend.migrations",
+    "psyche_backend.access",
+    postgres::RESTORED,
+];
 /// The conversations of an installation that keeps them in PostgreSQL. They come
 /// back as they were: nothing derived can rebuild them.
 const SESSIONS: [&str; 2] = ["psyche_session.sessions", "psyche_session.lines"];
@@ -70,42 +77,93 @@ const INGEST: [&str; 5] = [
     "psyche_ingest.attachments",
 ];
 
+/// What is collected to teach models later, in the order of its references. An
+/// installation has them only if it collects.
+const CORPUS: [&str; 7] = [
+    "psyche_corpus.scopes",
+    "psyche_corpus.blobs",
+    "psyche_corpus.episodes",
+    "psyche_corpus.steps",
+    "psyche_corpus.refs",
+    "psyche_corpus.signals",
+    "psyche_corpus.datasets",
+];
+
 /// Tables that an installation has only if it uses them.
 struct Optional {
     tables: &'static [&'static str],
     /// What a target makes for itself: its versions and the grants to its own logins.
     local: &'static [&'static str],
+    /// How many versions of the tables this program knows.
+    versions: usize,
     /// Held while the tables are installed.
     lock: &'static str,
     role: Option<Role>,
 }
 
-const OPTIONAL: [Optional; 4] = [
+const OPTIONAL: [Optional; 5] = [
+    Optional {
+        tables: &CORPUS,
+        local: &["psyche_corpus.migrations"],
+        lock: crate::schema::CORPUS_LOCK,
+        role: None,
+    },
     Optional {
         tables: &SESSIONS,
         local: &["psyche_session.migrations"],
+        versions: crate::schema::SESSION.len(),
         lock: crate::schema::SESSION_LOCK,
         role: None,
     },
     Optional {
         tables: &[FILES],
         local: &["psyche_files.migrations"],
+        versions: crate::schema::FILES.len(),
         lock: crate::schema::FILES_LOCK,
         role: Some(Role::Files),
     },
     Optional {
         tables: &CAPTURE,
         local: &["psyche_capture.migrations"],
+        versions: crate::schema::CAPTURE.len(),
         lock: crate::schema::CAPTURE_LOCK,
         role: None,
     },
     Optional {
         tables: &INGEST,
         local: &["psyche_ingest.migrations", "psyche_ingest.access"],
+        versions: crate::schema::INGEST.len(),
         lock: crate::schema::INGEST_LOCK,
         role: None,
     },
 ];
+
+/// A schema that an installation has only if it uses it, every table that it may
+/// have there, and how many versions of it this program knows.
+struct Known {
+    schema: &'static str,
+    tables: Vec<&'static str>,
+    versions: usize,
+}
+
+fn known() -> Vec<Known> {
+    let optional = OPTIONAL
+        .iter()
+        .map(|store| (store.tables, store.local, store.versions));
+    let backend = (
+        &BACKEND[..],
+        &BACKEND_LOCAL[..],
+        crate::schema::BACKEND.len(),
+    );
+    optional
+        .chain([backend])
+        .map(|(tables, local, versions)| Known {
+            schema: tables[0].split('.').next().unwrap_or_default(),
+            tables: [tables, local].concat(),
+            versions,
+        })
+        .collect()
+}
 
 /// Tables of Psyche that a set holds only if they have rows.
 fn optional(name: &str) -> bool {
@@ -318,6 +376,7 @@ impl Plan {
             }
         }
         let plan = self.registered(&tx, mode, None).await?;
+        postgres::check_known(&tx).await?;
         if self.set_id.is_some() {
             plan.check_inventory(&tx).await?;
             plan.check_sources(&tx, false).await?;
@@ -398,8 +457,8 @@ impl Plan {
                     crate::wal::nudge(target).await;
                     return Ok(review);
                 }
-                // A later forget requires the whole replay, including Git
-                // history and journal copies. Commit the rollback first so
+                // A later forget requires the whole replay, including journal
+                // copies. Commit the rollback first so
                 // another interruption always finds a recognizable state.
                 imported.empty(&tx).await?;
             }
@@ -416,7 +475,7 @@ impl Plan {
         self.restore_sessions(&tx, &manifest, &staged, &guard)
             .await?;
         crate::links::restore_dependencies(&tx).await?;
-        self.restore_git(&tx, set, &staged, &manifest.bundles, &guard)
+        self.restore_git(&tx, set, &staged, &manifest.bundles)
             .await?;
         #[cfg(unix)]
         {
@@ -468,7 +527,7 @@ impl Plan {
         self.restore_sessions(&trial, &manifest, &trial_files, &guard)
             .await?;
         crate::links::restore_dependencies(&trial).await?;
-        self.restore_git(&trial, set, &trial_files, &manifest.bundles, &guard)
+        self.restore_git(&trial, set, &trial_files, &manifest.bundles)
             .await?;
         tokio::fs::remove_dir_all(trial_files).await?;
         trial.rollback().await?;

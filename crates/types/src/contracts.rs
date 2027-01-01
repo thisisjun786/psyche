@@ -434,6 +434,8 @@ pub struct Usage {
     /// The model and the account that really answered, when the gateway says so.
     pub model: Option<String>,
     pub account: Option<String>,
+    /// The host's name for the connection that carried the request.
+    pub route: Option<String>,
     /// Set only when the send ended with an HTTP error status.
     pub failure: Option<HttpFailure>,
 }
@@ -535,6 +537,9 @@ pub struct Receipt {
     pub http_status: Option<u16>,
     /// The wait the server asked for with that status.
     pub retry_after_ms: Option<u64>,
+    /// The host's name for the connection that carried the request. `None` in
+    /// receipts from before it was recorded.
+    pub route: Option<String>,
 }
 
 impl Receipt {

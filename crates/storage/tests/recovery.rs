@@ -902,6 +902,8 @@ mod forge;
 mod git_server;
 #[path = "recovery/large_files.rs"]
 mod large_files;
+#[path = "recovery/registration.rs"]
+mod registration;
 #[path = "recovery/search.rs"]
 mod search;
 
@@ -1636,4 +1638,117 @@ async fn changing_a_sql_null_to_json_null_requires_another_review() {
         assert!(changed.contains("- 1x Permission") && changed.contains("+ 1x Permission"));
     })
     .await;
+}
+
+#[tokio::test]
+async fn collected_training_data_comes_back_with_its_references_and_stays_closed() {
+    databases(check_corpus).await;
+}
+
+async fn check_corpus(mut source: Client, mut target: Client, dir: Temp) {
+    let (log, files, _) = seed(&mut source, &dir).await;
+    let tx = source.transaction().await.unwrap();
+    psys_storage::schema::install_corpus(&tx).await.unwrap();
+    psys_storage::schema::install_ingest(&tx).await.unwrap();
+    psys_storage::schema::install_session(&tx).await.unwrap();
+    tx.commit().await.unwrap();
+    // An installation that never collected has the same archive as before.
+    let before = dir.0.join("before");
+    plan()
+        .capture(&mut source, &files, &before, &log)
+        .await
+        .unwrap();
+    let manifest = fs::read_to_string(before.join("manifest")).unwrap();
+    assert!(!manifest.contains("psyche_corpus"));
+    source
+        .batch_execute(
+            "INSERT INTO psyche_corpus.scopes(id,product,person,agent)
+              VALUES (sha256('scope'),'desk','person','agent');
+             INSERT INTO psyche_corpus.blobs(sha256,content) VALUES (sha256('words'),'words');
+             INSERT INTO psyche_corpus.episodes(id,scope,module,kind,origin,root,started_at)
+              VALUES ('talk',sha256('scope'),'icarus','conversation','person','talk',now());
+             INSERT INTO psyche_corpus.steps
+              (id,stream,position,revision,episode,module,kind,route,model,outcome,body,fingerprint,at)
+              VALUES (sha256('step'),'talk',1,1,'talk','icarus','model','codex','some-model','done',
+               '{\"b\":1,\"a\":\"\\u00e9\"}',sha256('print'),now());
+             INSERT INTO psyche_corpus.refs(step,ordinal,role,store,address,revision,blob)
+              VALUES (sha256('step'),0,'prompt','blob','words',0,sha256('words')),
+               (sha256('step'),1,'made_from','session','line/gone/1/0',1,NULL);
+             INSERT INTO psyche_corpus.signals(id,revision,episode,kind,good,reason,at)
+              VALUES ('rating',1,'talk','feedback',false,'too long',now());
+             INSERT INTO psyche_corpus.datasets
+              (name,version,criteria,episodes,steps,left_out,fingerprint)
+              VALUES ('set',1,'{}',1,1,'{}',sha256('print'));
+             INSERT INTO psyche_ingest.accounts(holder,connector,account) VALUES ('ann','mail','box');
+             INSERT INTO psyche_ingest.rooms(account,room)
+              SELECT id,'inbox' FROM psyche_ingest.accounts;
+             INSERT INTO psyche_ingest.messages(room,message,sent_ms,latest)
+              SELECT id,'first',10,1 FROM psyche_ingest.rooms;
+             INSERT INTO psyche_ingest.versions(message,version,at_ms,read_ms,deleted,sender,body)
+              SELECT id,1,10,20,false,'bob','hello' FROM psyche_ingest.messages;
+             INSERT INTO psyche_session.sessions(store,owner,name,session,last)
+              VALUES ('home',repeat('a',64),'talk','{}',1);
+             INSERT INTO psyche_session.lines(session,seq,body)
+              SELECT id,1,'{\"note\":\"a line\"}' FROM psyche_session.sessions",
+        )
+        .await
+        .unwrap();
+    let set = dir.0.join("set");
+    plan()
+        .capture(&mut source, &files, &set, &log)
+        .await
+        .unwrap();
+    plan().verify(&set, &log).await.unwrap();
+    plan()
+        .restore(&mut target, &set, &dir.0.join("restored"), &log)
+        .await
+        .unwrap();
+    // The stores that only some installations have come back together.
+    for table in [
+        "psyche_corpus.scopes",
+        "psyche_corpus.blobs",
+        "psyche_corpus.episodes",
+        "psyche_corpus.steps",
+        "psyche_corpus.refs",
+        "psyche_corpus.signals",
+        "psyche_corpus.datasets",
+        "psyche_ingest.accounts",
+        "psyche_ingest.rooms",
+        "psyche_ingest.messages",
+        "psyche_ingest.versions",
+        "psyche_session.sessions",
+        "psyche_session.lines",
+    ] {
+        let sql =
+            format!("SELECT count(*), md5(string_agg(t::text,'' ORDER BY t::text)) FROM {table} t");
+        let [there, here] = [
+            source.query_one(&*sql, &[]).await.unwrap(),
+            target.query_one(&*sql, &[]).await.unwrap(),
+        ];
+        assert!(there.get::<_, i64>(0) > 0, "{table}");
+        assert_eq!(
+            there.get::<_, String>(1),
+            here.get::<_, String>(1),
+            "{table}"
+        );
+    }
+    let held = "SELECT bool_and(relrowsecurity) FROM pg_class
+        WHERE relnamespace='psyche_corpus'::regnamespace AND relkind='r' AND relname<>'migrations'";
+    assert!(target.query_one(held, &[]).await.unwrap().get::<_, bool>(0));
+    // A target that collected on its own is not written over.
+    let again = plan()
+        .restore(&mut target, &set, &dir.0.join("again"), &log)
+        .await;
+    assert!(again.is_err());
+    // A table that a backup would leave out is an error and no silent gap.
+    plan().check_registration(&mut source).await.unwrap();
+    source
+        .batch_execute("CREATE TABLE psyche_corpus.later (id bigint)")
+        .await
+        .unwrap();
+    let left_out = plan().check_registration(&mut source).await;
+    assert!(
+        matches!(&left_out, Err(Error::Mismatch(why)) if why.contains("psyche_corpus.later")),
+        "{left_out:?}"
+    );
 }

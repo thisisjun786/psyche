@@ -88,7 +88,7 @@ for the person go through [`Report`](src/lib.rs) and hold no conversation text.
 | [`node`](src/node.rs) | Measure a worker computer: its system, memory, disk and graphics cards (NVIDIA, AMD on Linux, Apple silicon), and how busy it is now |
 | [`copies`](src/copies.rs) | Give a child that tries something out a disposable copy of the folder, while the session only reads the original |
 | [`slots`](src/slots.rs) | Give each job on a worker computer [a place of its own](#a-place-for-each-job) |
-| [`judgments`](src/judgments.rs) | Ask a judge for advice without letting it stop a conversation |
+| [`judgments`](src/judgments.rs) | Ask a judge for advice without letting it stop a conversation. A `Witness` hands each answer to the [training collection](../corpus/README.md) |
 | [`glance`](src/glance.rs) | Name what a tool call works on in a few words for a status line, such as `node --test` or the file it edits. It leaves out environment values and anything that could be a credential |
 | [`look_back::delete`](src/look_back/delete.rs) | Let the model find messages by their words in every conversation of the person and delete them for good when asked. Add its `tool()` and `wrap` beside those of `look_back` |
 | [`outline`](src/outline.rs) | Show the model less of a long tool result. Pass `Folded` as `Parts::outline`, with a scorer or without. A successful build log folds on this computer, and a scorer chooses the lines of other output and the order of long path lists. It works only in sessions with `look_back` |

@@ -50,6 +50,28 @@ pub struct SessionInfo {
     pub damaged: bool,
 }
 
+/// A journal as it stands, for a reader that follows it line by line and needs
+/// no words. Withdrawn lines are in it like any other.
+/// An answer has the blocks that a person can see, as [`Trace::source`] counts them.
+/// It ends before an answer that still waits to be shown or discarded, because
+/// that line changes without a new number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trace {
+    pub items: Vec<Item>,
+    /// Lines up to here were copied from another conversation by a fork.
+    pub inherited: u64,
+    key: SessionKey,
+    origins: Vec<(u64, String)>,
+}
+
+impl Trace {
+    /// The source of one part of an item, as every other reader names it.
+    #[must_use]
+    pub fn source(&self, item: &Item, part: usize) -> SourceRef {
+        crate::past::source_of(&self.key, &self.origins, item.seq, part, item.revision)
+    }
+}
+
 // One prefix byte, two hex digits per byte, and a full u64 recovery suffix.
 const MAX_NAME: usize = (255 - "s.jsonl.torn.".len() - 20) / 2;
 
@@ -148,31 +170,59 @@ impl Sessions {
         self.journals.held(key)
     }
     pub(super) fn journal(&self, key: &SessionKey) -> Result<crate::Validated, StoreError> {
+        Ok(self.settled(key)?.0)
+    }
+
+    /// The journal, and the line from which the last run still waits for the
+    /// decision to show or discard its answer.
+    fn settled(&self, key: &SessionKey) -> Result<(crate::Validated, Option<u64>), StoreError> {
         let lines = self.journals.lines(key)?;
         let mut journal = validate(key, &lines)?;
         let decisions = crate::publication::decisions(&lines);
+        let last = journal.items.last().map(|item| item.run);
+        let mut waits = None;
         if !decisions.is_empty() {
             journal.items.retain_mut(|item| {
                 let Some(decision) = decisions.get(&item.run) else {
                     return true;
                 };
-                if matches!(decision, crate::publication::Publication::Pending)
-                    && matches!(
-                        item.event,
-                        Entry::Ended {
-                            answer: Some(_),
-                            ..
-                        }
-                    )
-                {
-                    return false;
+                let pending = matches!(decision, crate::publication::Publication::Pending);
+                let end = matches!(
+                    item.event,
+                    Entry::Ended {
+                        answer: Some(_),
+                        ..
+                    }
+                );
+                let hidden = decision.project(item);
+                if pending && hidden && last == Some(item.run) {
+                    waits.get_or_insert(item.seq);
                 }
-                decision.project(item);
-                true
+                !(pending && end)
             });
         }
-        Ok(journal)
+        Ok((journal, waits))
     }
+    /// # Errors
+    /// If the journal is missing or damaged.
+    pub fn trace(&self, key: &SessionKey) -> Result<Trace, StoreError> {
+        let (mut journal, waits) = self.settled(key)?;
+        if let Some(seq) = waits {
+            journal.items.retain(|item| item.seq < seq);
+        }
+        for item in &mut journal.items {
+            if let Entry::Answer { answer, .. } = &mut item.event {
+                crate::past::visible(answer);
+            }
+        }
+        Ok(Trace {
+            inherited: journal.origins.last().map_or(0, |(end, _)| *end),
+            items: journal.items,
+            key: key.clone(),
+            origins: journal.origins,
+        })
+    }
+
     fn items(&self, key: &SessionKey) -> Result<Vec<Item>, StoreError> {
         Ok(self.journal(key)?.items)
     }

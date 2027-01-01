@@ -334,13 +334,15 @@ git switch -c hello                         # edit and commit as usual
 psyche git push
 psyche git pull open app hello "Say hello" --closes 1
 psyche git pull check app 2 tests -- make test
-psyche git pull review app 2 COMMIT --approve
 psyche git pull merge app 2 COMMIT
 ```
 
 `pull show` names the COMMIT and says what still blocks the merge. Only that exact commit merges. One that comes
-after the checks has to be checked and approved again. `psyche git require app tests` makes a check obligatory, and
+after the checks has to be checked again. `psyche git require app tests` makes a check obligatory, and
 `pull check ... -- PROGRAM` runs it on a clean copy of the commit, not in your folder.
+
+Passed checks are enough for a merge. To have somebody look at each commit first, add the name `approval`:
+`psyche git require app tests approval`. Then `psyche git pull review app 2 COMMIT --approve` has to come before the merge.
 
 There are four more repositories from the start: `desk` for files you share with agents, `runs` for what runs
 leave behind, `inbox` for what has no place yet and `research` for long documents. Each version of a research
@@ -628,6 +630,27 @@ their journals as files in its own state folder.
 Keep `engines.postgres` with the sessions folder when moving or restoring
 it. A copied folder shares the same memory. Use only one copy.
 
+#### Collecting for training
+
+With PostgreSQL, Psyche also collects what the agent and its engines did and how you
+took it, in the schema `psyche_corpus` of the same database. It is there to train a model
+later. It sends no extra model request, an answer never waits for it, and no running
+agent reads it. Your words stay in the journal and the collection points to them. Only
+the prompts of background judgments are copied, because no journal has them.
+
+- `PSYCHE_CORPUS=off` stops it. What was collected stays.
+- `psyche feedback good` or `psyche feedback bad too long` rates the last answer, with
+  `--session ID` for another conversation. A later rating replaces the earlier one. A
+  product loaded through `PSYCHE_PRODUCT` allows it with
+  [`feedback`](../../crates/contract/README.md#learn-what-people-think).
+- `psyche doctor` says so if the collection takes nothing or falls behind. The next
+  conversation brings it up to date.
+- With the file seat nothing is collected.
+
+The collection uses the login of the database, which owns its tables. What keeps an agent
+out is that Psyche has no code path that reads it. To separate the login as well, see
+[the package](../../crates/corpus-pg/README.md#write).
+
 ### Model settings
 
 A worker computer without keys can use the accounts of another one. Run
@@ -757,7 +780,9 @@ call you want to change:
 
 On the direct ChatGPT subscription, `gpt-6.2-sol` uses `low` for extraction
 when thinking is unset. Explicit `off` and `minimal` are rejected before
-sending. Choose `default` to leave the effort to the provider.
+sending. Choose `default` to leave the effort to the provider. The official
+Antigravity and Grok clients take only thinking levels, so extraction uses
+`low` there too, and an explicit `off` or token budget is rejected at the start.
 
 An extra `background` entry applies to every kind except `chat`. Each empty
 field takes the value from `background`, then the default above. Without the
@@ -1291,6 +1316,7 @@ and order, dreams, summaries and daily life. That tier can hold a request for
 two minutes until it has room, so one attempt may take 300 seconds and a call with
 its retries 600. While the service has no credits, no room or no connection, the
 background model that you would have without the key answers, and one line says so.
+If that model cannot take the thinking you set for background work, it uses `low`.
 Psyche asks CoralBricks again after a few minutes. `PSYCHE_BACKGROUND_MODEL`, or a
 `PSYCHE_CALL_KINDS` entry with a model of its own on the usual connection, keeps
 background work where it was.

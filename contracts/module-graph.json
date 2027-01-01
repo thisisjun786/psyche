@@ -37,6 +37,10 @@
     },
     "storage-engine": {
       "path": "crates/storage",
+      "additional_paths": [
+        "crates/corpus",
+        "crates/corpus-pg"
+      ],
       "allowed_dependencies": [
         "contracts"
       ]

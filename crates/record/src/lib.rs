@@ -24,7 +24,7 @@ mod text;
 mod trace;
 pub(crate) use sessions::cleared;
 pub use sessions::{
-    Entries, Launch, Overview, RebuildView, SessionInfo, Sessions, Shown, owner_digest,
+    Entries, Launch, Overview, RebuildView, SessionInfo, Sessions, Shown, Trace, owner_digest,
 };
 pub use text::{MASKED_ARGUMENTS, mask_answer};
 pub use trace::{SummaryId, SummaryNode, SummaryPage, SummaryTrace};

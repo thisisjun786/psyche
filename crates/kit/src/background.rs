@@ -462,7 +462,10 @@ impl Background {
                             else {
                                 return;
                             };
-                            run.doing(Doing::Waiting("background budget used up"));
+                            run.doing(Doing::Waiting(match reason {
+                                psys_types::BudgetStop::Retries => "paused after repeated failures",
+                                _ => "background budget used up",
+                            }));
                             let width = seconds.get().saturating_mul(1000);
                             let delay = width - clock().0 % width;
                             tokio::select! {

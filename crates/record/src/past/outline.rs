@@ -170,7 +170,12 @@ impl Sessions {
         Ok(journals)
     }
 
-    fn editions(&self, owner: &Owner) -> Result<Vec<(String, Option<Edition>)>, StoreError> {
+    /// The state of each journal of this owner, without reading it. `None` means
+    /// that a further write could go unnoticed, so read that one again.
+    ///
+    /// # Errors
+    /// If the journals cannot be listed.
+    pub fn editions(&self, owner: &Owner) -> Result<Vec<(String, Option<Edition>)>, StoreError> {
         self.journals().list(owner)
     }
 

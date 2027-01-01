@@ -129,7 +129,7 @@ async fn an_issue_becomes_a_checked_merge_without_any_other_host() {
         .await;
         at.done(
             &owner,
-            json!({"do": "require", "repo": "app", "checks": ["tests"]}),
+            json!({"do": "require", "repo": "app", "checks": ["tests", "approval"]}),
         )
         .await;
         let issue = json!({"do": "open_issue", "repo": "app", "title": "say hello"});
@@ -297,12 +297,7 @@ async fn branches_that_conflict_or_that_moved_apart_say_so() {
                 )
                 .await;
             let number = &pull["number"];
-            at.done(
-                &owner,
-                json!({"do": "review", "repo": "app", "number": number,
-                "commit": head, "approve": true}),
-            )
-            .await;
+            // The built-in checks are all that a merge needs by default.
             let merge = json!({"do": "merge", "repo": "app", "number": number, "commit": head});
             match branch {
                 "one" => drop(at.done(&owner, merge).await),
@@ -321,7 +316,7 @@ async fn branches_that_conflict_or_that_moved_apart_say_so() {
         let pull = at
             .done(&owner, json!({"do": "pull", "repo": "app", "number": 2}))
             .await;
-        assert_eq!(pull["blockers"], json!(["nobody has approved this commit"]));
+        assert_eq!(pull["blockers"], json!([]));
         let asked = json!({"do": "review", "repo": "app", "number": 2, "commit": pull["head"],
             "approve": false, "note": "why?"});
         let pull = at.done(&Caller::member("lab"), asked).await;
@@ -345,6 +340,48 @@ async fn branches_that_conflict_or_that_moved_apart_say_so() {
             .await;
         here.refused(&["push", "--force", "origin", "origin/main:refs/tags/v1"])
             .await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_approval_is_needed_only_where_the_owner_asks_for_one() {
+    databases(|db, _, dir| async move {
+        let at = Served::new(&db, &dir, None).await;
+        let (owner, agent) = (Caller::owner("jo"), Caller::member("lab"));
+        let pass = at.pass("lab", None, None).await;
+        let merge = |repo: &str, head: &str| {
+            json!({"do": "merge", "repo": repo, "number": 1, "commit": head})
+        };
+        for (repo, asked) in [("open", false), ("strict", true)] {
+            at.done(&owner, json!({"do": "create", "repo": repo, "kind": "code"}))
+                .await;
+            if asked {
+                let require = json!({"do": "require", "repo": repo, "checks": ["approval"]});
+                at.done(&owner, require).await;
+            }
+            let work = at.clone(&pass, repo, repo).await;
+            work.run(&["switch", "-qc", "topic"]).await;
+            let head = work.commit(&[("note", "x")], "note").await;
+            work.run(&["push", "-q", "origin", "topic"]).await;
+            let open = json!({"do": "open_pull", "repo": repo, "branch": "topic", "title": "t"});
+            let pull = at.done(&agent, open).await;
+            if asked {
+                assert_eq!(pull["blockers"], json!(["nobody has approved this commit"]));
+                // No program can report the decision of a reviewer.
+                let check = json!({"do": "check", "repo": repo, "commit": head,
+                    "name": "approval", "passed": true});
+                assert!(at.ask(&agent, check).await.is_err());
+                let why = at.ask(&agent, merge(repo, &head)).await.unwrap_err();
+                assert!(why.to_string().contains("nobody has approved"), "{why}");
+                let yes = json!({"do": "review", "repo": repo, "number": 1, "commit": head,
+                    "approve": true});
+                assert_eq!(at.done(&owner, yes).await["blockers"], json!([]));
+            } else {
+                assert_eq!((&pull["blockers"], &pull["verdicts"]), (&json!([]), &json!([])));
+            }
+            assert_eq!(at.done(&agent, merge(repo, &head)).await["head"], json!(head));
+        }
     })
     .await;
 }

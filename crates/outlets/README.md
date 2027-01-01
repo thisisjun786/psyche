@@ -57,6 +57,12 @@ share, so that neither depends on the other. Engines do not need it.
 - [`budget`](src/budget.rs) has the `Allowance` a sender asks before background
   work. The host supplies the ledger, such as `psys_model::budget::Budget`.
 
+## Collect for training
+
+[`corpus`](src/corpus.rs) is the port through which a part reports what it did
+(`observe`) and how a person took it (`signal`). Neither waits or fails, and nothing
+can be read back through it. [`psys-corpus`](../corpus/README.md) implements it.
+
 ## Keep rows and prove work
 
 - The `rows` feature holds [`rows`](src/rows.rs), the contract between the clock,

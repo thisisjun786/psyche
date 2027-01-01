@@ -94,6 +94,12 @@ enum Record {
         charge: Charge,
         completion: Completion,
     },
+    /// What an earlier send cost, known only after its receipt.
+    Late {
+        task: Task,
+        at: u64,
+        charge: Charge,
+    },
 }
 
 /// Only typed admissions and receipts can enter a recovery set. Keep their
@@ -209,6 +215,14 @@ impl Ledger {
                 let lifetime = self.tasks.entry(task).or_default();
                 lifetime.count_call();
                 lifetime.add_usage(charge);
+            }
+            Record::Late { task, at, charge } => {
+                self.advance(at);
+                if task != Task::Foreground {
+                    self.slot(task).used.add_usage(charge);
+                    self.total.add_usage(charge);
+                }
+                self.tasks.entry(task).or_default().add_usage(charge);
             }
             _ => return Err(io::ErrorKind::InvalidData.into()),
         }
@@ -351,6 +365,18 @@ impl Budget {
             completion,
         })?;
         Ok(true)
+    }
+
+    /// Count what a send cost whose receipt came before its price, such as a delayed batch. It
+    /// is spent already, so nothing is admitted here and no call is counted. It weighs on the
+    /// window in which it became known.
+    pub fn settle_late(&self, task: Task, charge: Charge) {
+        let at = SystemTime::now().duration_since(UNIX_EPOCH);
+        let at = at.unwrap_or_default().as_secs();
+        let mut ledger = self.ledger.lock().unwrap();
+        if ledger.append(Record::Late { task, at, charge }).is_err() {
+            ledger.uncertain = true;
+        }
     }
 
     /// Bind the judgment route before starting workers. Reserve half of each

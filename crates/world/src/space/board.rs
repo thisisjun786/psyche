@@ -73,10 +73,10 @@ pub fn root(id: &str) -> SourceRef {
 }
 
 /// One version of it. Each is a source of its own, so that an older one still stands as what
-/// was written then.
+/// was written then. Each space counts for itself, so the number means nothing without it.
 #[must_use]
-pub fn version(id: &str, number: u64) -> SourceRef {
-    source(format!("external/{id}/{number}"))
+pub fn version(space: &str, id: &str, number: u64) -> SourceRef {
+    source(format!("external/{id}/{space}/{number}"))
 }
 
 fn source(id: String) -> SourceRef {
@@ -108,6 +108,8 @@ pub struct Grasp {
 /// One version of an original on the board.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pinned {
+    /// The space whose board this is.
+    pub space: String,
     pub id: String,
     /// Where it was found, as [`Materials::place`] has it.
     pub place: String,
@@ -119,7 +121,7 @@ pub struct Pinned {
     pub at: At,
     /// The record that holds its text.
     pub seq: u64,
-    version: String,
+    digest: String,
     /// What was made of it and the record that says so.
     pub grasp: Option<(u64, Grasp)>,
     /// What a longer look found, and its record. It is a conclusion of a model and never a
@@ -131,7 +133,12 @@ impl Pinned {
     /// The original and this version of it.
     #[must_use]
     pub fn sources(&self) -> Vec<SourceRef> {
-        vec![root(&self.id), version(&self.id, self.number)]
+        vec![root(&self.id), self.version()]
+    }
+
+    #[must_use]
+    pub fn version(&self) -> SourceRef {
+        version(&self.space, &self.id, self.number)
     }
 }
 
@@ -210,13 +217,14 @@ impl Fold for Shelf {
             "space_material" => {
                 let pin: Pin = read(seq, body)?;
                 let pinned = Pinned {
+                    space: self.space.id().into(),
                     id: pin.id.clone(),
                     place: pin.place,
                     number: pin.number,
                     address: pin.address,
                     title: pin.title,
                     at: At(pin.at),
-                    version: pin.version,
+                    digest: pin.version,
                     seq,
                     grasp: None,
                     answer: None,
@@ -347,7 +355,7 @@ impl Reader {
         let seen = self.seen().await?;
         let numbers = numbers(&seen.finished, id);
         Ok(std::iter::once(root(id))
-            .chain(numbers.map(|number| version(id, number)))
+            .chain(numbers.map(|number| version(self.space.id(), id, number)))
             .collect())
     }
 
@@ -489,7 +497,7 @@ impl Board {
             return Ok(Some(Todo::Ready(step, vec![proposal])));
         };
         let changed = |(id, version): &(&String, &String)| {
-            let known = seen.state.of(id).next_back().map(|pinned| &pinned.version);
+            let known = seen.state.of(id).next_back().map(|pinned| &pinned.digest);
             known.or_else(|| baseline.get(*id)) != Some(*version)
         };
         let changed: Vec<_> = there.iter().filter(changed).collect();
@@ -504,7 +512,7 @@ impl Board {
                 continue;
             };
             let number = numbers(&seen.finished, id).max().unwrap_or_default() + 1;
-            let sources = vec![root(id), version(id, number)];
+            let sources = vec![root(id), version(self.space.id(), id, number)];
             let body = json!({"id":id,"place":place,"number":number,"address":original.address,
                 "title":original.title,"at":original.at.0,"version":version_name,
                 "text":original.text});

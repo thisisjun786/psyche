@@ -103,11 +103,10 @@ impl<D: Delayed> Delayed for Metered<D> {
     ) -> BoxFuture<'a, Result<Progress, DelayedError>> {
         Box::pin(async move {
             let seen = self.provider.look(ticket, cancel).await;
-            if let Ok(Progress::Done { usage, .. } | Progress::Failed { usage, .. }) = &seen
+            if let Ok(Progress::Done { usage, .. } | Progress::Failed { usage, .. }) = &seen {
                 // What it cost is known only now. It was admitted when it was handed in.
-                && let Ok(permit) = self.budget.begin(Task::World)
-            {
-                permit.finish(Charge::measured(usage, None, None), Completion::Completed);
+                let charge = Charge::measured(usage, None, None);
+                self.budget.settle_late(Task::World, charge);
             }
             seen
         })
@@ -200,8 +199,28 @@ mod tests {
         let cancel = Cancel::default();
         let work = DelayedWork::default();
         let ticket = block(metered.submit(&work, &cancel)).unwrap();
+        // Another call holds the only slot when the answer comes.
+        let busy = metered.budget.begin(Task::World).unwrap();
         block(metered.look(&ticket, &cancel)).unwrap();
-        assert_eq!(metered.budget.totals(Task::World).tokens, 120);
+        let spent = metered.budget.totals(Task::World);
+        assert_eq!((spent.tokens, spent.calls), (120, 1), "one send");
+        busy.finish(Charge::default(), Completion::Completed);
+        let limits = Limits {
+            window_seconds: None,
+            tokens: 100,
+            cost_micros: None,
+            calls: 100,
+            retries: 2,
+        };
+        let path = dir.path().join("ledger");
+        let metered = Metered {
+            provider: metered.provider,
+            budget: {
+                drop(metered.budget);
+                Arc::new(Budget::open(&path, limits).unwrap())
+            },
+        };
+        assert_eq!(metered.budget.totals(Task::World).tokens, 120, "kept");
         let later = Err(DelayedError::Later { after_ms: None });
         assert_eq!(block(metered.submit(&work, &cancel)), later);
         assert_eq!(

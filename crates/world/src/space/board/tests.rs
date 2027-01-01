@@ -157,7 +157,7 @@ fn nothing_asks_a_model_until_something_changes_and_a_change_lands_once() {
             .iter()
             .map(|s| s.id.as_str())
             .collect();
-        assert_eq!(ids, ["external/ferry", "external/ferry/1"]);
+        assert_eq!(ids, ["external/ferry", "external/ferry/lab/1"]);
     }
 }
 
@@ -292,7 +292,11 @@ fn a_forgotten_original_takes_its_copies_along_and_never_comes_back() {
     let ids: Vec<_> = gone.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(
         ids,
-        ["external/ferry", "external/ferry/1", "external/ferry/2"]
+        [
+            "external/ferry",
+            "external/ferry/lab/1",
+            "external/ferry/lab/2"
+        ]
     );
     place.withdraw(&gone[0].id);
     let left = block(reader(seat).pinned()).unwrap();

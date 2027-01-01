@@ -59,7 +59,7 @@ about, which sentences are worth keeping and whether something needs a longer lo
 quotes that stand in the text. `with_per_day` caps the calls.
 
 Each record is made from the original itself: `external/<id>` for all of its versions and
-`external/<id>/<number>` for one. So a memory or a notice can cite the original and never
+`external/<id>/<space>/<number>` for one, because each space counts for itself. So a memory or a notice can cite the original and never
 Clotho's words. Withdrawing the first takes everything back, and it is not gathered again.
 `Reader` shows the board to others, and `Board::on_landed` tells them when to look.
 

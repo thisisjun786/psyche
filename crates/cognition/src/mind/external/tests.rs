@@ -225,6 +225,38 @@ fn a_change_answers_for_now_and_keeps_what_was_true_then() {
 }
 
 #[test]
+fn two_spaces_that_watch_one_original_end_up_with_one_answer() {
+    let f = Fixture::new();
+    // Each space counts for itself. The second one joined later and is slower.
+    let of = |space: &str, mut version: Version| {
+        version.source.id = version
+            .source
+            .id
+            .replace("ferry/", &format!("ferry/{space}/"));
+        version
+    };
+    const FRIDAY: &str = "The ferry to Oslo leaves on Friday.";
+    f.promote(&of("a", version(1, 1, &[(MONDAY, None)], &[])));
+    f.promote(&of("a", version(2, 3, &[(TUESDAY, Some(MONDAY))], &[])));
+    f.promote(&of("a", version(3, 5, &[(FRIDAY, Some(TUESDAY))], &[])));
+    f.promote(&of("b", version(1, 3, &[(TUESDAY, None)], &[])));
+    f.promote(&of("b", version(2, 5, &[(FRIDAY, Some(TUESDAY))], &[])));
+    let current = || {
+        let (_, view) = f.engine();
+        let edits = crate::mind::edit::Edits(f.seat.clone());
+        let listing = block(edits.list(&owner(), &*view, 0)).unwrap().claims;
+        let current = listing.into_iter().filter(|k| k.replaced_by.is_none());
+        current.map(|k| k.claim.text).collect::<Vec<_>>()
+    };
+    assert_eq!(current(), [FRIDAY]);
+    // Text that only one of them met under this number is not lost.
+    f.promote(&of("b", version(3, 6, &[(BERTH, None)], &[])));
+    assert_eq!(current(), [FRIDAY, BERTH]);
+    f.forget("external/ferry");
+    assert!(f.rows().is_empty());
+}
+
+#[test]
 fn a_link_that_was_cut_off_is_finished_by_the_next_try() {
     let f = Fixture::new();
     f.promote(&version(1, 1, &[(MONDAY, None)], &[]));

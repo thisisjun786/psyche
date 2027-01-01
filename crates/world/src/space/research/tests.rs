@@ -214,3 +214,36 @@ fn forgetting_an_original_forgets_it_at_the_provider_too() {
             .all(|r| !r.proposal.body.0.contains("berth 4"))
     );
 }
+
+#[test]
+fn a_provider_that_asks_for_time_gets_it_however_often_the_board_looks() {
+    let place = place();
+    let (seat, desk, slow) = (
+        &place.1,
+        Arc::new(Desk::default()),
+        Arc::new(Slow::default()),
+    );
+    work(seat, &board(seat, &desk), &|_| panic!());
+    open_question(seat, &desk, "ferry");
+    slow.submits.lock().unwrap().push_back(ticket("t1"));
+    let research = research(seat, &slow, 2);
+    let start = 1_000;
+    go(&research, start);
+    let busy = Err(DelayedError::Later {
+        after_ms: Some(HOUR),
+    });
+    slow.looks.lock().unwrap().push_back(busy);
+    let until = Some(start + HOUR);
+    assert_eq!(go(&research, start), until);
+    // A look that nobody lined up would panic.
+    for now in [start + 1, start + HOUR / 2, start + HOUR - 1] {
+        assert_eq!(go(&research, now), until);
+    }
+    slow.looks.lock().unwrap().push_back(Ok(Progress::Running));
+    let next = go(&research, start + HOUR).unwrap();
+    assert!(next > start + HOUR);
+    // Nothing is to be gained by waiting once the original is withdrawn.
+    place.withdraw("external/ferry");
+    assert_eq!(go(&research, start + HOUR + 1), None);
+    assert_eq!(*slow.forgotten.lock().unwrap(), ["t1"]);
+}

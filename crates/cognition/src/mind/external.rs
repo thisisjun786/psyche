@@ -86,6 +86,8 @@ struct State {
     said: Vec<Said>,
     /// The records of each step that holds claims.
     written: HashMap<String, Vec<(u64, Claim)>>,
+    /// The claims whose place was taken, by the verdict that says so.
+    replaced: BTreeMap<u64, u64>,
     records: HashSet<u64>,
 }
 
@@ -113,15 +115,24 @@ impl State {
             }
             let written = self.written.entry(row.key.0).or_default();
             written.push((row.seq, claim));
+        } else if row.proposal.kind == kind::VERDICT && row.key.0.starts_with("external/") {
+            let verdict: Verdict = serde_json::from_str(&row.proposal.body.0).map_err(broken)?;
+            let earlier = verdict.earlier.id.strip_prefix("record:");
+            if let Some(earlier) = earlier.and_then(|seq| seq.parse().ok()) {
+                self.records.insert(row.seq);
+                self.replaced.insert(row.seq, earlier);
+            }
         }
         Ok(())
     }
 
-    /// The last claim with these words that came from this original.
-    fn earlier(&self, root: &str, text: &str) -> Option<u64> {
-        let mut said = self.said.iter().rev();
-        let found = said.find(|said| said.root == root && said.text == text);
-        found.map(|said| said.seq)
+    /// The claims with these words that came from this original and still hold. There is more
+    /// than one if several spaces watch it.
+    fn standing<'a>(&'a self, root: &'a str, text: &'a str) -> impl Iterator<Item = u64> + 'a {
+        let said = self.said.iter();
+        let same = said.filter(move |said| said.root == root && said.text == text);
+        let holds = |seq: &u64| !self.replaced.values().any(|gone| gone == seq);
+        same.map(|said| said.seq).filter(holds)
     }
 }
 
@@ -213,6 +224,7 @@ impl Originals {
             for written in state.written.values_mut() {
                 written.retain(|(seq, _)| !gone.contains(seq));
             }
+            state.replaced.retain(|seq, _| !gone.contains(seq));
             state.records.retain(|seq| !gone.contains(seq));
             // The lines are few. Read them again rather than guess which are left.
             let records = state.records.iter().copied().collect::<Vec<_>>();
@@ -325,10 +337,14 @@ impl Originals {
             replaces: None,
         };
         let propose = |claim: &Claim| {
+            // The original itself as well, so that forgetting it reaches the versions of every
+            // space at once.
+            let mut made_from = claim.rests_on();
+            made_from.push(version.root.clone());
             Ok::<_, Unsure>(Proposal {
                 kind: kind::CLAIM.into(),
                 at: now,
-                made_from: claim.rests_on(),
+                made_from,
                 body: body(claim)?,
             })
         };
@@ -369,12 +385,15 @@ impl Originals {
             });
         }
         for quote in &version.ended {
-            let Some(old) = state.earlier(&version.root.id, quote).map(record) else {
+            let old: Vec<_> = (state.standing(&version.root.id, quote))
+                .map(record)
+                .collect();
+            if old.is_empty() {
                 continue;
-            };
-            basis.push((&old).into());
+            }
+            basis.extend(old.iter().map(SourceRef::from));
             let text = format!("{} no longer says: {quote}", version.title);
-            claims.push(claim(text, vec![], vec![old]));
+            claims.push(claim(text, vec![], old));
         }
         for claim in &claims {
             proposals.push(propose(claim)?);
@@ -391,29 +410,36 @@ impl Originals {
     ) -> Result<(Vec<SourceRef>, Vec<Proposal>), Unsure> {
         let (mut basis, mut proposals) = (vec![], vec![]);
         for (seq, claim) in state.written.get(words).into_iter().flatten() {
-            let (earlier, why) = if let Some(old) = claim.derived_from.first() {
-                (Some(old.clone()), Why::Ended)
-            } else {
+            let mut earlier = vec![];
+            if claim.derived_from.is_empty() {
                 let fact = version.facts.iter().find(|fact| fact.quote == claim.text);
                 let old = fact.and_then(|fact| fact.replaces.as_ref());
-                let old = old.and_then(|old| state.earlier(&version.root.id, old));
-                (old.filter(|old| old < seq).map(record), Why::Changed)
-            };
-            let Some(earlier) = earlier else { continue };
-            let verdict = Verdict {
-                earlier,
-                later: record(*seq),
-                standing: Standing::Replaces(why),
-                boundary: Some(moment(version.at)),
-                learned_at: moment(now),
-            };
-            basis.extend(verdict.rests_on());
-            proposals.push(Proposal {
-                kind: kind::VERDICT.into(),
-                at: now,
-                made_from: verdict.rests_on(),
-                body: body(&verdict)?,
-            });
+                let old = old.filter(|old| **old != claim.text);
+                // Another space that watches the same original may have said the same.
+                let old = old.into_iter().chain([&claim.text]);
+                let old = old.flat_map(|text| state.standing(&version.root.id, text));
+                let old = old.filter(|old| old < seq);
+                earlier.extend(old.map(|old| (record(old), Why::Changed)));
+            } else {
+                let old = claim.derived_from.iter().cloned();
+                earlier.extend(old.map(|old| (old, Why::Ended)));
+            }
+            for (earlier, why) in earlier {
+                let verdict = Verdict {
+                    earlier,
+                    later: record(*seq),
+                    standing: Standing::Replaces(why),
+                    boundary: Some(moment(version.at)),
+                    learned_at: moment(now),
+                };
+                basis.extend(verdict.rests_on());
+                proposals.push(Proposal {
+                    kind: kind::VERDICT.into(),
+                    at: now,
+                    made_from: verdict.rests_on(),
+                    body: body(&verdict)?,
+                });
+            }
         }
         Ok((basis, proposals))
     }

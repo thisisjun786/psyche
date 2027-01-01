@@ -9,7 +9,7 @@ use psys_kit::seat::CoreSeat;
 use psys_model::Clock as _;
 use psys_outlets::{Cancel, Owner, canon::Reality, run::WorkerError};
 use psys_world::space::{
-    board::{Pinned, Reader, root, version},
+    board::{Pinned, Reader, root},
     research::Research,
 };
 use std::{
@@ -100,7 +100,7 @@ impl Field {
         });
         let version = Version {
             root: root(&pinned.id),
-            source: version(&pinned.id, pinned.number),
+            source: pinned.version(),
             address: pinned.address.clone(),
             title: pinned.title.clone(),
             at: pinned.at,

@@ -400,7 +400,17 @@ impl Plan {
                 registered: false,
             }));
         }
-        let populated = has_capture_rows(tx).await?;
+        // Hold writers out of empty tables too. They would fill them during an
+        // upgrade, after the backup left them out.
+        let tables = has_capture_tables(tx).await?;
+        if tables {
+            tx.batch_execute(&format!(
+                "LOCK TABLE {} IN {mode} MODE NOWAIT",
+                super::CAPTURE.join(",")
+            ))
+            .await?;
+        }
+        let populated = tables && has_capture_rows(tx).await?;
         if manifest.is_some() && populated {
             return Err(Error::Occupied);
         }
@@ -411,11 +421,6 @@ impl Plan {
                     .any(|t| super::CAPTURE.contains(&t.name.as_str()))
             })
         {
-            tx.batch_execute(&format!(
-                "LOCK TABLE {} IN {mode} MODE NOWAIT",
-                super::CAPTURE.join(",")
-            ))
-            .await?;
             plan.tables.extend(super::CAPTURE.map(|name| Table {
                 name: name.to_owned(),
                 role: None,
@@ -612,9 +617,6 @@ pub(super) async fn has_capture_tables(tx: &Transaction<'_>) -> Result<bool> {
 }
 
 async fn has_capture_rows(tx: &Transaction<'_>) -> Result<bool> {
-    if !has_capture_tables(tx).await? {
-        return Ok(false);
-    }
     let sql = "SELECT EXISTS (SELECT FROM psyche_capture.originals)
                    OR EXISTS (SELECT FROM psyche_capture.coverage)";
     Ok(tx.query_one(sql, &[]).await?.get(0))

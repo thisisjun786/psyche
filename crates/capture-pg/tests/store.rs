@@ -377,3 +377,30 @@ async fn a_backup_brings_back_originals_coverage_and_screenshots() {
     source.drop().await;
     target.drop().await;
 }
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn an_upgrade_holds_the_first_capture_back_until_it_is_done() {
+    let (source, trial) = (Database::new().await, Database::new().await);
+    let dir = tempfile::tempdir().unwrap();
+    let store = source.open("jun", dir.path()).await;
+    let (mut db, mut clean) = (admin(&source.pool).await, admin(&trial.pool).await);
+    let log = Ledger::create(dir.path()).unwrap();
+    log.enroll(&mut db).await.unwrap();
+    let files = LargeFiles::built_in(dir.path().to_owned());
+    let sent = batch(vec![page("first", 1, "", "text")]);
+    let set = dir.path().join("set");
+    Plan::new(&[])
+        .unwrap()
+        .upgrade(&mut db, &mut clean, &files, &set, &log, async |_| {
+            let wait = std::time::Duration::from_millis(300);
+            assert!(tokio::time::timeout(wait, store.put(&sent)).await.is_err());
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(store.put(&sent).await, Ok(1));
+    drop((db, clean));
+    source.drop().await;
+    trial.drop().await;
+}

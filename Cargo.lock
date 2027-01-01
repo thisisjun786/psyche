@@ -2179,6 +2179,7 @@ dependencies = [
  "psys-recall-pg",
  "psys-runtime",
  "psys-session-journal",
+ "psys-session-journal-pg",
  "psys-storage",
  "psys-tools",
  "psys-types",

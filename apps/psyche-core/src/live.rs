@@ -30,7 +30,7 @@ use psys_outlets::commit::Commit;
 use psys_outlets::store::{Opened, StoreError, Writer};
 use psys_outlets::{BoxFuture, Store};
 use psys_runtime::{How, Icarus, Module, Parts, host::dispatch::Dispatcher};
-use psys_session_journal::{FileStore, Session, Sessions};
+use psys_session_journal::{FileStore, Session, SessionStore, Sessions};
 use psys_types::{
     At, CallKind, ChildGrant, Delivery, Entry, Item, Json, Lane, Limits, Note, Opening, RunId,
     SessionKey, SourceRef,
@@ -252,7 +252,7 @@ impl App {
     pub fn format_of(&self, dir: &Path, session: &str) -> Option<&'static str> {
         crate::recovery_sessions::ready(dir).ok()?;
         let key = index::session(&self.product().ok()?.owner, session);
-        let entries = Sessions::at(dir).current(&key).ok()?;
+        let entries = crate::journals::of(dir).ok()?.current(&key).ok()?;
         Some(recorded(&entries.items)?.format.name())
     }
 
@@ -340,7 +340,7 @@ impl Clock for Wall {
 // exclusive lock across selection, validation and revival.
 #[derive(Clone)]
 struct Locked {
-    file: Arc<FileStore>,
+    file: Arc<SessionStore>,
     files: psys_kit::forget::Files,
     // Stored on the opening envelope. Markdown within either part is arbitrary.
     addition_bytes: Option<usize>,
@@ -351,7 +351,7 @@ struct Locked {
 }
 
 impl Locked {
-    fn new(file: FileStore, files: psys_kit::forget::Files) -> Self {
+    fn new(file: SessionStore, files: psys_kit::forget::Files) -> Self {
         Self {
             file: Arc::new(file),
             files,
@@ -386,7 +386,7 @@ pub mod world;
 struct JournalTalks {
     db: Sessions,
     key: SessionKey,
-    writer: std::sync::Weak<FileStore>,
+    writer: std::sync::Weak<SessionStore>,
 }
 
 impl crate::clotho::Talks for JournalTalks {
@@ -842,10 +842,11 @@ impl Backend for App {
                     crate::forget::unreachable(cause, dir, Some(&key), true),
                 )
             })?;
-        let crate::seat::Selected { seat, index, .. } = selected;
+        let crate::seat::Selected {
+            seat, index, db, ..
+        } = selected;
         let requested = psys_kit::forget::Requested::at(dir, &key);
         let connected = crate::seat::connected(dir);
-        let db = Sessions::at(dir);
         let store = match db.resume(&key) {
             Ok(store) => store,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(ask()),
@@ -867,7 +868,7 @@ impl Backend for App {
         if let Some(last) = items.last() {
             session.enter_run(&key, last.run, &gate).map_err(storage)?;
         }
-        let withdraw = |session: &mut Session<FileStore>, seq| {
+        let withdraw = |session: &mut Session<SessionStore>, seq| {
             let result = requested
                 .begin(seq)
                 .map_err(|e| psys_runtime::Error::Failure(e.to_string()))
@@ -986,6 +987,7 @@ impl Backend for App {
             policy,
             index: durable,
             views,
+            db,
         } = rt
             .block_on(crate::seat::select_for_chat(
                 dir,
@@ -1004,7 +1006,6 @@ impl Backend for App {
             let known = declared.known(seat.as_ref(), views.clotho.as_ref(), &product.owner);
             declared.settle(&rt.block_on(crate::seat::announced(known))?)?;
         }
-        let db = Sessions::at(dir);
         let name = options
             .session
             .clone()

@@ -6,7 +6,7 @@ use crate::{cli::Exit, program::Failure, seat};
 use psys_kit::exclusions;
 use psys_ledger_pg::Journal;
 use psys_model::budget::Snapshot as BudgetSnapshot;
-use psys_session_journal::JournalBackup;
+use psys_session_journal::{JournalBackup, OriginalsBackup, backup_originals, restore_originals};
 use psys_storage::recovery::{Error, Sessions};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -35,6 +35,13 @@ struct Backup {
     #[serde(default)]
     budgets: BTreeMap<String, BudgetSnapshot>,
     rules: BTreeMap<String, String>,
+    /// The conversations are in the tables of the same set. What stands beside
+    /// them in this folder is here, and no journal has to name it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    database: bool,
+    /// Attached files of conversations in the database.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    originals: Vec<OriginalsBackup>,
 }
 
 fn invalid() -> Error {
@@ -45,13 +52,30 @@ fn budget_error() -> Error {
     Error::Mismatch("session budget ledger".into())
 }
 
+fn is_budget(name: &str) -> bool {
+    let digest = name.strip_prefix("budget-");
+    digest
+        .and_then(|name| name.strip_suffix(".ledger"))
+        .is_some_and(valid_owner)
+}
+
 fn budget_files(
     dir: &Path,
     journals: &[JournalBackup],
+    database: bool,
 ) -> Result<BTreeMap<String, BudgetSnapshot>, Error> {
-    let mut budgets = BTreeMap::new();
+    let mut names = BTreeSet::new();
     for journal in journals {
-        let name = budget_name(&journal.key().map_err(|_| invalid())?);
+        names.insert(budget_name(&journal.key().map_err(|_| invalid())?));
+    }
+    if database {
+        for entry in fs::read_dir(dir)? {
+            names.extend(entry?.file_name().into_string().ok());
+        }
+        names.retain(|name| is_budget(name));
+    }
+    let mut budgets = BTreeMap::new();
+    for name in names {
         let path = dir.join(&name);
         // A fork that has never been run has no ledger yet.
         let meta = match path.symlink_metadata() {
@@ -190,11 +214,18 @@ impl Sessions for RecoverySessions {
         let journals = psys_session_journal::Sessions::at(&self.path)
             .backup_journals()
             .map_err(|_| invalid())?;
+        // A bound folder moves its journals into the database at the first opening.
+        let database = binding.is_some();
         let backup = Backup {
             binding: binding.map(|j| (j.id, j.token)),
             rules: rules(&self.path)?,
-            budgets: budget_files(&self.path, &journals)?,
+            budgets: budget_files(&self.path, &journals, database)?,
             journals,
+            database,
+            originals: match database {
+                true => backup_originals(&self.path).map_err(|_| invalid())?,
+                false => vec![],
+            },
         };
         backup.check()?;
         Ok((serde_json::to_vec(&backup).map_err(|_| invalid())?, guard))
@@ -215,7 +246,9 @@ impl Sessions for RecoverySessions {
             binding,
             journals,
             mut rules,
-            mut budgets,
+            budgets,
+            database,
+            originals,
         } = bytes.map(Backup::parse).transpose()?.unwrap_or_default();
         fs::DirBuilder::new().mode(0o700).create(dest)?;
         // A set may predate the very first journal. Keep later rules for
@@ -232,22 +265,23 @@ impl Sessions for RecoverySessions {
             }
             rules.insert(owner.clone(), kinds.clone());
         }
+        let mut named = BTreeSet::new();
         for journal in &journals {
-            let name = budget_name(&journal.key().map_err(|_| invalid())?);
-            if let Some(snapshot) = budgets.remove(&name) {
-                let file = File::options()
-                    .create_new(true)
-                    .write(true)
-                    .mode(0o600)
-                    .open(dest.join(name))?;
-                let mut writer = io::BufWriter::new(&file);
-                snapshot.write_to(&mut writer)?;
-                writer.flush()?;
-                file.sync_all()?;
-            }
+            named.insert(budget_name(&journal.key().map_err(|_| invalid())?));
         }
-        if !budgets.is_empty() {
-            return Err(budget_error());
+        for (name, snapshot) in budgets {
+            if !named.contains(&name) && !(database && is_budget(&name)) {
+                return Err(budget_error());
+            }
+            let file = File::options()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(dest.join(name))?;
+            let mut writer = io::BufWriter::new(&file);
+            snapshot.write_to(&mut writer)?;
+            writer.flush()?;
+            file.sync_all()?;
         }
         if let Some((id, _)) = &binding {
             let fallen = withdrawals
@@ -258,6 +292,7 @@ impl Sessions for RecoverySessions {
             psys_session_journal::Sessions::at(dest)
                 .restore_journals(journals, &fallen)
                 .map_err(|_| invalid())?;
+            restore_originals(dest, originals).map_err(|_| invalid())?;
         }
         for (owner, kinds) in rules {
             if !valid_owner(&owner) {

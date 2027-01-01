@@ -27,6 +27,7 @@ mod hygiene;
 mod index;
 pub mod initiative;
 pub mod input;
+pub mod journals;
 pub mod key;
 pub mod lines;
 pub mod listing;

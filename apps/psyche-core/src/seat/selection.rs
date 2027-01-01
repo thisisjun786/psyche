@@ -3,6 +3,8 @@ use super::{FileSeat, engines};
 use crate::{cli::Exit, database, program::Failure, recall::RecallIndex, views::Views};
 use psys_kit::{exclusions::RuleLog, seat::CoreSeat};
 use psys_ledger_pg::{Journal, PostgresSeat, local_config};
+use psys_session_journal::Sessions;
+use psys_session_journal_pg::Lease;
 use psys_storage::recovery::{Checkpoint, Ledger};
 use std::{
     env,
@@ -163,6 +165,8 @@ pub(crate) struct Selected {
     /// Only a folder bound to PostgreSQL has a durable recall index.
     pub index: Option<RecallIndex>,
     pub views: Views,
+    /// The conversations, in the same place as the engine records.
+    pub db: Sessions,
 }
 
 pub(crate) async fn select_for_chat(
@@ -178,6 +182,7 @@ pub(crate) async fn select_for_chat(
         _ => None,
     };
     let (address, lease) = managed.unzip();
+    let lease = lease.map(|held| Arc::new(held) as Lease);
     let value = address.as_deref().map(OsStr::new).or(value);
     let config = value
         .map(|value| {
@@ -233,6 +238,7 @@ pub(crate) async fn select_for_chat(
             policy: None,
             index: None,
             views: Views::memory(),
+            db: Sessions::at(dir),
         });
     };
     // The address of the managed server is no secret, only a private folder.
@@ -285,6 +291,15 @@ pub(crate) async fn select_for_chat(
     // The folder is bound. A session that never uses the index must not keep
     // others from it.
     gate.unlock().map_err(unavailable)?;
+    let (folder, name, address, held) = (
+        dir.to_owned(),
+        journal.id.clone(),
+        config.clone(),
+        lease.clone(),
+    );
+    let opening =
+        tokio::task::spawn_blocking(move || crate::journals::bound(address, &name, &folder, held));
+    let db = opening.await.map_err(unavailable)??;
     let views = Views::postgres(&config, seat.product_seat_id());
     let index = RecallIndex::new(config, journal.id.clone(), seat.product_seat_id(), gate)?;
     // An enrolled seat refuses withdrawal without a log, including when
@@ -302,6 +317,7 @@ pub(crate) async fn select_for_chat(
         policy,
         index: Some(index),
         views,
+        db,
     })
 }
 

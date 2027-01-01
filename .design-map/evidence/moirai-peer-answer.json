@@ -1,9 +1,9 @@
 {
   "ref": "honcho",
   "kind": "Answer isolation and recovery tests",
-  "date": "2026-12-28",
-  "finding": "The engine/crash/peer tests cover perspectives, retry, correction, decay and meeting withdrawal during and after inference. peer_live.py runs Core, RPC and a child worker, checks prompts and compares approved and denied writes across switches. PostgreSQL 18.7 passed restricted-role recall and a pre-withdrawal dump restored to a fresh database with the live seat ahead.",
-  "takeaway": "For authorized chat turns, let the private model select a public phrase or abstain after work ends.",
+  "date": "2027-01-02",
+  "finding": "crash/peer.rs checks that only an answer request gets a card, that child and permission requests get none, and that records about the agent itself, moods or closeness from an earlier version are passed over. Lachesis now owns those (0012). The phrase selection this study first tried, and its live script, were removed with that split.",
+  "takeaway": "Hand a card about the person only to an answer request. Lachesis decides what is said.",
   "avoid": "Never send private prose to history, search, children, permission questions or the display.",
-  "limit": "Scripted extraction. In Core at high effort, deepseek-flash-latest and deepseek-v4.1-flash-1214-uncensored each chose a phrase after a synthetic quarrel, then answered 42 and Oslo without a private call."
+  "limit": "Scripted extraction. The earlier live comparison of phrase selection no longer describes the code."
 }

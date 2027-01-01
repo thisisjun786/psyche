@@ -184,10 +184,10 @@ jobs:
           cargo nextest run --locked --workspace --features psys-mind-cli/test-embed,psyche-system/pack-coding,psyche-system/pack-general
           --partition "$PARTITION" --no-tests fail
       - name: Test workspace doctests
-        if: matrix.shard == 1
+        if: strategy.job-total == 1 || matrix.shard == 2
         run: cargo test --locked --workspace --doc
       - name: Run a second core without Psyche Core on disk
-        if: matrix.shard == 1
+        if: strategy.job-total == 1 || matrix.shard == 3
         run: python3 scripts/ci/check_ported_notices.py --test-second-core
 
   rust-kits-icarus:
@@ -405,6 +405,8 @@ jobs:
           cargo test --locked -p psys --lib seat::selection::tests::local_journal_identity_and_kind_policy -- --exact --ignored
           cargo test --locked -p psys --test gateway_keys engine_setting_is_hidden_on_creation_and_reopen -- --exact --ignored
           cargo test --locked -p psys --test gateway_keys an_opening_refuses_to_go_on_before_the_last_memories_are_stored -- --exact --ignored
+          cargo test --locked -p psys --test gateway_keys postgres_loss_mid_request_blocks_the_proposed_action_and_any_reply -- --exact --ignored
+          cargo test --locked -p psys --test graph_recall -- --ignored
           cargo test --locked -p psys --test forget reconnecting_the_store_finishes_and_verifies_a_pending_removal -- --exact --ignored
       - name: Fill the views of Lachesis and Clotho from a real conversation
         env:
@@ -497,6 +499,7 @@ jobs:
         run: |
           export CARGO_TARGET_DIR="$PWD/$BUILT"
           cargo test --locked -p psys-storage --features postgres-tests --test server
+          cargo test --locked -p psys --lib database::tests -- --ignored
           cargo test --locked -p psys --test gateway_keys a_conversation_brings_its_own_database_and_takes_it_down_again -- --exact --ignored
 
   postgres-seat:

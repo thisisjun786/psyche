@@ -16,6 +16,8 @@ Every push has its own run. A newer commit to a pull request replaces its previo
 Run `bash scripts/ci/check_design_map.sh` from the workspace root to repeat
 the Checks job. It uses Cargo and the locked `psyche-design-map` binary to
 validate the map and its evidence, then render and verify a temporary summary.
+A shallow checkout, such as the one in CI, also asks `origin` whether the commit
+of every proof exists.
 Use `--root DIR` or `--repo DIR` to check another checkout. Fix errors in
 `.design-map/` and leave `docs/DESIGN-MAP.md` out of feature PRs.
 

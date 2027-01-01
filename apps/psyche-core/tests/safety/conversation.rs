@@ -400,20 +400,27 @@ impl<'a> Core<'a> {
     }
 
     pub fn reopen(&self, seq: u64) {
-        let server = Gateway::new(vec![answer("Done.")]);
+        const REBUILT: &str = "The earlier message was withdrawn.";
+        let server = Gateway::new(vec![answer(REBUILT), answer("Done.")]);
         success(self.run(&server, "source", "none").arg("Continue."));
-        // Withdrawal rebuilds the handoff locally before the first send.
-        let [retry]: [Value; 1] = server.requests().try_into().unwrap();
-        assert!(retry.to_string().contains("[withdrawn by the user]"));
-        assert!(retry.to_string().contains(KEPT));
-        assert!(!retry.to_string().contains("839271"));
+        let [summary, retry]: [Value; 2] = server.requests().try_into().unwrap();
+        let summary = summary.to_string();
+        assert!(summary.contains("concise handoff"));
+        assert!(summary.contains("[withdrawn by the user]"));
+        assert!(!summary.contains("old inventory"));
+        assert!(!summary.contains(KEPT));
+        assert!(!summary.contains("839271"));
+        let retry = retry.to_string();
+        assert!(retry.contains(REBUILT));
+        assert!(retry.contains(KEPT));
+        assert!(!retry.contains("839271"));
         let entries = self.entries("source");
         assert!(entries.withdrawn.contains(&seq));
         assert!(
             entries
                 .items
                 .iter()
-                .any(|item| matches!(&item.event, Entry::Shortened(s) if s.reason == "withdrawal"))
+                .any(|item| matches!(&item.event, Entry::Shortened(s) if s.reason == "withdrawal" && s.summary.contains(REBUILT)))
         );
         for item in &entries.items {
             match &item.event {

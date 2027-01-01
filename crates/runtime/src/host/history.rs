@@ -375,7 +375,6 @@ impl Rebuild {
         if !replacement.summary.ends_with(notice) {
             replacement.summary.push_str(notice);
         }
-        replacement.reason = "withdrawal".into();
         replacement.marked = true;
         replacement.notes.retain(|n| survives(&n.from, &self.gone));
         Ok(replacement)
@@ -388,6 +387,8 @@ impl Rebuild {
         mut replacement: Shortened,
     ) -> Result<Prepared, Error> {
         self.verify(seat).await?;
+        // Keep the journal reason stable for both folded and excerpted handoffs.
+        replacement.reason = "withdrawal".into();
         self.withdrawn.redact(&mut replacement.summary);
         publish(
             session,

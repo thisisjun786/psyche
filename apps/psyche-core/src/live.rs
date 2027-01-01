@@ -999,7 +999,8 @@ impl Backend for App {
             views,
             corpus,
             db,
-            place: _,
+            place,
+            collection: _,
         } = rt
             .block_on(crate::seat::select_for_chat(
                 dir,
@@ -1013,6 +1014,17 @@ impl Backend for App {
                 )
             })?;
         let durable = durable.map(Arc::new);
+        // A client that fixes its own tools brings its own sources too.
+        let connected = match self.bridge_scope {
+            Some(_) => Default::default(),
+            None => crate::connections::Connections::load()?,
+        };
+        let stores = rt.block_on(crate::originals::Stores::open(
+            &connected,
+            place.as_ref(),
+            &db,
+            &product.owner,
+        ))?;
         if let Some(declared) = &declared {
             // A space that was made as fiction never opens as real, nor the reverse.
             let known = declared.known(seat.as_ref(), views.clotho.as_ref(), &product.owner);
@@ -1082,6 +1094,12 @@ impl Backend for App {
             tools.push(crate::status::tool());
             if crate::git::in_use() {
                 tools.push(psys_kit::forge::tool());
+            }
+            if stores.is_some() {
+                tools.push(psys_kit::originals::tool());
+            }
+            if connected.browser.is_some() {
+                tools.push(psys_kit::browser::tool());
             }
             if own_side {
                 tools.push(crate::pieria::persona::tool());
@@ -1275,10 +1293,16 @@ impl Backend for App {
                         // Memory takes only the person's exact words of this
                         // turn and keeps them here, so it needs no question.
                         // The Git server is on this computer too, and a merge
-                        // has rules of its own.
+                        // has rules of its own. The person set the browser up for
+                        // the agent to use.
                         let folder = Path::new(&opening.grant.folder);
                         let [correct, remember] = crate::memory::TOOLS;
-                        let local = [correct, remember, psys_kit::forge::TOOL];
+                        let local = [
+                            correct,
+                            remember,
+                            psys_kit::forge::TOOL,
+                            psys_kit::browser::TOOL,
+                        ];
                         Some(hands::Workspace::at(folder)?.with_local(&local))
                     }
                 },
@@ -1499,6 +1523,19 @@ impl Backend for App {
                 reach == Reach::Full,
             )),
         );
+        let hands =
+            crate::originals::agent::wrap(hands, stores.clone(), seat.clone(), key.owner.clone());
+        let seen = stores.as_ref().and_then(|stores| stores.capture.clone());
+        let keeps = connected
+            .capture
+            .as_ref()
+            .is_some_and(|capture| capture.browser);
+        let browser = Arc::new(crate::browsing::Desk::new(
+            connected.browser.clone(),
+            product.agent.id.clone(),
+            seen.filter(|_| keeps),
+        ));
+        let hands = psys_kit::browser::wrap(hands, db.clone(), key.clone(), browser.clone());
         // A saved session's programs start in the folder it recorded.
         let external = if opening.grant.folder == folder.path {
             external
@@ -1608,7 +1645,12 @@ impl Backend for App {
         // Only what somebody watches or keeps in Git brings memories from outside of every
         // conversation.
         let learning = moirai && crate::git::in_use();
-        let originals = learning || (declared.as_ref()).is_some_and(|declared| declared.watches());
+        let shelves = stores.as_ref().filter(|_| moirai);
+        let shelves = shelves.map(|stores| stores.shelves(&connected, &exclusions));
+        let shelves = shelves.unwrap_or_default();
+        let originals = learning
+            || !shelves.is_empty()
+            || (declared.as_ref()).is_some_and(|declared| declared.watches());
         let originals = originals.then(|| {
             let seat = seat.clone();
             Arc::new(psys_cognition::mind::external::Originals::new(seat))
@@ -2004,6 +2046,18 @@ impl Backend for App {
                 }),
             )
             .map_err(|e| runtime_failure(e, &hidden))?;
+        if let Some(ending) = browser.end(&background.wake, background.cancel.clone()) {
+            background.beside(rt.spawn(ending));
+        }
+        // One question does not wait for a mailbox. A conversation reads along.
+        let collector = match &stores {
+            Some(stores) if !working => crate::originals::Collector::new(&connected, stores, dir)?,
+            _ => None,
+        };
+        if let Some(collector) = collector {
+            let run = collector.run(&background.wake, background.cancel.clone());
+            background.beside(rt.spawn(run));
+        }
         let erasing = seat.clone();
         background.live = Some(live.clone());
         // Revival has synchronized withdrawals with the store by this point.
@@ -2062,8 +2116,19 @@ impl Backend for App {
                     tiers.profile(CallKind::Extract),
                 )
             });
+            let arrivals = originals.iter().flat_map(|originals| {
+                shelves.iter().map(|shelf| {
+                    psys_cognition::mind::external::arrivals::Arrivals::new(
+                        originals.clone(),
+                        shelf.clone(),
+                        crate::memory::workspace::SHARED.into(),
+                        tiers.profile(CallKind::Extract),
+                    )
+                })
+            });
             let engine = crate::hygiene::Tended::new(engine, past, hygiene, Wall.now())
-                .with_documents(learned);
+                .with_documents(learned)
+                .with_arrivals(arrivals.collect());
             background.start(&rt, tiers.memory(), seat.clone(), key.owner.clone(), engine);
         } else if moirai {
             let memory =

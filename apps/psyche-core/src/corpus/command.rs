@@ -136,7 +136,7 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
     super::runtime()?.block_on(async {
         let setting = std::env::var_os(crate::database::SETTING);
         let selected = seat::select_for_chat(&dir, setting.as_deref(), &mut Vec::new()).await?;
-        let Some(place) = selected.place.clone() else {
+        let Some(place) = selected.collection.clone() else {
             let why = format!(
                 "nothing is collected without PostgreSQL. Set {}=managed",
                 crate::database::SETTING

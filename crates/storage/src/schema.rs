@@ -51,14 +51,20 @@ pub(crate) const FILES_LOCK: &str = "SELECT pg_advisory_xact_lock(1886615909, 17
 
 /// Originals of what a device captured. Append only. An installation has them
 /// only if its owner turned capture on.
-pub(crate) const CAPTURE: [&str; 1] = [include_str!("../migrations/capture/001.sql")];
+pub(crate) const CAPTURE: [&str; 2] = [
+    include_str!("../migrations/capture/001.sql"),
+    include_str!("../migrations/capture/002.sql"),
+];
 
 /// Held while the tables of captures are installed, and by an upgrade that found none.
 pub(crate) const CAPTURE_LOCK: &str = "SELECT pg_advisory_xact_lock(1886615909, 1667330164)";
 
 /// The originals of messages that were read in. Append only. It has a history of its
 /// own, because an installation can read nothing in.
-pub(crate) const INGEST: [&str; 1] = [include_str!("../migrations/ingest/001.sql")];
+pub(crate) const INGEST: [&str; 2] = [
+    include_str!("../migrations/ingest/001.sql"),
+    include_str!("../migrations/ingest/002.sql"),
+];
 
 /// Held while those tables are installed, and by an upgrade that found none.
 pub(crate) const INGEST_LOCK: &str = "SELECT pg_advisory_xact_lock(1886615909, 1768842611)";

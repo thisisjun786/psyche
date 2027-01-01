@@ -188,10 +188,12 @@ pub(crate) struct Selected {
     /// Where to collect, unless the owner turned that off.
     pub corpus: Option<crate::corpus::Place>,
     /// Where the collection stands, also while nothing is added to it.
-    pub place: Option<crate::corpus::Place>,
+    pub collection: Option<crate::corpus::Place>,
     /// The conversations, in the same place as the engine records. Over PostgreSQL
     /// their new originals go to the large-file store, which records who holds them.
     pub db: Sessions,
+    /// Where stores beside the engine records go. Only PostgreSQL has room for them.
+    pub place: Option<crate::originals::Place>,
 }
 
 pub(crate) async fn select_for_chat(
@@ -265,8 +267,9 @@ pub(crate) async fn select_for_chat(
             index: None,
             views: Views::memory(),
             corpus: None,
-            place: None,
+            collection: None,
             db: Sessions::at(dir),
+            place: None,
         });
     };
     // The address of the managed server is no secret, only a private folder.
@@ -319,8 +322,14 @@ pub(crate) async fn select_for_chat(
     // The folder is bound. A session that never uses the index must not keep
     // others from it.
     gate.unlock().map_err(unavailable)?;
-    let library =
-        crate::files::originals(config.clone(), &journal.id, dir, recovery_data()?).await?;
+    let recovery = recovery_data()?;
+    let scheduled = recovery.is_some();
+    let files = Arc::new(crate::files::beside(dir, recovery)?);
+    let place = crate::originals::Place {
+        config: config.clone(),
+        files: files.clone(),
+    };
+    let library = crate::files::originals(config.clone(), &journal.id, files, scheduled).await?;
     let (folder, name, address, held) = (
         dir.to_owned(),
         journal.id.clone(),
@@ -332,11 +341,11 @@ pub(crate) async fn select_for_chat(
     let db = opening.await.map_err(unavailable)??;
     let db = db.with_library(Some(library));
     let views = Views::postgres(&config, seat.product_seat_id());
-    let place = crate::corpus::Place {
+    let collection = crate::corpus::Place {
         config: config.clone(),
         seat: journal.id.clone(),
     };
-    let corpus = collects.then(|| place.clone());
+    let corpus = collects.then(|| collection.clone());
     let index = RecallIndex::new(config, journal.id.clone(), seat.product_seat_id(), gate)?;
     // An enrolled seat refuses withdrawal without a log, including when
     // both host settings were omitted. The seat checks enrollment under lock.
@@ -354,8 +363,9 @@ pub(crate) async fn select_for_chat(
         index: Some(index),
         views,
         corpus,
-        place: Some(place),
+        collection: Some(collection),
         db,
+        place: Some(place),
     })
 }
 

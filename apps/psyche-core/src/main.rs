@@ -180,6 +180,12 @@ fn start() -> Result<Exit, Failure> {
     if args.first().is_some_and(|first| first == "git") {
         return psys::git::execute(&args, &mut io::stdout().lock());
     }
+    if args.first().is_some_and(|first| first == "originals") {
+        return psys::originals::execute(&args, &mut io::stdout().lock());
+    }
+    if args.first().is_some_and(|first| first == "mail") {
+        return psys::mail::execute(&args, &mut io::stdout().lock());
+    }
     with_sign_in(&args)?;
     if args.first().is_some_and(|first| first == "world") {
         connected()?;

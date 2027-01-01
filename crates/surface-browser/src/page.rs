@@ -1,0 +1,464 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Reads one tab. `operate` does the acts.
+use crate::{
+    browser::Link,
+    read::{Frame, Tree, accessible, closed_parts, cut, frames, tagged},
+    wire::{Condition, Fail, text},
+};
+use base64::{Engine, prelude::BASE64_STANDARD};
+use psys_outlets::BoxFuture;
+use psys_surface::{
+    Act, Completeness, Done, Element, Error, Hands, Lease, Look, Missed, Picture, Shot, Surface,
+    Until, View, Want,
+};
+use serde_json::{Value, json};
+use std::{collections::HashMap, sync::Arc, time::Duration};
+use tokio::{sync::watch, time::sleep};
+
+/// Runs beside the page in a world of its own, so the page cannot change what it sees.
+const READ: &str = r"(markup => {
+  const shown = e => e.checkVisibility() || getComputedStyle(e).display === 'contents';
+  const parts = [document.body ? document.body.innerText : document.documentElement?.textContent ?? ''];
+  let drawn = 0;
+  const walk = root => {
+    for (const e of root.querySelectorAll('*')) {
+      if (e.tagName === 'CANVAS' && shown(e)) drawn++;
+      if (!e.shadowRoot || !shown(e)) continue;
+      for (const c of e.shadowRoot.childNodes) {
+        if (c.nodeType === 3) parts.push(c.data.trim());
+        else if (c.nodeType === 1 && shown(c)) parts.push(c.innerText ?? '');
+      }
+      walk(e.shadowRoot);
+    }
+  };
+  walk(document);
+  const page = document.scrollingElement ?? document.documentElement;
+  return {
+    address: location.href, title: document.title, state: document.readyState, drawn,
+    text: parts.filter(part => part).join('\n'),
+    markup: markup ? document.documentElement?.outerHTML ?? '' : null,
+    view: page && { width: innerWidth, height: innerHeight, left: scrollX, top: scrollY,
+      page_width: page.scrollWidth, page_height: page.scrollHeight },
+  };
+})";
+
+/// The name of that world. The browser makes it once for each document.
+const WORLD: &str = "psyche";
+
+/// One tab of a browser.
+pub struct Page {
+    pub(crate) link: Arc<Link>,
+    pub(crate) hands: Hands,
+    pub(crate) condition: watch::Receiver<Condition>,
+    session: String,
+    tab: String,
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        self.link.wire.detach(&self.session);
+    }
+}
+
+impl Page {
+    pub(crate) async fn attach(link: Arc<Link>, tab: &str, hands: Hands) -> Result<Self, Error> {
+        let target = json!({"targetId": tab, "flatten": true});
+        let answer = link.wire.ask("Target.attachToTarget", target).await?;
+        let session = text(&answer["sessionId"]);
+        let page = Self {
+            condition: link.wire.attach(&session),
+            link,
+            hands,
+            session,
+            tab: tab.into(),
+        };
+        // Events of dialogs need the first. With the second a tab in the background
+        // acts as if it had the focus. A light browser may have neither.
+        for (method, params) in [
+            ("Page.enable", json!({})),
+            (
+                "Emulation.setFocusEmulationEnabled",
+                json!({"enabled": true}),
+            ),
+        ] {
+            match page.ask(method, params).await {
+                Ok(_) | Err(Fail::Refused { .. } | Fail::Unsupported(_) | Fail::Dialog(_)) => {}
+                Err(fail) => return Err(fail.into()),
+            }
+        }
+        Ok(page)
+    }
+
+    /// The id of this tab, for [`Browser::page`](crate::Browser::page).
+    #[must_use]
+    pub fn tab(&self) -> &str {
+        &self.tab
+    }
+
+    /// Close the tab.
+    ///
+    /// # Errors
+    /// The browser refused or is gone.
+    pub async fn close(self) -> Result<(), Error> {
+        let target = json!({"targetId": self.tab});
+        self.link.wire.ask("Target.closeTarget", target).await?;
+        self.link.forget(&self.tab);
+        Ok(())
+    }
+
+    pub(crate) async fn ask(&self, method: &'static str, params: Value) -> Result<Value, Fail> {
+        let dialog = self.condition.borrow().dialog.clone();
+        if let Some(dialog) = dialog {
+            return Err(Fail::Dialog(dialog));
+        }
+        let wire = &self.link.wire;
+        let reply = wire.send(Some(&self.session), method, params)?;
+        reply.get(Some(&self.condition)).await
+    }
+
+    /// Send all of these at once and then wait for the answers.
+    pub(crate) async fn ask_all(
+        &self,
+        method: &'static str,
+        all: impl IntoIterator<Item = Value>,
+    ) -> Result<Value, Fail> {
+        let wire = &self.link.wire;
+        let replies = all
+            .into_iter()
+            .map(|params| wire.send(Some(&self.session), method, params))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut last = Value::Null;
+        for reply in replies {
+            last = reply.get(Some(&self.condition)).await?;
+        }
+        Ok(last)
+    }
+
+    /// The only command that a page takes while a dialog is open.
+    pub(crate) async fn answer(&self, params: Value) -> Result<Value, Fail> {
+        let (wire, method) = (&self.link.wire, "Page.handleJavaScriptDialog");
+        wire.send(Some(&self.session), method, params)?
+            .get(None)
+            .await
+    }
+
+    pub(crate) async fn frames(&self) -> Result<Vec<Frame>, Fail> {
+        Ok(frames(&self.ask("Page.getFrameTree", json!({})).await?))
+    }
+
+    /// The world beside a frame. `None` where a browser has none.
+    pub(crate) async fn world(&self, frame: &str) -> Result<Option<i64>, Fail> {
+        let params = json!({"frameId": frame, "worldName": WORLD});
+        match self.ask("Page.createIsolatedWorld", params).await {
+            Ok(answer) => Ok(answer["executionContextId"].as_i64()),
+            Err(Fail::Unsupported(_)) => Ok(None),
+            Err(fail) => Err(fail),
+        }
+    }
+
+    pub(crate) async fn run(&self, world: Option<i64>, script: String) -> Result<Value, Fail> {
+        let mut params = json!({"expression": script, "returnByValue": true});
+        if let Some(world) = world {
+            params["contextId"] = world.into();
+        }
+        result(self.ask("Runtime.evaluate", params).await?)
+    }
+
+    async fn read_frame(&self, frame: &Frame, markup: bool) -> Result<Value, Fail> {
+        let world = self.world(&frame.id).await?;
+        self.run(world, format!("{READ}({markup})")).await
+    }
+
+    /// One pass over the page. `None` when it moved on to another document meanwhile.
+    async fn read(&self, want: &Want) -> Result<Option<Look>, Fail> {
+        let frames = self.frames().await?;
+        let Some(top) = frames.first() else {
+            return Ok(None);
+        };
+        let mut missed = Vec::new();
+        let first = self.read_frame(top, want.markup).await?;
+        let mut words = text(&first["text"]);
+        let mut drawn = first["drawn"].as_u64().unwrap_or_default();
+        let mut inner = HashMap::new();
+        for frame in &frames[1..] {
+            // A frame can go while the page stays. It is then listed as missed below.
+            match self.read_frame(frame, false).await {
+                Ok(read) => {
+                    drawn += read["drawn"].as_u64().unwrap_or_default();
+                    inner.insert(frame.id.as_str(), text(&read["text"]));
+                }
+                Err(Fail::Refused { .. }) => {}
+                Err(fail) => return Err(fail),
+            }
+        }
+        for frame in &frames[1..] {
+            if let Some(text) = inner.get(&*frame.id).filter(|text| !text.is_empty()) {
+                words.push('\n');
+                words.push_str(text);
+            }
+        }
+        let mut elements = self.elements(&frames, &mut missed).await?;
+        let picture = match want.picture {
+            Some(shot) => self.picture(shot, &mut missed).await?,
+            None => None,
+        };
+        self.find_closed(&mut missed).await?;
+
+        let found = elements.len();
+        if let Some(left) = want.elements.and_then(|most| found.checked_sub(most))
+            && left > 0
+        {
+            elements.truncate(found - left);
+            missed.push(Missed::Elements { left });
+        }
+        match cut(&mut words, want.text) {
+            0 => {}
+            left => missed.push(Missed::Text { left }),
+        }
+        if let Ok(areas @ 1..) = usize::try_from(drawn) {
+            missed.push(Missed::Drawn { areas });
+        }
+        let now = self.frames().await?;
+        if now.first().map(|frame| &frame.document) != Some(&top.document) {
+            return Ok(None);
+        }
+        Ok(Some(Look {
+            address: text(&first["address"]),
+            title: text(&first["title"]),
+            text: words,
+            markup: first["markup"].as_str().map(Into::into),
+            picture,
+            view: serde_json::from_value::<View>(first["view"].clone()).ok(),
+            dialog: None,
+            completeness: Completeness {
+                read: elements.len(),
+                found,
+                missed,
+            },
+            elements,
+        }))
+    }
+
+    async fn elements(
+        &self,
+        frames: &[Frame],
+        missed: &mut Vec<Missed>,
+    ) -> Result<Vec<Element>, Fail> {
+        let mut trees: HashMap<&str, Tree> = HashMap::new();
+        for (at, frame) in frames.iter().enumerate() {
+            let params = json!({"frameId": frame.id});
+            let tree = match self.ask("Accessibility.getFullAXTree", params).await {
+                Ok(answer) => accessible(&answer, &frame.document),
+                Err(Fail::Unsupported(part)) => {
+                    missed.push(Missed::Unsupported { part });
+                    let whole = json!({"depth": -1, "pierce": true});
+                    let answer = self.ask("DOM.getDocument", whole).await?;
+                    trees.insert(&frame.id, tagged(&answer, &frame.document));
+                    break;
+                }
+                Err(Fail::Refused { .. }) if at > 0 => continue,
+                Err(fail) => return Err(fail),
+            };
+            trees.insert(&frame.id, tree);
+        }
+        // Which frame stands in which element. The innermost ones are filled in first.
+        let mut places: HashMap<&str, HashMap<usize, &str>> = HashMap::new();
+        for frame in frames {
+            let Some(tree) = trees.get(&*frame.id) else {
+                continue;
+            };
+            for (place, node) in &tree.frames {
+                let params = json!({"backendNodeId": node, "depth": 0});
+                let node = match self.ask("DOM.describeNode", params).await {
+                    Ok(mut answer) => answer["node"].take(),
+                    Err(Fail::Refused { .. } | Fail::Unsupported(_)) => Value::Null,
+                    Err(fail) => return Err(fail),
+                };
+                let inside = frames.iter().find(|inside| {
+                    node["frameId"] == *inside.id && trees.contains_key(&*inside.id)
+                });
+                if let Some(inside) = inside {
+                    places
+                        .entry(&frame.id)
+                        .or_default()
+                        .insert(*place, &inside.id);
+                    continue;
+                }
+                let attributes = node["attributes"].as_array().map_or(&[][..], Vec::as_slice);
+                let source = attributes.chunks(2).find(|pair| pair[0] == "src");
+                missed.push(Missed::Frame {
+                    address: source
+                        .and_then(|pair| pair.get(1))
+                        .map(text)
+                        .unwrap_or_default(),
+                });
+            }
+        }
+        // Frames come after the one that holds them, so going back fills from the inside.
+        let mut done: HashMap<&str, Vec<Element>> = HashMap::new();
+        for frame in frames.iter().rev() {
+            let Some(tree) = trees.remove(&*frame.id) else {
+                continue;
+            };
+            let inner = places.remove(&*frame.id).unwrap_or_default();
+            let inner = inner
+                .into_iter()
+                .filter_map(|(place, inside)| Some((place, done.remove(inside)?)))
+                .collect();
+            done.insert(&frame.id, tree.with(inner));
+        }
+        Ok(frames
+            .first()
+            .and_then(|top| done.remove(&*top.id))
+            .unwrap_or_default())
+    }
+
+    async fn picture(&self, shot: Shot, missed: &mut Vec<Missed>) -> Result<Option<Picture>, Fail> {
+        let params = json!({"format": "png", "captureBeyondViewport": shot == Shot::Whole});
+        let params = if shot == Shot::Whole {
+            let size = self.ask("Page.getLayoutMetrics", json!({})).await?;
+            let size = &size["cssContentSize"];
+            let clip = json!({"x": 0, "y": 0, "width": size["width"], "height": size["height"], "scale": 1});
+            let mut params = params;
+            params["clip"] = clip;
+            params
+        } else {
+            params
+        };
+        match self.ask("Page.captureScreenshot", params).await {
+            Ok(answer) => {
+                let data = answer["data"].as_str().unwrap_or_default();
+                let bytes = BASE64_STANDARD
+                    .decode(data)
+                    .map_err(|error| Fail::Refused {
+                        code: 0,
+                        message: format!("the picture is broken: {error}"),
+                    })?;
+                Ok(Some(Picture {
+                    mime: "image/png".into(),
+                    bytes,
+                }))
+            }
+            Err(Fail::Unsupported(part)) => {
+                missed.push(Missed::Unsupported { part });
+                Ok(None)
+            }
+            Err(fail) => Err(fail),
+        }
+    }
+
+    /// Parts that a script cannot enter, even beside the page.
+    async fn find_closed(&self, missed: &mut Vec<Missed>) -> Result<(), Fail> {
+        let params = json!({"computedStyles": []});
+        match self.ask("DOMSnapshot.captureSnapshot", params).await {
+            Ok(answer) => {
+                let parts = closed_parts(&answer);
+                if parts > 0 {
+                    missed.push(Missed::Closed { parts });
+                }
+                Ok(())
+            }
+            Err(Fail::Unsupported(part)) => {
+                missed.push(Missed::Unsupported { part });
+                Ok(())
+            }
+            Err(fail) => Err(fail),
+        }
+    }
+
+    async fn holds(&self, until: &Until) -> Result<bool, Fail> {
+        let frames = self.frames().await?;
+        let Some(top) = frames.first() else {
+            return Ok(false);
+        };
+        let read = self.read_frame(top, false).await?;
+        let (words, absent) = match until {
+            Until::Loaded => return Ok(read["state"] == "complete"),
+            Until::Address(part) => return Ok(text(&read["address"]).contains(part)),
+            Until::Text(words) => (words, false),
+            Until::NoText(words) => (words, true),
+        };
+        let mut found = text(&read["text"]).contains(words);
+        for frame in &frames[1..] {
+            if found {
+                break;
+            }
+            match self.read_frame(frame, false).await {
+                Ok(read) => found = text(&read["text"]).contains(words),
+                Err(Fail::Refused { .. }) => {}
+                Err(fail) => return Err(fail),
+            }
+        }
+        Ok(found != absent)
+    }
+}
+
+/// The value of a script, or what it threw.
+pub fn result(mut answer: Value) -> Result<Value, Fail> {
+    match answer.get("exceptionDetails") {
+        None => Ok(answer["result"]["value"].take()),
+        Some(thrown) => Err(Fail::Refused {
+            code: 0,
+            message: text(
+                thrown["exception"]
+                    .get("description")
+                    .unwrap_or(&thrown["text"]),
+            ),
+        }),
+    }
+}
+
+impl Surface for Page {
+    fn hands(&self) -> &Hands {
+        &self.hands
+    }
+
+    fn look<'a>(&'a self, want: &'a Want) -> BoxFuture<'a, Result<Look, Error>> {
+        Box::pin(async move {
+            let mut refused = Fail::Late;
+            for _ in 0..3 {
+                match self.read(want).await {
+                    Ok(Some(look)) => return Ok(look),
+                    Ok(None) => {}
+                    // The document went away under the question.
+                    Err(fail @ Fail::Refused { .. }) => refused = fail,
+                    Err(Fail::Dialog(dialog)) => {
+                        return Ok(Look {
+                            dialog: Some(dialog),
+                            completeness: Completeness {
+                                missed: vec![Missed::Dialog],
+                                ..Completeness::default()
+                            },
+                            ..Look::default()
+                        });
+                    }
+                    Err(fail) => return Err(fail.into()),
+                }
+                sleep(Duration::from_millis(100)).await;
+            }
+            Err(refused.into())
+        })
+    }
+
+    fn act<'a>(&'a self, lease: &'a Lease, act: &'a Act) -> BoxFuture<'a, Result<Done, Error>> {
+        Box::pin(self.operate(lease, act))
+    }
+
+    fn wait<'a>(&'a self, until: &'a Until, limit: Duration) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async move {
+            let holds = async {
+                loop {
+                    match self.holds(until).await {
+                        Ok(true) => return Ok(()),
+                        Ok(false) | Err(Fail::Refused { .. }) => {}
+                        Err(fail) => return Err(fail.into()),
+                    }
+                    sleep(Duration::from_millis(100)).await;
+                }
+            };
+            tokio::time::timeout(limit, holds)
+                .await
+                .unwrap_or(Err(Error::Late))
+        })
+    }
+}

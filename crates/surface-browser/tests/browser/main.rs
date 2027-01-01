@@ -1,0 +1,430 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The same acts on a real Chromium and on a light browser. Every page is local.
+mod light;
+mod site;
+
+use psys_surface::{
+    Act, Button, Element, Error, Lease, Look, Lost, Missed, Shot, Surface, Target, Until, Want,
+};
+use psys_surface_browser::{Browser, Launch, Page, chromium};
+use std::{env, net::SocketAddr, path::PathBuf, time::Duration};
+
+const SOON: Duration = Duration::from_secs(20);
+
+/// A real browser, or `None` on a computer without one. Name another one in
+/// `PSYCHE_CHROMIUM`. In CI on Linux it has to be there.
+async fn chrome(profile: Option<PathBuf>) -> Option<Browser> {
+    let named = env::var_os("PSYCHE_CHROMIUM").map(PathBuf::from);
+    let Some(program) = named.or_else(chromium) else {
+        assert!(
+            env::var_os("CI").is_none() || !cfg!(target_os = "linux"),
+            "CI has no Chromium"
+        );
+        eprintln!("no Chromium here, so nothing was tried");
+        return None;
+    };
+    let launch = Launch {
+        program: Some(program),
+        profile,
+        // These pages are our own, and some systems refuse the sandbox to an unpacked browser.
+        // A headless Chromium may keep two sites in one process, and a full one never does.
+        args: vec!["--no-sandbox".into(), "--site-per-process".into()],
+        ..Launch::default()
+    };
+    Some(Browser::launch(&launch).await.unwrap())
+}
+
+async fn visit(page: &Page, lease: &Lease, address: &str) -> Look {
+    let address = address.to_owned();
+    page.act(lease, &Act::Navigate { address }).await.unwrap();
+    page.wait(&Until::Loaded, SOON).await.unwrap();
+    look(page).await
+}
+
+async fn look(page: &Page) -> Look {
+    page.look(&Want::default()).await.unwrap()
+}
+
+fn find<'a>(look: &'a Look, role: &str, name: &str) -> &'a Element {
+    let mut elements = look.elements.iter();
+    elements
+        .find(|e| e.role == role && e.name == name)
+        .unwrap_or_else(|| panic!("no {role} {name} in {:#?}", look.elements))
+}
+
+fn click(element: &Element) -> Act {
+    Act::Click {
+        at: Target::Element(element.id.clone()),
+        button: Button::Left,
+        count: 1,
+    }
+}
+
+fn enter(element: &Element, text: &str, replace: bool) -> Act {
+    Act::Type {
+        text: text.into(),
+        into: Some(element.id.clone()),
+        replace,
+    }
+}
+
+/// What every browser behind the plug has to do.
+async fn order(browser: &Browser, site: SocketAddr) -> Page {
+    let page = browser.open().await.unwrap();
+    let lease = page.hands().take("Mara").unwrap();
+    let first = visit(&page, &lease, &format!("http://{site}/order")).await;
+    assert_eq!(first.title, "Order");
+    assert_eq!(first.address, format!("http://{site}/order"));
+    assert!(first.text.contains("Nothing yet"));
+    assert_eq!(
+        find(&first, "textbox", "City").value.as_deref(),
+        Some("Seoul")
+    );
+    assert_eq!(look(&page).await, first, "the same page reads the same");
+
+    let city = find(&first, "textbox", "City");
+    page.act(&lease, &enter(city, "Busan", true)).await.unwrap();
+    let send = find(&first, "button", "Send");
+    page.act(&lease, &click(send)).await.unwrap();
+    page.wait(&Until::Text("Sent Busan".into()), SOON)
+        .await
+        .unwrap();
+
+    // The person takes over, and nothing more reaches the page.
+    page.hands().person();
+    let late = page.act(&lease, &enter(city, "Jeju", true)).await;
+    assert_eq!(
+        late.unwrap_err(),
+        Error::Yielded {
+            why: Lost::Person,
+            begun: false
+        }
+    );
+    let after = look(&page).await;
+    assert_eq!(
+        find(&after, "textbox", "City").value.as_deref(),
+        Some("Busan")
+    );
+    drop(lease);
+
+    // Elements of a page that is gone are refused.
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    let lease = page.hands().take("Mara").unwrap();
+    visit(&page, &lease, &format!("http://{site}/order")).await;
+    let old = page.act(&lease, &click(send)).await;
+    assert_eq!(old.unwrap_err(), Error::Gone);
+    assert!(look(&page).await.text.contains("Nothing yet"));
+    drop(lease);
+    page
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chromium_takes_an_order() {
+    let site = site::serve().await;
+    let Some(browser) = chrome(None).await else {
+        return;
+    };
+    let page = order(&browser, site).await;
+    assert!(look(&page).await.completeness.whole());
+    browser.close().await.unwrap();
+    assert_eq!(
+        page.look(&Want::default()).await.unwrap_err(),
+        Error::Closed
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_light_browser_takes_the_same_order_and_says_what_it_cannot_tell() {
+    let site = site::serve().await;
+    let (address, light) = light::serve().await;
+    let browser = Browser::connect(&format!("http://{address}"))
+        .await
+        .unwrap();
+    let page = order(&browser, site).await;
+    let missed = look(&page).await.completeness.missed;
+    let unsupported = |part: &str| Missed::Unsupported { part: part.into() };
+    assert_eq!(
+        missed,
+        [
+            unsupported("Accessibility.getFullAXTree"),
+            unsupported("DOMSnapshot.captureSnapshot")
+        ]
+    );
+
+    // A command without an answer may have worked. It left exactly once.
+    let lease = page.hands().take("Mara").unwrap();
+    light.lock().unwrap().heard.clear();
+    light.lock().unwrap().die_at = Some("Input.insertText");
+    let text = Act::Type {
+        text: "Jeju".into(),
+        into: None,
+        replace: false,
+    };
+    let lost = page.act(&lease, &text).await.unwrap_err();
+    assert!(lost.may_have_acted(), "{lost:?}");
+    assert_eq!(light.lock().unwrap().heard, ["Input.insertText"]);
+    assert_eq!(page.act(&lease, &text).await.unwrap_err(), Error::Closed);
+
+    // It was only connected, so it is still there for another connection.
+    light.lock().unwrap().die_at = None;
+    browser.close().await.unwrap();
+    let again = Browser::connect(&format!("ws://{address}/session")).await;
+    again.unwrap().page("T").await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_look_reads_frames_and_shadow_parts_and_names_the_rest() {
+    let site = site::serve().await;
+    let Some(browser) = chrome(None).await else {
+        return;
+    };
+    let page = browser.open().await.unwrap();
+    let lease = page.hands().take("Mara").unwrap();
+    let seen = visit(&page, &lease, &format!("http://{site}/parts")).await;
+    for words in ["Tea\t4", "Open part", "Inner words"] {
+        assert!(seen.text.contains(words), "{words} in {}", seen.text);
+    }
+    assert!(!seen.text.contains("Not shown") && !seen.text.contains("color"));
+    find(&seen, "button", "Closed part");
+    let other = format!("http://localhost:{}/other", site.port());
+    assert_eq!(
+        seen.completeness.missed,
+        [
+            Missed::Frame { address: other },
+            Missed::Closed { parts: 1 },
+            Missed::Drawn { areas: 1 }
+        ]
+    );
+
+    page.act(&lease, &click(find(&seen, "button", "Inner")))
+        .await
+        .unwrap();
+    page.wait(&Until::Text("Pressed".into()), SOON)
+        .await
+        .unwrap();
+
+    let want = Want {
+        elements: Some(2),
+        text: Some(3),
+        markup: true,
+        picture: Some(Shot::Whole),
+    };
+    let part = page.look(&want).await.unwrap();
+    assert_eq!((part.elements.len(), &*part.text), (2, "Tea"));
+    assert_eq!(part.completeness.read, 2);
+    assert!(part.completeness.found > 2);
+    assert!(part.markup.unwrap().contains("<canvas"));
+    assert!(part.picture.unwrap().bytes.starts_with(b"\x89PNG"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_form_is_filled_with_every_kind_of_input() {
+    let site = site::serve().await;
+    let Some(browser) = chrome(None).await else {
+        return;
+    };
+    let page = browser.open().await.unwrap();
+    let lease = page.hands().take("Mara").unwrap();
+    let form = visit(&page, &lease, &format!("http://{site}/form")).await;
+    let does = async |act: Act| page.act(&lease, &act).await;
+    let choose = |option: &str| Act::Choose {
+        from: find(&form, "combobox", "Size").id.clone(),
+        option: option.into(),
+    };
+    does(choose("Large")).await.unwrap();
+    assert!(
+        matches!(does(choose("Huge")).await, Err(Error::Refused(why)) if why.contains("Small, Large"))
+    );
+    let note = find(&form, "textbox", "Note");
+    does(enter(note, " 둘째", false)).await.unwrap();
+    does(enter(find(&form, "textbox", "Free"), "new", true))
+        .await
+        .unwrap();
+    does(Act::Press {
+        key: "ArrowLeft".into(),
+        with: vec![],
+    })
+    .await
+    .unwrap();
+    let day = form.elements.iter().find(|e| e.name == "Day").unwrap();
+    does(enter(day, "2027-01-02", true)).await.unwrap();
+    let locked = does(enter(find(&form, "textbox", "Locked"), "x", true)).await;
+    assert!(matches!(locked, Err(Error::Refused(_))));
+    does(click(find(&form, "checkbox", "Agree"))).await.unwrap();
+
+    let filled = look(&page).await;
+    let value = |role, name| find(&filled, role, name).value.clone().unwrap_or_default();
+    assert_eq!(value("combobox", "Size"), "Large");
+    assert_eq!(value("textbox", "Note"), "first 둘째");
+    assert_eq!(value("textbox", "Free"), "new");
+    let day = filled.elements.iter().find(|e| e.name == "Day").unwrap();
+    assert!(format!("{day:?}").contains("2027"), "{day:?}");
+    let agree = find(&filled, "checkbox", "Agree");
+    assert!(agree.states.contains(&"checked".into()), "{agree:?}");
+    assert!(filled.text.contains("ArrowLeft"));
+    does(enter(note, "", true)).await.unwrap();
+    assert_eq!(
+        find(&look(&page).await, "textbox", "Note")
+            .value
+            .as_deref()
+            .unwrap_or(""),
+        ""
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn clicks_reach_what_they_name_or_say_why_not() {
+    let site = site::serve().await;
+    let Some(browser) = chrome(None).await else {
+        return;
+    };
+    let page = browser.open().await.unwrap();
+    let lease = page.hands().take("Mara").unwrap();
+    let form = visit(&page, &lease, &format!("http://{site}/form")).await;
+    let does = async |act: Act| page.act(&lease, &act).await;
+
+    let under = does(click(find(&form, "button", "Under"))).await;
+    assert_eq!(under.unwrap_err(), Error::Covered("<div.veil>".into()));
+    does(Act::Click {
+        at: Target::Element(find(&form, "button", "Far").id.clone()),
+        button: Button::Left,
+        count: 2,
+    })
+    .await
+    .unwrap();
+    page.wait(&Until::Text("far twice".into()), SOON)
+        .await
+        .unwrap();
+    let scrolled = look(&page).await.view.unwrap().top;
+    assert!(scrolled > 1000.0);
+    does(Act::Scroll {
+        at: None,
+        right: 0.0,
+        down: -300.0,
+    })
+    .await
+    .unwrap();
+    let moved = async {
+        while look(&page).await.view.unwrap().top > scrolled - 299.0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(SOON, moved).await.unwrap();
+
+    // A dialog ends the wait for the click, and the page goes on once it is answered.
+    let asked = does(click(find(&form, "button", "Ask"))).await.unwrap();
+    assert_eq!(asked.dialog.as_ref().unwrap().message, "Sure?");
+    let held = look(&page).await;
+    assert_eq!(held.dialog, asked.dialog);
+    assert!(!held.completeness.whole());
+    let blocked = does(Act::Reload).await;
+    assert!(matches!(blocked, Err(Error::Dialog(_))));
+    let answer = Act::Answer {
+        accept: true,
+        text: None,
+    };
+    assert_eq!(does(answer.clone()).await.unwrap().dialog, None);
+    page.wait(&Until::Text("yes".into()), SOON).await.unwrap();
+    assert!(matches!(does(answer).await, Err(Error::Refused(_))));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tabs_and_history_can_be_walked() {
+    let site = site::serve().await;
+    let Some(browser) = chrome(None).await else {
+        return;
+    };
+    let page = browser.open().await.unwrap();
+    let lease = page.hands().take("Mara").unwrap();
+    let form = visit(&page, &lease, &format!("http://{site}/form")).await;
+    let does = async |act: Act| page.act(&lease, &act).await;
+    let order = Until::Address("/order".into());
+
+    does(click(find(&form, "link", "New tab"))).await.unwrap();
+    let opened = async {
+        loop {
+            let tabs = browser.tabs().await.unwrap();
+            if let Some(tab) = tabs.into_iter().find(|tab| tab.address.ends_with("/order")) {
+                return tab;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let tab = tokio::time::timeout(SOON, opened).await.unwrap();
+    let other = browser.page(&tab.id).await.unwrap();
+    other
+        .wait(&Until::Text("Nothing yet".into()), SOON)
+        .await
+        .unwrap();
+    // Two views of one tab share its keyboard. Another tab has its own.
+    let same = browser.page(page.tab()).await.unwrap();
+    assert!(same.hands().take("Ben").is_err());
+    assert!(other.hands().take("Ben").is_ok());
+    other.close().await.unwrap();
+
+    does(click(find(&form, "link", "Same tab"))).await.unwrap();
+    page.wait(&order, SOON).await.unwrap();
+    does(Act::Back).await.unwrap();
+    page.wait(&Until::Address("/form".into()), SOON)
+        .await
+        .unwrap();
+    does(Act::Forward).await.unwrap();
+    page.wait(&order, SOON).await.unwrap();
+    assert!(matches!(does(Act::Forward).await, Err(Error::Refused(_))));
+    page.wait(&Until::Loaded, SOON).await.unwrap();
+    let before = look(&page).await;
+    does(Act::Reload).await.unwrap();
+    page.wait(&Until::Loaded, SOON).await.unwrap();
+    assert_ne!(
+        find(&look(&page).await, "button", "Send").id,
+        find(&before, "button", "Send").id
+    );
+
+    let nowhere = Act::Navigate {
+        address: "http://127.0.0.1:1/".into(),
+    };
+    assert!(matches!(does(nowhere).await, Err(Error::Refused(_))));
+    let never = Until::Text("never".into());
+    let waited = page.wait(&never, Duration::from_millis(300)).await;
+    assert_eq!(waited, Err(Error::Late));
+}
+
+/// A person signs in once. It holds after a restart and in another browser.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_outlives_the_browser() {
+    let site = site::serve().await;
+    let profile = tempfile::tempdir().unwrap();
+    let Some(browser) = chrome(Some(profile.path().into())).await else {
+        return;
+    };
+    let who = async |browser: &Browser| {
+        let page = browser.open().await.unwrap();
+        let lease = page.hands().take("Mara").unwrap();
+        visit(&page, &lease, &format!("http://{site}/who"))
+            .await
+            .text
+    };
+    let page = browser.open().await.unwrap();
+    let lease = page.hands().take("Mara").unwrap();
+    visit(&page, &lease, &format!("http://{site}/sign-in")).await;
+    let both = who(&browser).await;
+    assert!(both.contains("kept=for-a-year") && both.contains("brief=until-the-end"));
+    let cookies = browser.cookies().await.unwrap();
+    assert_eq!(format!("{cookies:?}"), "Cookies(2)");
+    browser.close().await.unwrap();
+
+    let restarted = chrome(Some(profile.path().into())).await.unwrap();
+    assert!(who(&restarted).await.contains("kept=for-a-year"));
+    restarted.close().await.unwrap();
+
+    // A product stores them as text and gives them to a browser with an empty profile.
+    let stored = serde_json::to_string(&cookies).unwrap();
+    let fresh = chrome(None).await.unwrap();
+    assert!(who(&fresh).await.contains("none"));
+    let carried = serde_json::from_str(&stored).unwrap();
+    fresh.add_cookies(&carried).await.unwrap();
+    assert_eq!(who(&fresh).await, both);
+    // They still belong to one host and end when they ended before.
+    assert_eq!(fresh.cookies().await.unwrap(), cookies);
+    fresh.close().await.unwrap();
+}

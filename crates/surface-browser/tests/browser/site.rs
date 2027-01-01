@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! A small local site.
+use std::net::SocketAddr;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+};
+
+const ORDER: &str = r#"<!doctype html><title>Order</title><h1>Order</h1>
+<input placeholder="City" value="Seoul"><button>Send</button><p id="said">Nothing yet</p>
+<script>document.querySelector("button").onclick = () =>
+  said.textContent = "Sent " + document.querySelector("input").value</script>"#;
+
+const PARTS: &str = r#"<!doctype html><title>Parts</title><table><tr><td>Tea</td><td>4</td></tr></table>
+<p hidden>Not shown</p><canvas width="50" height="50"></canvas>
+<div id="open"></div><div id="closed"></div>
+<iframe src="/inner"></iframe><iframe src="http://localhost:PORT/other"></iframe>
+<script>
+  document.getElementById("open").attachShadow({mode: "open"}).innerHTML = "<style>b {color: red}</style><b>Open part</b>";
+  document.getElementById("closed").attachShadow({mode: "closed"}).innerHTML = "<button>Closed part</button>";
+</script>"#;
+
+const FORM: &str = r#"<!doctype html><title>Form</title>
+<select aria-label="Size"><option value="s">Small</option><option value="l">Large</option></select>
+<input type="date" aria-label="Day"><textarea aria-label="Note">first</textarea>
+<input aria-label="Locked" readonly value="fixed"><div contenteditable aria-label="Free" role="textbox">old</div>
+<label><input type="checkbox">Agree</label>
+<button id="far" style="position: absolute; top: 3000px">Far</button>
+<div style="position: relative; width: 200px; height: 40px"><button id="under">Under</button>
+<div class="veil" style="position: absolute; inset: 0"></div></div>
+<button id="ask" onclick="said.textContent = confirm('Sure?') ? 'yes' : 'no'">Ask</button>
+<a href="/order" target="_blank">New tab</a><a href="/order">Same tab</a>
+<p id="said"></p><p id="keys"></p>
+<script>far.onclick = () => said.textContent = "far";
+  far.ondblclick = () => said.textContent = "far twice";
+  onkeydown = e => keys.textContent += e.key + " "</script>"#;
+
+pub async fn serve() -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            tokio::spawn(answer(stream, address.port()));
+        }
+    });
+    address
+}
+
+async fn answer(mut stream: TcpStream, port: u16) {
+    let mut request = Vec::new();
+    while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+        let mut part = [0; 4096];
+        match stream.read(&mut part).await {
+            Ok(read @ 1..) => request.extend_from_slice(&part[..read]),
+            _ => return,
+        }
+    }
+    let request = String::from_utf8_lossy(&request).into_owned();
+    let path = request.split(' ').nth(1).unwrap_or("/");
+    let (more, body) = match path {
+        "/order" => ("", ORDER.into()),
+        "/parts" => ("", PARTS.replace("PORT", &port.to_string())),
+        "/form" => ("", FORM.into()),
+        "/inner" => (
+            "",
+            "<p>Inner words</p><button onclick='this.textContent=\"Pressed\"'>Inner</button>"
+                .into(),
+        ),
+        "/sign-in" => (
+            "Set-Cookie: kept=for-a-year; Max-Age=31536000; HttpOnly\r\nSet-Cookie: brief=until-the-end; Path=/\r\n",
+            "<p>Signed in</p>".into(),
+        ),
+        "/who" => {
+            let cookie = request
+                .lines()
+                .find_map(|line| line.strip_prefix("Cookie: "));
+            ("", format!("<p>Cookies: {};</p>", cookie.unwrap_or("none")))
+        }
+        _ => ("", "<p>Nothing here</p>".into()),
+    };
+    let reply = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n{more}Connection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(reply.as_bytes()).await.ok();
+}

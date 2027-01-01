@@ -22,6 +22,7 @@ psyche-system = "=0.0.1-alpha.1"
 | `clotho` | `psys-world` | **Clotho** runs the field agents live and work in: spaces that watch for change, a simulated village and a room for advice |
 | `mnemosyne` | `psys-storage` | **Mnemosyne** keeps the database schemas, backups and large files |
 | `larnax` | `psys-method` | **Themis** selects reviewed methods and pins their versions |
+| `theia::surface` | `psys-surface` | **Theia**: the contract for seeing and operating a screen. The feature `surface-browser` adds `theia::surface_browser` from `psys-surface-browser` for browser pages |
 | `riya` | `psys-model` | **Rhea** carries model calls to the provider and account the core chose |
 
 `pieria`, `moirai`, `larnax` and `riya` are the old names of Lachesis, Atropos, Themis

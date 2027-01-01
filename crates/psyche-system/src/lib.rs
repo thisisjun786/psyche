@@ -19,6 +19,12 @@ pub use psys_model as riya;
 pub use psys_runtime as icarus;
 pub use psys_storage as mnemosyne;
 pub use psys_world as clotho;
+/// Sees and operates screens.
+pub mod theia {
+    pub use psys_surface as surface;
+    #[cfg(feature = "surface-browser")]
+    pub use psys_surface_browser as surface_browser;
+}
 /// The name of [`clotho`] before Brand v1.1.
 pub use psys_world as cradle;
 

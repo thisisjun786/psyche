@@ -67,6 +67,15 @@
       "path": "crates/fleet",
       "allowed_dependencies": []
     },
+    "surface": {
+      "path": "crates/surface",
+      "additional_paths": [
+        "crates/surface-browser"
+      ],
+      "allowed_dependencies": [
+        "contracts"
+      ]
+    },
     "second-core": {
       "path": "crates/second-core",
       "allowed_dev_dependencies": ["storage-engine"],
@@ -145,7 +154,8 @@
         "world-engine",
         "icarus",
         "assembly-kit",
-        "fleet"
+        "fleet",
+        "surface"
       ]
     },
     "mock-gateway": {

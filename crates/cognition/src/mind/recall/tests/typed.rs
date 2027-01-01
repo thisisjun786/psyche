@@ -720,13 +720,16 @@ fn evening(fits: &'static str, lines: &[&str]) -> (MemoryView, Arc<Reader>) {
     (load(said, vec![]), reader)
 }
 
-const QUESTION: &str = "내 생일 선물로 뭘 받았지?";
+const QUESTION: &str = "What birthday gift did I get?";
 
 #[test]
 fn a_question_that_no_memory_fits_gets_no_note() {
     let (view, reader) = evening(
-        "없는 말",
-        &["파이썬 책을 선물로 빌려줬다", "생일 카드 공장을 견학했다"],
+        "nothing like it",
+        &[
+            "Lent a Python book as a gift",
+            "Toured a birthday card factory",
+        ],
     );
     let o = owner("a");
     let mut q = Query::new(&o, QUESTION, Moment(100));
@@ -741,11 +744,11 @@ fn a_question_that_no_memory_fits_gets_no_note() {
 #[test]
 fn the_one_memory_that_fits_stays_alone_even_beside_the_others() {
     let (view, reader) = evening(
-        "자전거",
+        "bicycle",
         &[
-            "파이썬 책을 선물로 빌려줬다",
-            "생일 선물로 자전거를 받았다",
-            "생일 카드 공장을 견학했다",
+            "Lent a Python book as a gift",
+            "Got a bicycle as a birthday gift",
+            "Toured a birthday card factory",
         ],
     );
     let o = owner("a");
@@ -756,8 +759,11 @@ fn the_one_memory_that_fits_stays_alone_even_beside_the_others() {
     let hits: Vec<_> = found.ranking.hits.iter().map(|h| &h.item).collect();
     assert_eq!(hits, [&Item::Said(line(2, "").source)]);
     let text = found.note.unwrap().text;
-    assert!(text.contains("자전거"), "{text}");
-    assert!(!text.contains("파이썬") && !text.contains("공장"), "{text}");
+    assert!(text.contains("bicycle"), "{text}");
+    assert!(
+        !text.contains("Python") && !text.contains("factory"),
+        "{text}"
+    );
 }
 
 #[test]

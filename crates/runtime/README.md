@@ -296,9 +296,8 @@ frontier. A child has its own key. The host controls who may see each warning.
   result sequences from the current request. Link claims to the specific results
   they require. Report missing support or a conflict with other visible sources.
   The fallback recognizes simple English execution claims. A claim stands if a tool
-  that does more than read succeeded, and a later success settles an earlier failure.
-  It cannot establish
-  semantic agreement between a command and its output. The warning leaves the
+  that does more than read succeeded. A bare "Done." is none if no tool ran.
+  It cannot establish semantic agreement between a command and its output. The warning leaves the
   answer and any streamed previews intact.
 - Terminal failures, exhausted limits and cutoffs produce an interruption
   warning. Waiting for a decision and an intentional stop do not.

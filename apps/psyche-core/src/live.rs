@@ -11,6 +11,7 @@ mod current;
 #[cfg(any(test, feature = "evaluation-clock"))]
 mod evaluation;
 pub(crate) mod judgments;
+pub(crate) mod noted;
 pub(crate) mod placing;
 mod routes;
 mod spare;
@@ -1547,22 +1548,10 @@ impl Backend for App {
         let list = psys_kit::work_list::WorkList::new(db.clone(), key.clone(), &items);
         // Without a judge of its own the product asks nobody about a step or an answer.
         let placed = judgments.is_some() || pass_judge.is_some();
+        let noted = Arc::new(noted::Noted::new(events.clone()));
         let advisor = psys_kit::advisor::Advisor::new(db.clone(), key.clone(), {
-            let events = events.clone();
-            move |run, text| {
-                let event = crate::protocol::Event::Advice {
-                    run: run.0.to_string(),
-                    text: text.into(),
-                };
-                // The writer never waits for a slow reader. A line that
-                // finds no room is only advice. Nobody reads the events of a
-                // program that is about to end.
-                if let Err(std::sync::mpsc::TrySendError::Disconnected(_)) =
-                    events.try_send(session::Input::live(event))
-                {
-                    eprintln!("Note: {text}");
-                }
-            }
+            let noted = noted.clone();
+            move |run, text| noted.tell(run, text)
         });
         let advisor = Arc::new(advisor.reviewed(placed.then(|| judge.clone())));
         parts.advisor = Some(advisor.clone());
@@ -2507,6 +2496,7 @@ impl Backend for App {
                 first: with_words,
                 background,
                 advisor,
+                noted,
                 pending_folder: update,
                 meter: tiers.meter.clone(),
                 exclusions,

@@ -331,14 +331,21 @@ async fn finish(
 fn leave_out(ranking: &mut Ranking, evidence: &mut Evidence, judged: usize) {
     let (links, unfit) = (&evidence.links, &mut evidence.unfit);
     // Everything else ranks behind a whole window without a single match.
-    if judged >= SECURED && unfit.len() == judged {
+    if judged > 0 && unfit.len() == judged {
         ranking.hits.clear();
         return;
     }
-    // One fact on the way to an answer can look unrelated on its own.
-    if links.steps.iter().any(|link| !unfit.contains(&link.item)) {
-        unfit.retain(|item| !links.steps.iter().any(|link| link.item == *item));
+    // One fact on the way to an answer can look unrelated on its own. A question
+    // about the past has facts on the way but no lines, so they count as one.
+    let mut lines: Vec<Vec<&Item>> = (links.lines.iter())
+        .map(|line| line.iter().map(|step| &step.item).collect())
+        .collect();
+    if lines.is_empty() {
+        lines.push(links.steps.iter().map(|link| &link.item).collect());
     }
+    lines.retain(|line| line.iter().any(|item| !unfit.contains(*item)));
+    let needed: BTreeSet<Item> = lines.into_iter().flatten().cloned().collect();
+    unfit.retain(|item| !needed.contains(item));
     ranking.hits.retain(|hit| !unfit.contains(&hit.item));
 }
 

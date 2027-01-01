@@ -1000,8 +1000,8 @@ fn the_judge_reads_an_answer_after_it_is_out_and_only_adds_a_line() {
         let event = json!({"type":"response.completed","response":{"output":[item]}});
         format!("data: {event}\n\n")
     };
-    // The local rules know no Korean.
-    let claim = "테스트를 돌려 봤고 모두 통과했습니다.";
+    // The local rules know only a few plain wordings.
+    let claim = "All the tests passed when I tried them.";
     for answers in [true, false] {
         let scene = Scene::new();
         let judge = judge(answers);

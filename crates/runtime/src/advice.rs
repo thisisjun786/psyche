@@ -167,9 +167,12 @@ impl Assessment {
             }
             let mut words = words.split([' ', ':', ',']);
             let verb = words.next().unwrap_or_default();
-            // "Saved is a word" speaks about something else.
-            if matches!(words.next(), Some("is" | "are" | "was" | "were")) {
-                return false;
+            match words.next() {
+                // "Saved is a word" speaks about something else.
+                Some("is" | "are" | "was" | "were") => return false,
+                // A bare "Done." can answer a request that needs no tool.
+                None if verb == "done" && evidence.is_empty() => return false,
+                _ => {}
             }
             match verb {
                 // Any tool that does more than look can have done it, whatever

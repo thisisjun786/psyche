@@ -89,6 +89,7 @@ pub(crate) struct Opened {
     pub first: bool,
     pub background: psys_kit::background::Background,
     pub advisor: Arc<psys_kit::advisor::Advisor>,
+    pub noted: Arc<crate::live::noted::Noted>,
     pub pending_folder: Option<String>,
     pub meter: Arc<Meter>,
     pub exclusions: psys_kit::exclusions::Exclusions,
@@ -588,6 +589,7 @@ impl Bridge {
             first,
             background,
             advisor,
+            noted,
             pending_folder,
             meter,
             exclusions,
@@ -742,6 +744,7 @@ impl Bridge {
                             }
                         }
                     }
+                    let advice = noted.before(event.run, &event.kind);
                     let projected = if matches!(event.kind, EventKind::Failure(_))
                         && let Some(module) = health.cause()
                     {
@@ -765,7 +768,8 @@ impl Bridge {
                             if let Ok(mut spent) = spent.lock() {
                                 public.iter().for_each(|event| spent.add(event));
                             }
-                            public.into_iter().map(Input::live).collect()
+                            let all = advice.into_iter().chain(public);
+                            all.map(Input::live).collect()
                         }
                         Err(_) => vec![Input::Disconnected],
                     }

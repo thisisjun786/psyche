@@ -25,6 +25,8 @@ use std::{
 const QUESTION: &str = "Any tips to keep the kitchen clean?";
 const MEMORY: &str = "We installed a granite countertop near the sink.";
 const OTHER: &str = "Yesterday Omar polished some hallway mirrors.";
+/// Where the shipped local models are, if this run has them.
+const CACHE: &str = "PSYCHE_EMBED_CACHE";
 const NOTICE: &str = "builds its own in memory";
 
 /// A model name and its vector size.
@@ -474,6 +476,7 @@ impl Home<'_> {
             .env("OPENGATEWAY_API_KEY", "opengateway-secret-0001")
             .env("OPENGATEWAY_BASE_URL", service.base_url())
             .env("PSYCHE_JUDGE_MODEL", "off")
+            .envs(std::env::var_os(CACHE).map(|cache| (CACHE, cache)))
             .args(arguments("run", session, "moirai", &[QUESTION]))
             .stdin(Stdio::null())
             .output()
@@ -547,11 +550,15 @@ async fn an_index_of_the_service_outlives_an_outage_and_joins_an_open_session() 
 
         // An outage leaves those vectors alone and the next session uses them.
         down.store(true, Relaxed);
-        let (_, log) = home.ask_remote("outage", &service);
+        let (sent, log) = home.ask_remote("outage", &service);
         assert!(
             log.contains("Until it answers, memories are found"),
             "{log}"
         );
+        // With the shipped local model, its own index finds the memory.
+        if std::env::var_os(CACHE).is_some() {
+            assert!(sent.contains(MEMORY), "{sent}");
+        }
         assert!(!log.contains(NOTICE), "{log}");
         assert_eq!(source.versions(MEMORY).await, kept);
         down.store(false, Relaxed);

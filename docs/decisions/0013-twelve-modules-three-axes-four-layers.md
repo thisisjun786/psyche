@@ -131,6 +131,8 @@ Each is a package of its own, and none sits above another. The ledger of Mnemosy
 - `psyche_corpus` (packages `psys-corpus` and `psys-corpus-pg`) is a normalized schema of seven tables that points to originals by address and copies none. `outlets::Corpus` fills it through `observe` and `signal` without making anyone wait. It records `origin`, `generation`, `replay_of`, `root` and `job`, with the `route` and `model`. Filtering happens on export, and a running agent never reads it.
 - A product may declare a `feedback` block in its contract, with `signals` and a slot for `explicit` ratings.
 
+**PostgreSQL is the one default store** for all of these: `session` (with `psys-session-journal-pg`), `ingest`, `capture`, `psyche_seat` and `psyche_corpus`. Storage stays behind a port that can be exchanged, so that a light mode without a database server, on local files or SQLite, can be attached later.
+
 `capture` is a feature that the owner turns on and can stop at any time. Apps, sites and windows can be left out in the settings, and by default none is. What belongs to one person is not read by another, as everywhere.
 
 **3. Moirai uses what was kept.**

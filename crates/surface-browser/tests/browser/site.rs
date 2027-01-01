@@ -25,6 +25,8 @@ const FORM: &str = r#"<!doctype html><title>Form</title>
 <input type="date" aria-label="Day"><textarea aria-label="Note">first</textarea>
 <input aria-label="Locked" readonly value="fixed"><div contenteditable aria-label="Free" role="textbox">old</div>
 <label><input type="checkbox">Agree</label>
+<fieldset disabled><select aria-label="Later"><option>One</option><option>Two</option></select><input aria-label="Closed"></fieldset>
+<div id="short"><select aria-label="Short"><option>One</option><option>Two</option></select></div>
 <button id="far" style="position: absolute; top: 3000px">Far</button>
 <div style="position: relative; width: 200px; height: 40px"><button id="under">Under</button>
 <div class="veil" style="position: absolute; inset: 0"></div></div>
@@ -33,6 +35,7 @@ const FORM: &str = r#"<!doctype html><title>Form</title>
 <p id="said"></p><p id="keys"></p>
 <script>far.onclick = () => said.textContent = "far";
   far.ondblclick = () => said.textContent = "far twice";
+  document.querySelector("label input").onclick = () => short.remove();
   onkeydown = e => keys.textContent += e.key + " "</script>"#;
 
 pub async fn serve() -> SocketAddr {

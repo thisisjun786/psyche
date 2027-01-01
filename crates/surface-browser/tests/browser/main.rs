@@ -250,10 +250,11 @@ async fn a_form_is_filled_with_every_kind_of_input() {
     let lease = page.hands().take("Mara").unwrap();
     let form = visit(&page, &lease, &format!("http://{site}/form")).await;
     let does = async |act: Act| page.act(&lease, &act).await;
-    let choose = |option: &str| Act::Choose {
-        from: find(&form, "combobox", "Size").id.clone(),
+    let choose_from = |list: &str, option: &str| Act::Choose {
+        from: find(&form, "combobox", list).id.clone(),
         option: option.into(),
     };
+    let choose = |option: &str| choose_from("Size", option);
     does(choose("Large")).await.unwrap();
     assert!(
         matches!(does(choose("Huge")).await, Err(Error::Refused(why)) if why.contains("Small, Large"))
@@ -273,7 +274,15 @@ async fn a_form_is_filled_with_every_kind_of_input() {
     does(enter(day, "2027-01-02", true)).await.unwrap();
     let locked = does(enter(find(&form, "textbox", "Locked"), "x", true)).await;
     assert!(matches!(locked, Err(Error::Refused(_))));
+    // The form around these two is locked, and not they themselves.
+    let closed = does(enter(find(&form, "textbox", "Closed"), "x", true)).await;
+    assert!(matches!(closed, Err(Error::Refused(why)) if why.contains("locked")));
+    let later = does(choose_from("Later", "Two")).await;
+    assert!(matches!(later, Err(Error::Refused(why)) if why.contains("locked")));
+    // This click also takes one list off the page.
     does(click(find(&form, "checkbox", "Agree"))).await.unwrap();
+    let short = does(choose_from("Short", "Two")).await;
+    assert_eq!(short.unwrap_err(), Error::Gone);
 
     let filled = look(&page).await;
     let value = |role, name| find(&filled, role, name).value.clone().unwrap_or_default();

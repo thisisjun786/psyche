@@ -33,8 +33,9 @@ const FOCUSED: &str = r"(() => {
 /// Puts the cursor in this field or tells why it cannot.
 const PLACE: &str = r"function(replace, text) {
   let e = this.nodeType === 3 ? this.parentElement : this;
-  if (!e || (!e.isContentEditable && !/^(INPUT|TEXTAREA)$/.test(e.tagName))) return 'no text field';
-  if (e.disabled || e.readOnly) return 'the field is locked';
+  if (!e?.isConnected) return 'gone';
+  if (!e.isContentEditable && !/^(INPUT|TEXTAREA)$/.test(e.tagName)) return 'no text field';
+  if (e.matches(':disabled') || e.readOnly) return 'the field is locked';
   if (e.isContentEditable) while (e.parentElement?.isContentEditable) e = e.parentElement;
   e.focus();
   if (e.getRootNode().activeElement !== e) return 'the field cannot take the cursor now';
@@ -57,12 +58,13 @@ const PLACE: &str = r"function(replace, text) {
 }";
 
 const CHOOSE: &str = r"function(wanted) {
+  if (!this.isConnected) return 'gone';
   if (this.tagName !== 'SELECT') return 'this is not a list of options';
-  if (this.disabled) return 'the list is locked';
+  if (this.matches(':disabled')) return 'the list is locked';
   const options = [...this.options];
   const option = options.find(o => o.label.trim() === wanted.trim()) ?? options.find(o => o.value === wanted);
   if (!option) return 'no such option. There are: ' + options.map(o => o.label.trim()).join(', ');
-  if (option.disabled || option.parentElement.disabled) return 'the option is locked';
+  if (option.matches(':disabled')) return 'the option is locked';
   this.focus();
   option.selected = true;
   this.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
@@ -168,6 +170,9 @@ impl Page {
                 let asked = self.ask("Page.reload", json!({})).await;
                 asked.map_err(opened)?;
                 self.arrive(&Goal::AnotherDocument(before)).await
+            }
+            Act::Click { count: 0, .. } => {
+                Err(Error::Refused("a click counts from one".into()).into())
             }
             Act::Click { at, button, count } => {
                 let (x, y) = self.point(lease, at).await?;
@@ -416,7 +421,11 @@ impl Page {
     ) -> Result<Value, Outcome> {
         self.may(lease, false)?;
         let changed = self.call_on(element, function, arguments).await;
-        changed.map_err(opened)
+        match changed.map_err(opened)? {
+            // The document is still open, and the page has taken the element out of it.
+            Value::String(why) if why == "gone" => Err(Error::Gone.into()),
+            told => Ok(told),
+        }
     }
 
     async fn call_on(

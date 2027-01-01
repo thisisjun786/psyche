@@ -2,8 +2,8 @@
 //! The installed program with an app for the desktop. A short script answers as the app of a
 //! product does, so this runs on every system.
 #[path = "stop_work/rpc.rs"]
-mod rpc;
 #[expect(dead_code)]
+mod rpc;
 mod support;
 
 use psys_types::Format;

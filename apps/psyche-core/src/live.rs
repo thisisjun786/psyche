@@ -1613,7 +1613,7 @@ impl Backend for App {
         let screens = crate::screens::Screens::new(&connected, seen, &product.agent.id);
         let hands = screens.wrap(hands, &db, &key);
         let scenarios = crate::scenarios::Scenarios::open(&crate::scenarios::Here {
-            product: &product,
+            product,
             connected: &connected,
             approvals,
             sessions: dir,

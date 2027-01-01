@@ -3,6 +3,7 @@
 //! fleet. Nothing starts it before somebody uses it, and it needs no other host.
 pub(crate) mod agent;
 mod command;
+pub(crate) mod learned;
 mod outside;
 
 use crate::{

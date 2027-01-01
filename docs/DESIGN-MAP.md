@@ -3,33 +3,33 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 77 items — 대담 필요 0 · 겉핥기 0 · 구현 중 14 · 구현 전 2 · 검증됨 61
+- **Totals:** 93 items — 대담 필요 1 · 겉핥기 0 · 구현 중 15 · 구현 전 18 · 검증됨 60
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 0 | 3 | 1 | 29 | 33 |
-| P1 | 0 | 9 | 0 | 32 | 41 |
-| P2 | 0 | 2 | 1 | 0 | 3 |
+| P0 | 0 | 3 | 9 | 29 | 41 |
+| P1 | 0 | 10 | 7 | 31 | 48 |
+| P2 | 0 | 2 | 2 | 0 | 4 |
 
 ## Status by Milestone
 
 | Milestone | Verified / Total | Remaining | Note |
 | --- | ---: | ---: | --- |
-| 0.0.1 · First release | 60 / 72 | 12 | 프시케가 단독으로 실행되는 첫 버전 |
+| 0.0.1 · First release | 59 / 77 | 18 | 프시케가 단독으로 실행되는 첫 버전 |
 | 0.0.2 · Second release | 0 / 1 | 1 | 여러 서버의 자동 배치와 원격 승인 전달을 잇는 버전 |
-| 0.1.0 · Next | 1 / 1 | 0 | 0.0.1 다음에 나오는 버전 |
-| Later | 0 / 3 | 3 | 하고 싶지만 아직 버전을 정하지 않은 일 |
+| 0.1.0 · Next | 1 / 11 | 10 | 0.0.1 다음에 나오는 버전 |
+| Later | 0 / 4 | 4 | 하고 싶지만 아직 버전을 정하지 않은 일 |
 | Rolling | 0 / 0 | 0 | 끝나는 시점 없이 계속하는 유지 관리 |
 
 ## Modules & Pillars
 
-### 코어 슬롯 (Core Slot (Pieria · Host)) — `module`
+### 코어 슬롯 (Core Slot (Pieria · Kernel)) — `module`
 
-호스트 층 피에리아에 있는 빈자리. 서비스가 자기 코어를 꽂아 쓰는 커넥터 규약과 안전 바닥선
+커널 피에리아의 빈자리. 제품이 자기 코어를 꽂는 규약과 공용 계약, 기록 확정·승인 검증·시계·영수증 같은 안전 바닥을 맡는다
 
-- **Live paths:** `crates/contract/`, `crates/outlets/`, `crates/permission/`, `crates/kit/`, `crates/backend/`, `crates/second-core/`, `crates/psyche-system/`, `crates/fleet/`
+- **Live paths:** `crates/contract/`, `crates/types/`, `crates/outlets/`, `crates/permission/`, `crates/kit/`, `crates/backend/`, `crates/second-core/`, `crates/psyche-system/`
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -45,6 +45,8 @@
 | `core-slot/shared-backend-primitives` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 공용 시계·메신저 계약·원격 승인 전달 | 아침 보고를 정해진 시각에 깨우고 메신저로 한 번만 보낸다. 다른 서버의 에이전트가 승인을 물으면 사람의 화면까지 전하고 답을 돌려준다. |
 | `core-slot/fleet-auto-placement-and-approval` | P0 | 대담 완료 | `planned` | 0.0.2 · Second release | 워커 자동 배치와 원격 승인 전달 연결 | 그래픽카드가 필요한 일을 맡기면 알맞은 서버가 저절로 받고, 그 서버가 물은 승인은 내 화면에 떠서 답하면 이어진다. |
 | `core-slot/core-contract-five-parts` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 코어 계약 다섯 항목과 공용 부품 경계 | 코딩 도구를 만드는 사람이 규칙과 선호만 켜고 도메인 구역 하나를 등록한다. 동반자 앱은 기분과 마을까지 켠다. 엔진 코드는 둘 다 같다. |
+| `core-slot/acyclic-engine-cuts` | P0 | 대담 완료 | `planned` | 0.1.0 · Next | 모듈 사이 순환과 지름길 끊기 | 제품이 화면 모듈만 빼거나 기억 모듈만 바꿔도 나머지는 고치지 않고 그대로 빌드되고 돌아간다. |
+| `core-slot/forge-adapter` | P1 | 대담 완료 | `planned` | 0.0.1 · First release | 공용 Git 동기화·병합 어댑터 | 다른 코어를 쓰는 제품도 작업 결과를 저장소에 올리고, 검사가 끝난 바로 그 커밋만 합친다. |
 
 ### 프시케 코어 (Psyche Core) — `module`
 
@@ -61,11 +63,11 @@
 | `psyche-core/t3-code-bridge` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 프시케 코어와 T3 Code의 양방향 연동 | 프시케 코어가 T3 Code 워커에게 변경 검토를 맡기고 결과를 확인한다. T3 Code 사용자도 프시케 에이전트를 직접 실행할 수 있다. |
 | `psyche-core/public-benchmark-vs-omo` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 공개 벤치 5종으로 프시케 코어와 OmO·Letta 비교 | 프시케 코어와 OmO가 같은 고난도 공개 과제를 푼다. 코어는 OmO만큼 완료하고, 주입된 지시에 버티며, 끝나지 않은 일을 끝났다고 보고하지 않아야 한다. |
 
-### 이카루스 (Icarus (Pieria · Runtime)) — `module`
+### 이카루스 (Icarus (Pieria · L0)) — `module`
 
-호스트 층의 공용 실행기. 세션 루프, 저널 복구, 마스킹, 모델 호출, 도구 실행과 아웃렛 연결을 돌린다
+커널 층의 공용 실행기. 세션 루프, 저널 복구, 마스킹, 모델 호출, 도구 실행과 아웃렛 연결을 돌린다
 
-- **Live paths:** `crates/runtime/`, `crates/loop/`, `crates/record/`, `crates/model/`, `crates/tools/`, `crates/types/`, `crates/masking/`
+- **Live paths:** `crates/runtime/`, `crates/loop/`, `crates/record/`, `crates/tools/`, `crates/masking/`
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -78,6 +80,18 @@
 | `icarus/native-code-mode-and-mcp` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 이카루스 네이티브 코드모드와 공용 외부 MCP 도구 연결 | LINA나 프시케 코어에 외부 MCP와 수십 개 도구가 붙어도 모든 AI가 짧은 코드 한 번으로 여러 도구를 묶어 안전하게 실행한다. |
 | `icarus/worker-placement-and-transport` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 워커 배치·격리·부하 조절과 작업 자료 옮기기 | 그래픽카드가 필요한 일은 그 카드가 있는 서버로 간다. 서버가 바쁘면 다른 곳으로 넘기고, 코드와 큰 파일이 함께 옮겨져 멈춘 곳부터 이어진다. |
 | `icarus/conversation-media-attachments` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 대화에 사진·PDF·녹음 파일 첨부 | 보고서 PDF를 붙여 질문하고 며칠 뒤 다른 모델로 이어 간다. 새 모델이 못 읽는 파일은 이름만 남고 대화는 멈추지 않는다. |
+
+### 다이달로스 (Daedalus (Pieria · L1)) — `module`
+
+여러 단계 작업의 원장·의존성·유일한 단계 상태 기계·증거 자리를 맡는다. 수락 가능까지만 알리고 목표는 코어가 닫는다
+
+- **Live paths:** `crates/method/src/design_map/`
+
+| ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
+| --- | --- | --- | --- | --- | --- | --- |
+| `daedalus/doors-and-envelopes` | P0 | 대담 완료 | `planned` | 0.1.0 · Next | 진입 도어와 작업 봉투 | "조사만 해 줘"와 "끝까지 만들어 줘"가 처음부터 다른 권한과 멈출 지점을 갖고 출발한다. |
+| `daedalus/map-and-goal-ledger` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | 설계 지도와 목표 원장 | 큰 목표를 며칠에 걸쳐 진행해도 어떤 카드가 끝났고 무엇이 남았는지 원장 하나로 바로 안다. |
+| `daedalus/step-state-machine` | P0 | 대담 완료 | `planned` | 0.1.0 · Next | 하나뿐인 단계 상태 기계 | 다섯 단계 작업이 셋째에서 끊겨도 앞의 둘은 다시 하지 않고, 결과를 모르는 발송은 확인부터 한다. |
 
 ### 라케시스 (Lachesis (Moirai · Behavior)) — `module`
 
@@ -98,14 +112,14 @@
 
 ### 아트로포스 (Atropos (Moirai · Cognition)) — `module`
 
-순수 기억 엔진(옛 이름 모이라이). 사실·경험·상대 취향·관계 이력을 기억하고 시점과 권한에 맞춰 떠올린다
+순수 기억 엔진(옛 이름 모이라이). 사실·경험·상대 취향·관계 이력을 시점과 권한에 맞춰 떠올린다. 인물·팀·조직 `directory`의 계정은 소유자가 확인한 뒤에만 잇는다
 
 - **Live paths:** `crates/cognition/src/mind/`, `crates/cognition/src/moirai/`, `crates/mind-cli/`, `crates/recall-pg/`, `crates/embed/`
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
 | `moirai/honcho-peer-reasoning` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | Honcho 피어카드 · LLM 기억 추론 체계 | 에이전트마다 상대를 보는 피어카드가 따로 쌓이고, LLM이 사실에서 결론과 반복 패턴을 추론해 다음 대화에 자연스럽게 녹여낸다. |
-| `moirai/hindsight-recall` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | Hindsight 다중 경로 회상 · 성찰 · 철회 계보 | 기억을 의미·단어·그래프·시간 네 경로로 떠올리고, 원문이 정정되거나 철회되면 관련 요약·관찰도 찾아 정리해 평소 회상에 나오지 않게 한다. |
+| `moirai/hindsight-recall` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | Hindsight 다중 경로 회상 · 성찰 · 출처 계보 | 기억을 의미·단어·그래프·시간 네 경로로 떠올린다. 원문이 정정되면 그 부분에 기댄 요약·관찰만 고치고, 답에서 원문까지 거슬러 간다. |
 | `moirai/lcm-x-trace` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | LCM-X 요약→원문 역추적 · 압축 연속성 | 긴 대화가 압축되거나 세션이 넘어가도 요약 노드에서 원문 메시지까지 페이지 단위로 되짚고, 현재 대화와 안 겹치는 맥락만 예산 안에서 잇는다. |
 | `moirai/gbrain-time-lineage` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | GBrain · Graphiti 시간 유효기간 · 공동 지식 계보 | 사실이 언제 유효했는지와 언제 알게 됐는지를 구분해, 수정본과 승인본이 다를 때 질문에 맞는 판본을 근거와 함께 꺼낸다. |
 | `moirai/three-loop-write-authority` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 하나의 기억 기록에서 과거·현재·미래의 쓰기 권한 분리 | 정산 비율을 바로잡으면 다음 답부터 새 값을 쓴다. 과거는 정정된 사실을 정리하고 미래는 반복 오류를 줄일 방법을 찾아 같은 기록에 남긴다. |
@@ -130,20 +144,24 @@
 
 ### 므네모시네 (Mnemosyne (Gaia · Storage)) — `module`
 
-PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고 철회 부활을 막는다
+통합 원장과 세션·수집·캡처 원문 저장소, 대용량 파일을 최대한 오래 보관하고 한 시점으로 복원한다
 
 - **Live paths:** `crates/storage/`, `crates/seat-pg/`, `crates/recall-pg/`
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
-| `mnemosyne/pg-single-backup` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 단일 Postgres 보관 · 동시점 복원 · 철회 부활 금지 | DB·벡터·대용량 파일을 한 시점으로 백업·복원하되, 이미 철회된 내용이 옛 백업을 덮어씌우며 다시 살아나지 않게 막는다. |
-| `mnemosyne/product-db-schema-extension` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 제품이 소유하는 PostgreSQL 스키마 | LINA가 자기 저장소에서 채널 테이블을 추가한다. 이전 백업을 복원해도 철회한 메시지는 계속 숨겨진다. |
-| `mnemosyne/local-git-forge` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 로컬 Git Forge와 특정 시점 복원 | 두 에이전트가 오프라인에서 각자의 워크트리로 변경을 검토한다. 장애가 나면 므네모시네가 데이터베이스, Git, 대용량 파일을 같은 시점으로 복원한다. |
+| `mnemosyne/pg-single-backup` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 단일 Postgres 보관 · 동시점 복원 · 원문 최대 보관 | DB·벡터·대용량 파일을 한 시점으로 백업·복원한다. 원문은 기한 없이 두어 몇 년 전 대화도 다시 찾는다. |
+| `mnemosyne/product-db-schema-extension` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 제품이 소유하는 PostgreSQL 스키마 | LINA가 자기 저장소에서 채널 테이블을 추가한다. 따로 설정하지 않아도 백업과 복원에 함께 들어간다. |
+| `mnemosyne/local-git-forge` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 내장 로컬 중앙 Git 서버 | 에이전트가 인터넷 없이 이슈를 열고 변경을 올리면 기계 검사를 거쳐 바로 합쳐진다. 긴 연구 보고서도 같은 서버에 판본별로 쌓인다. |
 | `mnemosyne/three-engine-projections` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 정본 원장 하나와 세 엔진의 재구축 스키마 | 백업을 복원하면 기억, 승인한 규칙, 기분, 마을이 같은 시점으로 돌아온다. 이미 보낸 약속 보고는 다시 보내지 않는다. |
+| `mnemosyne/restore-safe-delivery` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 복원해도 두 번 보내지 않는 전달 장부 | 어제 백업으로 되돌려도 이미 보낸 아침 보고는 다시 나가지 않는다. 대화와 승인 카드는 그대로 돌아온다. |
+| `mnemosyne/learning-corpus` | P1 | 대담 완료 | `planned` | 0.0.1 · First release | 학습용 수집 DB (`psyche_corpus`) | 에이전트와 일한 과정과 내 평가가 학습용 DB에 차곡차곡 쌓인다. 수집이 느려지거나 멈춰도 대화는 그대로 이어진다. |
+| `mnemosyne/original-stores` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 원문 DB 세 곳 (`session`·`ingest`·`capture`) | 몇 년 전 대화, 읽어 온 메일, 그날 화면까지 한 데이터베이스에 원문 그대로 남는다. 기억은 언제든 이 원문으로 거슬러 간다. |
+| `mnemosyne/unified-large-files` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 통합 대용량 파일 저장소 | 대화에 올린 영상, 메일 첨부, 화면 캡처, 저장소의 큰 파일이 모두 한 곳에 한 벌만 쌓인다. 로컬에서 쓰다가 S3로 옮겨도 그대로 열린다. |
 
-### 라르낙스 (Larnax (Gaia · Method)) — `module`
+### 테미스 (Themis (Gaia · L2 Method)) — `module`
 
-작업에 맞는 워크플로·스킬을 찾고 검증한 판본만 실행에 고정한다
+일하는 방법을 담는 모듈(옛 이름 라르낙스). 스킬·작업 키트·시나리오를 검증한 판본으로 고정해 준다. 기본은 비어 있고 단계 실행과 목표 완료는 맡지 않는다
 
 - **Live paths:** `crates/method/`
 
@@ -152,12 +170,16 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | `larnax/agent-skills-layers` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | Agent Skills 계층 · 지연 로딩 · 검증 후 활성화 | 공식·에이전트·사용자·팀 스킬을 같은 형식으로 다루되 목록에는 이름과 설명만 올리고, 에이전트가 새로 쓴 스킬은 검증 통과 후에만 활성화한다. |
 | `larnax/design-map-integration` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | design-map 완전 흡수 · 대담·설계 지도·공통 검증 키트 | 사용자와 설계를 대담하면 라르낙스 공식 스킬이 결정을 설계 지도와 결정 피드에 남긴다. 지도 검사와 공통 CI도 외부 레포 없이 프시케 안에서 돈다. |
 | `larnax/context-kit-composition` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 한 제품 안의 일상·비개발·코딩 맥락 조합과 전환 | LINA에게 저녁 약속을 상의하다가 보고서를 맡기고 바로 코드 수정을 부탁한다. 작업에 맞게 도구와 행동이 바뀌고 앞선 맥락은 서로 방해하지 않는다. |
+| `larnax/skipped-step` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | 건너뛴 단계를 숨기지 않기 | 검수 단계를 건너뛴 보고서가 오면 무엇을 왜 건너뛰었는지 먼저 보이고, 꼭 필요한 단계면 수락되지 않는다. |
+| `larnax/handed-output` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | 다음 단계가 받을 결과물의 형식 | 조사 단계가 넘긴 표에 출처 칸이 비어 있으면 글쓰기 단계가 시작되기 전에 어느 칸인지 알려 준다. |
+| `larnax/scenario-studio` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | 코드 없이 만드는 시나리오 스튜디오 | "매주 금요일 거래처 메일을 정리해 나에게 보내 줘"를 대화로 만들고, 시험해 본 뒤 켜고 끈다. |
+| `larnax/official-packs` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | 골라 넣는 공식 팩 | 코딩 제품은 코딩 팩만, 생활 비서는 일반 팩만 넣는다. 아무것도 넣지 않으면 방법은 비어 있다. |
 
-### 리야 (RIYA (Gaia · Model Gateway)) — `module`
+### 레아 (Rhea (Gaia · Models)) — `module`
 
-코어가 고른 모델과 계정으로만 호출을 전달하고 사용량 영수증을 돌려준다
+원격·로컬 모델을 실행하는 모듈(옛 이름 리야). 코어가 고른 모델과 계정으로만 호출하고 결과와 사용량 영수증을 자료로 돌려준다
 
-- **Live paths:** `model-gateway/`, `crates/model/src/live/riya/`, `crates/model-relay/`, `crates/mock-gateway/`
+- **Live paths:** `model-gateway/`, `crates/model/`, `crates/model-relay/`, `crates/mock-gateway/`
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -170,6 +192,36 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | `riya/omp-pass-stencil-accessory` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | OMP Pass(Stencil Cloud) 선택 연동 · 보조 기능은 장애 시 기본 경로로 | 긴 빌드 기록에서 핵심 줄만 골라 읽던 중 Stencil 한도가 끝난다. 작업은 멈추지 않고 원래 방식으로 이어지고, 접힌 원문도 다시 볼 수 있다. |
 | `riya/opengateway-korean-embedding` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | OpenGateway 한국어 임베딩 선택 연동 · 장애 시 로컬·키워드로 계속 | 키를 넣은 사용자가 한국어로 옛 대화를 묻는다. 서비스가 끊겨도 이 컴퓨터의 작은 색인이 뜻으로 계속 찾고, 돌아오면 원격의 빈칸만 채운다. |
 
+### 테이아 (Theia (Gaia · Surface)) — `module`
+
+모델 없이 정해진 규칙으로 화면을 보고 조작하며 기기 감각이 들어오는 입구다. 사람이 입력하면 바로 양보한다
+
+- **Live paths:** `crates/surface/`
+
+| ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
+| --- | --- | --- | --- | --- | --- | --- |
+| `theia/observe-and-act` | P0 | 대담 완료 | `planned` | 0.1.0 · Next | 화면 관측·조작과 캡처 보관 | 에이전트가 웹 표를 읽고 버튼을 누르다가 내가 마우스를 잡으면 바로 손을 뗀다. 남긴 화면은 기한 없이 두고 나중에 다시 찾는다. |
+
+### 포이베 (Phoebe (Gaia · Fleet)) — `module`
+
+허브와 바깥으로 접속하는 워커를 잇고 조건에 맞는 컴퓨터에 작업을 임대한다
+
+- **Live paths:** `crates/fleet/`
+
+| ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
+| --- | --- | --- | --- | --- | --- | --- |
+| `phoebe/machine-upkeep` | P2 | 대담 필요 | `planned` | Later | 연결한 컴퓨터 돌보기 | 밤새 돌던 작업 서버의 디스크가 거의 차면 아침에 알려 주고, 정리해도 되는 것만 골라 보여 준다. |
+
+### 테티스 (Tethys (Gaia · Messages)) — `module`
+
+직접 대화하는 채널과 읽기 전용 수집을 나눠 메시지를 들이고 내보내며 전달을 증명한다
+
+- **Live paths:** `crates/backend/src/channel.rs`, `crates/backend/src/delivery.rs`
+
+| ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
+| --- | --- | --- | --- | --- | --- | --- |
+| `tethys/message-gateway` | P0 | 대담 완료 | `planned` | 0.1.0 · Next | 대화 채널과 읽기 전용 수집 | 에이전트와는 텔레그램으로 이야기하고, 회사 메일함은 읽기만 한다. 읽는 쪽에서는 답장이 나갈 길이 없다. |
+
 ### 횡단 개념 · 원칙 (Platform Pillars) — `pillar`
 
 모든 프시케 기반 앱과 엔진을 가로지르는 안전·평가·호환·비용·라이선스·네이밍 규칙
@@ -178,7 +230,7 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
-| `pillar/safety-isolation` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 횡단 원칙 · 안전 바닥선과 데이터 격리 | 어느 엔진과 앱이 붙어도 권한 우회, 자식 세션·권한 질문으로의 사적 상태 누수가 구조적으로 불가능하고, 잊은 내용은 평소 대화에 나오지 않아야 한다. |
+| `pillar/safety-isolation` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 횡단 원칙 · 안전 바닥선과 데이터 격리 | 어느 엔진과 앱이 붙어도 권한 우회와 자식 세션·권한 질문으로의 사적 상태 누수가 구조적으로 불가능하다. 그 밖의 일은 막거나 묻지 않는다. |
 | `pillar/masking-precision` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 자동 비밀값 가리기 중지 · 소유자가 범위를 정할 때까지 그대로 통과 | 코드에 pin이나 token이 있어도, 붙여 넣은 글에 긴 숫자가 있어도 모델과 도구는 원문 그대로 받는다. 가릴 범위는 소유자가 나중에 직접 정한다. |
 | `pillar/violation-routing-diagnostics` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 가리기 때문에 도구를 막지 않고 장애 원인을 구분하기 | 모델이 코드나 토큰 모양 글자를 도구에 넘겨도 그대로 실행된다. 권한 때문에 거절된 호출은 모델이 이유를 보고 고쳐서 일을 이어 간다. |
 | `pillar/failure-mode-policy` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 활성 모듈 장애 시 전체 중단 | 기억을 복구할 수 없으면 기억을 뺀 답을 보내지 않고 전체 실행을 멈춘다. 연결 검색용 Neo4j만 끊기면 PostgreSQL로 계속 답한다. |
@@ -190,21 +242,20 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | `pillar/licence-boundary` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 횡단 원칙 · AGPL·상업 이중 라이선스와 코어 슬롯 분리 | 저장소 전체가 AGPL-3.0-only 하나로 열리고 상업 라이선스를 따로 팔 수 있으며, 엔진은 프시케 코어 없이도 독립으로 돈다. |
 | `pillar/naming-positioning` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 횡단 원칙 · 첫 공개 패키지 이름과 상표·용어 점검 | 첫 공개 때 crates.io에서 대표 패키지 psyche-system을 찾고, 명령줄은 psys로, 필요한 엔진은 psys-* 패키지로 설치할 수 있다. |
 | `pillar/ci-cd-delivery-gate` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 횡단 원칙 · CI/CD 빠른 레인과 전달 게이트 | Merge Queue 없이 PR은 2~3분대 빠른 레인으로 즉시 머지하고, main은 전체 검증·2회 재현 자동 롤백·Scope Canary로 자가 개선하며 공통 CI는 design-map에서 재사용한다. |
-| `pillar/workspace-crate-and-legacy-cleanup` | P2 | 대담 완료 | `in_progress` | Later | 횡단 원칙 · 7엔진 개념 유지와 단일 소비자 조각·구세대 잔재 정리 | 7개 엔진 역할 축은 그대로 지키되 단일 소비자 미세 패키지와 실행되지 않는 구 LINA SQL·이중 엔진 부채를 걷어낸다. |
+| `pillar/workspace-crate-and-legacy-cleanup` | P2 | 대담 완료 | `in_progress` | Later | 횡단 원칙 · 12모듈 개념 유지와 단일 소비자 조각·구세대 잔재 정리 | 열두 모듈의 역할은 그대로 지키되 단일 소비자 미세 패키지와 실행되지 않는 구 LINA SQL·이중 엔진 부채를 걷어낸다. |
 
 ## Decisions & Open Gates
 
-- **[확인 필요] 2027-01-01 — LINA에 남은 프시케 소관 옛 결정 기록을 나중에 정리한다:** LINA의 0033·0034처럼 이제 프시케가 맡는 결정 기록은 대담이 끝난 뒤 LINA 총괄과 맞춰 정리한다.
-- **[바뀐 결정] 2027-01-01 — 클로토는 도메인 구역과 생활 구역이 이어진 살아있는 현장이다:** 도메인 구역(`Reality::Real`)은 변화를 관찰해 임시 보드에 모으고 브레인으로 올린다. 생활 구역(`Reality::Fiction`)은 일상과 사건을 굴린다. 같은 에이전트가 둘을 오간다. _(was: 가상 마을과 경쟁식 업무 자문방을 서로 다른 두 공간으로 나눠 보았다.)_
-- **[정한 것] 2027-01-01 — 브레인으로 올린 기억의 출처는 외부 원본이다:** 클로토 가공본이 아니라 원본을 `made_from`으로 잇는다. 원본이 바뀌면 시점 이력을 보존하고, 사용자가 "잊어줘" 하면 보드와 브레인까지 연쇄 삭제한다(0001).
-- **[정한 것] 2027-01-01 — 도메인 관찰은 2단 배경으로 실행한다:** 평소에는 CoralBricks Value 같은 빠른 저가 배경 모델이 살피고, 깊은 딥리서치는 Flex 같은 지연 배치로 돌린다.
-- **[정한 것] 2027-01-01 — 라케시스의 한 인격이 대화와 두 구역을 관통한다:** 기분, 성격 성장, 상대별 친밀도(사람+에이전트)가 어디서나 하나로 이어진다. 친근한 말투는 업무 협업에도 나오고 업무 판단·품질·기한의 기준만 냉정하게 유지한다.
-- **[정한 것] 2027-01-01 — 도메인 알림은 큐에 모아 라케시스가 판단한다:** 긴급·정기·무알림 고정 분류를 두지 않는다. 라케시스와 시스템원이 중요도, 지금 맥락, 사용자가 말로 정한 리듬을 보고 정한다. 예약과 약속은 그대로 전달한다.
-- **[정한 것] 2027-01-01 — Antigravity도 기본 모델로 자동 선택할 수 있다:** 로그인돼 있으면 Gemini 4 Neon(`gemini-4-neon`)을 기본 메인 모델로 고를 수 있다. 사용자가 고른 모델과 경로가 항상 먼저다.
-- **[바뀐 결정] 2027-01-01 — OMP Pass는 선택 기능이며 대화 모델을 몰래 바꾸지 않는다:** 보조 4종은 실패하면 기존 기본 경로로 잇는다. 대화 LLM 3종은 한도나 장애 때 이유를 알리고 사용자가 고를 때만 다른 모델로 바꾼다. 핵심 엔진의 중단 원칙과 LINA의 Clef는 그대로다. _(was: Stencil Cloud의 보조 4종(Jev·Gemini Decision 2·Spotlight·웹 검색)과 대화 LLM 3종(DeepSeek·GLM·Muse)을 키가 있을 때만 쓴다. 실패하면 기존 기본 경로로 잇는다. 핵심 엔진의 중단 원칙과 LINA의 Clef는 그대로다.)_
-- **[바뀐 결정] 2027-01-01 — 브랜드 v1.1 이름을 확정하고 구현을 연다 (A안):** 세계는 클로토, 행동은 라케시스, 기억은 아트로포스다. 피에리아는 호스트 층, 모이라이는 이 세 엔진의 묶음, 가이아는 므네모시네·라르낙스·리야의 묶음이다. 경계 정리와 이름 변경은 함께 한다. _(was: 크래들·피에리아·모이라이가 각각 세계·행동·기억 엔진이었고, 이름이 정해질 때까지 새 카드 네 장의 구현을 막았다.)_
-- **[정한 것] 2027-01-01 — 옛 결정 기록과 카드 주소는 옛 이름을 그대로 둔다:** 2026년 항목의 크래들·피에리아·모이라이는 지금의 클로토·라케시스·아트로포스다. `pieria/`·`moirai/`·`cradle/` 카드 주소도 연결이 끊기지 않게 그대로 둔다.
-- **[정한 것] 2027-01-01 — 코어 계약은 다섯 항목으로 확정한다:** 필수·선택 엔진, 에이전트 초기 설정, 켤 행동 축, 먼저 말 걸기 리듬, 공간 목록과 정책이다. 외부 행동 승인·즉시 중단·완료 판정과 엔진 간 읽기 중계는 코어가 맡는다.
+- **[바뀐 결정] 2027-01-01 — 므네모시네는 DB, Git 서버, 대용량 파일의 세 축이다:** PostgreSQL 하나, 내장 로컬 중앙 Git 서버, 통합 대용량 파일 저장소를 모두 0.0.1에서 실제 실행 경로까지 잇는다(0013). _(was: 세션은 파일, Git 보관은 백업에만 쓰이는 부품, 첨부는 기능마다 따로였다. 원문 DB와 전달 장부는 0.1.0 일이었다.)_
+- **[바뀐 결정] 2027-01-01 — 장문 연구 문서는 Git에, 짧은 핵심은 아트로포스에 둔다:** 문서는 Git 서버에서 판본을 관리한다. 아트로포스에는 추출한 조각과 색인만 커밋 판본 링크와 함께 올린다. 되돌아가는 동기화는 없다. _(was: LINA는 같은 마크다운을 DB와 Git 사이에서 10초마다 양방향으로 맞췄다.)_
+- **[정한 것] 2027-01-01 — 자동 백업의 기본값과 주기는 따로 정한다:** 이번에는 백업할 표의 등록과 복원 경계만 맞춘다. 발송 장부의 다섯 상태는 복원으로 되감지 않는다.
+- **[바뀐 결정] 2027-01-01 — 피에리아 축의 꼬리표를 커널로 바꾼다:** `PIERIA · KERNEL`이라 부른다. 커널 1, 엔진 2, 모듈 12다. 호스트는 제품 프로그램이나 연결된 컴퓨터를 가리킬 때만 쓴다(0013). _(was: `PIERIA · HOST`라고 불러 서버 호스트나 코어 슬롯을 채우는 제품 호스트와 헷갈렸다.)_
+- **[바뀐 결정] 2027-01-01 — 커널 1, 엔진 2, 모듈 12로 정리한다 (브랜드 v1.2):** 커널 피에리아 3모듈, 모이라이 3모듈, 가이아 6모듈이다. 라르낙스는 테미스, 리야는 레아가 된다. 교체와 기록 소유의 단위는 모듈이다(0013). _(was: 세 축 아래 엔진 일곱 개를 두고 여러 서버와 메신저는 호스트 층이 함께 맡았다.)_
+- **[정한 것] 2027-01-01 — 저장된 이름과 카드 주소는 v1.2에서도 그대로 둔다:** `larnax`는 테미스, `riya`는 레아를 뜻한다. 적용된 마이그레이션, `/riya/v1/`, 설정값, 카드 주소, `engines` 키는 바꾸지 않는다.
+- **[정한 것] 2027-01-01 — 패키지 이름은 네 가지 규칙으로 짓고 둘만 바꾼다:** `psys-역할`, `psys-계열-대상`, `psys-대상-pg`, `psys-pack-분야`다. `psys-record`와 `psys-seat-pg`만 바꾸고 빈 패키지는 만들지 않는다.
+- **[정한 것] 2027-01-01 — 목표의 뜻은 코어가, 진행은 다이달로스가 맡는다:** 코어가 뜻·우선순위·책임·최종 수락을 갖는다. 다이달로스는 원장·의존성·단계 상태·증거 자리를 맡고 수락 가능까지만 알린다.
+- **[정한 것] 2027-01-01 — 바깥 자료는 입구, 적재, 활용의 세 단계를 지난다:** 테티스와 테이아가 들이고, 므네모시네가 `session`·`ingest`·`capture` 원문을 같은 등급으로 쌓고, 클로토·아트로포스·라케시스가 쓴다.
+- **[바뀐 결정] 2027-01-01 — 지워 달라는 말은 모델이 삭제 도구로 정리한다:** 모델이 대화 맥락에 맞게 DB 삭제 도구를 직접 쓰면 충분하다. 연쇄 삭제와 복원 뒤 재철회 의무를 없앤다. 더 엄한 지금 코드는 방해되지 않는 동안 둔다(0001). _(was: 원문을 지우면 직접 복사본·파생 기억·색인까지 연쇄로 지우고, 백업을 복원할 때도 다시 지워야 했다.)_
 
 ---
 Run `design-map brief <id> --agent` for the full anti-shallow agent brief and `design-map check --check-doc` to verify sync.

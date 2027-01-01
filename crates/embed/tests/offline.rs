@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use futures_lite::future::block_on;
-use psys_cognition::mind::{
-    ports::{Embed, Judge, Use},
-    recall::{Passage, Support},
-};
 use psys_embed::{DEFAULT_EMBED, DEFAULT_JUDGE, Error, LocalEmbed, LocalJudge, fetch};
-use psys_outlets::Cancel;
+use psys_outlets::{Cancel, Embed, Rerank, Use};
 use std::path::PathBuf;
 
 #[test]
@@ -43,17 +39,18 @@ fn defaults_preserve_order_and_respect_cancellation() {
     assert_eq!(rows[1].len(), 384);
     assert_ne!(rows[0], rows[1]);
     assert_eq!(rows[1], single[0]);
-    let scores = block_on(judge.score(question, &texts, &cancel)).unwrap();
-    assert_eq!(scores.len(), 2);
-    assert!(scores[1] > scores[0]);
+    let ranking = block_on(judge.rerank(question, &texts, None, &cancel)).unwrap();
+    assert_eq!(ranking.len(), 2);
+    assert_eq!((ranking[0].index, ranking[1].index), (1, 0));
+    assert!(ranking[0].score > ranking[1].score);
     assert!(
-        block_on(judge.score(question, &[], &cancel))
+        block_on(judge.rerank(question, &[], None, &cancel))
             .unwrap()
             .is_empty()
     );
     cancel.cancel();
     assert!(block_on(embed.embed(&texts, Use::Asked, &cancel)).is_err());
-    assert!(block_on(judge.score(question, &texts, &cancel)).is_err());
+    assert!(block_on(judge.rerank(question, &texts, None, &cancel)).is_err());
 }
 
 #[test]
@@ -91,11 +88,7 @@ fn defaults_serve_korean_and_english() {
     let asked = block_on(embed.embed(&stored[..1], Use::Asked, &cancel)).unwrap();
     assert!(dot(&asked[0], &rows[0]) < 0.9999);
 
-    let passages = stored.map(|text| Passage {
-        text,
-        support: Support::Itself,
-    });
-    assert!(judge.reads("Where are the keys?", &passages[4..]));
-    assert!(!judge.reads("Where are the keys?", &passages));
-    assert!(!judge.reads("열쇠는 어디에 있어?", &passages[4..]));
+    assert!(judge.reads("Where are the keys?", &stored[4..]));
+    assert!(!judge.reads("Where are the keys?", &stored));
+    assert!(!judge.reads("열쇠는 어디에 있어?", &stored[4..]));
 }

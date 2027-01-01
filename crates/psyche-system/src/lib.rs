@@ -73,6 +73,8 @@ pub mod theia {
     pub use psys_surface as surface;
     #[cfg(feature = "surface-browser")]
     pub use psys_surface_browser as surface_browser;
+    #[cfg(feature = "surface-desktop")]
+    pub use psys_surface_desktop as surface_desktop;
 }
 
 /// Messages in and out.

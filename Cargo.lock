@@ -2274,6 +2274,7 @@ dependencies = [
  "psys-storage",
  "psys-surface",
  "psys-surface-browser",
+ "psys-surface-desktop",
  "psys-tools",
  "psys-types",
  "psys-world",
@@ -2955,6 +2956,18 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "webpki-roots",
+]
+
+[[package]]
+name = "psys-surface-desktop"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "psys-outlets",
+ "psys-surface",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

@@ -6,7 +6,7 @@
 
 ## First public release
 
-The packages carry their public names and version `0.0.1-alpha.1`. On 2026-12-30, 22 packages were published on [crates.io](https://crates.io/crates/psyche-system) with that version. `psys-fleet`, `psys-fleet-pg`, `psys-backend`, `psys-model-relay`, `psys-surface`, `psys-surface-browser`, `psys-capture`, `psys-capture-pg`, `psys-git-sync`, `psys-channel`, `psys-channel-telegram`, `psys-channel-mail`, `psys-pack-coding`, `psys-pack-general`, `psys-harness`, `psys-ingest`, `psys-ingest-pg`, `psys-connector-runner`, `psys-corpus`, `psys-corpus-pg` and `psys-session-journal-pg` are newer than that upload and come with the next one. For what this page describes, build the [local commands](../../README.md#try-it) from this checkout.
+The packages carry their public names and version `0.0.1-alpha.1`. On 2026-12-30, 22 packages were published on [crates.io](https://crates.io/crates/psyche-system) with that version. `psys-fleet`, `psys-fleet-pg`, `psys-backend`, `psys-model-relay`, `psys-surface`, `psys-surface-browser`, `psys-surface-desktop`, `psys-capture`, `psys-capture-pg`, `psys-git-sync`, `psys-channel`, `psys-channel-telegram`, `psys-channel-mail`, `psys-pack-coding`, `psys-pack-general`, `psys-harness`, `psys-ingest`, `psys-ingest-pg`, `psys-connector-runner`, `psys-corpus`, `psys-corpus-pg` and `psys-session-journal-pg` are newer than that upload and come with the next one. For what this page describes, build the [local commands](../../README.md#try-it) from this checkout.
 
 | To get | Package |
 | --- | --- |
@@ -37,7 +37,7 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | Gaia, the foundation engine | **Mnemosyne** | Mnemosyne | Owns every database table and migration, including those of products, with backup, restore, deletion, the bundled PostgreSQL build and large files. |
 | Gaia, the foundation engine | **Themis** | Larnax | Selects reviewed methods and pins a version for each run. It is empty until a product names a pack. Hosts supply the tools and verify results. |
 | Gaia, the foundation engine | **Rhea** | RIYA | The [built-in gateway](../../model-gateway/README.md) in `psys-model` calls OpenAI-compatible providers and signed-in subscriptions. `psys-model-relay` lends them to worker computers. `psys-embed` runs embedding and reranking models on this computer. The mock server supplies scripted replies for tests. |
-| Gaia, the foundation engine | **Theia** | `theia::surface`, `theia::capture` | The contract for seeing and operating a screen, and browser pages over the DevTools protocol. No application uses it yet. `psys-capture` holds the originals of what was on a screen or heard. Desktops are planned. |
+| Gaia, the foundation engine | **Theia** | `theia::surface`, `theia::capture` | The contract for seeing and operating a screen, browser pages over the DevTools protocol, and the windows of a Mac. Psyche Core uses the browser pages and not the windows yet. `psys-capture` holds the originals of what was on a screen or heard. |
 | Gaia, the foundation engine | **Phoebe** | `fleet` | A hub, the workers that connect out to it, leases and confirmed stops. |
 | Gaia, the foundation engine | **Tethys** | `channel`, `delivery`, `ingest` | The contract for messengers and mail in `psys-channel`, Telegram and outgoing mail as adapters of it, and the delivery ledger of five states in `psys-backend`. Psyche Core uses Telegram and has no mail settings yet. `psys-ingest` reads messages in and cannot send. No single service has a reader yet. |
 
@@ -52,7 +52,7 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | Harness | `psys-harness` | Contracts, never the runtime or a module of Moirai or Gaia |
 | Several computers | `psys-fleet`, `psys-fleet-pg` | `psys-fleet` uses no other Psyche package. Its PostgreSQL ledger uses only it and storage |
 | Reading in | `psys-connector-runner`, `psys-ingest`, `psys-ingest-pg` | `psys-ingest` uses the runner, and its adapter uses it and storage |
-| Screens | `psys-surface`, `psys-surface-browser` | `psys-outlets`. The browser also uses `psys-surface` |
+| Screens | `psys-surface`, `psys-surface-browser`, `psys-surface-desktop` | `psys-outlets`. The browser and the desktop also use `psys-surface` |
 | Other Git hosts | `psys-git-sync` | No other Psyche package |
 | Messengers and mail | `psys-channel`, `psys-channel-telegram`, `psys-channel-mail` | `psys-outlets`. An adapter also uses `psys-channel`. None names a model, a permission or the ledger |
 | Hub | `psys-model-relay` | Contracts and Rhea in `psys-model` |
@@ -72,7 +72,7 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 - **Long research documents live in Git.** Atropos holds short pieces and the search index, with a link to the exact commit. Nothing syncs back.
 - **Tethys delivers safely across a restore.** Talking (`channel`) and reading in (`ingest`) are separate. A delivery is `planned`, `dispatching`, and then `uncertain`, `delivered` or `failed`. The ledger in `crates/outlets/src/delivery.rs` and `psys-backend` has these five states, keyed by the attempt. A restore never winds it back, because it lies in the recovery ledger, outside every backup.
 - **Phoebe's workers only connect out.** No worker needs an open port, commits a record or approves an act.
-- **Theia sees and operates screens without a model,** and gives way at once when the person uses the keyboard or pointer. Browser pages run today, and Psyche Core keeps what the agent saw there, and what a recorder program saw, in `capture`.
+- **Theia sees and operates screens without a model,** and gives way at once when the person uses the keyboard or pointer. Browser pages and the windows of a Mac run today, and Psyche Core keeps what the agent saw in the browser, and what a recorder program saw, in `capture`.
 - **Daedalus runs the steps, Themis supplies the methods.** Neither imports the other, and neither closes a goal.
 - **Plugins from outside run in one shared connector runner,** as programs of their own with a cleared environment, limits and versioned JSON Lines. The owner installs a program and names its path. `psys-connector-runner` does this, and `psys-ingest` and `psys-capture` use it.
 
@@ -157,6 +157,7 @@ Code that only the runtime uses is a module of `psys-runtime`. Two small package
 | `psys-pack-general` | [`crates/packs/psys-pack-general/`](../../crates/packs/psys-pack-general/README.md) | Themis | AGPL-3.0-only | The general pack: skills, work kits and scenarios for research, screens, media and everyday work |
 | `psys-surface` | [`crates/surface/`](../../crates/surface/README.md) | Theia | AGPL-3.0-only | The contract for a screen: looks with their `completeness`, acts, and the lease on keyboard and pointer |
 | `psys-surface-browser` | [`crates/surface-browser/`](../../crates/surface-browser/README.md) | Theia | AGPL-3.0-only | Browser pages over the Chrome DevTools Protocol, with sign-ins that last |
+| `psys-surface-desktop` | [`crates/surface-desktop/`](../../crates/surface-desktop/README.md) | Theia | AGPL-3.0-only | The windows of a Mac, through a Swift library in the signed app of a product |
 | `psys-mock-gateway` | [`crates/mock-gateway/`](../../crates/mock-gateway/README.md) | Rhea | AGPL-3.0-only | Local HTTP server for deterministic model tests |
 
 ## Older parts that stay

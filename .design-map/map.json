@@ -4599,7 +4599,9 @@
         "연구 문서를 DB와 Git 양쪽에 두고 주기적으로 양방향 동기화하는 구현",
         "DB·Git·파일을 서로 다른 시점으로 복원하는 구현"
       ],
-      "evidence": [],
+      "evidence": [
+        "local-git-forge-research-memory"
+      ],
       "decision_lines": [
         {
           "name": "Git 서버는 하나",
@@ -4617,6 +4619,7 @@
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
         "crates/storage/",
+        "crates/cognition/src/mind/",
         "crates/tools/",
         "crates/fleet/",
         "apps/psyche-core/"

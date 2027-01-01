@@ -3,23 +3,23 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 77 items — 대담 필요 0 · 겉핥기 0 · 구현 중 17 · 구현 전 4 · 검증됨 56
+- **Totals:** 77 items — 대담 필요 0 · 겉핥기 0 · 구현 중 16 · 구현 전 2 · 검증됨 59
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 0 | 5 | 2 | 26 | 33 |
-| P1 | 0 | 10 | 1 | 30 | 41 |
+| P0 | 0 | 4 | 1 | 28 | 33 |
+| P1 | 0 | 10 | 0 | 31 | 41 |
 | P2 | 0 | 2 | 1 | 0 | 3 |
 
 ## Status by Milestone
 
 | Milestone | Verified / Total | Remaining | Note |
 | --- | ---: | ---: | --- |
-| 0.0.1 · First release | 56 / 72 | 16 | 프시케가 단독으로 실행되는 첫 버전 |
+| 0.0.1 · First release | 58 / 72 | 14 | 프시케가 단독으로 실행되는 첫 버전 |
 | 0.0.2 · Second release | 0 / 1 | 1 | 여러 서버의 자동 배치와 원격 승인 전달을 잇는 버전 |
-| 0.1.0 · Next | 0 / 1 | 1 | 0.0.1 다음에 나오는 버전 |
+| 0.1.0 · Next | 1 / 1 | 0 | 0.0.1 다음에 나오는 버전 |
 | Later | 0 / 3 | 3 | 하고 싶지만 아직 버전을 정하지 않은 일 |
 | Rolling | 0 / 0 | 0 | 끝나는 시점 없이 계속하는 유지 관리 |
 
@@ -94,7 +94,7 @@
 | `pieria/public-persona-benchmark` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 공개 대화·페르소나·먼저 말 걸기 벤치로 라케시스 평가 | 사용자가 몇 턴 전에 에이전트를 바로잡았다. 라케시스를 켜면 페르소나를 유지하고 정정을 따르며, 도움이 될 때만 먼저 말한다. |
 | `pieria/irreplaceable-role` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 라케시스만의 대체 불가능한 역할 재정의 | 같은 정정을 몇 번 받으면 승인된 습관으로 익히고, 약속이나 마감이 있을 때만 먼저 말을 건다. 확신이 없으면 조용히 있는다. |
 | `pieria/persona-affect-and-voice` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 인격·기분·친밀도와 단일 표현 창구 | 다툰 다음 날에는 말투가 조금 서먹하지만 맡긴 보고서는 같은 품질로 제때 온다. 대화에서도 작업실에서도 일상에서도 같은 한 사람이다. |
-| `pieria/domain-alert-queue` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | 도메인 알림 큐 · 라케시스의 자율 판단 | 작업실에서 중요한 변화를 찾으면 바로 알릴지, 쉬는 시간에 말할지, 묶어 둘지 라케시스가 정한다. "아침에 한 번만"이라고 하면 그 리듬을 익힌다. |
+| `pieria/domain-alert-queue` | P1 | 대담 완료 | `verified` | 0.1.0 · Next | 도메인 알림 큐 · 라케시스의 자율 판단 | 작업실에서 중요한 변화를 찾으면 바로 알릴지, 쉬는 시간에 말할지, 묶어 둘지 라케시스가 정한다. "아침에 한 번만"이라고 하면 그 리듬을 익힌다. |
 
 ### 아트로포스 (Atropos (Moirai · Cognition)) — `module`
 
@@ -125,8 +125,8 @@
 | `cradle/risuai-turn-order` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | RisuAI식 그룹 발언 순서 · 화자 선택 안전성 | 여러 에이전트가 함께 있는 장면에서 호명과 발언 확률에 따라 자연스럽게 다음 화자를 고르고, 직전 화자만 남거나 전원이 빠져도 깨지지 않는다. |
 | `cradle/public-social-benchmark` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 공개 사회성·정체성 벤치로 클로토 평가 | 사용자가 없는 사이 에이전트들이 거듭 만난다. 많은 에피소드가 지난 뒤에도 목표를 좇고 서로를 기억하며 정체성을 유지한다. |
 | `cradle/light-world-and-cache-order` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 클로토 경량 월드와 캐시에 유리한 입력 순서 | 사용자가 자리를 비운 사이 인물들은 싼 모델로 하루를 보낸다. 돌아오면 자연스럽게 이야기를 잇고 매 턴 같은 설명을 새로 계산하지 않는다. |
-| `cradle/multi-space-kernel` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 살아있는 현장 커널 · 도메인 구역과 생활 구역 | 에이전트는 작업실에서 자료의 변화를 살피고 일상에서는 이웃과 지낸다. 생활 구역을 꺼도 작업실은 그대로 돌고, 어디서나 같은 한 사람이다. |
-| `cradle/domain-field-observation` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 도메인 구역 · 변화 관찰과 자료 축적 | 맡은 분야의 자료가 바뀌면 에이전트가 조용히 보드에 모아 둔다. 쓸 만한 것은 원본 링크와 함께 기억으로 올라가 다음 질문에 바로 쓰인다. |
+| `cradle/multi-space-kernel` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 살아있는 현장 커널 · 도메인 구역과 생활 구역 | 에이전트는 작업실에서 자료의 변화를 살피고 일상에서는 이웃과 지낸다. 생활 구역을 꺼도 작업실은 그대로 돌고, 어디서나 같은 한 사람이다. |
+| `cradle/domain-field-observation` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 도메인 구역 · 변화 관찰과 자료 축적 | 맡은 분야의 자료가 바뀌면 에이전트가 조용히 보드에 모아 둔다. 쓸 만한 것은 원본 링크와 함께 기억으로 올라가 다음 질문에 바로 쓰인다. |
 
 ### 므네모시네 (Mnemosyne (Gaia · Storage)) — `module`
 

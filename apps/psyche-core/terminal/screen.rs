@@ -952,7 +952,7 @@ impl Screen {
 
     fn line(&mut self, text: &str) -> Outcome {
         if !text.starts_with('/') {
-            // `fw TEXT` opens the door too, but never redirects active work.
+            // `dwsw TEXT` opens the door too, but never redirects active work.
             let door = self.session.run.is_none() && psys::lines::slashless(text, 1).is_some();
             return if door {
                 self.session.workflow(text)
@@ -2268,8 +2268,8 @@ mod tests {
         let mut screen = ready();
         typed(&mut screen, "/");
         let menu = shown(&mut screen, 100, 24);
-        assert!(menu.contains("\u{276f} /fw"));
-        for name in ["/fu", "/fg", "/fc", "/new", "/resume", "/model", "/help"] {
+        assert!(menu.contains("\u{276f} /dw"));
+        for name in ["/du", "/dg", "/dc", "/new", "/resume", "/model", "/help"] {
             assert!(menu.contains(name), "{name}");
         }
         typed(&mut screen, "e");
@@ -2412,6 +2412,9 @@ mod tests {
             ("/fcvs check this", "fcvs", Some("check this")),
             ("fwvs", "fwvs", None),
             ("/fusw", "fusw", None),
+            ("/dw why?", "dw", Some("why?")),
+            ("/dusw", "dusw", None),
+            ("dgvs build it", "dgvs", Some("build it")),
         ] {
             let mut screen = ready();
             let sent = enter(&mut screen, text);
@@ -2422,7 +2425,13 @@ mod tests {
             );
             assert!(screen.editor.text().is_empty());
         }
-        for text in ["further check", "full send", "/tmp/fw", "fwiw it works"] {
+        for text in [
+            "further check",
+            "full send",
+            "/tmp/fw",
+            "fwiw it works",
+            "du -sh target",
+        ] {
             let sent = enter(&mut ready(), text);
             assert!(
                 matches!(&sent, Some(Request::Prompt { text: sent, .. }) if sent == text),

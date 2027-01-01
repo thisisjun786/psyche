@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use psys_method::{
     Asset, Change, Draft, Error, Layer, Library, Package, Publisher, Summary, Trial,
 };
+use psys_types::Door;
 use sha2::{Digest, Sha256};
 
 fn page(name: &str, description: &str, body: &str) -> String {
@@ -683,7 +684,7 @@ fn the_harness_comes_with_the_release_and_only_a_person_opens_it() {
         "verdict",
         "why",
     ];
-    for name in psys_method::DOORS.into_iter().chain(harness) {
+    for name in Door::ALL.map(Door::name).into_iter().chain(harness) {
         assert!(offered.iter().any(|n| n == name), "{name}");
         assert!(library.select("conversation", name).is_err(), "{name}");
         let pin = library.on_request("conversation", name).unwrap();
@@ -691,7 +692,7 @@ fn the_harness_comes_with_the_release_and_only_a_person_opens_it() {
         let same = Library::default().on_request("conversation", name).unwrap();
         assert_eq!(pin.hash(), same.hash());
     }
-    assert!(library.on_request(" ", "fw").is_err());
+    assert!(library.on_request(" ", "dw").is_err());
     let catalog: Vec<_> = library.catalog("conversation");
     assert_eq!(
         catalog.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
@@ -720,15 +721,43 @@ fn a_layer_above_the_release_replaces_a_requested_skill_and_one_below_does_not()
     use Layer::{Official, Team, User};
     let mut library = Library::default();
     library
-        .install(Publisher::Team, package("fg", "team"))
+        .install(Publisher::Team, package("dg", "team"))
         .unwrap();
-    let pin = library.on_request("desk", "fg").unwrap();
+    let pin = library.on_request("desk", "dg").unwrap();
     assert_eq!((pin.layer(), pin.body()), (Team, "team"));
     assert_eq!(pin.shadowed(), &[Official]);
     library
-        .install(Publisher::User, package("fg", "user"))
+        .install(Publisher::User, package("dg", "user"))
         .unwrap();
-    let pin = library.on_request("desk", "fg").unwrap();
+    let pin = library.on_request("desk", "dg").unwrap();
     assert_eq!((pin.layer(), pin.body()), (User, "user"));
     assert_eq!(pin.shadowed(), &[Team, Official]);
+}
+
+#[test]
+fn a_door_opens_by_both_names_whichever_one_a_replacement_carries() {
+    use Layer::{Official, Team, User};
+    let mut library = Library::default();
+    for door in Door::ALL {
+        let open = |name| library.on_request("desk", name).unwrap();
+        let (now, old) = (open(door.name()), open(door.old_name()));
+        assert_eq!(now.summary().name, door.name());
+        assert_eq!((now.hash(), old.layer()), (old.hash(), Official));
+    }
+    let mut add = |publisher, name, text| {
+        library.install(publisher, package(name, text)).unwrap();
+        let open = |name| {
+            let pin = library.on_request("desk", name).unwrap();
+            (pin.layer(), pin.body().to_owned())
+        };
+        assert_eq!(open("dg"), open("fg"));
+        let offered = library.offered("desk");
+        let names = offered.iter().map(|pin| pin.summary().name.as_str());
+        assert_eq!(names.filter(|n| ["dg", "fg"].contains(n)).count(), 1);
+        open("dg")
+    };
+    assert_eq!(add(Publisher::Team, "fg", "old"), (Team, "old".into()));
+    assert_eq!(add(Publisher::Team, "dg", "new"), (Team, "new".into()));
+    // The layer decides before the name does.
+    assert_eq!(add(Publisher::User, "fg", "mine"), (User, "mine".into()));
 }

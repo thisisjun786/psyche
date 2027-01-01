@@ -189,24 +189,28 @@ Four doors cover most work. Type one alone or with your message:
 
 | Door | Use it to | Changes files |
 |---|---|---|
-| `/fw why is startup slow?` | find out and explain | no, turns on plan mode |
-| `/fu add offline mode` | firm up a rough request | no, turns on plan mode |
-| `/fg` | finish the agreed work and check it | yes, ends plan mode |
-| `/fc the last change` | fact-check a result | no, turns on plan mode |
+| `/dw why is startup slow?` | find out and explain | no, turns on plan mode |
+| `/du add offline mode` | firm up a rough request | no, turns on plan mode |
+| `/dg` | finish the agreed work and check it | yes, ends plan mode |
+| `/dc the last change` | fact-check a result | no, turns on plan mode |
 
-Plan mode also blocks commands, so `/fc` names a check it could not run. Use
+Plan mode also blocks commands, so `/dc` names a check it could not run. Use
 `/plan off` to let it run tests.
 
 End a door with `sw` to add the `swarm` skill or with `vs` to add `arena`:
-`/fwsw`, `/fgvs` and so on. The mode stays that of the door. While nothing runs,
-a door also works without its slash as the first word of a message, in any case:
-`fw why is startup slow?`. During work such a message goes to that work as it is.
+`/dwsw`, `/dgvs` and so on. The mode stays that of the door.
+
+The old names `fw`, `fu`, `fg` and `fc` open the same doors everywhere. While
+nothing runs, they and every name with an ending also work without the slash as
+the first word of a message, in any case: `dwsw why is startup slow?`. A bare
+`dw`, `du`, `dg` or `dc` needs the slash, because ordinary messages start that
+way, such as `du -sh .`. During work such a message goes to that work as it is.
 
 Behind the doors, `/skill devkit` holds an index of playbooks and
 `/skill devkit/bug-fix` opens one in full. All of them come with the program and
 need no other files.
 
-`psyche run` takes the skill names with `--skill`, such as `--skill fw`, and
+`psyche run` takes the skill names with `--skill`, such as `--skill dw`, and
 leaves the mode to `--mode`. It does not open a single playbook such as
 `devkit/bug-fix`. Use a conversation for that.
 

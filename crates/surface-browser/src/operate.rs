@@ -4,23 +4,28 @@ use crate::{
     keys,
     page::{HANDLES, Page, result},
     read::parse,
-    wire::{Fail, PATIENCE},
+    wire::{Fail, PATIENCE, text},
 };
 use psys_surface::{Act, Button, Done, ElementId, Error, Lease, Target};
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::time::{Instant, sleep, timeout};
 
-/// Tells what covers this element where `hit` is what a click there meets.
-const COVERED: &str = r"function(hit) {
+/// Tells whether a click that meets `hit` misses this element.
+const MISSES: &str = r"function(hit) {
   const e = this.nodeType === 1 ? this : this.parentElement;
   const over = hit?.nodeType === 1 ? hit : hit?.parentElement;
-  if (!e || !over) return '';
-  for (let n = over; n; n = n.assignedSlot ?? n.parentNode ?? n.host) if (n === e) return '';
-  for (let n = e; n && n !== document.body; n = n.assignedSlot ?? n.parentNode ?? n.host) if (n === over) return '';
+  if (!e || !over) return false;
+  for (let n = over; n; n = n.assignedSlot ?? n.parentNode ?? n.host) if (n === e) return false;
+  for (let n = e; n && n !== document.body; n = n.assignedSlot ?? n.parentNode ?? n.host) if (n === over) return false;
   const label = over.closest('label');
-  if (label && (label.control === e || label === e.closest('label'))) return '';
-  return '<' + over.localName + (over.id ? '#' + over.id : '') + [...over.classList].map(c => '.' + c).join('') + '>';
+  return !(label && (label.control === e || label === e.closest('label')));
+}";
+
+/// Names an element for a person, such as `<div#menu.open>`.
+const NAME: &str = r"function() {
+  const e = this.nodeType === 1 ? this : this.parentElement;
+  return e ? '<' + e.localName + (e.id ? '#' + e.id : '') + [...e.classList].map(c => '.' + c).join('') + '>' : '';
 }";
 
 /// The element with the focus in one document.
@@ -495,21 +500,51 @@ impl Page {
             Err(Fail::Refused { .. } | Fail::Unsupported(_)) => return Ok(()),
             Err(fail) => return Err(fail.into()),
         };
-        // Nodes of two frames cannot be compared.
-        let Some(over) = hit["backendNodeId"]
-            .as_i64()
-            .filter(|_| hit["frameId"] == *node.frame)
+        let (Some(over), Some(frame)) = (hit["backendNodeId"].as_i64(), hit["frameId"].as_str())
         else {
             return Ok(());
         };
-        let world = self.world(&node.frame).await?;
-        let element = self.object(node.id, world).await.map_err(about_node)?;
-        let over = self.object(over, world).await.map_err(about_node)?;
-        let arguments = json!([{"objectId": over}]);
-        match self.call_on(element, COVERED, arguments).await?.as_str() {
-            None | Some("") => Ok(()),
-            Some(what) => Err(Error::Covered(what.into())),
+        let over = Node {
+            id: over,
+            frame: frame.into(),
+        };
+        // In the frame of the element, a frame that was hit counts as the element that holds it.
+        // A hit outside of that frame always lies above it.
+        let misses = match self.seen_from(&node.frame, &over).await? {
+            None => true,
+            Some(beside) => {
+                let beside = self.found(&beside).await?;
+                let element = self.found(node).await?;
+                let arguments = json!([{"objectId": beside}]);
+                self.call_on(element, MISSES, arguments).await? == true
+            }
+        };
+        if !misses {
+            return Ok(());
         }
+        let name = self.call_on(self.found(&over).await?, NAME, json!([]));
+        Err(Error::Covered(text(&name.await?)))
+    }
+
+    /// The element of `frame` that is this node or holds the frame it is in.
+    async fn seen_from(&self, frame: &str, node: &Node) -> Result<Option<Node>, Error> {
+        let frames = self.frames().await?;
+        let mut node = Node {
+            id: node.id,
+            frame: node.frame.clone(),
+        };
+        while node.frame != frame {
+            let inside = frames.iter().find(|inside| inside.id == node.frame);
+            let Some(parent) = inside.and_then(|inside| inside.parent.clone()) else {
+                return Ok(None);
+            };
+            let params = json!({"frameId": node.frame});
+            let owner = self.ask("DOM.getFrameOwner", params).await;
+            let owner = owner.map_err(about_node)?;
+            let id = owner["backendNodeId"].as_i64().ok_or(Error::Gone)?;
+            node = Node { id, frame: parent };
+        }
+        Ok(Some(node))
     }
 }
 

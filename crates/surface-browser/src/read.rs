@@ -11,13 +11,15 @@ pub struct Frame {
     pub id: String,
     /// Changes with every new document.
     pub document: String,
+    /// The frame that holds it.
+    pub parent: Option<String>,
 }
 
 /// Every frame of `Page.getFrameTree`, the page first.
 pub fn frames(answer: &Value) -> Vec<Frame> {
     let mut found = Vec::new();
-    let mut next = vec![&answer["frameTree"]];
-    while let Some(tree) = next.pop() {
+    let mut next = vec![(&answer["frameTree"], None)];
+    while let Some((tree, parent)) = next.pop() {
         let frame = &tree["frame"];
         let id = text(&frame["id"]);
         let loader = text(&frame["loaderId"]);
@@ -25,8 +27,13 @@ pub fn frames(answer: &Value) -> Vec<Frame> {
         let loader = if loader.is_empty() { &id } else { &loader };
         let start = loader.char_indices().rev().nth(7).map_or(0, |(at, _)| at);
         let document = loader[start..].to_owned();
-        found.push(Frame { id, document });
-        next.extend(tree["childFrames"].as_array().into_iter().flatten().rev());
+        let inner = tree["childFrames"].as_array().into_iter().flatten().rev();
+        next.extend(inner.map(|tree| (tree, Some(id.clone()))));
+        found.push(Frame {
+            id,
+            document,
+            parent,
+        });
     }
     found
 }

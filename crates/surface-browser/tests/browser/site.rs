@@ -38,6 +38,13 @@ const FORM: &str = r#"<!doctype html><title>Form</title>
   document.querySelector("label input").onclick = () => short.remove();
   onkeydown = e => keys.textContent += e.key + " "</script>"#;
 
+const LAYERS: &str = r#"<!doctype html><title>Layers</title>
+<div style="position: relative"><iframe src="/inner"></iframe>
+<div id="veil" style="position: absolute; inset: 0"></div></div>
+<div style="position: relative"><button>Below</button>
+<iframe class="ad" src="/who" style="position: absolute; left: 0; top: 0"></iframe></div>
+<button style="margin-top: 200px" onclick="veil.remove()">Lift</button>"#;
+
 pub async fn serve() -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -64,6 +71,7 @@ async fn answer(mut stream: TcpStream, port: u16) {
         "/order" => ("", ORDER.into()),
         "/parts" => ("", PARTS.replace("PORT", &port.to_string())),
         "/form" => ("", FORM.into()),
+        "/layers" => ("", LAYERS.into()),
         "/inner" => (
             "",
             "<p>Inner words</p><button onclick='this.textContent=\"Pressed\"'>Inner</button><input aria-label=Inside value=old>"

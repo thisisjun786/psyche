@@ -361,6 +361,34 @@ async fn clicks_reach_what_they_name_or_say_why_not() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_click_is_refused_where_another_frame_lies_above() {
+    let site = site::serve().await;
+    let Some(browser) = chrome(None).await else {
+        return;
+    };
+    let page = browser.open().await.unwrap();
+    let lease = page.hands().take("Mara").unwrap();
+    let layers = visit(&page, &lease, &format!("http://{site}/layers")).await;
+    let does = async |act: Act| page.act(&lease, &act).await;
+    let inner = click(find(&layers, "button", "Inner"));
+
+    let veiled = does(inner.clone()).await;
+    assert_eq!(veiled.unwrap_err(), Error::Covered("<div#veil>".into()));
+    let below = does(click(find(&layers, "button", "Below"))).await;
+    assert!(matches!(below, Err(Error::Covered(_))), "{below:?}");
+    // What is inside a frame does not cover the frame.
+    let mut frames = layers.elements.iter().rev();
+    let ad = frames.find(|e| e.role == "Iframe").unwrap();
+    does(click(ad)).await.unwrap();
+
+    does(click(find(&layers, "button", "Lift"))).await.unwrap();
+    does(inner).await.unwrap();
+    page.wait(&Until::Text("Pressed".into()), SOON)
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn tabs_and_history_can_be_walked() {
     let site = site::serve().await;
     let Some(browser) = chrome(None).await else {

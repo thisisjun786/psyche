@@ -596,6 +596,9 @@ fn http_reason(status: u16) -> Option<Diagnostic> {
         401 => {
             "The model service did not accept the key or sign-in (HTTP 401). Check the API key, or sign in again."
         }
+        402 => {
+            "This model service has no credits or balance left (HTTP 402). Add credits there, or choose another model."
+        }
         403 => {
             "The model service does not allow this account to use the model (HTTP 403). Check the rights of the key, or choose another model."
         }

@@ -648,7 +648,7 @@ two minutes for a place.
 | --- | --- | --- |
 | 429 `concurrency_limit` | `Later` after the named wait, or 2 seconds | no |
 | 503 `overloaded` | `Later` | 5 minutes |
-| 429 `insufficient_credits` | `Fatal` with a `Diagnostic` | 10 minutes |
+| 429 `insufficient_credits`, or any 402 | `Fatal` with a `Diagnostic` | 10 minutes |
 
 `Coral::flex` opens [`Flex`](src/coralbricks/flex.rs), which implements
 [`Delayed`](../outlets/src/delayed.rs) for work that can take hours. `submit` returns a `Ticket`.

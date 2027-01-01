@@ -2054,8 +2054,9 @@ async fn an_http_status_explains_what_the_model_itself_cannot() {
         };
         vec![Ok(Piece::Usage(usage)), Err(error)]
     }
-    let cases: [(Responses, &str); 5] = [
+    let cases: [(Responses, &str); 6] = [
         (failing::<401>, "did not accept the key"),
+        (failing::<402>, "no credits or balance left"),
         (failing::<403>, "does not allow this account"),
         (failing::<404>, "does not know this address or model"),
         (failing::<429>, "usage or rate limit"),

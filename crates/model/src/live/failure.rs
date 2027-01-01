@@ -135,7 +135,8 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
     let code = flat.or_else(|| error["code"].as_str()).unwrap_or(kind);
     let message = flat.map_or(&error["message"], |_| &body["message"]);
     let message = message.as_str().unwrap_or_default().to_ascii_lowercase();
-    if code == "insufficient_credits" {
+    // Some services name an empty balance an invalid request or nothing at all.
+    if status == 402 || code == "insufficient_credits" {
         return ModelError::Fatal(NO_CREDITS.into());
     }
     if code == "concurrency_limit" {
@@ -318,6 +319,16 @@ mod tests {
         let wait = |after_ms| ModelError::Later { after_ms };
         let spent = of(429, "insufficient_credits", Some("2"));
         assert_eq!(spent, ModelError::Fatal(NO_CREDITS.into()));
+        // The status alone is enough, whatever the service calls it.
+        for error in [
+            Value::Null,
+            json!({"code":"invalid_request_error","type":"unknown_error","message":"Insufficient Balance"}),
+            json!({"code":402,"message":"Insufficient credits"}),
+            json!({"type":"billing_error"}),
+        ] {
+            let spent = classify(402, &json!({"error":error}), None);
+            assert_eq!(spent, ModelError::Fatal(NO_CREDITS.into()), "{error}");
+        }
         assert_eq!(of(429, "concurrency_limit", None), wait(Some(CROWDED_MS)));
         assert_eq!(of(429, "concurrency_limit", Some("5")), wait(Some(5000)));
         assert_eq!(of(503, "overloaded", None), wait(None));

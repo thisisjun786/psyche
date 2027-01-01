@@ -16,11 +16,12 @@ mod sessions;
 pub use sessions::Sessions;
 mod search;
 
-use crate::large_files::{LargeFiles, Sha256};
+use crate::large_files::{Bucket, LargeFiles, Sha256, catalog::Catalog};
 use crate::products::identifier;
 pub use ledger::{Checkpoint, Ledger, Review, Stage};
 use sha2::Digest;
 use std::{
+    collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
 };
@@ -48,6 +49,10 @@ const FORGE: [&str; 7] = [
     "psyche_forge.versions",
 ];
 
+/// Who holds which large file. Every installation that keeps any has it in its
+/// plan without naming it.
+const FILES: &str = "psyche_files.objects";
+
 /// What devices captured, and when. An installation has them only if its owner
 /// turned capture on.
 const CAPTURE: [&str; 2] = ["psyche_capture.originals", "psyche_capture.coverage"];
@@ -62,25 +67,34 @@ const INGEST: [&str; 5] = [
     "psyche_ingest.attachments",
 ];
 
-/// A store of originals that an installation may not have.
-struct Originals {
+/// Tables that an installation has only if it uses them.
+struct Optional {
     tables: &'static [&'static str],
     /// What a target makes for itself: its versions and the grants to its own logins.
     local: &'static [&'static str],
     /// Held while the tables are installed.
     lock: &'static str,
+    role: Option<Role>,
 }
 
-const ORIGINALS: [Originals; 2] = [
-    Originals {
+const OPTIONAL: [Optional; 3] = [
+    Optional {
+        tables: &[FILES],
+        local: &["psyche_files.migrations"],
+        lock: crate::schema::FILES_LOCK,
+        role: Some(Role::Files),
+    },
+    Optional {
         tables: &CAPTURE,
         local: &["psyche_capture.migrations"],
         lock: crate::schema::CAPTURE_LOCK,
+        role: None,
     },
-    Originals {
+    Optional {
         tables: &INGEST,
         local: &["psyche_ingest.migrations", "psyche_ingest.access"],
         lock: crate::schema::INGEST_LOCK,
+        role: None,
     },
 ];
 
@@ -88,7 +102,7 @@ const ORIGINALS: [Originals; 2] = [
 fn optional(name: &str) -> bool {
     name == MEMORIES
         || BACKEND.contains(&name)
-        || ORIGINALS.iter().any(|store| store.tables.contains(&name))
+        || OPTIONAL.iter().any(|store| store.tables.contains(&name))
 }
 
 pub(crate) type Result<T> = std::result::Result<T, Error>;
@@ -120,6 +134,8 @@ pub enum Error {
     Io(#[from] io::Error),
     #[error(transparent)]
     File(#[from] crate::large_files::TakeError),
+    #[error(transparent)]
+    Catalog(#[from] crate::large_files::catalog::CatalogError),
     #[error(transparent)]
     Object(#[from] crate::large_files::LargeFilesError),
 }
@@ -281,8 +297,8 @@ impl Plan {
         let mode = if freeze { "EXCLUSIVE" } else { "ACCESS SHARE" };
         self.lock_tables(&tx, mode).await?;
         let mut absent = Vec::new();
-        for store in &ORIGINALS {
-            if !postgres::lock_originals(&tx, store.tables, mode).await? {
+        for store in &OPTIONAL {
+            if !postgres::lock_found(&tx, store.tables, mode).await? {
                 absent.push(store);
             }
         }
@@ -298,6 +314,23 @@ impl Plan {
             plan.check_sources(&tx, false).await?;
         }
         Ok((tx, plan))
+    }
+
+    /// Remove large files that nothing in the installation has named for a week.
+    /// The tables of this plan and of every registered product protect what
+    /// they point to.
+    pub async fn collect(&self, db: &mut Client, catalog: &Catalog) -> Result<usize> {
+        let (tx, mut plan) = self.snapshot(db, false).await?;
+        // The catalog looks at its own rows one by one.
+        plan.tables.retain(|table| table.name != FILES);
+        let mut held = HashSet::new();
+        for key in plan.objects(&tx).await?.keys() {
+            if let (Bucket::Files, sha256) = archive::object(key)? {
+                held.insert(sha256);
+            }
+        }
+        tx.commit().await?;
+        Ok(catalog.collect(&held).await?.len())
     }
 
     /// A failed capture has no seal in the independent ledger and cannot be restored.

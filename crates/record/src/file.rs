@@ -296,7 +296,7 @@ impl Journal {
         if let Some(db) = &self.directory {
             // A failure leaves an original too many and its mark, so the next
             // opening tries again. This session does not depend on it.
-            let _ = crate::files::Vault::beside(&self.path).recover(db, &key.owner);
+            let _ = db.vault(&self.path, &key.owner).recover(db, &key.owner);
         }
         Ok(Opened {
             writer: Writer::issue(key, fence).with_doubtful_tail(doubtful_tail),

@@ -89,7 +89,12 @@ conversation and approval decisions survive erasure.
 `files/<sha256>` beside the owner's journals and returns a `Hold`, which the
 writer commits once the message is recorded. The journal keeps only the hash,
 size, type and name of a file. `load` checks the hash and returns `None` for
-a missing or changed original.
+a missing or changed original. `add` and `open` do the same in pieces, for files
+too large to hold in memory.
+
+With `Sessions::with_library` new originals go to the one store of the
+installation instead. Those beside the journals stay readable. The journals still
+decide which originals stay, and the owner's folder keeps the locks for that.
 
 All sessions of an owner share one copy, so a fork needs none of its own. A
 purge clears the files of a withdrawn message with its text in every journal

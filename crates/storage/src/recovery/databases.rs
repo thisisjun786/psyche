@@ -269,7 +269,7 @@ impl Plan {
                 }
             }
         }
-        for store in super::ORIGINALS {
+        for store in super::OPTIONAL {
             if !postgres::has_tables(tx, store.tables).await? {
                 continue;
             }

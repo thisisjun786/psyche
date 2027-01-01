@@ -44,10 +44,12 @@ pub(super) async fn check_records(tx: &Transaction<'_>) -> Result<()> {
 
 impl Table {
     pub(super) fn follows_source(&self) -> bool {
-        matches!(
-            self.role,
-            Some(Role::Conversation | Role::Derived | Role::Files)
-        )
+        // Its rows name holders, and a withdrawal leaves them to the holder.
+        self.name != super::FILES
+            && matches!(
+                self.role,
+                Some(Role::Conversation | Role::Derived | Role::Files)
+            )
     }
 
     pub fn path(&self, set: &Path) -> std::path::PathBuf {
@@ -180,10 +182,7 @@ impl Plan {
     pub(super) async fn check_inventory(&self, db: &Transaction<'_>) -> Result<()> {
         let listed = self.tables.iter().map(|t| t.name.as_str());
         let mut expected: std::collections::BTreeSet<_> = listed
-            .filter(|name| {
-                let optional = super::optional(name) || super::FORGE.contains(name);
-                *name == super::MEMORIES || !optional
-            })
+            .filter(|name| !super::optional(name) && !super::FORGE.contains(name))
             .collect();
         // The host reapplies migrations and binds local logins on the target.
         // Registered product data itself must be present in the sealed plan.
@@ -196,7 +195,7 @@ impl Plan {
         // Every engine can rebuild its projection from the seat and the journal.
         // A restored lease would hand out fencing numbers for a second time, so
         // the hub starts empty and its machines join again. `registered` adds the
-        // tables of the backend parts itself when they hold anything.
+        // tables of the backend parts and of large files itself when they hold anything.
         for row in db
             .query(
                 "SELECT n.nspname||'.'||c.relname,
@@ -209,7 +208,7 @@ impl Plan {
                  AND d.objid=c.oid AND d.refclassid='pg_class'::regclass
                  AND d.refobjsubid>0 AND d.deptype IN ('a','i'))))
              AND n.nspname !~ '^pg_'
-             AND n.nspname NOT IN ('information_schema', 'psyche_fleet', 'psyche_backend')
+             AND n.nspname NOT IN ('information_schema', 'psyche_fleet', 'psyche_backend', 'psyche_files')
              AND n.nspname <> ALL($1::text[])",
                 &[&crate::schema::derived()],
             )
@@ -224,10 +223,10 @@ impl Plan {
                 )));
             }
             // `registered` adds these itself when they hold anything.
-            let known = |store: &super::Originals| {
+            let known = |store: &super::Optional| {
                 store.tables.contains(&name) || store.local.contains(&name)
             };
-            if super::ORIGINALS.iter().any(known) {
+            if super::OPTIONAL.iter().any(known) {
                 continue;
             }
             // And these, once the Git server was opened.
@@ -340,6 +339,9 @@ impl Plan {
         if manifest.has_any(&super::INGEST) {
             crate::schema::install_ingest(tx).await.map_err(refused)?;
         }
+        if manifest.has_any(&[super::FILES]) {
+            crate::schema::install_files(tx).await.map_err(refused)?;
+        }
         if manifest.has_any(&super::FORGE) {
             crate::forge::install(tx).await?;
         }
@@ -419,18 +421,18 @@ impl Plan {
                 registered: false,
             }));
         }
-        for store in super::ORIGINALS {
+        for store in super::OPTIONAL {
             // Hold writers out of empty tables too. They would fill them during an
             // upgrade, after the backup left them out.
             let populated =
-                lock_originals(tx, store.tables, mode).await? && has_rows(tx, store.tables).await?;
+                lock_found(tx, store.tables, mode).await? && has_rows(tx, store.tables).await?;
             if manifest.is_some() && populated {
                 return Err(Error::Occupied);
             }
             if populated || manifest.is_some_and(|m| m.has_any(store.tables)) {
                 plan.tables.extend(store.tables.iter().map(|name| Table {
                     name: (*name).to_owned(),
-                    role: None,
+                    role: store.role,
                     registered: false,
                 }));
             }
@@ -624,16 +626,12 @@ pub(super) async fn has_tables(tx: &Transaction<'_>, tables: &[&str]) -> Result<
     Ok(tx.query_one(sql, &[&tables[0]]).await?.get(0))
 }
 
-/// Lock one store of originals. False if this database has none. A query for
+/// Lock tables that only some databases have. False if this one has none. A query for
 /// the tables would already fix what a repeatable read sees, and a writer could
 /// then commit before the lock. So this tries the lock itself.
-pub(super) async fn lock_originals(
-    tx: &Transaction<'_>,
-    tables: &[&str],
-    mode: &str,
-) -> Result<bool> {
+pub(super) async fn lock_found(tx: &Transaction<'_>, tables: &[&str], mode: &str) -> Result<bool> {
     let sql = format!("LOCK TABLE {} IN {mode} MODE NOWAIT", tables.join(","));
-    tx.batch_execute("SAVEPOINT originals").await?;
+    tx.batch_execute("SAVEPOINT found").await?;
     let locked = match tx.batch_execute(&sql).await {
         Ok(()) => true,
         Err(error)
@@ -642,17 +640,17 @@ pub(super) async fn lock_originals(
                 Some(&SqlState::UNDEFINED_TABLE | &SqlState::INVALID_SCHEMA_NAME)
             ) =>
         {
-            tx.batch_execute("ROLLBACK TO originals").await?;
+            tx.batch_execute("ROLLBACK TO found").await?;
             false
         }
         Err(error) => return Err(error.into()),
     };
-    tx.batch_execute("RELEASE originals").await?;
+    tx.batch_execute("RELEASE found").await?;
     Ok(locked)
 }
 
 /// Nobody installs this store until this transaction ends.
-pub(super) async fn keep_out(tx: &Transaction<'_>, store: &super::Originals) -> Result<()> {
+pub(super) async fn keep_out(tx: &Transaction<'_>, store: &super::Optional) -> Result<()> {
     tx.batch_execute(store.lock).await?;
     if has_tables(tx, store.tables).await? {
         // Someone did, just before. This transaction cannot see their rows.

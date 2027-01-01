@@ -2404,11 +2404,11 @@ name = "psys-ingest-pg"
 version = "0.0.1-alpha.1"
 dependencies = [
  "deadpool-postgres",
+ "futures-util",
  "psys-connector-runner",
  "psys-ingest",
  "psys-storage",
  "serde_json",
- "sha2 0.11.3",
  "tempfile",
  "tokio",
  "tokio-postgres",
@@ -2439,6 +2439,8 @@ dependencies = [
 name = "psys-ledger-pg"
 version = "0.0.1-alpha.1"
 dependencies = [
+ "base64 0.23.1",
+ "futures-util",
  "psys-backend",
  "psys-outlets",
  "psys-storage",

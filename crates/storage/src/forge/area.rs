@@ -260,6 +260,7 @@ impl Forge {
         )
         .await?;
         let area = self.find(&tx, repo, false).await?;
+        self.hold(repo, &next.dir).await?;
         if from.is_some() {
             super::versions::record(&tx, &area, None, &next.dir).await?;
         }
@@ -353,6 +354,8 @@ impl Forge {
         fs::write(next.dir.join(CLEAN), seen)?;
         publish(&tx, area.id, next.id, &next.dir, rewritten).await?;
         self.commit(tx, next, Some(&area)).await?;
+        // A row too many only keeps a large file for longer.
+        let _ = self.settle(db, repo).await;
         self.find(db, repo, false).await
     }
 
@@ -390,6 +393,7 @@ impl Forge {
         area: &Area,
         next: Successor,
     ) -> Result<()> {
+        self.hold(&area.about.name, &next.dir).await?;
         publish(&tx, area.id, next.id, &next.dir, BTreeMap::new()).await?;
         let before = tip(&area.dir, &area.about.trunk);
         super::versions::record(&tx, area, before.as_deref(), &next.dir).await?;

@@ -16,7 +16,7 @@ publish = true
 psys-ingest.workspace = true
 psys-storage.workspace = true
 deadpool-postgres = "0.15.0"
-sha2 = "0.11.2"
+futures-util = { version = "0.3.31", default-features = false }
 tokio = { version = "1", features = ["fs", "io-util"] }
 tokio-postgres = "0.7.18"
 

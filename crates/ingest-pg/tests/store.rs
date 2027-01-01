@@ -7,7 +7,7 @@ use psys_ingest::{
 };
 use psys_ingest_pg::PgIngest;
 use psys_storage::{
-    large_files::{Bucket, LargeFiles, Sha256},
+    large_files::{Bucket, LargeFiles, Sha256, catalog::Catalog},
     recovery::{Ledger, Plan},
     schema,
 };
@@ -868,5 +868,59 @@ async fn a_room_let_back_in_during_a_round_keeps_its_files() {
     let history = store.history(found[0].id).await.unwrap();
     assert!(content(&history[0].state).files[0].stored.is_some());
     drop((store, other));
+    lab.end().await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL"]
+async fn a_clean_up_removes_only_files_that_no_message_names() {
+    let lab = Lab::new().await;
+    let mut db = lab.seat().await;
+    let store = lab.store("ann").await;
+    let path = lab.folder.path().join("plan");
+    std::fs::write(&path, "the plan").unwrap();
+    let mut sent = message("a", 10, "one");
+    sent.files.push(File {
+        name: "plan.pdf".into(),
+        media_type: "application/pdf".into(),
+        path: Some(path),
+    });
+    let sent = || vec![Event::Message(sent.clone())];
+    keep(&store, sent(), 20).await.unwrap();
+    let catalog = Catalog::open(lab.config.clone(), lab.files())
+        .await
+        .unwrap();
+    let plan = Plan::new(&[]).unwrap();
+    let folder = lab.folder.path().join("files/files");
+    let age = || {
+        let month = std::time::Duration::from_secs(30 * 24 * 3600);
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let file = std::fs::File::options()
+                .write(true)
+                .open(entry.unwrap().path())
+                .unwrap();
+            file.set_modified(SystemTime::now() - month).unwrap();
+        }
+    };
+    age();
+    assert_eq!(plan.collect(&mut db, &catalog).await.unwrap(), 0);
+
+    // Nobody names it now. It comes again just before the clean-up gets to it.
+    let id = page(&store, "inbox", 0, 100).await.messages[0].id;
+    assert_eq!(store.delete(&[id]).await, Ok(1));
+    keep(&store, sent(), 30).await.unwrap();
+    assert!(
+        catalog
+            .collect(&Default::default())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let id = page(&store, "inbox", 0, 100).await.messages[0].id;
+    assert_eq!(store.delete(&[id]).await, Ok(1));
+    age();
+    assert_eq!(plan.collect(&mut db, &catalog).await.unwrap(), 1);
+    drop((store, catalog, db));
     lab.end().await;
 }

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Writing one round.
 use crate::{PgIngest, check_account, check_id, check_span, failed, number};
+use futures_util::Stream;
 use psys_ingest::{Account, Ask, Error, Event, Message, Read, Span, Taken};
-use psys_storage::large_files::{Bucket, Sha256, UsingGuard};
-use sha2::Digest;
+use psys_storage::large_files::{Bucket, CHUNK, TakeError};
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 use tokio::{fs::File, io::AsyncReadExt};
 use tokio_postgres::Transaction;
@@ -63,18 +63,14 @@ fn text(text: &str) -> Cow<'_, str> {
     }
 }
 
-async fn fingerprint(path: &Path) -> std::io::Result<(Sha256, u64)> {
-    let mut file = File::open(path).await?;
-    let (mut hash, mut size) = (sha2::Sha256::new(), 0);
-    let mut chunk = vec![0; 256 * 1024];
-    loop {
-        let read = file.read(&mut chunk).await?;
-        if read == 0 {
-            return Ok((Sha256(hash.finalize().into()), size));
-        }
-        hash.update(&chunk[..read]);
-        size += read as u64;
-    }
+/// The bytes of a file, piece by piece.
+fn pieces(file: File) -> impl Stream<Item = std::io::Result<Vec<u8>>> {
+    futures_util::stream::try_unfold(file, |mut file| async {
+        let mut piece = vec![0; CHUNK];
+        let read = file.read(&mut piece).await?;
+        piece.truncate(read);
+        Ok((read > 0).then_some((piece, file)))
+    })
 }
 
 fn check(event: &Event) -> Result<(), Error> {
@@ -122,8 +118,7 @@ impl PgIngest {
         if read.cursor.as_ref().is_some_and(|c| c.contains('\0')) {
             return Err(Error::Invalid("a cursor holds no zero character"));
         }
-        // The pins last until the rows that name the files are there.
-        let (stored, skipped, _pins) = self.store_files(account, read).await?;
+        let (stored, skipped) = self.store_files(account, read).await?;
         let mut db = self.db().await?;
         let tx = db.transaction().await.map_err(failed)?;
         let (id, cursor) = self.lock(&tx, account).await?;
@@ -163,7 +158,7 @@ impl PgIngest {
         &self,
         account: &Account,
         read: &Read,
-    ) -> Result<(Stored, HashSet<String>, Option<UsingGuard>), Error> {
+    ) -> Result<(Stored, HashSet<String>), Error> {
         let messages = read.events.iter().filter_map(|event| match event {
             Event::Message(message) if message.files.iter().any(|f| f.path.is_some()) => {
                 Some(message)
@@ -172,14 +167,13 @@ impl PgIngest {
         });
         let messages: Vec<&Message> = messages.collect();
         if messages.is_empty() {
-            return Ok((Stored::new(), HashSet::new(), None));
+            return Ok((Stored::new(), HashSet::new()));
         }
         let excluded = {
             let db = self.db().await?;
             self.excluded_rooms(&**db, account).await?
         };
         let mut skipped = HashSet::new();
-        let broken = |error: std::io::Error| Error::File(error.kind().to_string());
         let mut paths: HashSet<&PathBuf> = HashSet::new();
         for message in messages {
             if excluded.contains(&message.room) {
@@ -188,25 +182,24 @@ impl PgIngest {
                 paths.extend(message.files.iter().filter_map(|f| f.path.as_ref()));
             }
         }
-        let mut found = Vec::with_capacity(paths.len());
-        for path in paths {
-            let (hash, size) = fingerprint(path).await.map_err(broken)?;
-            found.push((path, hash, size));
-        }
-        let pins = self.files.using_all(found.iter().map(|f| f.1)).await;
         let mut stored = Stored::new();
-        for (path, hash, size) in found {
-            let held = self.files.holds(Bucket::Files, &hash, size).await;
-            if !held.map_err(|_| Error::File("the store did not answer".into()))? {
-                let file = File::open(path).await.map_err(broken)?;
-                self.files
-                    .store(Bucket::Files, &hash, size, file)
-                    .await
-                    .map_err(|_| Error::File("the store did not take it".into()))?;
-            }
+        for path in paths {
+            let file = File::open(path).await;
+            let file = file.map_err(|error| Error::File(error.kind().to_string()))?;
+            // Written again even if the store has it. What arrived within the last week is
+            // safe from a clean-up, and the row comes right after.
+            let bytes = &mut Box::pin(pieces(file));
+            let added = self.files.add(Bucket::Files, bytes).await;
+            let (hash, size) = added.map_err(|error| {
+                Error::File(match error {
+                    TakeError::Interrupted => "it could not be read to the end".into(),
+                    TakeError::TooLarge => error.to_string(),
+                    _ => "the store did not take it".into(),
+                })
+            })?;
             stored.insert(path.clone(), (hash.to_string(), number(size)?));
         }
-        Ok((stored, skipped, Some(pins)))
+        Ok((stored, skipped))
     }
 }
 

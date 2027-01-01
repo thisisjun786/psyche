@@ -96,6 +96,15 @@ async fn ids(store: &PgCapture, query: Query) -> Vec<String> {
     found.into_iter().map(|original| original.id).collect()
 }
 
+struct Parts(Vec<Vec<u8>>);
+
+impl psys_outlets::store::Pieces for Parts {
+    fn next(&mut self) -> psys_outlets::BoxFuture<'_, std::io::Result<Option<Vec<u8>>>> {
+        let next = (!self.0.is_empty()).then(|| self.0.remove(0));
+        Box::pin(async { Ok(next) })
+    }
+}
+
 #[tokio::test]
 #[ignore = "needs PostgreSQL"]
 async fn an_original_comes_back_unchanged_and_sending_it_again_keeps_one() {
@@ -334,6 +343,17 @@ async fn a_backup_brings_back_originals_coverage_and_screenshots() {
     };
     store.put(&sent).await.unwrap();
     hold.commit();
+
+    // A recording goes in and out piece by piece.
+    let parts = Box::new(Parts(vec![vec![1; 70_000], vec![2; 70_000]]));
+    let adding = store.files().add("a.mp4", "video/mp4", parts).await;
+    let recording = adding.unwrap().0.remove(0);
+    let mut opened = store.files().open(&recording).await.unwrap().unwrap();
+    let mut whole = vec![];
+    while let Some(piece) = opened.next().await.unwrap() {
+        whole.extend(piece);
+    }
+    assert_eq!(whole, [[1; 70_000], [2; 70_000]].concat());
 
     plan.check_registration(&mut db).await.unwrap();
     let set = dir.path().join("set");

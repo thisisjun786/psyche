@@ -33,7 +33,8 @@ while collect(&mail, &store, now_ms).await?.more {}
 - **One round is one transaction** with its cursor. Two rounds of one account wait for
   each other, and the second one from the same cursor is refused.
 - **Long text** is compressed by PostgreSQL (TOAST). A file goes to `LargeFiles` before
-  its row is written. Deleting a message leaves the file there.
+  its row is written. One that no message or anything else names any more is removed
+  [after a week](../storage/README.md#large-files).
 - **A zero character** in text becomes U+FFFD, because PostgreSQL holds none.
 - **One person at a time.** A store is opened for one holder. The owner of the database
   can use `PgIngest::grant` to let a login read for a person, and row security then

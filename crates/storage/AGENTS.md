@@ -12,7 +12,7 @@ For a change to that original store, follow `.agents/skills/store-migration/SKIL
 | Messages that were read in (`psyche_ingest`) | `crates/storage/migrations/ingest/`, used by `crates/ingest-pg/` |
 | Tables that a product registers | `crates/storage/src/products.rs` |
 | Withdrawal and the checkpoint after it | `crates/storage/migrations/withdraw.sql`, `crates/storage/src/wal.rs` |
-| Blobs by SHA-256 in a folder or S3 | `crates/storage/src/large_files.rs`, [docs/store.md](../../docs/store.md) |
+| Large files in a folder or S3, their holders, signed addresses and the input cache | `crates/storage/src/large_files.rs`, `crates/storage/src/large_files/`, `crates/storage/migrations/files/` |
 | Moving a job between computers | `crates/storage/src/transport.rs` |
 | Repositories, issues, pull requests and checks of an installation | `crates/storage/src/forge/`. Sync with another host is in `crates/git-sync/` |
 | HTTP clients | `crates/storage/src/http_client.rs` |
@@ -26,7 +26,7 @@ For a change to that original store, follow `.agents/skills/store-migration/SKIL
 
 ## Conventions
 
-- The crate depends only on `psys-contract`, whose parcel types it carries, and `contracts/module-graph.json` allows it `contracts` only. A type of a core domain does not belong here.
+- The crate depends only on `psys-contract`, whose parcel types it carries, and `contracts/module-graph.json` allows it `contracts` only. A type of a core domain does not belong here. The adapter between conversations and the large-file store is in `crates/seat-pg/src/files.rs`.
 - To change a table of the seat or of recall, append a file under `crates/storage/migrations/` and to the list in `crates/storage/src/schema.rs`. Installed databases keep a checksum or version of the earlier files, so never edit those.
 - No other crate has SQL that creates or alters a table. `forge` has its own tables, which `Forge::prepare` creates.
 - **Row security on a new table of the original store.** Since migration `0206` an event trigger adds the agent policy to tables with an `agent_id` column, but only in `talk`, `goals`, `memory`, `world`, `permissions` and `public`. In any other schema, such as `learning`, `channels` or `capture`, call `public.lina_apply_agent_rls` yourself. The `holder` policy is never automatic: call `public.lina_apply_holder_rls`.

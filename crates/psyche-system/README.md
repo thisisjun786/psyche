@@ -19,7 +19,7 @@ psyche-system = "=0.0.1-alpha.1"
 | `record` | `psys-record` | The session journal that Icarus writes |
 | `pieria` | `psys-behavior` | **Lachesis** turns an agent's definition into instructions |
 | `moirai` | `psys-cognition` | **Atropos** records and recalls memories |
-| `clotho` | `psys-world` | **Clotho** runs spaces: a simulated village and rooms for advice |
+| `clotho` | `psys-world` | **Clotho** runs the field agents live and work in: spaces that watch for change, a simulated village and a room for advice |
 | `mnemosyne` | `psys-storage` | **Mnemosyne** keeps the database schemas, backups and large files |
 | `larnax` | `psys-method` | **Larnax** selects reviewed methods and pins their versions |
 | `riya` | `psys-model` | **RIYA** carries model calls to the provider and account the core chose |

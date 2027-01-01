@@ -8,8 +8,10 @@ pub mod background;
 pub mod boundary;
 pub mod browser;
 pub mod children;
+#[cfg(feature = "tools")]
 pub mod code_mode;
 pub mod contexts;
+#[cfg(feature = "tools")]
 pub mod copies;
 pub mod core;
 pub mod engines;
@@ -25,6 +27,7 @@ pub mod judgments;
 pub mod look_back;
 pub mod node;
 pub mod originals;
+#[cfg(feature = "tools")]
 pub mod outline;
 pub mod persona;
 pub mod project;
@@ -32,10 +35,12 @@ pub mod provider_auth;
 pub mod seat;
 pub mod seat_test;
 pub mod served;
+#[cfg(feature = "tools")]
 pub mod slots;
 pub mod status;
 pub mod work_list;
 
+#[cfg(feature = "tools")]
 pub use psys_tools::outbound;
 
 use std::sync::Arc;

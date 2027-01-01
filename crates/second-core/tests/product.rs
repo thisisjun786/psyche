@@ -156,8 +156,10 @@ fn open(dir: &Path, name: &str, provider: &Arc<Provider>) -> Result<Core, Failur
         hidden: vec!["provider-secret".into()],
         turns: vec![DUE],
         report: Arc::new(|line| eprintln!("{line}")),
+        #[cfg(feature = "tools")]
         servers: vec![],
         approve: Arc::new(|_| false),
+        #[cfg(feature = "tools")]
         desk: None,
     };
     Core::open(dir, name, provider.clone(), settings)
@@ -421,5 +423,27 @@ fn the_model_looks_up_this_product_in_its_own_manual() {
         messages.contains(&first) && messages.contains("The notebook keeps"),
         "{messages}"
     );
+    core.close().unwrap();
+}
+
+/// Without the feature `tools` no optional part of Psyche is linked. The core still
+/// starts, talks, remembers, stops and goes on, and offers only what it keeps itself.
+#[cfg(not(feature = "tools"))]
+#[test]
+fn a_core_without_optional_parts_runs_from_boot_to_close() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Arc::new(Provider::default());
+    let mut core = open(dir.path(), "bare", &provider).unwrap();
+    assert_eq!(core.say("My boat is the Heron.").unwrap().answer, "Noted.");
+    until("the notebook", || core.facts().unwrap().len() == 1);
+    let sent: Value = serde_json::from_str(&provider.last_chat()).unwrap();
+    let tools = sent["tools"].as_array().unwrap().iter();
+    let names: Vec<_> = tools.map(|tool| tool["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["delete_messages", "look_back", "product_guide"]);
+    core.close().unwrap();
+
+    let mut core = open(dir.path(), "bare", &provider).unwrap();
+    core.say("Are you still there?").unwrap();
+    assert!(provider.last_chat().contains("My boat is the Heron."));
     core.close().unwrap();
 }

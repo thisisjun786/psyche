@@ -1178,7 +1178,12 @@
         "0006",
         "0013"
       ],
-      "status": "planned",
+      "status": "verified",
+      "proof": {
+        "commit": "ff6368feebc7d9a8dc47b0a291fba3ac75d1ecb6",
+        "checked_at": "2027-01-02",
+        "evidence": "All 5083 workspace tests passed, one only on repeat (20 of 20). Without features: psyche-system 4, second-core 24, kit 185, backend 24. 17 assemblies built. tests/ci 1632, one on repeat."
+      },
       "dialogue": "aligned",
       "scene": "제품이 화면 모듈만 빼거나 기억 모듈만 바꿔도 나머지는 고치지 않고 그대로 빌드되고 돌아간다.",
       "must_keep": [
@@ -1192,8 +1197,10 @@
         "모듈 이름만 바꾸고 기존의 직접 의존은 예외 목록에 넣어 통과시키는 구현",
         "이름을 미리 맡으려고 빈 크레이트부터 만드는 구현"
       ],
-      "current_gap": "엔진끼리의 의존은 계층 검사가 막는다. 코드가 있는 모듈의 새 공개 경로가 옛 별칭과 같은지는 테스트한다. 새 모듈 4종의 경계와 커널 안 한 방향 규칙은 아직 검사하지 않는다.",
-      "evidence": [],
+      "current_gap": "고른 기능만 딸려 오고, 기능 0개로도 부팅·대화·종료한다. `surface-desktop`은 패키지가 없어 스위치도 없다. `psyche-worker` 프로그램은 따로 설치한다.",
+      "evidence": [
+        "umbrella-assembly-tests"
+      ],
       "decision_lines": [
         {
           "name": "모듈이 단위다 (0013)",
@@ -1210,23 +1217,40 @@
         {
           "name": "둘로 나뉜 모듈",
           "line": "`tethys::channel`과 `::ingest`, `theia::surface`와 `::capture`로 연다. `connector_runner`와 `session_journal`은 맨 위에 둔다."
+        },
+        {
+          "name": "기본은 가장 작은 코어",
+          "line": "기능을 켜지 않으면 코어 슬롯과 이카루스뿐이다. `*-pg` 일곱 개도 같은 규칙의 스위치이고 `pg`와 `full`은 묶음이다."
+        },
+        {
+          "name": "도구를 빼도 바닥은 남는다",
+          "line": "도구 이름과 인자 규약은 `outlets::catalog`에 있다. `psys-tools`가 없어도 전체 삭제 확인과 계획 모드가 그대로 돈다."
         }
       ],
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
         "crates/psyche-system/",
         "crates/kit/",
+        "crates/backend/",
+        "crates/outlets/",
+        "crates/tools/",
         "crates/permission/",
         "crates/runtime/",
-        "scripts/ci/check_icarus_layers.py"
+        "crates/second-core/",
+        "scripts/ci/check_icarus_layers.py",
+        "scripts/ci/check_umbrella.py",
+        ".github/workflows/ci.yml"
       ],
       "ignore_paths": [],
       "done_when": [
         "모듈 사이 의존이 하나라도 생기거나 커널 안의 방향이 뒤집히면 계층 검사가 실패한다 (test)",
         "열두 모듈 중 코드가 있는 것을 하나씩 뺀 조립이 나머지를 고치지 않고 빌드된다 (test)",
-        "`psyche_system`의 새 모듈 이름과 알파 때의 옛 별칭이 같은 타입을 가리킨다 (test)"
+        "`psyche_system`의 새 모듈 이름과 알파 때의 옛 별칭이 같은 타입을 가리킨다 (test)",
+        "선택 부품 0개인 코어가 부팅하고 대화하고 종료했다가 다시 이어 간다 (test)"
       ],
-      "issues": []
+      "issues": [
+        735
+      ]
     },
     {
       "id": "core-slot/forge-adapter",

@@ -4,11 +4,10 @@
 use crate::{cli::Exit, config, program::Failure};
 use psys_cognition::mind::{
     engine::Engine as Mind,
-    ports::{Embed, Judge, PortError, Use},
-    recall::Passage,
+    ports::{Embed, Judge, PortError, RankJudge, Use},
 };
 use psys_embed::{DEFAULT_EMBED, DEFAULT_JUDGE, Error, LocalEmbed, LocalJudge, PREVIOUS_EMBED};
-use psys_outlets::{BoxFuture, Cancel};
+use psys_outlets::{BoxFuture, Cancel, Ranked, Rerank};
 use std::{
     env,
     ffi::OsString,
@@ -210,7 +209,8 @@ impl RecallModels {
         }
         if let (None, Source::Local(id)) = (&self.judge, &settings.judge) {
             self.judge = opened(JUDGE, settings, &mut failed, |cache| {
-                Ok(Arc::new(Shortlist(LocalJudge::open(cache, id)?)) as _)
+                let model = Shortlist(LocalJudge::open(cache, id)?);
+                Ok(Arc::new(RankJudge(Arc::new(model))) as _)
             })?;
         }
         if failed.is_empty() {
@@ -303,30 +303,36 @@ impl Embed for Stopping {
 
 /// Rerank only the best matches. Each pair is a separate inference and recall
 /// drops every score when the whole list misses its time limit.
-struct Shortlist(LocalJudge);
+struct Shortlist<R>(R);
 
-impl Judge for Shortlist {
-    fn score<'a>(
+impl<R: Rerank> Rerank for Shortlist<R> {
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+
+    fn cap(&self) -> usize {
+        self.0.cap().min(32)
+    }
+
+    fn reads(&self, query: &str, documents: &[String]) -> bool {
+        self.0.reads(query, documents)
+    }
+
+    fn rerank<'a>(
         &'a self,
-        question: &'a str,
-        texts: &'a [String],
+        query: &'a str,
+        documents: &'a [String],
+        top: Option<usize>,
         cancel: &'a Cancel,
-    ) -> BoxFuture<'a, Result<Vec<f32>, PortError>> {
-        self.0.score(question, texts, cancel)
-    }
-
-    fn candidate_limit(&self) -> usize {
-        32
-    }
-
-    fn reads(&self, question: &str, passages: &[Passage]) -> bool {
-        self.0.reads(question, passages)
+    ) -> BoxFuture<'a, Result<Vec<Ranked>, PortError>> {
+        self.0.rerank(query, documents, top, cancel)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use psys_cognition::mind::recall::{Passage, Support};
 
     fn settings(values: &[(&str, &str)]) -> Settings {
         Settings::read(|name| {
@@ -415,6 +421,41 @@ mod tests {
         let off = settings(&[(EMBED, "off"), (JUDGE, "off")]);
         let quiet = RecallModels::default().fill(&off).ok().unwrap();
         assert_eq!(quiet, None);
+    }
+
+    #[test]
+    fn the_local_judge_gets_32_memories_and_none_it_cannot_read() {
+        struct English;
+        impl Rerank for English {
+            fn name(&self) -> &str {
+                "english"
+            }
+            fn cap(&self) -> usize {
+                usize::MAX
+            }
+            fn reads(&self, query: &str, documents: &[String]) -> bool {
+                query.is_ascii() && documents.iter().all(|text| text.is_ascii())
+            }
+            fn rerank<'a>(
+                &'a self,
+                _: &'a str,
+                _: &'a [String],
+                _: Option<usize>,
+                _: &'a Cancel,
+            ) -> BoxFuture<'a, Result<Vec<Ranked>, PortError>> {
+                unreachable!("only asked what it reads")
+            }
+        }
+        let judge = RankJudge(Arc::new(Shortlist(English)));
+        assert_eq!(judge.candidate_limit(), 32);
+        let passage = |text: &str| Passage {
+            text: text.into(),
+            support: Support::Itself,
+        };
+        let (english, korean) = (passage("The keys are here."), passage("열쇠는 여기 있다."));
+        assert!(judge.reads("Where are the keys?", std::slice::from_ref(&english)));
+        assert!(!judge.reads("열쇠는 어디 있어?", std::slice::from_ref(&english)));
+        assert!(!judge.reads("Where are the keys?", &[english, korean]));
     }
 
     #[test]

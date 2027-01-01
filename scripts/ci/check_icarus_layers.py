@@ -30,7 +30,7 @@ ALLOWED = {
     "psys-tools": {"psys-types", "psys-outlets", "psys-session-journal", "psys-contract"},
     "psys-ledger-pg": {"psys-types", "psys-outlets", "psys-storage", "psys-fleet", "psys-backend"},
     "psys-recall-pg": {"psys-outlets", "psys-cognition", "psys-storage"},
-    "psys-embed": {"psys-outlets", "psys-cognition"},
+    "psys-embed": {"psys-outlets"},
     "psys-capture": {"psys-types", "psys-outlets"},
     "psys-capture-pg": {"psys-types", "psys-outlets", "psys-capture", "psys-storage"},
     "psys-masking": set(),
@@ -48,7 +48,7 @@ ALLOWED = {
 }
 REQUIRED = {"psys-types", "psys-loop", "psys-outlets", "psys-permission", "psys-model", "psys-session-journal"}
 # These never see one another. Adding such an edge to ALLOWED is an error too.
-SEPARATE = {"psys-behavior", "psys-cognition", "psys-world", "psys-model", "psys-storage", "psys-method", "psys-runtime"}
+SEPARATE = {"psys-behavior", "psys-cognition", "psys-world", "psys-model", "psys-embed", "psys-storage", "psys-method", "psys-runtime"}
 # A product with engines of its own uses the kit unchanged, and the second core
 # proves it. Neither may bring one of these engines along.
 WITHOUT_ENGINES = {"psys-kit", "psys-second-core"}

@@ -160,6 +160,11 @@ impl Rerank for RemoteRerank {
         CAP
     }
 
+    /// The providers do not say which languages a model knows.
+    fn reads(&self, _query: &str, _documents: &[String]) -> bool {
+        true
+    }
+
     fn rerank<'a>(
         &'a self,
         query: &'a str,

@@ -595,4 +595,9 @@ impl Judge for RankJudge {
     fn candidate_limit(&self) -> usize {
         self.0.cap()
     }
+
+    fn reads(&self, question: &str, passages: &[super::recall::Passage]) -> bool {
+        let texts: Vec<_> = passages.iter().map(|p| p.text.clone()).collect();
+        self.0.reads(question, &texts)
+    }
 }

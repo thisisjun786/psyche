@@ -4699,6 +4699,10 @@
           "line": "`whiskers-1.0.0`으로 긴 도구 출력을 핵심 줄로 접고, 압축 때 원문 그대로 발췌하며, 기억 후보를 2차로 재정렬한다. 로컬 재정렬기는 유지한다."
         },
         {
+          "name": "② 파일 발췌(`read`의 `about`)",
+          "line": "`about`을 준 `read`만 256 KiB까지 읽어 핵심 줄을 보인다. 안 주면 원문 그대로다. 점수가 없으면 평소 쪽을 보이며, 편집할 파일에는 쓰지 않는다."
+        },
+        {
           "name": "③ 웹 검색",
           "line": "Parallel Web Search `/v1/search`를 먼저 쓰고 실패하면 기존 DuckDuckGo 검색으로 자동 폴백한다."
         },
@@ -4715,6 +4719,7 @@
       "live_paths": [
         "crates/outlets/",
         "crates/model/",
+        "crates/record/",
         "crates/runtime/",
         "crates/tools/",
         "crates/kit/",

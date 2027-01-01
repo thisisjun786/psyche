@@ -8,6 +8,7 @@
 mod command;
 
 use crate::{
+    catalog::{self, Action, DEFAULT_LIMIT},
     excerpt::{ROOM, choose},
     output::{self, Kind, ends, gaps, lines, show_errors, tokens},
 };
@@ -49,55 +50,100 @@ fn source(tool: &str, args: &str) -> Source {
             .and_then(|args| Some(command::source(args["command"].as_str()?)))
             .unwrap_or(Source::File),
         "grep" => Source::Other,
+        "read" if subject(tool, args).is_some() => Source::Other,
         // A tool of an MCP server has the name of its server in front.
         _ if tool.contains("__") => Source::Other,
         _ => Source::File,
     }
 }
 
+/// What a `read` of a long file looks for. Without it every line is wanted.
+fn subject(tool: &str, args: &str) -> Option<String> {
+    if tool != "read" {
+        return None;
+    }
+    match catalog::parse(tool, args) {
+        Ok(Action::Read { about, .. }) => about.filter(|about| !about.trim().is_empty()),
+        _ => None,
+    }
+}
+
+/// What the same `read` returns without `about`. A worker reads further for a
+/// scorer, so this is for a file that got no scores. `None` if nothing changes.
+pub fn ordinary(args: &str, text: &str) -> Option<String> {
+    subject("read", args)?;
+    let Ok(Action::Read { offset, limit, .. }) = catalog::parse("read", args) else {
+        return None;
+    };
+    let limit = limit.unwrap_or(DEFAULT_LIMIT);
+    if text.len() < SHORT || text.len() > MOST {
+        return None;
+    }
+    let end = lines(text).get(limit)?.start;
+    let page = format!("{}[next offset: {}]", &text[..end], offset + limit);
+    (page != text).then_some(page)
+}
+
 /// The parts of a successful result that a model can do without at first.
-/// Nothing leaves this computer without a `scorer`.
+/// Nothing leaves this computer without a `scorer`. `None` means that a `read`
+/// with a subject got no scores, which is not the same as scores that keep it all.
 pub async fn fold(
     scorer: Option<&dyn Relevance>,
     (tool, args): (&str, &str),
     text: &str,
     focus: &Focus,
     cancel: &Cancel,
-) -> Vec<Range<usize>> {
+) -> Option<Vec<Range<usize>>> {
     let kind = source(tool, args);
     let first = match kind {
-        Source::File => return Vec::new(),
+        Source::File => return Some(Vec::new()),
         // The explanation of a failure can be long, so all of it stays, and no
         // score is asked for that could hide a part of it.
         Source::Known(Kind::Log) if output::failed(text) => {
-            return worth(text, output::fold_failed(text));
+            return Some(worth(text, output::fold_failed(text)));
         }
         Source::Known(kind) => worth(text, output::fold(kind, false, text)),
         Source::Other => Vec::new(),
     };
-    let Some(scorer) = scorer else { return first };
+    let subject = subject(tool, args);
+    let Some(scorer) = scorer else {
+        return subject.is_none().then_some(first);
+    };
     let left = psys_types::output::kept(&(0..text.len()), &first);
     if left < SHORT || !matches!(kind, Source::Other | Source::Known(Kind::Log)) {
-        return first;
+        return Some(first);
     }
     let asked = Asked::of(text, &first, kind != Source::Other);
     if left <= MOST {
+        let mut focus = focus.clone();
+        let probe = match &subject {
+            Some(about) => {
+                focus.intent.clone_from(about);
+                format!(
+                    "The reader wants to know: {about}\nDoes this line of the file help to answer that?"
+                )
+            }
+            None => "Does the reader need this line of the output for the task?".into(),
+        };
         let request = RelevanceRequest {
-            focus: focus.clone(),
+            focus,
             source: format!("{tool} {}", clip(args, 400)),
             items: asked.texts(text),
-            probe: "Does the reader need this line of the output for the task?".into(),
+            probe,
         };
         if let Some(scores) = scores(scorer, &request, cancel).await {
-            return asked.fold(text, &scores, ROOM..=2 * ROOM, kind != Source::Other);
+            return Some(asked.fold(text, &scores, ROOM..=2 * ROOM, kind != Source::Other));
         }
+    }
+    if subject.is_some() {
+        return None;
     }
     // A request cannot carry all of it anyway. Both ends say more than one.
     if left > psys_types::output::VIEW {
         let room = (asked.size / 5).clamp(SHORT / 2, psys_types::output::VIEW * 2 / 3);
-        return asked.fold(text, &by_place(asked.items.len()), room..=room, true);
+        return Some(asked.fold(text, &by_place(asked.items.len()), room..=room, true));
     }
-    first
+    Some(first)
 }
 
 /// The paths that `find` listed with the ones that seem to matter first, or

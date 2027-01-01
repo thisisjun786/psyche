@@ -198,6 +198,85 @@ fn a_long_result_keeps_its_scored_lines_and_the_rest_reads_back_exactly() {
     assert_eq!(scene.asked().len(), 1);
 }
 
+/// What `read` shows of a log of `lines` lines with the needle in line 2500.
+fn read_log(pass: Option<MockGateway>, lines: usize, args: Value) -> (Scene, String, String) {
+    let scene = Scene::new(pass);
+    let mut log: Vec<String> = (1..=lines)
+        .map(|n| format!("step {n}: copied one more ordinary asset"))
+        .collect();
+    log[2499] = NEEDLE.into();
+    let log = log.join("\n") + "\n";
+    fs::write(scene.work().join("app.log"), &log).unwrap();
+    let replies = [call("read", args), text("Read.")];
+    let shown = result(&scene.turn(false, "Which port does it use?", &replies)[1]);
+    (scene, log, shown)
+}
+
+fn port() -> Option<MockGateway> {
+    Some(pass(|line| f64::from(line.contains("port"))))
+}
+
+#[test]
+fn a_read_about_something_shows_its_lines_and_the_rest_reads_back() {
+    let about = json!({"path":"app.log","about":"the listening port"});
+    let (scene, log, shown) = read_log(port(), 4000, about.clone());
+    assert!(shown.contains(NEEDLE), "{shown}");
+    assert!(shown.starts_with("step 1:") && shown.contains("step 4000:"));
+    assert!(shown.len() < 16 * 1024, "{}", shown.len());
+    let asked = scene.asked();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0]["state"]["intent"], "the listening port");
+
+    let (seq, saved, gaps) = kept(&scene.items());
+    assert!(saved == log && !gaps.is_empty());
+    let gap = gaps[0].clone();
+    assert!(shown.contains(&format!(
+        "Use look_back with seq {seq} and offset {}",
+        gap.start
+    )));
+    let limit = gap.len().min(8000);
+    let read = json!({"seq":seq,"offset":gap.start,"limit":limit});
+    let replies = [call("look_back", read), text("Here.")];
+    let page = result(&scene.turn(false, "Show the rest.", &replies)[1]);
+    let (_, part) = page.split_once("]\n").unwrap();
+    assert_eq!(part, &log[gap.start..gap.start + limit]);
+
+    // A longer file says where to go on, and the next part is about the same.
+    let (scene, log, shown) = read_log(port(), 9000, about);
+    let (_, saved, _) = kept(&scene.items());
+    let (part, next) = saved.rsplit_once("[next offset: ").unwrap();
+    assert!(log.starts_with(part) && saved.len() <= 256 * 1024);
+    assert!(shown.contains(NEEDLE) && shown.ends_with(&format!("[next offset: {next}")));
+    let next: usize = next.strip_suffix(']').unwrap().parse().unwrap();
+    assert_eq!(part.lines().count() + 1, next);
+}
+
+#[test]
+fn a_read_without_about_or_without_an_answer_is_the_ordinary_one() {
+    let about = json!({"path":"app.log","about":"the listening port"});
+    let plain = json!({"path":"app.log"});
+    let saved = |scene: &Scene| {
+        let (_, text, gaps) = kept(&scene.items());
+        (text, gaps.len())
+    };
+    let (scene, log, usual) = read_log(None, 4000, plain.clone());
+    let recorded = saved(&scene);
+    let (page, next) = recorded.0.rsplit_once('\n').unwrap();
+    assert!(log.starts_with(page) && next == "[next offset: 2001]");
+
+    let (scene, _, shown) = read_log(port(), 4000, plain);
+    assert_eq!((saved(&scene), shown), (recorded.clone(), usual.clone()));
+    assert!(scene.asked().is_empty());
+
+    let broken = || MockGateway::answering(|_: &Request| Reply::Status(503, "{}".into()));
+    let silent = || MockGateway::answering(|_: &Request| Reply::Hold(vec![]));
+    for (pass, asks) in [(None, 0), (Some(broken()), 1), (Some(silent()), 1)] {
+        let (scene, _, shown) = read_log(pass, 4000, about.clone());
+        assert_eq!(scene.asked().len(), asks);
+        assert_eq!((saved(&scene), shown), (recorded.clone(), usual.clone()));
+    }
+}
+
 #[test]
 fn every_failure_of_the_pass_shows_the_result_as_without_it() {
     let show = |pass: Option<MockGateway>| {

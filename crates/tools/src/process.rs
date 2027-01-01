@@ -187,7 +187,7 @@ impl Process {
         // They can hold a key, which not even `web_fetch` may know.
         let told = search.iter().copied().filter(|(setting, _)| match name {
             "web_search" => true,
-            "web_fetch" => *setting == crate::excerpt::LONG,
+            "web_fetch" | "read" => *setting == crate::excerpt::LONG,
             _ => false,
         });
         command.envs(told);

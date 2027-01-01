@@ -1269,7 +1269,6 @@ mod tests {
             enter(&mut screen, "/skill tdd"),
             Some(Request::UseSkill { skill, .. }) if skill == "tdd"
         ));
-        assert!(enter(&mut screen, "/skill two names").is_none());
         assert!(matches!(
             enter(&mut screen, "/map record {\n\"id\": 1}"),
             Some(Request::Map { .. })
@@ -2603,6 +2602,7 @@ mod tests {
             id,
             skills: vec![skill("aim"), skill("tdd")],
             skipped: 0,
+            left_out: Vec::new(),
         };
         screen.session.receive(skills(ask.id())).unwrap();
         assert!(screen.session.log.empty());

@@ -259,6 +259,10 @@ across processes without syncing each line. On Unix the receipt directories
 use mode `0700` and files use `0600`. Opening an existing receipt path
 removes broader permissions without granting new access.
 
+An embedding or reranking request is no model answer. `FileLanes::at(folder)`
+keeps its `LaneReceipt` the same way, one line for each send, under
+`lane-receipts`.
+
 For a question the host asks without a driver, such as a judgment, wrap the
 gateway in `drive::receipts::Recorded`. It appends the same lines under a
 `step` that the host chooses for that one question, with fence 0, and tells

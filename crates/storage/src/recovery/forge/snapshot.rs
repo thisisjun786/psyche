@@ -4,6 +4,7 @@
 //!
 //! Remotes and their addresses stay behind, because an address can hold a
 //! login. Ignored files and the content of submodules do too.
+use super::pointer::{self, Pointer};
 use super::{command, output};
 use crate::recovery::Error;
 use psys_contract::handoff::{Blob, Code};
@@ -40,6 +41,8 @@ pub(crate) struct Taken {
     shallow: Vec<String>,
     /// Which of the separate files the code holds itself, as Git tracks them.
     pub(crate) held: Vec<String>,
+    /// Files whose bytes the code only points to.
+    pub(crate) pointers: Vec<(String, Pointer)>,
 }
 
 impl Taken {
@@ -153,15 +156,16 @@ pub(crate) fn take(work: &Path, apart: &[String], out: &Path) -> Result<Taken> {
     {
         return Err(error.into());
     }
-    let staged = |args: &[&str]| {
+    let indexed = |args: &[&str]| {
         let mut command = command(work);
         command
             .env("GIT_INDEX_FILE", &index)
             .env("GIT_OBJECT_DIRECTORY", bare.join("objects"))
             .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &objects)
             .args(args);
-        text(command)
+        command
     };
+    let staged = |args: &[&str]| text(indexed(args));
     let index_tree = staged(&["write-tree"])?;
     let mut add = vec!["-c".to_owned(), "advice.addEmbeddedRepo=false".into()];
     if let Some(rules) = ignore_rules(work) {
@@ -208,6 +212,7 @@ pub(crate) fn take(work: &Path, apart: &[String], out: &Path) -> Result<Taken> {
         }
     }
     let tree = staged(&["write-tree"])?;
+    let pointers = pointer::find(indexed)?;
     let clean = git(work, &["rev-parse", "HEAD^{tree}"])?;
     let commit = |tree: &str, parents: &[&str]| {
         let parents = parents.iter().flat_map(|parent| ["-p", parent]);
@@ -245,6 +250,7 @@ pub(crate) fn take(work: &Path, apart: &[String], out: &Path) -> Result<Taken> {
         uncommitted,
         shallow,
         held,
+        pointers,
     })
 }
 

@@ -95,8 +95,12 @@ damaged or interrupted parcel leaves nothing at the destination.
 - Only the current branch travels. Stashes and other branches stay behind, and
   `Slot::finish_sent` keeps the old folder if it still has any that were not pushed.
 - Ignored files travel only when `Contents::files` names them. A named file that Git
-  tracks travels once, with the code. Remotes, Git
-  settings and the contents of submodules do not travel, so set the remote again.
+  tracks travels once, with the code.
+- The content of Git LFS files in the current files travels too, named or not, and
+  counts towards the limits. Content that only older commits point to, or that the
+  checkout never fetched, does not.
+- Remotes, Git settings and the contents of submodules do not travel, so set the
+  remote again.
 - Every object is checked against its SHA-256 and size. Absolute paths, `..`
   and links that lead out of the folder are refused, as is a parcel over its
   `ParcelLimits`.

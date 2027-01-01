@@ -6,6 +6,7 @@
 //! every byte again and puts the job into a new folder, all of it or nothing.
 //! None of this decides who may have the job. The core does that first.
 use crate::large_files::{Bucket, LargeFiles, LargeFilesError, Sha256, StoreError, UsingGuard};
+use crate::recovery::forge::pointer::{LONGEST, Pointer};
 use crate::recovery::forge::snapshot;
 use psys_contract::handoff::{Attachment, Blob, Notes, Parcel, ParcelLimits, Refusal};
 use sha2::Digest as _;
@@ -58,8 +59,8 @@ pub struct Contents<'a> {
     pub job: &'a str,
     pub notes: &'a Notes,
     /// The folder of the job. If it is a Git checkout, its branch and its
-    /// uncommitted files travel as well. Ignored files, stashes and other
-    /// branches do not.
+    /// uncommitted files travel as well, with the content of its Git LFS
+    /// files. Ignored files, stashes and other branches do not.
     pub work: &'a Path,
     /// Files in `work` that travel apart from the code, such as a model or a
     /// data set. One that Git tracks is part of the code already.
@@ -100,12 +101,22 @@ pub async fn pack(
         inside(contents.work, name).await?;
     }
     let mut files = contents.files.to_vec();
+    let mut pointers = Vec::new();
     let code = if contents.work.join(".git").exists() {
         let bundle = scratch.0.join("code.bundle");
         let (work, out) = (contents.work.to_owned(), bundle.clone());
         let apart = files.clone();
         let taken = blocking(move || snapshot::take(&work, &apart, &out)).await??;
         files.retain(|name| !taken.held.contains(name));
+        for (name, pointer) in &taken.pointers {
+            // A checkout can hold the pointer instead of the content.
+            if let Ok(path) = inside(contents.work, name).await
+                && fs::metadata(&path).await?.len() == pointer.size
+            {
+                files.push(name.clone());
+                pointers.push((name.clone(), pointer.clone()));
+            }
+        }
         let blob = measure(&bundle).await?;
         sources.push((bundle, blob.clone()));
         Some(taken.code(blob))
@@ -128,6 +139,12 @@ pub async fn pack(
         Ok(attached)
     };
     let files = attach(contents.work, &files).await?;
+    for (name, pointer) in &pointers {
+        let found = files.iter().find(|file| file.name == *name);
+        if !found.is_some_and(|file| names(pointer, &file.blob)) {
+            return Err(TransportError::Damaged(name.clone()));
+        }
+    }
     let session = match contents.session {
         Some((folder, names)) => attach(folder, names).await?,
         None => Vec::new(),
@@ -209,8 +226,17 @@ pub async fn unpack(
     }
     for (folder, attached) in [(&work, &parcel.files), (&session, &parcel.session)] {
         for file in attached {
+            let pointer = match &parcel.code {
+                Some(_) if folder == &work => pointed(folder, file).await?,
+                _ => None,
+            };
             let path = beside(folder, &file.name).await?;
             write(store, &file.blob, &path, file.executable).await?;
+            if let Some(object) = pointer.map(|pointer| pointer.object(&work)) {
+                // Without it, Git LFS could not push what was not pushed yet.
+                fs::create_dir_all(object.parent().unwrap_or(&work)).await?;
+                fs::copy(&path, &object).await?;
+            }
         }
     }
     let synced = stage.clone();
@@ -265,6 +291,27 @@ async fn write(store: &LargeFiles, blob: &Blob, path: &Path, executable: bool) -
         .await?;
     file.flush().await?;
     Ok(())
+}
+
+fn names(pointer: &Pointer, blob: &Blob) -> bool {
+    pointer.sha256 == blob.sha256 && pointer.size == blob.size
+}
+
+/// Make room for a file that the code only points to. Nothing else in the code
+/// gives way, and only for the very bytes that the pointer names.
+async fn pointed(work: &Path, file: &Attachment) -> Result<Option<Pointer>> {
+    let Ok(path) = inside(work, &file.name).await else {
+        return Ok(None);
+    };
+    if fs::metadata(&path).await?.len() > LONGEST {
+        return Ok(None);
+    }
+    let pointer = Pointer::parse(&fs::read(&path).await?);
+    let pointer = pointer.filter(|pointer| names(pointer, &file.blob));
+    if pointer.is_some() {
+        fs::remove_file(&path).await?;
+    }
+    Ok(pointer)
 }
 
 /// An ordinary file that is reached without a link.

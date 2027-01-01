@@ -382,6 +382,73 @@ async fn a_named_file_travels_once_whether_git_knows_it_or_not() {
     );
 }
 
+/// Git LFS commits a pointer. The bytes are only in the folder of the job.
+#[tokio::test]
+async fn the_content_of_lfs_files_travels_and_replaces_only_its_pointer() {
+    use sha2::Digest as _;
+    let desk = Desk::new();
+    let work = desk.at("work");
+    let content = vec![9; 2 << 20];
+    let sha256: String = sha2::Sha256::digest(&content)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let pointer = |sha256: &str, size: usize| {
+        format!("version https://git-lfs.github.com/spec/v1\noid sha256:{sha256}\nsize {size}\n")
+    };
+    let (named, unnamed, absent) = ("a b.weights", "deep/c.weights", "absent.weights");
+    fs::create_dir(work.join("deep")).unwrap();
+    fs::write(work.join(".gitattributes"), "*.weights filter=lfs -text\n").unwrap();
+    for name in [named, unnamed] {
+        fs::write(work.join(name), pointer(&sha256, content.len())).unwrap();
+    }
+    let not_here = pointer(&"0".repeat(64), 5_000_000);
+    fs::write(work.join(absent), &not_here).unwrap();
+    git(&work, &["add", "--all"]);
+    git(&work, &["commit", "--quiet", "-m", "Weights"]);
+    // What the filter of Git LFS does after a checkout.
+    for name in [named, unnamed] {
+        fs::write(work.join(name), &content).unwrap();
+        git(&work, &["update-index", "--assume-unchanged", name]);
+    }
+    let store = desk.store("store");
+    let parcel = desk.pack(&store, &[named]).await.unwrap();
+    let apart: Vec<_> = parcel.files.iter().map(|file| file.name.as_str()).collect();
+    assert_eq!(apart, [named, unnamed]);
+    let moved = unpack(&store, &parcel, &desk.at("job"), &LIMITS)
+        .await
+        .unwrap();
+    for name in [named, unnamed] {
+        assert!(
+            fs::read(moved.work.join(name)).unwrap() == content,
+            "{name}"
+        );
+        let committed = git(&moved.work, &["show", &format!("HEAD:{name}")]);
+        assert_eq!(committed, pointer(&sha256, content.len()).trim_end());
+    }
+    let left = fs::read_to_string(moved.work.join(absent)).unwrap();
+    assert_eq!(left, not_here);
+    let objects = moved.work.join(".git/lfs/objects");
+    let object = objects.join(&sha256[..2]).join(&sha256[2..4]).join(&sha256);
+    assert!(fs::read(object).unwrap() == content);
+
+    // Other bytes do not take the place of the pointer.
+    let mut changed = parcel.clone();
+    changed.files[0].blob = changed.code.as_ref().unwrap().bundle.clone();
+    let result = unpack(&store, &changed, &desk.at("other"), &LIMITS).await;
+    assert!(
+        matches!(result, Err(TransportError::InTheWay(_))),
+        "{result:?}"
+    );
+    // Nor does a damaged file leave here as what the pointer names.
+    fs::write(work.join(unnamed), vec![8; content.len()]).unwrap();
+    let result = desk.pack(&store, &[]).await;
+    assert!(
+        matches!(result, Err(TransportError::Damaged(_))),
+        "{result:?}"
+    );
+}
+
 #[tokio::test]
 async fn staged_work_stays_staged_even_where_the_files_differ() {
     let desk = Desk::new();

@@ -6,6 +6,8 @@ pub mod github;
 mod history;
 pub mod landing;
 #[cfg(unix)]
+pub(crate) mod pointer;
+#[cfg(unix)]
 mod run;
 #[cfg(unix)]
 pub mod snapshot;

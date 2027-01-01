@@ -14,34 +14,6 @@ import tomllib
 from pathlib import Path
 
 GRAPH_PATH = "contracts/module-graph.json"
-EXPECTED_MODULES = frozenset({
-    "apps",
-    "assembly-kit",
-    "behavior-engine",
-    "capture",
-    "channel",
-    "channel-adapters",
-    "cognition-engine",
-    "connector-runner",
-    "contracts",
-    "core",
-    "fleet",
-    "fleet-postgres",
-    "git-sync",
-    "harness",
-    "icarus",
-    "ingest",
-    "method-engine",
-    "mock-gateway",
-    "packs",
-    "postgres-ingest",
-    "postgres-seat",
-    "second-core",
-    "storage-engine",
-    "surface",
-    "umbrella",
-    "world-engine",
-})
 
 _SCRIPT_SCANS = (
     ("contracts", "contracts/host", ("*.mjs", "*.ts")),
@@ -52,14 +24,18 @@ _IMPORT_RE = re.compile(
 )
 
 
-def _find_cycle(graph: dict[str, list[str]]) -> list[str] | None:
+def _strings(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _find_cycle(graph: dict[str, set[str]]) -> list[str] | None:
     state: dict[str, int] = {}
     stack: list[str] = []
 
     def dfs(node: str) -> list[str] | None:
         state[node] = 1
         stack.append(node)
-        for dep in graph.get(node, ()):
+        for dep in sorted(graph.get(node, ())):
             dep_state = state.get(dep, 0)
             if dep_state == 1:
                 start = stack.index(dep)
@@ -120,28 +96,27 @@ def check_repo(repo: Path) -> list[str]:
         return [f"{GRAPH_PATH}: 'modules' must be an object"]
 
     errors: list[str] = []
-    actual_names = frozenset(modules.keys())
-    if actual_names != EXPECTED_MODULES:
-        missing = sorted(EXPECTED_MODULES - actual_names)
-        extra = sorted(actual_names - EXPECTED_MODULES)
-        if missing:
-            errors.append(f"{GRAPH_PATH}: missing module(s): {', '.join(missing)}")
-        if extra:
-            errors.append(f"{GRAPH_PATH}: unexpected module(s): {', '.join(extra)}")
-
-    allowed: dict[str, list[str]] = {}
-    with_dev: dict[str, list[str]] = {}
     path_map: dict[str, str] = {}
+    owners: dict[str, str] = {}
+    crates: dict[str, dict] = {}
     for name, entry in sorted(modules.items()):
-        if not isinstance(entry, dict):
-            errors.append(f"{GRAPH_PATH}: module '{name}' must be an object")
+        if (not isinstance(entry, dict) or not isinstance(entry.get("crates"), dict)
+                or not _strings(entry.get("paths", []))):
+            errors.append(f"{GRAPH_PATH}: module '{name}' needs an object 'crates', and 'paths' must be a list of strings")
             continue
-        extra_paths = entry.get("additional_paths", [])
-        if not isinstance(extra_paths, list):
-            errors.append(f"{GRAPH_PATH}: module '{name}' additional_paths must be a list")
-            extra_paths = []
-        for mod_path in [entry.get("path"), *extra_paths]:
-            if not isinstance(mod_path, str) or not mod_path or not (repo / mod_path).is_dir():
+        module_paths = list(entry.get("paths", []))
+        for crate, spec in sorted(entry["crates"].items()):
+            if (not isinstance(spec, dict) or not isinstance(spec.get("path"), str)
+                    or not _strings(spec.get("uses")) or not _strings(spec.get("tests_use", []))):
+                errors.append(f"{GRAPH_PATH}: crate '{crate}' needs a 'path', and 'uses' and 'tests_use' must be lists of strings")
+                continue
+            if crate in owners:
+                errors.append(f"{GRAPH_PATH}: crate '{crate}' is in both '{owners[crate]}' and '{name}'")
+                continue
+            owners[crate], crates[crate] = name, spec
+            module_paths.append(spec["path"])
+        for mod_path in module_paths:
+            if not mod_path or not (repo / mod_path).is_dir():
                 errors.append(f"{GRAPH_PATH}: module '{name}' path '{mod_path}' does not exist")
             elif (Path(mod_path).is_absolute() or Path(mod_path).as_posix() != mod_path
                   or (repo / mod_path).resolve() != repo.resolve() / mod_path):
@@ -150,25 +125,29 @@ def check_repo(repo: Path) -> list[str]:
                 errors.append(f"{GRAPH_PATH}: duplicate owner for '{mod_path}'")
             else:
                 path_map[mod_path] = name
-        deps = entry.get("allowed_dependencies")
-        if not isinstance(deps, list) or not all(isinstance(d, str) for d in deps):
-            errors.append(f"{GRAPH_PATH}: module '{name}' allowed_dependencies must be a list of strings")
-            continue
-        dev = entry.get("allowed_dev_dependencies", [])
-        if not isinstance(dev, list) or not all(isinstance(d, str) for d in dev):
-            errors.append(f"{GRAPH_PATH}: module '{name}' allowed_dev_dependencies must be a list of strings")
-            dev = []
-        with_dev[name] = deps + dev
-        for dep in with_dev[name]:
-            if dep not in modules:
-                errors.append(f"{GRAPH_PATH}: module '{name}' references unknown dependency '{dep}'")
-        allowed[name] = deps
+
+    # A module may use another exactly where one of its crates may.
+    allowed: dict[str, set[str]] = {name: set() for name in modules}
+    with_dev: dict[str, set[str]] = {name: set() for name in modules}
+    for crate, spec in crates.items():
+        owner = owners[crate]
+        for field, graphs in (("uses", (allowed, with_dev)), ("tests_use", (with_dev,))):
+            for target in spec.get(field, []):
+                if target not in owners:
+                    errors.append(f"{GRAPH_PATH}: crate '{crate}' references unknown crate '{target}'")
+                elif owners[target] != owner:
+                    for graph in graphs:
+                        graph[owner].add(owners[target])
 
     cycle = _find_cycle(with_dev)
     if cycle:
         errors.append(f"{GRAPH_PATH}: cycle detected: {' -> '.join(cycle)}")
 
     invariants = data.get("invariants", {})
+    for rule, names in invariants.items():
+        known = modules if rule == "isolated_group" else owners
+        for unknown in sorted(set(names) - known.keys()):
+            errors.append(f"{GRAPH_PATH}: invariant '{rule}' names unknown '{unknown}'")
     isolated = list(invariants.get("isolated_group", ()))
     isolated_set = set(isolated)
     for mod in isolated:
@@ -179,7 +158,7 @@ def check_repo(repo: Path) -> list[str]:
                 f"{', '.join(forbidden)}"
             )
 
-    # Check actual Cargo path dependencies against allowed_dependencies.
+    # Check actual Cargo path dependencies against the graph.
     workspace = repo / "Cargo.toml"
     inherited = {}
     if workspace.is_file():
@@ -241,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error::{error}", file=sys.stderr)
     if errors:
         return 1
-    print(f"check_module_graph: {len(EXPECTED_MODULES)} modules acyclic; invariants and observed cross-module edges pass")
+    print("check_module_graph: modules acyclic; invariants and observed cross-module edges pass")
     return 0
 
 

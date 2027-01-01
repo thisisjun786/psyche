@@ -1,6 +1,6 @@
 # 0006. Psyche sets the rules of a core and brings one, and LINA is a product built on them
 
-**Accepted, not built** · [Decision index](README.md) · Extends [0005](0005-psyche-proposes-core-commits.md)
+**Accepted, partly built** · [Decision index](README.md) · Extends [0005](0005-psyche-proposes-core-commits.md)
 
 Licence terms superseded by [0009](0009-agpl-dual-license-and-cla.md). Partially superseded by [0011](0011-one-hub-many-workers.md): joining several computers, the scheduler clock and the messenger contract now belong to Psyche. The rows and sentences below that give them to LINA no longer apply. Amended by [0012](0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md): Clotho, the engine called Cradle below, runs shared rooms where agents work together. The product still owns the goal, who takes part, who is accountable and whether the result is accepted. The core slot and the runtime Icarus belong to the kernel, Pieria. Amended by [0013](0013-twelve-modules-three-axes-four-layers.md): the engines are now twelve modules, and Daedalus, the third module of the kernel, tracks the steps of a goal for the core. The core still decides what a goal means, who answers for it and whether it is accepted.
 

@@ -163,9 +163,11 @@ fn report(name: &str, cases: &[Case], outcomes: &[Outcome]) {
     let within = |most| places.iter().filter(|place| **place <= most).count();
     let mut times: Vec<_> = outcomes.iter().map(|one| one.took.as_millis()).collect();
     times.sort_unstable();
+    // Recall asks no judge then.
+    let empty = outcomes.iter().filter(|one| one.kept == 0).count();
     let scored = outcomes.iter().filter(|one| one.top.is_some()).count();
     println!(
-        "{name}: first {}/{all}, in three {}/{all}, mean reciprocal place {:.3}, scored {scored}/{}, {} ms half, {} ms most",
+        "{name}: first {}/{all}, in three {}/{all}, mean reciprocal place {:.3}, scored {scored}/{} and found nothing for {empty}, {} ms half, {} ms most",
         within(1),
         within(3),
         quality(outcomes.iter()),
@@ -334,9 +336,13 @@ async fn the_pass_and_the_local_model_order_the_same_memories() {
     report("the pass, then the local model", cases, &both);
     println!("  against the local model {:?}", against(&both, &alone));
     let book = book.lock().unwrap();
-    let cost: f64 = book
-        .iter()
-        .filter_map(|one| one.cost_usd.as_ref()?.parse::<f64>().ok())
-        .sum();
-    println!("{} requests, {cost:.4} dollars in receipts", book.len());
+    let costs: Vec<f64> = (book.iter())
+        .filter_map(|one| one.cost_usd.as_ref()?.parse().ok())
+        .collect();
+    println!(
+        "{} requests, {} receipts with a cost, {:.4} dollars in those",
+        book.len(),
+        costs.len(),
+        costs.iter().sum::<f64>().abs(),
+    );
 }

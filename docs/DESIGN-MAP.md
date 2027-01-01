@@ -114,7 +114,7 @@
 
 순수 기억 엔진(옛 이름 모이라이). 사실·경험·상대 취향·관계 이력을 시점과 권한에 맞춰 떠올린다. 인물·팀·조직 `directory`의 계정은 소유자가 확인한 뒤에만 잇는다
 
-- **Live paths:** `crates/cognition/src/mind/`, `crates/cognition/src/moirai/`, `crates/mind-cli/`, `crates/recall-pg/`, `crates/embed/`
+- **Live paths:** `crates/cognition/src/mind/`, `crates/cognition/src/moirai/`, `crates/mind-cli/`, `crates/recall-pg/`
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -179,7 +179,7 @@
 
 원격·로컬 모델을 실행하는 모듈(옛 이름 리야). 코어가 고른 모델과 계정으로만 호출하고 결과와 사용량 영수증을 자료로 돌려준다
 
-- **Live paths:** `model-gateway/`, `crates/model/`, `crates/model-relay/`, `crates/mock-gateway/`
+- **Live paths:** `model-gateway/`, `crates/model/`, `crates/model-relay/`, `crates/embed/`, `crates/mock-gateway/`
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |

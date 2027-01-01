@@ -36,8 +36,8 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | Gaia, the foundation engine | **Themis** | Larnax | Selects reviewed methods and pins a version for each run. Hosts supply the tools and verify results. |
 | Gaia, the foundation engine | **Rhea** | RIYA | The [built-in gateway](../../model-gateway/README.md) in `psys-model` calls OpenAI-compatible providers and signed-in subscriptions. `psys-model-relay` lends them to worker computers. The mock server supplies scripted replies for tests. |
 | Gaia, the foundation engine | **Theia** | None | Planned. [`crates/surface/`](../../crates/surface/README.md) says what will live there. |
-| Gaia, the foundation engine | **Phoebe** | fleet | A hub, the workers that connect out to it, leases and confirmed stops. |
-| Gaia, the foundation engine | **Tethys** | channel, delivery | The contract for messengers and the delivery ledger in `psys-backend`. Reading messages in without sending is planned. |
+| Gaia, the foundation engine | **Phoebe** | `fleet` | A hub, the workers that connect out to it, leases and confirmed stops. |
+| Gaia, the foundation engine | **Tethys** | `channel`, `delivery` | The contract for messengers and the delivery ledger in `psys-backend`. Reading messages in without sending is planned. |
 
 ## Layers
 

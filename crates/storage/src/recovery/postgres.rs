@@ -339,6 +339,9 @@ impl Plan {
         if manifest.has_any(&super::BACKEND) {
             crate::schema::install_backend(tx).await.map_err(refused)?;
         }
+        if manifest.has_any(&super::CORPUS) {
+            crate::schema::install_corpus(tx).await.map_err(refused)?;
+        }
         if manifest.has_any(&super::CAPTURE) {
             crate::schema::install_capture(tx).await.map_err(refused)?;
         }

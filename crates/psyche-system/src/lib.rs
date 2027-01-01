@@ -15,6 +15,8 @@ pub use psys_types as types;
 // The modules.
 pub use psys_behavior as lachesis;
 pub use psys_cognition as atropos;
+/// What is collected to teach models later, beside the ledger.
+pub use psys_corpus as corpus;
 pub use psys_fleet as phoebe;
 pub use psys_harness as daedalus;
 pub use psys_method as themis;

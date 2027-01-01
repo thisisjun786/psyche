@@ -167,6 +167,7 @@ fn used() -> Entry {
         cost_usd: None,
         http_status: None,
         retry_after_ms: None,
+        route: None,
     }))
 }
 fn shorten(cut: u64) -> Shortened {

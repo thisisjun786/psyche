@@ -694,6 +694,7 @@ impl Session {
         let [input, cache_read, cache_write, output, thinking] = used;
         self.thought.tokens = thinking;
         Piece::Usage(Usage {
+            route: None,
             input,
             cache_read,
             cache_write,

@@ -2189,6 +2189,7 @@ dependencies = [
  "psys-cognition",
  "psys-connector-runner",
  "psys-contract",
+ "psys-corpus",
  "psys-fleet",
  "psys-fleet-pg",
  "psys-git-sync",
@@ -2234,6 +2235,8 @@ dependencies = [
  "psys-channel-telegram",
  "psys-cognition",
  "psys-contract",
+ "psys-corpus",
+ "psys-corpus-pg",
  "psys-embed",
  "psys-fleet",
  "psys-git-sync",
@@ -2410,6 +2413,31 @@ dependencies = [
  "serde_json",
  "serde_norway",
  "thiserror",
+]
+
+[[package]]
+name = "psys-corpus"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "psys-outlets",
+ "psys-types",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+]
+
+[[package]]
+name = "psys-corpus-pg"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "psys-corpus",
+ "psys-outlets",
+ "psys-storage",
+ "psys-types",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-postgres",
 ]
 
 [[package]]

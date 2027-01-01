@@ -128,6 +128,7 @@ fn receipt() -> Entry {
         cost_usd: None,
         http_status: None,
         retry_after_ms: None,
+        route: None,
     }))
 }
 

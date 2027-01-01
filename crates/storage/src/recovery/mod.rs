@@ -70,6 +70,18 @@ const INGEST: [&str; 5] = [
     "psyche_ingest.attachments",
 ];
 
+/// What is collected to teach models later, in the order of its references. An
+/// installation has them only if it collects.
+const CORPUS: [&str; 7] = [
+    "psyche_corpus.scopes",
+    "psyche_corpus.blobs",
+    "psyche_corpus.episodes",
+    "psyche_corpus.steps",
+    "psyche_corpus.refs",
+    "psyche_corpus.signals",
+    "psyche_corpus.datasets",
+];
+
 /// Tables that an installation has only if it uses them.
 struct Optional {
     tables: &'static [&'static str],
@@ -80,7 +92,13 @@ struct Optional {
     role: Option<Role>,
 }
 
-const OPTIONAL: [Optional; 4] = [
+const OPTIONAL: [Optional; 5] = [
+    Optional {
+        tables: &CORPUS,
+        local: &["psyche_corpus.migrations"],
+        lock: crate::schema::CORPUS_LOCK,
+        role: None,
+    },
     Optional {
         tables: &SESSIONS,
         local: &["psyche_session.migrations"],

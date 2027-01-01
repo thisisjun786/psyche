@@ -46,7 +46,7 @@ enum Line {
         id: u64,
         act: Act,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        previous_pull: Option<u64>,
+        pull_marker: Option<String>,
     },
     Ended {
         id: u64,
@@ -72,7 +72,7 @@ pub struct Journal {
     file: File,
     failed: bool,
     next: u64,
-    open: BTreeMap<u64, (Act, Option<u64>)>,
+    open: BTreeMap<u64, (Act, Option<String>)>,
 }
 
 impl Journal {
@@ -107,10 +107,10 @@ impl Journal {
                 Line::Begun {
                     id,
                     act,
-                    previous_pull,
+                    pull_marker,
                 } => {
                     next = next.max(id + 1);
-                    open.insert(id, (act, previous_pull));
+                    open.insert(id, (act, pull_marker));
                 }
                 Line::Ended { id, .. } => drop(open.remove(&id)),
             }
@@ -147,28 +147,31 @@ impl Journal {
     /// # Errors
     /// Fails if the disk does not confirm the line. Then send nothing.
     pub fn begin(&mut self, act: Act) -> Result<u64, JournalError> {
-        self.begin_after(act, None)
+        self.begin_marked(act, None)
     }
 
-    pub(crate) fn previous_pull(&self, id: u64) -> Option<u64> {
-        self.open[&id].1
+    pub(crate) fn pull_marker(&self, id: u64) -> Option<&str> {
+        self.open[&id].1.as_deref()
     }
 
-    pub(crate) fn begin_after(
+    pub(crate) fn begin_marked(
         &mut self,
         act: Act,
-        previous_pull: Option<u64>,
+        pull_marker: Option<String>,
     ) -> Result<u64, JournalError> {
         let id = self.next;
         let line = Line::Begun {
             id,
             act,
-            previous_pull,
+            pull_marker,
         };
         self.append(&line)?;
         self.next += 1;
-        if let Line::Begun { act, .. } = line {
-            self.open.insert(id, (act, previous_pull));
+        if let Line::Begun {
+            act, pull_marker, ..
+        } = line
+        {
+            self.open.insert(id, (act, pull_marker));
         }
         Ok(id)
     }

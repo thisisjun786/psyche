@@ -207,6 +207,7 @@ struct Replies {
     answer: u16,
     open: bool,
     closed: Option<u64>,
+    later: bool,
     posts: Vec<Value>,
 }
 
@@ -226,10 +227,19 @@ async fn offers(answer: u16, opens: bool) -> (GitHub, Opening) {
         } else {
             None
         };
-        Json(match number {
-            Some(n) => json!([{"number": n, "head":{"sha": HEAD}}]),
-            None => json!([]),
-        })
+        let mut pulls = vec![];
+        if state.later {
+            pulls.push(json!({"number":10, "head":{"sha":HEAD},"body":"another offer"}));
+        }
+        if let Some(n) = number {
+            let body = state
+                .posts
+                .first()
+                .filter(|_| n == 9)
+                .map(|post| &post["body"]);
+            pulls.push(json!({"number":n, "head":{"sha":HEAD},"body":body}));
+        }
+        Json(json!(pulls))
     }
     async fn open(
         State(state): State<Opening>,
@@ -246,6 +256,7 @@ async fn offers(answer: u16, opens: bool) -> (GitHub, Opening) {
         answer,
         open: opens,
         closed: None,
+        later: false,
         posts: vec![],
     }));
     let router = Router::new()
@@ -331,7 +342,32 @@ async fn recovering_a_closed_pull_does_not_open_another_one() {
 }
 
 #[tokio::test]
-async fn a_journal_without_a_previous_pull_number_checks_the_recorded_commit() {
+async fn a_later_pull_on_the_same_commit_is_not_the_lost_offer() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("outward");
+    let mut journal = Journal::open(&path).unwrap();
+    let offer = Offer {
+        branch: "work",
+        commit: HEAD,
+        into: "main",
+        title: "t",
+        body: "b",
+    };
+    let (host, state) = offers(502, false).await;
+    assert!(host.offer(&mut journal, "log", &offer).await.is_err());
+    drop(journal);
+    let mut journal = Journal::open(&path).unwrap();
+    state.lock().unwrap().later = true;
+    assert!(host.offer(&mut journal, "log", &offer).await.is_err());
+    assert_eq!(journal.unsettled("log").len(), 1);
+    state.lock().unwrap().closed = Some(9);
+    assert_eq!(host.offer(&mut journal, "log", &offer).await.unwrap(), 9);
+    assert_eq!(state.lock().unwrap().posts.len(), 1);
+    assert!(journal.unsettled("log").is_empty());
+}
+
+#[tokio::test]
+async fn a_journal_without_an_attempt_marker_checks_the_recorded_commit() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("outward");
     let offer = Offer {

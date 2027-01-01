@@ -69,6 +69,7 @@ struct Merged {
 struct Numbered {
     number: u64,
     head: Option<Head>,
+    body: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -88,6 +89,8 @@ pub struct Offer<'a> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum OfferError {
+    #[error("could not generate a pull request identifier: {0}")]
+    Identifier(getrandom::Error),
     #[error("pull request attempt {id} is still unconfirmed")]
     Unconfirmed { id: u64 },
     #[error("no matching pending pull request attempt")]
@@ -178,29 +181,61 @@ impl GitHub {
     /// # Errors
     /// Fails if GitHub does not answer.
     pub async fn pull_of(&self, branch: &str, into: &str) -> Result<Option<u64>, HostError> {
-        Ok(self
-            .latest_pull(branch, into, "open")
-            .await?
-            .map(|pull| pull.number))
+        let path = self.pull_list(branch, into, "open");
+        let found: Vec<Numbered> = self.read(&path).await?;
+        Ok(found.first().map(|pull| pull.number))
     }
 
-    async fn latest_pull(
-        &self,
-        branch: &str,
-        into: &str,
-        state: &str,
-    ) -> Result<Option<Numbered>, HostError> {
+    fn pull_list(&self, branch: &str, into: &str, state: &str) -> String {
         let mut url = self.base.clone();
         url.query_pairs_mut()
             .append_pair("state", state)
             .append_pair("sort", "created")
-            .append_pair("direction", "desc")
-            .append_pair("per_page", "1")
+            .append_pair("direction", "asc")
             .append_pair("head", &format!("{}:{branch}", self.owner))
             .append_pair("base", into);
-        let path = format!("pulls?{}", url.query().unwrap_or_default());
-        let found: Vec<Numbered> = self.read(&path).await?;
-        Ok(found.into_iter().next())
+        format!("pulls?{}", url.query().unwrap_or_default())
+    }
+
+    /// The same branch and even the same commit can have several offers.
+    /// Only the marker sent with this POST identifies a new journal entry.
+    async fn recover_pull(
+        &self,
+        act: &Act,
+        marker: Option<&str>,
+    ) -> Result<Option<u64>, HostError> {
+        let path = self.pull_list(
+            &act.branch,
+            act.before.as_deref().unwrap_or_default(),
+            "all",
+        );
+        let mut legacy = None;
+        for page in 1.. {
+            let path = format!("{path}&per_page={PAGE}&page={page}");
+            let pulls: Vec<Numbered> = self.read(&path).await?;
+            let last = pulls.len() < PAGE;
+            for pull in pulls {
+                if let Some(marker) = marker {
+                    if pull
+                        .body
+                        .as_deref()
+                        .is_some_and(|body| body.lines().any(|line| line == marker))
+                    {
+                        return Ok(Some(pull.number));
+                    }
+                } else if pull.head.is_some_and(|head| head.sha == act.commit) {
+                    // Old journals have only the commit. Never guess between matches.
+                    if legacy.is_some() {
+                        return Ok(None);
+                    }
+                    legacy = Some(pull.number);
+                }
+            }
+            if last {
+                break;
+            }
+        }
+        Ok(legacy)
     }
 
     /// Open a pull request and return its number, or the number of the one that
@@ -243,17 +278,8 @@ impl GitHub {
             return Err(OfferError::NoPendingAttempt);
         }
         if let Some((id, act)) = pending {
-            let latest = self.latest_pull(offer.branch, offer.into, "all").await?;
-            let found = latest.filter(|pull| match journal.previous_pull(id) {
-                Some(previous) => pull.number > previous,
-                // A journal from before the baseline was recorded has only the commit.
-                None => pull
-                    .head
-                    .as_ref()
-                    .is_some_and(|head| head.sha == act.commit),
-            });
-            if let Some(pull) = found {
-                return record_opened(journal, id, pull.number);
+            if let Some(number) = self.recover_pull(&act, journal.pull_marker(id)).await? {
+                return record_opened(journal, id, number);
             }
             // The list can lag the POST. Absence alone cannot authorize a second one.
             if confirmed_absent.is_none() {
@@ -264,12 +290,9 @@ impl GitHub {
         if let Some(number) = self.pull_of(offer.branch, offer.into).await? {
             return Ok(number);
         }
-        // A branch can be reused, even at the very same commit. Remember
-        // which closed pulls already existed before this attempt.
-        let previous = self
-            .latest_pull(offer.branch, offer.into, "all")
-            .await?
-            .map_or(0, |pull| pull.number);
+        let mut bytes = [0; 16];
+        getrandom::fill(&mut bytes).map_err(OfferError::Identifier)?;
+        let marker = format!("<!-- psyche-offer:{:032x} -->", u128::from_be_bytes(bytes));
         let act = Act {
             kind: Kind::OpenPull,
             place: place.into(),
@@ -277,9 +300,10 @@ impl GitHub {
             before: Some(offer.into.into()),
             commit: offer.commit.into(),
         };
-        let id = journal.begin_after(act, Some(previous))?;
+        let id = journal.begin_marked(act.clone(), Some(marker.clone()))?;
         let body = serde_json::json!({
-            "title": offer.title, "body": offer.body, "head": offer.branch, "base": offer.into,
+            "title": offer.title, "body": format!("{}\n\n{marker}", offer.body),
+            "head": offer.branch, "base": offer.into,
         });
         let opened = match self.call(Method::POST, "pulls", Some(body)).await {
             Ok(answer) => answer.json::<Numbered>().await.map_err(unclear),
@@ -292,8 +316,8 @@ impl GitHub {
                 Err(refused.into())
             }
             // The answer was lost, not necessarily the pull request.
-            Err(lost) => match self.latest_pull(offer.branch, offer.into, "all").await {
-                Ok(Some(pull)) if pull.number > previous => record_opened(journal, id, pull.number),
+            Err(lost) => match self.recover_pull(&act, Some(&marker)).await {
+                Ok(Some(number)) => record_opened(journal, id, number),
                 _ => Err(lost.into()),
             },
         }

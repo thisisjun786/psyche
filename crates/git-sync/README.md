@@ -46,7 +46,9 @@ The journal holds each act before it is sent ([0004](../../docs/decisions/0004-c
 without an ending has an unknown outcome. The next `sync` or `GitHub::offer` asks the host what happened
 before it sends anything else. A pull request that was closed while its answer was lost still
 counts as opened. Recovery returns its number. Only a new offer after recovery can create another.
-If the list has no new request yet, the act stays open. Once the host confirms that no request
+Each new offer carries a random identifier in an HTML comment in the pull request body.
+This lets recovery find the original even after another request uses the same branch and commit.
+If the identifier is missing or was edited out, the act stays open. Once the host confirms that no request
 was created, the caller can record `Ending::DidNotHappen` with `Journal::end`.
 
 A confirmed push with a failed journal write returns `MirrorError::Sent` with the commit.

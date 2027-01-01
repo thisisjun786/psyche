@@ -17,10 +17,10 @@ use tokio::runtime::Handle;
 
 /// Text of one page of a document. It fits whole in a model's view.
 pub const PAGE: usize = 40 * 1024;
-/// The worker of a `web_fetch` with this variable returns the text up to
-/// [`MOST`] bytes. The host then cuts it.
-pub const LONG: &str = "PSYCHE_WEB_LONG";
-/// The most text of one page that is scored.
+/// The worker of a `web_fetch` or a `read` with this variable returns the text
+/// up to [`MOST`] bytes if the call says what it is about. The host then cuts it.
+pub const LONG: &str = "PSYCHE_LONG_TEXT";
+/// The most text of one page or file that is scored.
 pub const MOST: usize = 256 * 1024;
 /// Shorter text is quickly read.
 const SHORT: usize = 8 * 1024;

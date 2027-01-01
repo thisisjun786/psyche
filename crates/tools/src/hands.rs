@@ -87,7 +87,8 @@ impl Hands {
 
     /// Let a `web_fetch` that says what it is about return only the lines that
     /// matter for that. The scorer runs here, so no worker learns its key.
-    /// Whenever it has no scores, the page is read in order.
+    /// Whenever it has no scores, the page is read in order. A `read` that says
+    /// what it is about then reads further, for an outline that has this scorer too.
     pub fn with_relevance(mut self, relevance: Option<Arc<dyn Relevance>>) -> Self {
         self.relevance = relevance;
         self
@@ -289,7 +290,10 @@ impl Tools for Hands {
             let settings = cloud.and_then(StencilSearch::settings);
             let reader = self.reader(call);
             let search = match (&own, &settings) {
-                _ if reader.is_some() => &[(excerpt::LONG, "1")],
+                // The outline of the session chooses the lines of a file.
+                _ if reader.is_some() || call.tool == "read" && self.relevance.is_some() => {
+                    &[(excerpt::LONG, "1")]
+                }
                 (Some(own), _) => own.as_slice(),
                 (None, Some(settings)) => settings,
                 (None, None) => &[],

@@ -13,6 +13,8 @@
 //! host account's full access. The kernel resolves links, parents and mounts.
 
 use psys_tools::Kept;
+use psys_tools::catalog::DEFAULT_LIMIT;
+use psys_tools::excerpt;
 use psys_tools::output::MAX_BYTES;
 use regex::Regex;
 use std::borrow::Cow;
@@ -20,7 +22,7 @@ use std::collections::BTreeSet;
 use std::ffi::{CStr, CString};
 use std::fs::{File, Permissions};
 use std::hash::{BuildHasher, RandomState};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
@@ -93,16 +95,17 @@ fn prepend_notice(text: &mut String, mut header: String) {
 fn prefix(
     reader: &mut impl BufRead,
     mut lines: usize,
+    most: usize,
     deadline: Deadline,
 ) -> io::Result<(String, bool)> {
     let mut bytes = Vec::new();
-    while bytes.len() < MAX_BYTES && lines > 0 {
+    while bytes.len() < most && lines > 0 {
         deadline.check()?;
         let chunk = reader.fill_buf()?;
         if chunk.is_empty() {
             break;
         }
-        let mut take = chunk.len().min(MAX_BYTES - bytes.len());
+        let mut take = chunk.len().min(most - bytes.len());
         for (i, &byte) in chunk[..take].iter().enumerate() {
             if byte == b'\n' {
                 lines -= 1;
@@ -118,7 +121,7 @@ fn prefix(
     let more = !reader.fill_buf()?.is_empty();
     deadline.check()?;
     if more
-        && bytes.len() == MAX_BYTES
+        && bytes.len() == most
         && let Err(error) = std::str::from_utf8(&bytes)
         && error.error_len().is_none()
     {
@@ -421,12 +424,35 @@ fn load(dir: &File, name: &CStr, reach: Reach) -> io::Result<Original> {
     open_regular(dir, name, libc::O_RDWR, reach)
 }
 
+/// Whole lines up to the most that a scorer takes at once, and how to go on.
+/// Nothing if not even one line fits, or if that much is not all text.
+fn long_page(
+    reader: &mut impl BufRead,
+    offset: usize,
+    limit: Option<usize>,
+    deadline: Deadline,
+) -> Option<String> {
+    let note = |next: usize| format!("[next offset: {next}]");
+    let most = excerpt::MOST - note(usize::MAX).len();
+    let (mut page, more) = prefix(reader, limit.unwrap_or(usize::MAX), most, deadline).ok()?;
+    if more {
+        page.truncate(page.rfind('\n')? + 1);
+        let lines = page.bytes().filter(|&b| b == b'\n').count();
+        page.push_str(&note(offset.saturating_add(lines)));
+    }
+    Some(page).filter(|page| !page.is_empty())
+}
+
+/// With `long` and without a limit this reads on to what a scorer takes at once.
 pub(crate) fn read_output(
     path: &str,
     offset: usize,
-    limit: usize,
+    limit: Option<usize>,
+    long: bool,
     reach: Reach,
 ) -> Result<String, String> {
+    let lines = limit;
+    let limit = limit.unwrap_or(DEFAULT_LIMIT);
     result(path, |deadline| {
         if offset == 0 || limit == 0 {
             return Err(invalid("offset and limit must be positive"));
@@ -453,7 +479,14 @@ pub(crate) fn read_output(
             }
             reader.consume(consumed);
         }
-        let (mut page, more) = prefix(&mut reader, limit, deadline)?;
+        if long {
+            let start = reader.stream_position()?;
+            if let Some(page) = long_page(&mut reader, offset, lines, deadline) {
+                return Ok(page);
+            }
+            reader.seek(SeekFrom::Start(start))?;
+        }
+        let (mut page, more) = prefix(&mut reader, limit, MAX_BYTES, deadline)?;
         if page.is_empty() && offset > 1 {
             return Err(invalid("offset is past the end of the file"));
         }
@@ -823,7 +856,12 @@ pub(crate) fn edit_file(
         if source.before.st_size > MAX_BYTES as i64 {
             return Err(too_large());
         }
-        let (original, more) = prefix(&mut BufReader::new(&source.file), usize::MAX, deadline)?;
+        let (original, more) = prefix(
+            &mut BufReader::new(&source.file),
+            usize::MAX,
+            MAX_BYTES,
+            deadline,
+        )?;
         if more || edits.len() > MAX_BYTES / size_of::<(usize, &str, &str)>() {
             return Err(too_large());
         }
@@ -1135,11 +1173,12 @@ fn search_path(
             };
             let file = open(&parent, &name, libc::O_RDONLY, reach)?;
             same_file(&info, &descriptor_stat(&file)?)?;
-            let (text, more) = match prefix(&mut BufReader::new(file), usize::MAX, deadline) {
-                Ok(page) => page,
-                Err(e) if e.kind() == io::ErrorKind::InvalidData => return Ok(true),
-                Err(e) => return Err(e),
-            };
+            let (text, more) =
+                match prefix(&mut BufReader::new(file), usize::MAX, MAX_BYTES, deadline) {
+                    Ok(page) => page,
+                    Err(e) if e.kind() == io::ErrorKind::InvalidData => return Ok(true),
+                    Err(e) => return Err(e),
+                };
             output.partial |= more;
             let mut rows = text.lines().enumerate().peekable();
             while let Some((index, line)) = rows.next() {
@@ -1185,7 +1224,7 @@ fn search_path(
 
 #[cfg(test)]
 fn read(path: &str, offset: usize, limit: usize) -> Result<String, String> {
-    read_output(path, offset, limit, Reach::Session)
+    read_output(path, offset, Some(limit), false, Reach::Session)
 }
 
 #[cfg(test)]
@@ -1410,6 +1449,44 @@ mod tests {
         assert!(hits.len() <= MAX_BYTES);
         assert!(hits.ends_with('x'));
         assert_eq!(search(&file, "last", false).unwrap(), notice());
+    }
+
+    #[test]
+    fn a_long_read_ends_with_a_whole_line_and_says_where_to_go_on() {
+        let tree = Tree::new();
+        let file = tree.path("log");
+        let long = |offset, limit| read_output(&file, offset, limit, true, Reach::Session);
+        let text: String = (1..=9000)
+            .map(|n| format!("줄 {n}: {}\n", "x".repeat(60)))
+            .collect();
+        fs::write(&file, &text).unwrap();
+        let (mut offset, mut all, mut pages) = (1, String::new(), 0);
+        loop {
+            let page = long(offset, None).unwrap();
+            assert!(page.len() <= excerpt::MOST);
+            pages += 1;
+            let Some((lines, next)) = page.rsplit_once("[next offset: ") else {
+                all.push_str(&page);
+                break;
+            };
+            assert!(lines.ends_with('\n') && lines.len() > excerpt::MOST - 200);
+            all.push_str(lines);
+            offset = next.strip_suffix(']').unwrap().parse().unwrap();
+        }
+        assert!(all == text && pages == 3, "{pages}");
+        assert_eq!(long(5, Some(7)), read(&file, 5, 7));
+        assert!(long(9001, None).is_err());
+
+        // No line that fits, or something else than text behind the usual page.
+        fs::write(&file, "x".repeat(excerpt::MOST + 1) + "\nlast").unwrap();
+        assert_eq!(long(1, None), read(&file, 1, DEFAULT_LIMIT));
+        let mut bytes = b"text\n".repeat(DEFAULT_LIMIT + 1);
+        bytes.push(0xff);
+        fs::write(&file, &bytes).unwrap();
+        assert!(long(1, None).unwrap().ends_with("[next offset: 2001]"));
+        fs::write(&file, b"%PDF-1.7\n\xff\xfe").unwrap();
+        assert_eq!(long(1, None), read(&file, 1, DEFAULT_LIMIT));
+        assert!(long(1, None).is_err());
     }
 
     #[test]

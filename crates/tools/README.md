@@ -51,6 +51,27 @@ can appear even when `grep` cannot read the contents. Both tools report
 permission-denied paths they had to skip in one line. A skipped directory
 counts once. `read` and `grep` allow appends to the same regular file while opening it.
 
+## Reading a long document or log
+
+`read` returns the exact lines of a file. A call can also say in `about` what it
+looks for. Use that for long documents and logs only, **never before an edit**:
+lines can be missing, and an edit needs them exactly. With a scorer, **the text of
+the file goes to that service**, which is Stencil Spotlight with an OMP Pass.
+A call without `about` never sends a file anywhere and returns what it always did.
+
+With `about` and a scorer, one call covers up to 256 KiB of whole lines from
+`offset`, or `limit` lines if the call gives a limit. A text under 8 KiB comes back
+whole. From a longer one the model sees the lines that matter for `about`, chosen
+as for [other long output](#folding-long-output). The journal keeps all the text
+that was read, and `look_back` reads a gap. If the file goes on, the last line
+names the next offset. In a log of many megabytes, find the place with `grep` first
+and give its line as `offset`.
+
+Without a scorer, without its answer, in a session that has withdrawn something,
+or if a single line is longer than 256 KiB, the call returns the ordinary page. A
+`run_code` program is never scored and gets all the text that was read. Only
+UTF-8 text can be read at all, so PDF, sound and video files are refused as before.
+
 ## Kept paths
 
 A session folder can be a home folder that also holds the worker and the
@@ -179,7 +200,8 @@ JSON and other lines of more than 1 KiB are judged in pieces of about 200 bytes.
 The best 6 KiB stay, and up to 12 KiB if many lines score high, as they do when
 someone wants a whole list. Both ends stay whatever their score is, and so does
 every error of a log. In other output, where the word can stand on every line,
-errors stay while they fit in another 6 KiB. A file stays whole. Without a scorer or an
+errors stay while they fit in another 6 KiB. A file stays whole unless a `read`
+said what it is `about`, and then shows its ordinary page if it got no scores. Without a scorer or an
 answer nothing more is left out, except that output too long for one view then
 shows both ends. `order` puts 50 or more paths of `find` in the order of their
 scores, unless the list says that it is not complete. The caller keeps the whole text and says how to read a gap.

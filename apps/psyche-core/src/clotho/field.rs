@@ -42,6 +42,18 @@ fn failed(cause: &str) -> WorkerError {
     WorkerError(cause.into())
 }
 
+/// What a version has to say, by kind. The answer takes the place of a gist that was not told
+/// yet, so it brings the gist along.
+fn pieces(gist: &str, answer: &str) -> Vec<(&'static str, String)> {
+    let mut all = vec![("gist", gist.trim().to_owned())];
+    if !answer.trim().is_empty() {
+        let both = format!("{} {}", gist.trim(), answer.trim());
+        all.push(("answer", both.trim().to_owned()));
+    }
+    all.retain(|(_, text)| !text.is_empty());
+    all
+}
+
 impl Field {
     /// One pass over the whole board.
     pub async fn pass(&self) -> Result<(), WorkerError> {
@@ -120,22 +132,20 @@ impl Field {
         let Some(notices) = self.notices.as_ref().filter(|_| newest) else {
             return Ok(());
         };
-        let gist = pinned.grasp.as_ref().map(|(_, grasp)| &grasp.gist);
-        let answer = pinned.answer.as_ref().map(|(_, text)| text);
-        for (what, text) in [("gist", gist), ("answer", answer)] {
-            let Some(text) = text.filter(|text| !text.is_empty()) else {
-                continue;
-            };
-            let about = format!("{}/{}/{what}", self.space, pinned.id);
-            let key = format!("{about}/{}", pinned.number);
+        let gist = pinned.grasp.as_ref().map(|(_, grasp)| grasp.gist.as_str());
+        let answer = pinned.answer.as_ref().map(|(_, text)| text.as_str());
+        let about = format!("{}/{}", self.space, pinned.id);
+        for (what, text) in pieces(gist.unwrap_or_default(), answer.unwrap_or_default()) {
+            let key = format!("{about}/{what}/{}", pinned.number);
             if self.once(&key) {
                 continue;
             }
             let news = News {
                 key: key.clone(),
-                about,
+                // All there is to say about one document, so what an older version brought goes.
+                about: about.clone(),
                 title: pinned.title.clone(),
-                text: text.clone(),
+                text,
                 address: pinned.address.clone(),
                 reality: Reality::Real,
                 sources: pinned.sources(),
@@ -182,5 +192,24 @@ impl Field {
                 () = tokio::time::sleep(rest) => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pieces;
+
+    #[test]
+    fn an_answer_brings_the_gist_whose_place_it_takes() {
+        assert_eq!(
+            pieces("The fee rises.", ""),
+            [("gist", "The fee rises.".into())]
+        );
+        let both = pieces("The fee rises.", " It still pays off.");
+        assert_eq!(
+            both[1],
+            ("answer", "The fee rises. It still pays off.".into())
+        );
+        assert!(pieces(" ", "").is_empty());
     }
 }

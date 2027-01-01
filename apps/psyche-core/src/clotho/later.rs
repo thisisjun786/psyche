@@ -87,12 +87,20 @@ impl<D: Delayed> Delayed for Metered<D> {
             };
             let handed = self.provider.submit(work, cancel).await;
             let end = match &handed {
-                Ok(_) => Completion::Completed,
+                Ok(_) | Err(DelayedError::Later { .. }) => Completion::Completed,
                 Err(DelayedError::Cancelled | DelayedError::Unknown) => Completion::Interrupted,
                 // A full or unwilling provider says nothing about the calls of others.
                 Err(_) => Completion::Completed,
             };
-            permit.finish(Charge::default(), end);
+            let charge = match &handed {
+                // Its price comes with the answer, or nobody knows whether it arrived.
+                Ok(_) | Err(DelayedError::Unknown) => Charge::default(),
+                Err(_) => Charge {
+                    cost_micros: Some(0),
+                    ..Charge::default()
+                },
+            };
+            permit.finish(charge, end);
             handed
         })
     }
@@ -233,6 +241,58 @@ mod tests {
             1,
             "nothing was sent"
         );
+    }
+
+    #[test]
+    fn a_hand_in_that_was_not_taken_costs_nothing_and_blocks_nobody() {
+        struct Full;
+        impl Delayed for Full {
+            fn submit<'a>(
+                &'a self,
+                _: &'a DelayedWork,
+                _: &'a Cancel,
+            ) -> BoxFuture<'a, Result<Ticket, DelayedError>> {
+                Box::pin(async { Err(DelayedError::Later { after_ms: Some(1) }) })
+            }
+            fn look<'a>(
+                &'a self,
+                _: &'a Ticket,
+                _: &'a Cancel,
+            ) -> BoxFuture<'a, Result<Progress, DelayedError>> {
+                unreachable!()
+            }
+            fn cancel<'a>(
+                &'a self,
+                _: &'a Ticket,
+                _: &'a Cancel,
+            ) -> BoxFuture<'a, Result<Progress, DelayedError>> {
+                unreachable!()
+            }
+            fn forget<'a>(
+                &'a self,
+                _: &'a Ticket,
+                _: &'a Cancel,
+            ) -> BoxFuture<'a, Result<(), DelayedError>> {
+                unreachable!()
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let limits = Limits {
+            window_seconds: None,
+            tokens: 100,
+            cost_micros: Some(1_000),
+            calls: 100,
+            retries: 2,
+        };
+        let budget = Arc::new(Budget::open(&dir.path().join("ledger"), limits).unwrap());
+        let metered = Metered {
+            provider: Full,
+            budget: budget.clone(),
+        };
+        let full = block(metered.submit(&DelayedWork::default(), &Cancel::default()));
+        assert_eq!(full, Err(DelayedError::Later { after_ms: Some(1) }));
+        assert!(!budget.totals(Task::World).unknown_cost);
+        assert!(budget.begin(Task::Memory).is_ok(), "others go on");
     }
 
     #[test]

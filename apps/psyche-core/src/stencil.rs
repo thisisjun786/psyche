@@ -164,6 +164,8 @@ struct Reranker {
 
 /// One request holds them all, and the local model gets as many without a pass.
 const MEMORIES: usize = 32;
+/// What recall keeps to take over the scores that came last.
+const SPARE: Duration = Duration::from_millis(50);
 
 impl Reranker {
     async fn ask(
@@ -194,7 +196,9 @@ impl Reranker {
             .judge
             .batch_judge(reader, &asked, within, &standing, &q.cancel);
         // The service has its own end. This one also covers a slow check.
-        let answers = tokio::time::timeout(within, answers).await.ok()??;
+        let answers = tokio::time::timeout(within + SPARE / 2, answers)
+            .await
+            .ok()??;
         let yes = |answer| match answer {
             Judgment::Noul { yes } => Some(yes),
             _ => None,
@@ -236,18 +240,29 @@ impl Judge for Reranker {
                 };
                 scores.into_iter().map(score).collect()
             };
-            let Some(local) = &self.local else {
-                let scores = self.ask(q, &texts, sources, self.wait).await;
+            // Recall drops every score that misses its time and says when that
+            // is. Another caller only says how long it has in all. Searching
+            // never takes more than two thirds of that, and scores count until
+            // nine tenths, so a finished local order then waits for the rest.
+            let (left, certain) = match q.score_by {
+                Some(by) => {
+                    let left = by.saturating_duration_since(std::time::Instant::now());
+                    let left = left.saturating_sub(SPARE);
+                    (left, left)
+                }
+                None => (q.timeout * 3 / 5, q.timeout / 5),
+            };
+            let within = self.wait.min(left);
+            let certain = tokio::time::Instant::now() + certain.min(self.wait);
+            // Scores of a model that cannot read these memories are worse than
+            // the order they already have.
+            let local = self.local.as_ref();
+            let Some(local) = local.filter(|local| local.reads(q.question, passages)) else {
+                let scores = self.ask(q, &texts, sources, within).await;
                 return scores
                     .map(own)
                     .ok_or_else(|| PortError("the pass did not answer".into()));
             };
-            // Recall drops every score that misses its time. It says how long it
-            // has in all, not how much is left, but searching never takes more
-            // than two thirds and scores count until nine tenths. A finished
-            // local order waits only for what is certain to be left.
-            let within = self.wait.min(q.timeout * 3 / 5);
-            let certain = tokio::time::Instant::now() + q.timeout / 5;
             let local = local.score_recall(q, passages, sources);
             let cloud = self.ask(q, &texts, sources, within);
             let (mut local, mut cloud) = (std::pin::pin!(local), std::pin::pin!(cloud));

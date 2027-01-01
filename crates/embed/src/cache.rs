@@ -24,10 +24,7 @@ pub(crate) fn load(cache: &Path, hash: &str) -> Result<Vec<u8>, Error> {
 pub fn fetch(cache: &Path, model: &str) -> Result<(), Error> {
     let m = lookup(model)?;
     std::fs::create_dir_all(cache)?;
-    for (file, hash) in [
-        ("tokenizer.json", m.tokenizer),
-        ("onnx/model.onnx", m.weights),
-    ] {
+    for (file, hash) in [("tokenizer.json", m.tokenizer), (m.file, m.weights)] {
         match load(cache, hash) {
             Ok(_) => continue,
             Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => {}

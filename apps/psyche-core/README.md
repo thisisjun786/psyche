@@ -52,7 +52,8 @@ starts a new line-by-line conversation. Records stay in `PSYCHE_HOME`, by
 default `$HOME/.psyche`.
 
 Without gateway settings, Psyche uses the ChatGPT or Claude sign-in it finds on
-this computer, ChatGPT first. A new conversation passes over one whose accounts
+this computer, ChatGPT first. Antigravity with `gemini-4-neon` may be a default as well,
+but this build does not choose it by itself yet. A new conversation passes over one whose accounts
 are all known to be at their limit, and `/new` looks again. An earlier
 conversation keeps its provider, and a model you chose stays with the provider
 that has it. `psyche accounts` lists every sign-in it finds, and `/model`
@@ -971,8 +972,8 @@ long output of `shell`, `grep` and MCP tools, long lists of `find`, and earlier 
 when a summary replaces them, each with your last message, the last answer and the
 last calls. Once something was withdrawn in a session, tool output stays on this
 computer. Search sends the query. The
-local reranker runs beside the pass. Once its order is ready, it gives the pass at
-most 300 ms from the start of the comparison. A `PSYCHE_JUDGMENT_*` route always comes before the pass. The key goes to
+local reranker runs beside the pass. Its order stands ready while the pass takes what
+recall has left of its time, up to `PSYCHE_STENCIL_WAIT_MS`. A `PSYCHE_JUDGMENT_*` route always comes before the pass. The key goes to
 Stencil Cloud only, never to a page that `web_fetch` reads.
 
 ### Shorter tool output
@@ -1239,7 +1240,9 @@ character's day. It can also add news whose sources have not already been
 shared in this owner's conversations. While your message is about work, the
 village stays silent and says nothing at the start of a session or after a
 summary. The next casual message brings the day back if the conversation no
-longer shows it. Delegated tasks receive no
+longer shows it. A run declared as work hears nothing from the village, whatever
+its words are. That includes each `psyche run` of the built-in companion, and its
+`persona` tool then leaves mood and closeness out. Delegated tasks receive no
 village notes and their journals do not count as delivery. These private model notes are
 appended to the journal. Reopening preserves the recorded prefix and
 does not repeat the day. A new session without a plan leaves
@@ -1324,7 +1327,9 @@ to 1.25 the case is `comparable`. The last line adds up the results and costs of
 only, with the cost of the whole run in `spent`. `--max-calls` counts every call that is sent, retries included,
 and no new day renews it. The three
 bundled [cases](evaluation/advisory/cases.json) are a pilot for the runner and no
-basis for a verdict. Nothing of a comparison is kept.
+basis for a verdict. Nothing of a comparison is kept. The larger comparison once planned and any
+further advisory room are stopped
+([0012](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#no-more-competing-rooms)).
 
 ### Moving the world without a conversation
 
@@ -1978,7 +1983,7 @@ another person's or agent's words never arrive.
 Atropos finds memories by words, links and time. Two local models add search
 by meaning and rerank the best matches. They run on the CPU and send nothing
 anywhere. With a key, [OpenGateway](#opengateway) takes the place of the
-embedding model. Download the local ones once, about 183 MB:
+embedding model. Download the local ones once, about 133 MB:
 
 ```sh
 psyche models fetch
@@ -1991,7 +1996,7 @@ without it and Psyche says so on stderr when a session opens.
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `PSYCHE_EMBED_CACHE` | `PSYCHE_HOME/models` | Folder of the downloaded files |
-| `PSYCHE_EMBED_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` | Search by meaning |
+| `PSYCHE_EMBED_MODEL` | `exp-models/dragonkue-KoEn-E5-Tiny` | Search by meaning |
 | `PSYCHE_JUDGE_MODEL` | `cross-encoder/ms-marco-MiniLM-L6-v2` | Reranks the 32 best matches |
 
 Set a model to `off` to go without it and without the message, or to another
@@ -1999,6 +2004,15 @@ ID from the [model list](../../crates/embed/README.md#published-figures). An
 unknown ID exits 3. Run `psyche models fetch` again after a change. The typed
 judgment route takes the place of the local reranker when it is configured. An
 [OMP Pass](#omp-pass) runs beside it instead.
+
+The default embedding model reads Korean and English. The default reranker reads
+English only. When the question or a candidate memory has other letters, such as
+Hangul, it is not asked and the order found by words and meaning stays.
+
+An older installation keeps searching with
+`sentence-transformers/all-MiniLM-L6-v2` until you run `psyche models fetch`, and
+says so when a session opens. After that the index is built again from the
+conversations and memories, which themselves do not change.
 
 With the file seat, the index is built in memory each time a session opens.
 With `PSYCHE_SEAT_POSTGRES`, it stays in the `psyche_atropos` schema of that

@@ -5,8 +5,9 @@ use crate::{cli::Exit, config, program::Failure};
 use psys_cognition::mind::{
     engine::Engine as Mind,
     ports::{Embed, Judge, PortError, Use},
+    recall::Passage,
 };
-use psys_embed::{DEFAULT_EMBED, DEFAULT_JUDGE, Error, LocalEmbed, LocalJudge};
+use psys_embed::{DEFAULT_EMBED, DEFAULT_JUDGE, Error, LocalEmbed, LocalJudge, PREVIOUS_EMBED};
 use psys_outlets::{BoxFuture, Cancel};
 use std::{
     env,
@@ -172,6 +173,14 @@ impl RecallModels {
             self.embed = opened(EMBED, settings, &mut failed, |cache| {
                 Ok(Arc::new(LocalEmbed::open(cache, id)?) as _)
             })?;
+            // An update must not take search by meaning away from someone who
+            // fetched the earlier default. The next fetch brings the new one,
+            // and the index then starts over under its name.
+            if let (None, Some(cache), DEFAULT_EMBED) = (&self.embed, &settings.cache, &**id)
+                && let Ok(previous) = LocalEmbed::open(cache, PREVIOUS_EMBED)
+            {
+                self.embed = Some(Arc::new(previous));
+            }
         }
         if let (None, Source::Local(id)) = (&self.judge, &settings.judge) {
             self.judge = opened(JUDGE, settings, &mut failed, |cache| {
@@ -249,6 +258,21 @@ impl Embed for Stopping {
             }
         })
     }
+
+    fn embed_each<'a>(
+        &'a self,
+        texts: &'a [String],
+        cancel: &'a Cancel,
+        ready: &'a mut (dyn FnMut(usize, Vec<f32>) + Send),
+    ) -> BoxFuture<'a, Result<(), PortError>> {
+        Box::pin(async move {
+            tokio::select! {
+                biased;
+                _ = self.stop.cancelled() => Err(PortError("stopped".into())),
+                done = self.model.embed_each(texts, cancel, ready) => done,
+            }
+        })
+    }
 }
 
 /// Rerank only the best matches. Each pair is a separate inference and recall
@@ -267,6 +291,10 @@ impl Judge for Shortlist {
 
     fn candidate_limit(&self) -> usize {
         32
+    }
+
+    fn reads(&self, question: &str, passages: &[Passage]) -> bool {
+        self.0.reads(question, passages)
     }
 }
 
@@ -309,6 +337,35 @@ mod tests {
         assert_eq!(settings(&[(EMBED, "none")]).embed, Source::Off);
     }
 
+    /// The tokenizer of the default embedding model.
+    const TOKENIZER: &str = "a6dd38d692ac1caa6d5dbc195d92f1f978b5c74ec60e02ed15fdf04404742fe3";
+
+    #[test]
+    #[ignore = "requires both fetched defaults and the previous one in PSYCHE_EMBED_CACHE"]
+    fn the_previous_model_serves_until_the_new_one_is_fetched() {
+        let all = PathBuf::from(env::var_os(CACHE).unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        for file in std::fs::read_dir(&all).unwrap().map(Result::unwrap) {
+            if file.file_name() != TOKENIZER {
+                std::fs::copy(file.path(), dir.path().join(file.file_name())).unwrap();
+            }
+        }
+        let open = |folder: &Path, values: &[(&str, &str)]| {
+            let folder = (CACHE, folder.to_str().unwrap());
+            let mut models = RecallModels::default();
+            let all = [&[folder, (JUDGE, "off")], values].concat();
+            let notice = models.fill(&settings(&all)).ok().unwrap();
+            (models.embed.map(|embed| embed.name().to_owned()), notice)
+        };
+        let (name, notice) = open(dir.path(), &[]);
+        assert_eq!(name.as_deref(), Some(PREVIOUS_EMBED));
+        assert!(notice.unwrap().contains("psyche models fetch"));
+        // Nothing stands in for a model that the owner chose, or for none.
+        assert_eq!(open(dir.path(), &[(EMBED, "off")]), (None, None));
+        let (name, notice) = open(&all, &[]);
+        assert_eq!((name.as_deref(), notice), (Some(DEFAULT_EMBED), None));
+    }
+
     #[test]
     fn missing_and_damaged_models_leave_word_search_with_one_notice() {
         let dir = tempfile::tempdir().unwrap();
@@ -320,9 +377,7 @@ mod tests {
             (&[(CACHE, path)], "embedding model is damaged"),
         ] {
             if reason.ends_with("damaged") {
-                // The tokenizer of the default embedding model.
-                let name = "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037";
-                std::fs::write(dir.path().join(name), "{}").unwrap();
+                std::fs::write(dir.path().join(TOKENIZER), "{}").unwrap();
             }
             let mut models = RecallModels::default();
             let notice = models.fill(&settings(values)).ok().unwrap().unwrap();

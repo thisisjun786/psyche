@@ -44,7 +44,7 @@ Until the code migration lands, `cradle`, `pieria` and `moirai` in code, command
 | Model calls of worker computers through the hub (RIYA) | `crates/model-relay/`, `crates/model/src/relay.rs` |
 | Agent instructions and behavior plugs (Lachesis) | `crates/behavior/` |
 | Memory, recall, embeddings and PG recall store (Atropos) | `crates/cognition/` (`crates/cognition/src/mind/`, `crates/cognition/src/moirai/`), `crates/recall-pg/`, `crates/embed/` |
-| World simulation and daily life (Clotho) | `crates/world/` (`crates/world/src/life/`, `crates/world/src/draw/`) |
+| The living field: domain zone, daily life and world simulation (Clotho) | `crates/world/` (`crates/world/src/life/`, `crates/world/src/draw/`) |
 | Database migrations, PG seat store and large files (Mnemosyne) | `crates/storage/`, `crates/seat-pg/` |
 | Reviewed skills, workflows and scenarios (Larnax) | `crates/method/` |
 | Shared schemas, masking and mock gateway | `contracts/`, `crates/masking/`, `crates/mock-gateway/` |

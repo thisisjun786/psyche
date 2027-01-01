@@ -107,11 +107,14 @@ text already sent to an endpoint or guarantee physical erasure.
 
 ## Models and indexing
 
-`PSYCHE_EMBED_MODEL` defaults to `sentence-transformers/all-MiniLM-L6-v2`.
+`PSYCHE_EMBED_MODEL` defaults to `exp-models/dragonkue-KoEn-E5-Tiny`.
 Set `PSYCHE_JUDGE_MODEL=default` for the optional reranker or leave it
 unset for rank fusion alone. Choose models before `fetch`. Model files
 live under `models` in the storage directory unless `PSYCHE_MIND_CACHE`
-overrides it. Use one embedding model per space.
+overrides it. Use one embedding model per space. A space of the
+earlier default, `sentence-transformers/all-MiniLM-L6-v2`, moves to the new one by
+itself and embeds its lines again. With a PostgreSQL index, set
+`PSYCHE_EMBED_MODEL` to the earlier model or use a separate space.
 
 By default, ingest builds an in-memory index. Without a model directory
 it can still extract claims using words and links. `--no-think`

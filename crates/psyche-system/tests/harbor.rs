@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A small core built from this one package. It reads a product, talks through
 //! a loopback provider and lets every engine do its own work on one seat.
+#[path = "harbor/conduct.rs"]
+mod conduct;
+
 use psyche_system::{
     clotho::{Activity, Meeting, Participant, Schedule, World},
     contract::Contract,
@@ -86,6 +89,11 @@ struct Core {
 impl Core {
     async fn open(root: &Path, provider: &str) -> Self {
         let seat = Arc::new(FileSeat::open(root.join("seat")).unwrap());
+        Self::on(root, provider, seat, Plugs::default()).await
+    }
+
+    /// The same core with more parts beside each message.
+    async fn on(root: &Path, provider: &str, seat: Arc<FileSeat>, more: Plugs) -> Self {
         for engine in [NAME, "world"] {
             seat.start(engine).await.unwrap();
         }
@@ -109,12 +117,10 @@ impl Core {
                 .create(key)
                 .map_err(|error| StoreError::Unsure(error.to_string()))
         });
-        parts.plugs = Dispatcher::new(Plugs {
-            heard: vec![Box::new(memory.clone())],
-            ended: vec![Box::new(memory.clone())],
-            ..Plugs::default()
-        })
-        .unwrap();
+        let mut plugs = more;
+        plugs.heard.push(Box::new(memory.clone()));
+        plugs.ended.push(Box::new(memory.clone()));
+        parts.plugs = Dispatcher::new(plugs).unwrap();
         parts.seat = Some(seat.clone());
         Self {
             app: Icarus::new(parts),

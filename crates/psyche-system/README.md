@@ -53,7 +53,9 @@ assert!(harbor.compile(&["tides"])?.contains("Skipper"));
 ```
 
 [`tests/harbor.rs`](tests/harbor.rs) builds a small core with seven modules
-and runs two conversations. The built-in core with a command line is
+and runs two conversations. The same core borrows habits, contact limits, quiet
+hours and open questions from Lachesis in
+[`tests/harbor/conduct.rs`](tests/harbor/conduct.rs). The built-in core with a command line is
 [`psys`](../../apps/psyche-core/README.md). This package does not depend on it.
 
 ```sh

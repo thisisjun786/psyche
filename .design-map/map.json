@@ -934,7 +934,7 @@
         "0010",
         "0011"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "아침 보고를 정해진 시각에 깨우고 메신저로 한 번만 보낸다. 다른 서버의 에이전트가 승인을 물으면 사람의 화면까지 전하고 답을 돌려준다.",
       "must_keep": [
@@ -948,8 +948,15 @@
         "제품의 루틴 뜻·메신저 종류·승인 화면을 공용 부품에 넣는 구현",
         "승인 답이 늦거나 연결이 끊겼을 때 허락한 것으로 처리하거나, 평소 코딩에 새 승인을 더하는 구현"
       ],
-      "current_gap": "기준 7만 남았다. 승인을 끈 원격 작업의 확인 0건을 파일 읽기로만 시험했다. 허브와 실제 워커의 승인 전달은 0.0.2 카드가 맡고, 텔레그램은 알림만 이 계약을 쓴다.",
-      "evidence": [],
+      "current_gap": "허브와 실제 워커 사이의 승인 전달은 0.0.2 카드가 맡는다. 텔레그램은 알림만 이 계약을 쓴다.",
+      "proof": {
+        "commit": "700e58cfb85ce0895c5502958274fe0f2f0c5c4c",
+        "checked_at": "2027-01-01",
+        "evidence": "Workspace 4816 passed, 142 skipped. Clock, delivery and approval tests cover 1-6, the real hub and worker in fleet.rs ask 0 questions (7), and second-core brings its own routine and channel (8)."
+      },
+      "evidence": [
+        "backend-primitives-tests"
+      ],
       "decision_lines": [
         {
           "name": "담는 기능 13~15번",
@@ -2364,7 +2371,7 @@
         "0008",
         "0010"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "보고서 PDF를 붙여 질문하고 며칠 뒤 다른 모델로 이어 간다. 새 모델이 못 읽는 파일은 이름만 남고 대화는 멈추지 않는다.",
       "must_keep": [
@@ -2379,9 +2386,15 @@
         "철회한 파일이 백업 복원이나 갈래에서 되살아나는 구성",
         "못 읽는 과거 첨부 때문에 모델을 바꾼 대화가 멈추는 구성"
       ],
-      "current_gap": "실제 공급자로는 시험하지 않았다. 텔레그램 수신과 영상 판정은 다음 PR에서 한다.",
+      "current_gap": "실제 공급자로는 시험하지 않았다. 대본으로 답하는 모의 모델로만 확인했다.",
+      "proof": {
+        "commit": "700e58cfb85ce0895c5502958274fe0f2f0c5c4c",
+        "checked_at": "2027-01-01",
+        "evidence": "Workspace 4816 passed, 142 skipped. Tests cover identical bytes after a restart, withdrawal in forks, restore, model change, refusal before recording, the read tool and Telegram files."
+      },
       "evidence": [
-        "review-conversation-media-routes"
+        "review-conversation-media-routes",
+        "conversation-media-tests"
       ],
       "decision_lines": [
         {
@@ -3076,14 +3089,15 @@
         "라케시스의 제안을 권한이나 확정으로 취급하거나 모듈 제거를 결론으로 삼는 구성",
         "습관·연락 상태를 프시케 코어 앱에 두어 LINA 같은 다른 코어가 다시 만들어야 하는 구성"
       ],
-      "current_gap": "8사례에서 개입과 습관이 이겼고 코딩 회귀는 0건이나 사례마다 한 번만 쟀다. 습관·연락 한도·미결 질문을 함께 쓰는 두 번째 코어 시험이 없고 H-PR3·4도 재지 않았다.",
+      "current_gap": "기준마다 시험이 있다. 습관과 개입의 우위는 실제 모델로 사례마다 한 번만 쟀다. 반복 측정(R4-DEVICE)과 H-PR3·4가 남았다.",
       "evidence": [
         "dialogue-hypothesis-code-check",
         "omo-missing-mechanisms",
         "pieria-independence-code-check",
         "mnemosyne-three-module-audit",
         "lachesis-atropos-split",
-        "lachesis-fair-pilot"
+        "lachesis-fair-pilot",
+        "lachesis-role-tests"
       ],
       "decision_lines": [
         {
@@ -5819,7 +5833,7 @@
         "새 크레이트·계층 간선을 만들거나 엔진이 OpenGateway를 직접 아는 구현",
         "원격과 로컬의 벡터 순위를 질문마다 RRF로 섞는 구현"
       ],
-      "current_gap": "모의 서버와 PostgreSQL 18로 기준을 시험했다. 이 연결 코드의 실제 API 확인과, 한국어 회상 품질의 로컬·원격 짝비교 시험을 저장소에 넣는 일이 남았다.",
+      "current_gap": "짝비교 시험은 넣었지만 벡터를 지어냈다. 키가 없어 실제 API 연결과 두 모델의 실제 한국어 회상 품질은 재지 못했다.",
       "evidence": [],
       "decision_lines": [
         {

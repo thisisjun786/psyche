@@ -6,7 +6,7 @@ mod support;
 
 use psys_cognition::mind::{
     claim::{Moment, Ref},
-    ports::{Batch, EmbeddingSpace, Said, Scope, View},
+    ports::{Batch, EmbeddingSpace, Hit, Item, Said, Scope, View},
     recall::MemoryView,
 };
 use psys_mock_gateway::{MockGateway, Reply, Request, lanes as mock};
@@ -15,7 +15,7 @@ use psys_model::{
     lanes::{OpenGateway, OpenGatewaySettings},
 };
 use psys_outlets::{
-    At, Cancel, Embed, Owner, Use,
+    At, BoxFuture, Cancel, Embed, Owner, PortError, Use,
     receipt::{LaneReceipt, Outcome},
 };
 use serde_json::{Value, json};
@@ -247,6 +247,24 @@ fn a_setting_that_cannot_be_used_is_named_without_its_value() {
     }
 }
 
+/// One line that the person said.
+fn said(id: &str, text: &str) -> Said {
+    Said {
+        of: None,
+        utc_offset_min: None,
+        source: Ref {
+            id: id.into(),
+            revision: 1,
+        },
+        session: "s".into(),
+        place: 1,
+        speaker: "A".into(),
+        person: true,
+        at: Moment(1),
+        text: text.into(),
+    }
+}
+
 /// The index in memory, which a file seat uses.
 #[tokio::test]
 async fn an_index_in_memory_never_mixes_local_and_remote_vectors() {
@@ -273,20 +291,7 @@ async fn an_index_in_memory_never_mixes_local_and_remote_vectors() {
         }
         let mut vector = vec![0.0; dims];
         vector[0] = 1.0;
-        let line = Said {
-            of: None,
-            utc_offset_min: None,
-            source: Ref {
-                id: "one".into(),
-                revision: 1,
-            },
-            session: "s".into(),
-            place: 1,
-            speaker: "A".into(),
-            person: true,
-            at: Moment(1),
-            text: MEMORY.into(),
-        };
+        let line = said("one", MEMORY);
         let mut batch = Batch::default();
         batch.upto.record = 1;
         batch.said.push((line, vector.clone()));
@@ -299,6 +304,141 @@ async fn an_index_in_memory_never_mixes_local_and_remote_vectors() {
             assert_eq!(found, usize::from(width == dims), "{width} in {dims}");
         }
     }
+}
+
+/// A Korean question, the memory that answers it, and the direction of each text
+/// in degrees: the memory for both models, then the question for the service
+/// and for the local model. The directions are made up, so this shows that the
+/// comparison is fair and counts right, not which real model is better.
+const PAIRS: [(&str, &str, [f32; 3]); 4] = [
+    (
+        "반려동물을 뭐라고 불러?",
+        "우리 집 고양이 이름은 보리다.",
+        [0.0, 10.0, 40.0],
+    ),
+    (
+        "여행 가서 무슨 음식을 먹었지?",
+        "지난주에 부산에서 회를 먹었다.",
+        [60.0, 50.0, 60.0],
+    ),
+    (
+        "언제까지 일을 끝내야 해?",
+        "프로젝트 마감은 다음 주 금요일이다.",
+        [120.0, 100.0, 10.0],
+    ),
+    (
+        "자전거는 어떻게 잠가?",
+        "자전거 자물쇠 번호를 바꿨다.",
+        [180.0, 130.0, 180.0],
+    ),
+];
+
+/// Where the service, or else the local model, sees a text.
+fn seen(text: &str, service: bool) -> [f32; 2] {
+    let degrees = PAIRS.iter().find_map(|(question, memory, at)| {
+        let asked = text.ends_with(question);
+        (asked || text == *memory).then(|| at[if asked { 2 - usize::from(service) } else { 0 }])
+    });
+    let angle = degrees.expect(text).to_radians();
+    [angle.cos(), angle.sin()]
+}
+
+/// Stands in for the local model, in its real width.
+struct Local;
+
+impl Embed for Local {
+    fn name(&self) -> &str {
+        "local"
+    }
+    fn dims(&self) -> usize {
+        384
+    }
+    fn embed<'a>(
+        &'a self,
+        texts: &'a [String],
+        _: Use,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<Vec<f32>>, PortError>> {
+        let rows = texts.iter().map(|text| {
+            let mut row = vec![0.0; self.dims()];
+            row[..2].copy_from_slice(&seen(text, false));
+            row
+        });
+        let rows = rows.collect();
+        Box::pin(async { Ok(rows) })
+    }
+}
+
+/// The place of each answer among the results, from one.
+fn places(found: &[Vec<Hit>]) -> Vec<usize> {
+    let place = |(at, hits): (usize, &Vec<Hit>)| {
+        let answer = |hit: &Hit| matches!(&hit.item, Item::Said(of) if of.id == at.to_string());
+        1 + hits.iter().position(answer).unwrap()
+    };
+    found.iter().enumerate().map(place).collect()
+}
+
+/// The mean of one over each place, which is 1 if every answer comes first.
+fn quality(places: &[usize]) -> f64 {
+    let sum: f64 = places.iter().map(|place| 1.0 / *place as f64).sum();
+    sum / places.len() as f64
+}
+
+#[tokio::test]
+async fn the_same_korean_questions_compare_local_and_remote_recall_in_pairs() {
+    let server = server(|request| mock::opengateway(request, |text| seen(text, true)));
+    let (remote, _) = service(&server, None);
+    let none = Cancel::default();
+    let questions: Vec<_> = PAIRS.iter().map(|pair| pair.0.to_owned()).collect();
+    let memories: Vec<_> = PAIRS.iter().map(|pair| pair.1.to_owned()).collect();
+
+    // One set of memories, in the main index of the service and the local shadow.
+    let (view, owner) = (MemoryView::default(), Owner::new("p", "o", "a").unwrap());
+    let bound = [
+        view.bind_embedding(&owner, remote.name(), remote.dims())
+            .await,
+        view.bind_shadow(&owner, Local.name(), Local.dims()).await,
+    ];
+    assert_eq!(bound, [const { Ok(EmbeddingSpace::Compatible) }; 2]);
+    let stored = remote.embed(&memories, Use::Stored, &none).await.unwrap();
+    let mut batch = Batch::default();
+    batch.upto.record = 1;
+    for (at, (text, vector)) in memories.iter().zip(stored).enumerate() {
+        batch.said.push((said(&at.to_string(), text), vector));
+    }
+    view.apply(&owner, &batch).await.unwrap();
+    let stored = Local.embed(&memories, Use::Stored, &none).await.unwrap();
+    let sources = batch.said.iter().map(|(line, _)| line.source.clone());
+    let stored: Vec<_> = sources.map(Item::Said).zip(stored).collect();
+    assert!(view.fill_shadow(&owner, batch.upto, &stored).await.unwrap());
+
+    let (scope, limit) = (Scope::default(), PAIRS.len());
+    let [mut by_service, mut by_local] = [vec![], vec![]];
+    for question in &questions {
+        let asked = std::slice::from_ref(question);
+        let vector = remote.embed(asked, Use::Asked, &none).await.unwrap();
+        let hits = view.by_meaning(&owner, &vector[0], scope, limit).await;
+        by_service.push(hits.unwrap());
+        let vector = Local.embed(asked, Use::Asked, &none).await.unwrap();
+        let hits = view.by_shadow(&owner, &vector[0], scope, limit).await;
+        by_local.push(hits.unwrap());
+    }
+    let (by_service, by_local) = (places(&by_service), places(&by_local));
+    assert_eq!(by_service, [1, 1, 1, 2]);
+    assert_eq!(by_local, [2, 1, 3, 1]);
+    // Question by question, so one that gets worse cannot hide in the mean.
+    let pairs = by_service.iter().zip(&by_local);
+    let (mut better, mut same, mut worse) = (0, 0, 0);
+    for (service, local) in pairs {
+        match service.cmp(local) {
+            std::cmp::Ordering::Less => better += 1,
+            std::cmp::Ordering::Equal => same += 1,
+            std::cmp::Ordering::Greater => worse += 1,
+        }
+    }
+    assert_eq!((better, same, worse), (2, 1, 1));
+    assert!((quality(&by_service) - 0.875).abs() < 1e-9);
+    assert!((quality(&by_local) - 17.0 / 24.0).abs() < 1e-9);
 }
 
 fn done() -> String {

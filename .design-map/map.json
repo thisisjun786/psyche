@@ -1734,7 +1734,7 @@
       "adrs": [
         "0006"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "사용자가 대화 중에 다른 컴퓨터를 연결하는 법을 묻는다. 에이전트는 기억으로 추측하지 않고 지금 실행 중인 버전의 설명서를 찾아 답한다.",
       "must_keep": [
@@ -1777,7 +1777,12 @@
       ],
       "issues": [
         761
-      ]
+      ],
+      "proof": {
+        "commit": "2c31c16ebc56cb631d05e90e60c882bee5777cac",
+        "checked_at": "2027-01-02",
+        "evidence": "cargo nextest run --locked --workspace passed 5139 tests. They cover both manuals, plan mode, unchanged instructions and tools, topic sizes, and names that the code no longer has."
+      }
     },
     {
       "id": "icarus/rust-session-loop",

@@ -87,6 +87,7 @@ TOOLBOX_PREFIXES: tuple[str, ...] = (
 POSTGRES_PREFIXES: tuple[str, ...] = (
     "crates/storage/",
     "crates/fleet/",
+    "crates/fleet-pg/",
     "crates/seat-pg/",
     "crates/recall-pg/",
     "crates/capture/",

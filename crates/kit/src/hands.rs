@@ -1,52 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Bind a session's tools to the installed worker and permission policy.
+//! Judge a session's calls by its permission policy. With the feature `tools`, also
+//! bind its tools to the installed worker.
+#[cfg(feature = "tools")]
+mod bind;
+
 use crate::boundary::Workspace;
 use crate::external::{self, ReadOnly};
-use crate::slots::Slot;
+#[cfg(feature = "tools")]
+pub(crate) use bind::{Coding, kept};
+#[cfg(feature = "tools")]
+pub use bind::{
+    Unbound, WebAccess, access, bound, checked_worker, hands, slot_hands, tools, use_web,
+    workspace_hands, workspace_tools,
+};
+use psys_outlets::catalog;
 use psys_outlets::envelope::{self, Place, Reach};
-use psys_outlets::{BoxFuture, Relevance};
 use psys_permission::{Gate, Rules};
 use psys_runtime::{Reason, WorkerMode, WorkerSpec};
-use psys_session_journal::Begun;
-use psys_session_journal::tools::{Effect, Gone, Identity, Pending, Reopened, Survivors, Tools};
-use psys_tools::{Access, Hands, Kept, StencilSearch, catalog, outbound::Outbound};
 use psys_types::{Call, Kind, SessionKey};
 use std::collections::BTreeSet;
-use std::io;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
 use std::sync::{
-    Arc, PoisonError, RwLock,
+    Arc, Mutex, PoisonError,
     atomic::{AtomicBool, Ordering},
 };
-
-/// The invocation's access. A saved session records only its opening tools.
-pub fn access(full: bool) -> Access {
-    if full { Access::Full } else { Access::Confined }
-}
-
-pub fn tools(access: Access) -> Vec<psys_types::Tool> {
-    let mut tools = psys_tools::tools_for(access);
-    tools.push(psys_runtime::delegate_tool());
-    tools.extend(psys_runtime::task_tools());
-    tools
-}
-
-/// The tools of a session bound with [`workspace_hands`]. File tools reach any
-/// path and the shell is an ordinary one.
-#[must_use]
-pub fn workspace_tools() -> Vec<psys_types::Tool> {
-    let mut tools = tools(Access::Full);
-    let shell = psys_tools::tools_for(Access::Session)
-        .into_iter()
-        .find(|tool| tool.name == "shell");
-    for tool in &mut tools {
-        if let Some(shell) = shell.as_ref().filter(|shell| shell.name == tool.name) {
-            tool.clone_from(shell);
-        }
-    }
-    tools
-}
 
 /// Looks up which accounts are one person, team or organization, and proposes
 /// links between them. The core serves it.
@@ -123,22 +99,55 @@ pub fn reversible(call: &Call, reason: Reason) -> bool {
 /// between runs. While it is on, the gate allows nothing but reads, also in
 /// child sessions and for tools that `allow` names. A child that asks for no
 /// change may start, since its own calls meet the same gate.
+///
+/// With [`PlanMode::probe`] the session itself still only reads. A child may
+/// run commands and change files if it works in a [disposable copy](crate::copies).
 #[derive(Clone, Default)]
-pub struct PlanMode(Arc<AtomicBool>);
+pub struct PlanMode(Arc<Limit>);
+
+#[derive(Default)]
+struct Limit {
+    on: AtomicBool,
+    probe: AtomicBool,
+    /// The children whose tools are bound to a copy.
+    copied: Mutex<BTreeSet<String>>,
+}
 
 impl PlanMode {
     #[must_use]
     pub fn new(on: bool) -> Self {
-        Self(Arc::new(on.into()))
+        let mode = Self::default();
+        mode.set(on);
+        mode
     }
 
     #[must_use]
     pub fn on(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.0.on.load(Ordering::Acquire)
     }
 
     pub fn set(&self, on: bool) {
-        self.0.store(on, Ordering::Release);
+        // Never leave a moment that allows more than both settings do.
+        self.0.probe.store(false, Ordering::Release);
+        self.0.on.store(on, Ordering::Release);
+    }
+
+    /// Plan, and let children try things out in a copy.
+    pub fn probe(&self) {
+        self.0.on.store(true, Ordering::Release);
+        self.0.probe.store(true, Ordering::Release);
+    }
+
+    /// The tools of this child are bound to a copy from now on.
+    #[cfg(feature = "tools")]
+    pub(crate) fn in_copy(&self, child: &SessionKey) {
+        let mut copied = self.0.copied.lock().unwrap_or_else(PoisonError::into_inner);
+        copied.insert(child.name.clone());
+    }
+
+    fn has_copy(&self, child: &SessionKey) -> bool {
+        let copied = self.0.copied.lock().unwrap_or_else(PoisonError::into_inner);
+        copied.contains(&child.name)
     }
 
     /// Whether work with this reach runs in plan mode. It does unless the work
@@ -149,8 +158,15 @@ impl PlanMode {
     }
 
     /// How far the work of this session reaches now.
-    fn reach(&self) -> Reach {
-        if self.on() { Reach::Look } else { Reach::Act }
+    #[must_use]
+    pub fn reach(&self) -> Reach {
+        if !self.on() {
+            Reach::Act
+        } else if self.0.probe.load(Ordering::Acquire) {
+            Reach::Probe
+        } else {
+            Reach::Look
+        }
     }
 }
 
@@ -162,6 +178,13 @@ fn only_looks(call: &Call) -> bool {
             spec.mode != Some(WorkerMode::Edit)
                 && (spec.tools.iter().flatten()).all(|tool| classify(tool) == Kind::Read)
         })
+}
+
+/// Whether this starts a worker with tools that could stand in a copy.
+fn works(call: &Call) -> bool {
+    call.act.kind == Kind::Child
+        && WorkerSpec::parse(&call.args)
+            .is_some_and(|spec| spec.tools.iter().flatten().all(|tool| worker_tool(tool)))
 }
 
 struct Policy {
@@ -183,19 +206,30 @@ impl Policy {
         (self.allow.iter()).any(|name| name == "all" || *name == call.tool || *name == named)
     }
 
-    /// Whether nothing the person says could allow this call now.
-    fn barred(&self, call: &Call) -> bool {
-        // A tool that is no read may do anything.
-        let act = match call.act.kind {
-            Kind::Read => envelope::Act::Read,
-            Kind::Outward | Kind::Child => envelope::Act::Outward,
+    /// Whether nothing the person says could allow this call now. `copied` is
+    /// for a call that runs in a disposable copy.
+    fn barred(&self, call: &Call, copied: bool) -> bool {
+        let act = match (call.act.kind, call.tool.as_str()) {
+            (Kind::Read, _) => envelope::Act::Read,
+            (Kind::Outward, "shell") => envelope::Act::Command,
+            (Kind::Outward, "write" | "edit") => envelope::Act::Write,
+            // Another tool that is no read may do anything.
+            (Kind::Outward | Kind::Child, _) => envelope::Act::Outward,
         };
-        let program = call.tool == psys_runtime::CODE_TOOL;
+        let reach = self.plan.reach();
+        let runs = match reach.place(act) {
+            Place::Here => true,
+            Place::Copy => copied,
+            Place::Nowhere => false,
+        };
+        let starts = call.tool == psys_runtime::CODE_TOOL
+            || only_looks(call)
+            || reach == Reach::Probe && works(call);
         self.tools
             .as_ref()
             .is_some_and(|tools| !tools.contains(&call.tool))
             || call.act.kind != self.read_only.kind(&call.tool, &call.args)
-            || (self.plan.reach().place(act) != Place::Here && !program && !only_looks(call))
+            || !runs && !starts
     }
 
     fn stays(&self, call: &Call) -> bool {
@@ -238,16 +272,32 @@ impl Rules for Policy {
             .parent
             .as_ref()
             .is_none_or(|parent| key.owner == parent.owner);
-        if !known || self.barred(call) {
+        if !known || self.barred(call, self.plan.has_copy(key)) {
             return Some(false);
         }
         (call.act.kind == Kind::Read || self.listed(call) || self.stays(call)).then_some(true)
     }
 
     fn may(&self, key: &SessionKey, call: &Call, said_yes: bool) -> Option<bool> {
+        self.judge(key, call, said_yes, self.plan.has_copy(key))
+    }
+
+    /// The parent only reads through a door that checks, and may still let its
+    /// child try something out in the copy.
+    fn may_lend(&self, parent: &SessionKey, child: &SessionKey, call: &Call) -> Option<bool> {
+        let copied = self.plan.has_copy(child);
+        match self.judge(parent, call, false, copied) {
+            None if self.standing_grant(parent, call) => self.judge(parent, call, true, copied),
+            other => other,
+        }
+    }
+}
+
+impl Policy {
+    fn judge(&self, key: &SessionKey, call: &Call, said_yes: bool, copied: bool) -> Option<bool> {
         // A program can only propose calls, and each one comes here by itself.
         let program = call.tool == psys_runtime::CODE_TOOL;
-        if self.barred(call) {
+        if self.barred(call, copied) {
             return Some(false);
         }
         if let Some(parent) = &self.parent
@@ -316,213 +366,6 @@ pub fn external_gate(
 
 pub fn worker_tool(name: &str) -> bool {
     catalog::is_read(name) || matches!(name, "write" | "edit" | "shell")
-}
-
-/// Why the tools of a session cannot be bound.
-#[derive(Debug)]
-pub enum Unbound {
-    /// No worker program at the given path.
-    Missing,
-    NotExecutable,
-    /// The working folder lies in the folder that holds the journals.
-    Exposed,
-    Io(io::Error),
-}
-
-impl From<io::Error> for Unbound {
-    fn from(error: io::Error) -> Self {
-        Self::Io(error)
-    }
-}
-
-/// Bind the authenticated session to the worker program at `worker`.
-///
-/// The folder may hold the worker, this program, the journals in `dir` and the
-/// `private` files and folders of the host. The tools then cannot change those
-/// files, and cannot read or change what is in those folders.
-///
-/// # Errors
-///
-/// Fails if the worker is unavailable or the folder lies in `dir`.
-pub fn hands(
-    key: SessionKey,
-    folder: &str,
-    dir: &Path,
-    worker: &Path,
-    private: &[PathBuf],
-    access: Access,
-) -> Result<Arc<dyn Tools>, Unbound> {
-    let root = Path::new(folder).canonicalize()?;
-    let kept = kept(&root, dir, worker, private)?;
-    let worker = checked_worker(worker, &root, dir)?;
-    let hands = Hands::new(key, root, worker).with_kept(kept);
-    Ok(Arc::new(bound(hands, access)))
-}
-
-/// Bind a session whose gate got the same `workspace`. Commands run in an
-/// ordinary shell and file tools take any path. What [`hands`] keeps out of
-/// reach stays so.
-///
-/// # Errors
-///
-/// As for [`hands`].
-pub fn workspace_hands(
-    key: SessionKey,
-    workspace: Workspace,
-    dir: &Path,
-    worker: &Path,
-    private: &[PathBuf],
-) -> Result<Arc<dyn Tools>, Unbound> {
-    let root = workspace.root().to_owned();
-    let kept = kept(&root, dir, worker, private)?;
-    let worker = checked_worker(worker, &root, dir)?;
-    Ok(Arc::new(Coding::new(|| {
-        Hands::new(key.clone(), root.clone(), worker.clone()).with_kept(kept.clone())
-    })))
-}
-
-/// Bind a session that works in a job's [`Slot`]. It has the tools of
-/// [`workspace_hands`], and whatever they start ends with the slot. The default
-/// `outbound` leaves the network as it is.
-///
-/// # Errors
-///
-/// As for [`hands`].
-pub fn slot_hands(
-    key: SessionKey,
-    slot: &Slot,
-    dir: &Path,
-    worker: &Path,
-    outbound: Arc<Outbound>,
-) -> Result<Arc<dyn Tools>, Unbound> {
-    let root = slot.work().canonicalize()?;
-    let kept = kept(&root, dir, worker, &[])?;
-    let worker = checked_worker(worker, &root, dir)?;
-    Ok(Arc::new(Coding::new(|| {
-        Hands::new(key.clone(), root.clone(), worker.clone())
-            .with_kept(kept.clone())
-            .with_environment(slot.environment())
-            .with_outbound(outbound.clone())
-    })))
-}
-
-/// The tools of coding work: files at any path and an ordinary shell whose
-/// background jobs end with the command.
-pub(crate) struct Coding {
-    files: Hands,
-    shell: Hands,
-}
-
-impl Coding {
-    pub(crate) fn new(hands: impl Fn() -> Hands) -> Self {
-        Self {
-            files: bound(hands(), Access::Full),
-            shell: bound(hands(), Access::Session),
-        }
-    }
-}
-
-impl Tools for Coding {
-    fn launch(&self, begun: Begun) -> BoxFuture<'_, Result<Box<dyn Pending>, String>> {
-        if begun.call().tool == "shell" {
-            self.shell.launch(begun)
-        } else {
-            self.files.launch(begun)
-        }
-    }
-
-    // A launched worker is known by its process, whatever it may reach.
-    fn reopen<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, Reopened> {
-        self.shell.reopen(identity)
-    }
-
-    fn survivors<'a>(&'a self, identity: &'a Identity) -> BoxFuture<'a, Survivors> {
-        self.shell.survivors(identity)
-    }
-
-    fn check<'a>(&'a self, gone: Gone<'a>) -> BoxFuture<'a, Effect> {
-        self.shell.check(gone)
-    }
-}
-
-/// What the web tools of this process may use besides the public web.
-#[derive(Clone, Default)]
-pub struct WebAccess {
-    /// Asked before the public search.
-    pub search: Option<StencilSearch>,
-    /// Finds the lines of a long page that a call is about.
-    pub relevance: Option<Arc<dyn Relevance>>,
-}
-
-static WEB: RwLock<Option<WebAccess>> = RwLock::new(None);
-
-/// Let all tools bound from now on use this. A host that never calls it gets
-/// what the environment names, which is a search at most.
-pub fn use_web(web: WebAccess) {
-    *WEB.write().unwrap_or_else(PoisonError::into_inner) = Some(web);
-}
-
-fn web() -> WebAccess {
-    let chosen = WEB.read().unwrap_or_else(PoisonError::into_inner).clone();
-    chosen.unwrap_or_else(|| WebAccess {
-        search: StencilSearch::from_env(),
-        relevance: None,
-    })
-}
-
-/// Give the tools exactly this access.
-pub fn bound(hands: Hands, access: Access) -> Hands {
-    let web = web();
-    let hands = hands
-        .with_search(std::env::var(psys_tools::SEARCH_URL).ok())
-        .with_stencil(web.search)
-        .with_relevance(web.relevance);
-    match access {
-        Access::Confined => hands.with_confinement(true),
-        Access::Session => hands.with_confinement(false),
-        Access::Full => hands.with_full_access(),
-    }
-}
-
-/// Resolve the worker again for each launch, so a replaced program is noticed.
-///
-/// # Errors
-///
-/// As for [`hands`].
-pub fn checked_worker(worker: &Path, root: &Path, dir: &Path) -> Result<PathBuf, Unbound> {
-    let worker = worker.canonicalize().map_err(|_| Unbound::Missing)?;
-    let metadata = worker.metadata()?;
-    if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
-        return Err(Unbound::NotExecutable);
-    }
-    match dir.canonicalize() {
-        Ok(dir) if root.starts_with(&dir) => Err(Unbound::Exposed),
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
-        // Before the first session there is no journal to protect.
-        _ => Ok(worker),
-    }
-}
-
-/// What the tools must leave alone when `root` holds any of it.
-pub(crate) fn kept(
-    root: &Path,
-    dir: &Path,
-    worker: &Path,
-    private: &[PathBuf],
-) -> Result<Kept, Unbound> {
-    if !worker.exists() {
-        return Err(Unbound::Missing);
-    }
-    let (mut folders, mut files): (Vec<_>, Vec<_>) = private
-        .iter()
-        .filter(|path| path.exists())
-        .cloned()
-        .partition(|path| path.is_dir());
-    folders.push(dir.to_owned());
-    files.push(worker.to_owned());
-    // An update may have replaced this program while it runs.
-    files.extend(std::env::current_exe().ok().filter(|path| path.exists()));
-    Ok(Kept::around(root, &files, &folders)?)
 }
 
 #[cfg(test)]
@@ -612,6 +455,38 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "tools")]
+    #[test]
+    fn a_door_that_checks_lets_only_a_child_in_a_copy_change_things() {
+        let temp = tempfile::tempdir().unwrap();
+        let [parent, copied, other] = ["parent", "copied", "other"].map(crate::fixture::key);
+        let run = RunId(1);
+        let plan = PlanMode::default();
+        plan.probe();
+        plan.in_copy(&copied);
+        let whole = Some(Workspace::at(temp.path()).unwrap());
+        let gate = live_gate(parent.clone(), vec![], plan.clone(), None, whole);
+        let allowed = |decision| matches!(decision, Decision::Allowed(_));
+        for (tool, args) in FREE {
+            let here = gate.decide(&parent, run, call(tool, args), None);
+            assert_eq!(allowed(here), matches!(tool, "read" | "delegate"), "{tool}");
+            let inside = gate.decide_child(&parent, &copied, run, call(tool, args));
+            assert_eq!(allowed(inside), worker_tool(tool), "{tool}");
+            let outside = gate.decide_child(&parent, &other, run, call(tool, args));
+            assert_eq!(allowed(outside), catalog::is_read(tool), "{tool}");
+        }
+        for rest in ["", r#","mode":"edit""#, r#","tools":["shell"]"#] {
+            let args = format!(r#"{{"name":"probe","task":"try it"{rest}}}"#);
+            let started = gate.decide(&parent, run, call("delegate", &args), None);
+            assert!(allowed(started), "{args}");
+        }
+        // Plain planning takes the copy's rights away too.
+        plan.set(true);
+        let (tool, args) = ("shell", r#"{"command":"cargo test"}"#);
+        let now = gate.decide_child(&parent, &copied, run, call(tool, args));
+        assert!(matches!(now, Decision::Denied));
+    }
+
     #[test]
     fn a_workspace_gate_asks_once_for_exactly_the_calls_that_cross() {
         let temp = tempfile::tempdir().unwrap();
@@ -698,40 +573,6 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_may_hold_the_worker_and_the_journals_but_not_lie_in_them() {
-        let temp = tempfile::tempdir().unwrap();
-        let home = temp.path();
-        let (worker, dir) = (home.join("bin/worker"), home.join("state/sessions"));
-        for folder in ["bin", "state/sessions/one", "work"] {
-            std::fs::create_dir_all(home.join(folder)).unwrap();
-        }
-        std::fs::write(&worker, "").unwrap();
-        std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let bind = |folder: &str| {
-            let folder = home.join(folder);
-            let key = crate::fixture::key("parent");
-            let whole = Workspace::at(&folder).unwrap();
-            workspace_hands(key.clone(), whole, &dir, &worker, &[])?;
-            hands(
-                key,
-                folder.to_str().unwrap(),
-                &dir,
-                &worker,
-                &[],
-                Access::Confined,
-            )
-        };
-        for folder in ["", "bin", "state", "work"] {
-            assert!(bind(folder).is_ok(), "{folder}");
-        }
-        for folder in ["state/sessions", "state/sessions/one"] {
-            assert!(matches!(bind(folder), Err(Unbound::Exposed)), "{folder}");
-        }
-        let missing = checked_worker(&worker, home, &home.join("later/sessions"));
-        assert!(missing.is_ok());
-    }
-
-    #[test]
     fn a_child_codes_as_freely_as_its_parent_and_cannot_wipe() {
         let temp = tempfile::tempdir().unwrap();
         let (parent, child) = (crate::fixture::key("parent"), crate::fixture::key("child"));
@@ -755,19 +596,6 @@ mod tests {
         for (tool, args) in CROSSING {
             assert!(!matches!(decide(call(tool, args)), Decision::Allowed(_)));
         }
-    }
-
-    #[test]
-    fn workspace_tools_name_any_path_and_an_ordinary_shell() {
-        let tools = workspace_tools();
-        let about = |name: &str| tools.iter().find(|t| t.name == name).unwrap();
-        assert!(about("read").schema.0.contains("Absolute path"));
-        assert!(
-            about("shell")
-                .about
-                .starts_with("Run an ordinary sh command")
-        );
-        assert_eq!(tools.len(), super::tools(Access::Confined).len());
     }
 
     #[test]

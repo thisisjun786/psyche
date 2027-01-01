@@ -56,6 +56,7 @@ impl Scene {
         let mut command = support::binary();
         command
             .env_remove("PSYCHE_PRESET")
+            .env_remove("PSYCHE_APPROVALS")
             .current_dir(self.root().join("work"))
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("PSYCHE_HOME", self.root().join("home"))

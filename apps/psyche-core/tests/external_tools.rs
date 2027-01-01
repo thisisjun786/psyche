@@ -135,6 +135,20 @@ fn one_command_can_allow_one_connected_tool_by_its_name() {
     }
 }
 
+#[test]
+fn an_ordinary_session_uses_a_connected_tool_without_a_question() {
+    let root = scene();
+    connect(root.path());
+    let gateway = Gateway::new(vec![paint("one"), answer()]);
+    let output = command(root.path(), &gateway)
+        .env_remove("PSYCHE_APPROVALS")
+        .args(["run", "--model", "fixture", "Paint the boat."])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(painted(root.path()), 1);
+}
+
 /// A program cannot ask the person, so only what they allowed or listed as
 /// read-only runs. The rest never reaches the server.
 #[test]

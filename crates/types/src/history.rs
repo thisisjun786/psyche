@@ -71,6 +71,8 @@ pub struct ChildStarted {
     pub carry: Option<crate::Json>,
     /// Set if the call asked for a model or an effort. None keeps the parent's.
     pub route: Option<ChildRoute>,
+    /// What the host tells the child in place of the bare task. None passes the task on.
+    pub brief: Option<String>,
 }
 
 /// The model settings chosen for a child, recorded before it opens so that a
@@ -431,6 +433,7 @@ mod tests {
             grant: grant("/work/docs"),
             carry: None,
             route: None,
+            brief: None,
         }
     }
 

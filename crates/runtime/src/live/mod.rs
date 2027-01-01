@@ -5,14 +5,14 @@ mod child;
 mod collection;
 mod commands;
 mod delegation;
-pub use delegation::{ChildCarry, ChildHands};
+pub use delegation::{ChildBrief, ChildCarry, ChildHands};
 mod compact;
 pub use compact::estimate as estimate_tokens;
 mod driver;
 mod events;
 mod forget;
 mod guards;
-pub use guards::WorkGuards;
+pub use guards::{SPINS, WorkGuards};
 mod journal;
 mod media;
 pub use forget::{SessionSeat, forget_message};
@@ -247,6 +247,9 @@ pub struct Parts {
     /// Asked once a delegation is approved. The answer is recorded with the child and comes back unread in
     /// `ChildIn::carry`.
     pub child_carry: Option<Arc<ChildCarry>>,
+    /// Asked about every new child, never about a program or a continued child. The answer is recorded with
+    /// the child, so a restart tells it the same.
+    pub child_brief: Option<Arc<ChildBrief>>,
     /// Runs the programs of the [`code_tool`](crate::code_tool). None refuses
     /// them. Each program gets the tools that `child_tools` allows.
     pub scripts: Option<Arc<dyn psys_outlets::script::Scripts>>,
@@ -311,6 +314,7 @@ impl Parts {
             worker: None,
             kit_workers: Default::default(),
             child_carry: None,
+            child_brief: None,
             scripts: None,
             plugs: Dispatcher::new(Default::default()).expect("empty assembly"),
             seat: None,

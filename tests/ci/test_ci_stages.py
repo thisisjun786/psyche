@@ -16,7 +16,7 @@ _JOBS = _WORKFLOW["jobs"]
 _DECLARED = YAML(typ="safe").load((_REPO / ".github/ci-stages.yml").read_text(encoding="utf-8"))
 _INPUTS = _WORKFLOW["on"]["workflow_dispatch"]["inputs"]
 _REQUIRED = {"checks": "Checks", "rust": "Rust", "postgres-seat": "PostgreSQL seat", "toolbox": "Toolbox"}
-_RUST = {"rust-workspace", "rust-kits-icarus", "rust-kits-storage"}
+_RUST = {"rust-workspace", "rust-umbrella", "rust-kits-icarus", "rust-kits-storage"}
 _POSTGRES = {"postgres-seat-run", "postgres-update-run"}
 _HEAVY = _RUST | _POSTGRES
 _FAST = {"changes", *_REQUIRED}
@@ -26,7 +26,7 @@ _SELECTIONS = {
     "all": set(_JOBS),
     "checks": {"changes", "checks"},
     "rust": {
-        "changes", "rust-workspace", "rust-kits-icarus", "rust-kits-storage",
+        "changes", "rust-workspace", "rust-umbrella", "rust-kits-icarus", "rust-kits-storage",
         "rust", *_POSTGRES, "postgres-seat",
     },
     "toolbox": {"changes", "toolbox"},
@@ -127,7 +127,7 @@ def test_checks_and_classification_start_together_then_each_lane_runs_independen
     [
         ("pull_request", ["README.md", ".design-map/map.json"], None, _FAST, False),
         ("pull_request", ["tests/ci/test_ci_stages.py"], None, _FAST, False),
-        ("pull_request", ["crates/loop/src/lib.rs"], None, _FAST | {"rust-workspace"}, False),
+        ("pull_request", ["crates/loop/src/lib.rs"], None, _FAST | {"rust-workspace", "rust-umbrella"}, False),
         ("pull_request", ["tests/icarus-kit/Cargo.toml"], None, _FAST | {"rust-kits-icarus"}, False),
         ("pull_request", ["tests/ledger-kit/Cargo.toml"], None, _FAST | {"rust-kits-storage"}, False),
         ("pull_request", ["tests/seat-kit/tests/postgres.rs"], None, _FAST | {"rust-kits-storage", *_POSTGRES}, False),

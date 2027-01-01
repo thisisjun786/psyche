@@ -48,6 +48,19 @@ fn sandbox(profile: &str, kept: &Kept, program: &str, params: &[(&str, &Path)]) 
         define(&name, path);
         profile.push_str(&text(&format!("(param \"{name}\")")));
     };
+    // A sandboxed shell reaches nothing outside its own folder anyway.
+    if params.is_empty() {
+        for (i, path) in kept.frozen().enumerate() {
+            rule(i, "FROZEN", path, &|p| {
+                format!("\n(deny file-write* (subpath {p}))")
+            });
+        }
+        for (i, path) in kept.free().into_iter().enumerate() {
+            rule(i, "FREE", path, &|p| {
+                format!("\n(allow file-write* (subpath {p}))")
+            });
+        }
+    }
     for (i, path) in kept.files().enumerate() {
         rule(i, "FILE", path, &|p| {
             format!("\n(deny file-write* (literal {p}))")

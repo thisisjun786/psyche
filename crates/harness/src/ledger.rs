@@ -279,8 +279,34 @@ impl Ledger {
         step: &str,
         mut now: impl FnMut(&Input) -> Option<String>,
     ) -> Result<Assignment, Refusal> {
-        self.startable(step)?;
-        let of = self.step(step)?;
+        self.startable(step, &self.usable())?;
+        let mut assignment = self.assigned(self.step(step)?)?;
+        assignment.attempt += 1;
+        for input in &assignment.inputs {
+            if now(input).as_ref() != Some(&input.digest) {
+                return Err(Refusal::Changed {
+                    step: input.step.clone(),
+                    name: input.name.clone(),
+                });
+            }
+        }
+        self.apply(Event::Started {
+            step: step.into(),
+            attempt: assignment.attempt,
+        })?;
+        Ok(assignment)
+    }
+
+    /// What a step that runs now was started with, such as for a core that opened
+    /// the ledger again.
+    #[must_use]
+    pub fn assignment(&self, step: &str) -> Option<Assignment> {
+        let of = self.step(step).ok()?;
+        let running = matches!(self.records[step].phase, Phase::Running);
+        running.then(|| self.assigned(of).ok()).flatten()
+    }
+
+    fn assigned(&self, of: &Step) -> Result<Assignment, Refusal> {
         let mut inputs = Vec::new();
         let mut absent = Vec::new();
         for id in &of.needs {
@@ -291,33 +317,21 @@ impl Ledger {
             }
             for slot in &self.step(id)?.gives {
                 let handed = record.reports.handed.iter().find(|h| h.name == slot.name);
-                let input = Input {
+                inputs.push(Input {
                     step: id.clone(),
                     name: slot.name.clone(),
                     digest: handed.map(|h| h.digest.clone()).unwrap_or_default(),
-                };
-                if now(&input).as_ref() != Some(&input.digest) {
-                    return Err(Refusal::Changed {
-                        step: input.step,
-                        name: input.name,
-                    });
-                }
-                inputs.push(input);
+                });
             }
         }
-        let record = &self.records[step];
-        let assignment = Assignment {
-            step: step.into(),
-            attempt: record.attempt + 1,
+        let record = &self.records[&of.id];
+        Ok(Assignment {
+            step: of.id.clone(),
+            attempt: record.attempt,
             inputs,
             absent,
             faults: record.faults.clone(),
-        };
-        self.apply(Event::Started {
-            step: step.into(),
-            attempt: assignment.attempt,
-        })?;
-        Ok(assignment)
+        })
     }
 
     /// The worker has ended. Its evidence decides what that is worth.
@@ -529,7 +543,15 @@ impl Ledger {
 
     /// The steps that others can rest on. A result made from something that
     /// has changed since is none, unless it is an act that already went out.
+    ///
+    /// A skipped step hands over nothing, so what it needed is still owed to
+    /// the steps after it.
     fn usable(&self) -> BTreeSet<&str> {
+        self.usable_if(|step, usable| step.needs.iter().all(|id| usable.contains(id.as_str())))
+    }
+
+    /// `passes` decides whether a skipped step lets the ones after it go on.
+    fn usable_if(&self, passes: impl Fn(&Step, &BTreeSet<&str>) -> bool) -> BTreeSet<&str> {
         let mut usable = BTreeSet::new();
         for step in self.steps() {
             let record = &self.records[&step.id];
@@ -537,7 +559,9 @@ impl Ledger {
                 Phase::Ended(Outcome::Done) => {
                     record.reports.went_out(step) || self.current(record, &usable)
                 }
-                Phase::Ended(Outcome::Skipped(_)) => step.optional && self.current(record, &usable),
+                Phase::Ended(Outcome::Skipped(_)) => {
+                    step.optional && self.current(record, &usable) && passes(step, &usable)
+                }
                 _ => false,
             };
             if ended {
@@ -572,11 +596,11 @@ impl Ledger {
         }
     }
 
-    fn startable(&self, step: &str) -> Result<(), Refusal> {
+    fn startable(&self, step: &str, usable: &BTreeSet<&str>) -> Result<(), Refusal> {
         if self.stopping {
             return Err(Refusal::Stopped);
         }
-        match self.state_of(self.step(step)?, &self.usable()) {
+        match self.state_of(self.step(step)?, usable) {
             State::Ready => Ok(()),
             State::OutcomeUnknown => Err(Refusal::Unknown(step.into())),
             _ => Err(Refusal::NotReady(step.into())),
@@ -605,7 +629,10 @@ impl Ledger {
         match &event {
             Event::Planned(_) => return Err(Refusal::NoPlan),
             Event::Started { step, attempt } => {
-                self.startable(step)?;
+                // `start` has checked a new one. A saved ledger can hold a start
+                // from when a skip did not pass on what it needed, and it must
+                // stay readable. Its states follow the rule of today.
+                self.startable(step, &self.usable_if(|_, _| true))?;
                 let used = self.step(step)?.needs.iter();
                 let used = used
                     .map(|id| (id.clone(), self.records[id].ended))

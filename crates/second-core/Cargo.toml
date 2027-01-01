@@ -9,6 +9,32 @@ repository.workspace = true
 homepage.workspace = true
 publish = false
 
+[features]
+default = ["tools"]
+# The keeper's files, programs over them and outside tool servers. Without it the core
+# has no optional part of Psyche left and still runs its conversations.
+tools = ["psys-kit/tools"]
+
+[[bin]]
+name = "harbour-worker"
+required-features = ["tools"]
+
+[[test]]
+name = "external"
+required-features = ["tools"]
+
+[[test]]
+name = "external_programs"
+required-features = ["tools"]
+
+[[test]]
+name = "programs"
+required-features = ["tools"]
+
+[[test]]
+name = "workers"
+required-features = ["tools"]
+
 [dependencies]
 psys-kit.workspace = true
 psys-outlets = { workspace = true, features = ["requests"] }
@@ -22,7 +48,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 [dev-dependencies]
 psys-harness.workspace = true
 psys-fleet = { workspace = true, features = ["full"] }
-psys-backend.workspace = true
+psys-backend = { workspace = true, features = ["channel"] }
 psys-git-sync = { path = "../git-sync" }
 psys-contract = { path = "../contract" }
 psys-method = { path = "../method" }

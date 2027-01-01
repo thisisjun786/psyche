@@ -24,6 +24,10 @@ pub struct Step {
     /// The method says that it may be left out.
     #[serde(default)]
     pub optional: bool,
+    /// The methods it is done by, by name. The core gives their pages to whoever
+    /// does the step.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
     /// It acts outside, so losing its result means finding out before a repeat.
     #[serde(default)]
     pub outward: bool,
@@ -40,6 +44,7 @@ impl Step {
             criteria: Vec::new(),
             card: None,
             optional: false,
+            skills: Vec::new(),
             outward: false,
         }
     }

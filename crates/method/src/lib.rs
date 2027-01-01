@@ -25,7 +25,6 @@ use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::sync::Arc;
 
 pub mod compose;
-pub mod design_map;
 pub mod format;
 pub mod kit;
 pub mod pack;
@@ -171,6 +170,12 @@ impl Pinned {
         }
         let (name, layer) = (&self.summary().name, self.layer);
         format!("Larnax skill {name} ({layer:?}, {hash})\n{}", self.body())
+    }
+
+    /// The folder's name as the host gave it. It can be written differently
+    /// from the name of the skill.
+    pub fn folder(&self) -> &str {
+        &self.revision.package.folder
     }
 
     pub fn preferred_uppercase(&self) -> bool {

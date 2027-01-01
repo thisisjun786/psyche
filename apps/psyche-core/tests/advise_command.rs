@@ -225,7 +225,7 @@ fn the_room_advises_with_the_village_off_and_forgets_on_request() {
 }
 
 #[test]
-fn a_question_with_one_view_is_declined_and_a_switch_closes_the_room() {
+fn a_question_on_shared_evidence_is_asked_and_a_switch_closes_the_room() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
     let gateway = gateway(|_| 100);
@@ -234,11 +234,15 @@ fn a_question_with_one_view_is_declined_and_a_switch_closes_the_room() {
         let mut command = psyche(home, &gateway);
         command.env("PSYCHE_ADVISORY", switch);
         let output = command.args(["advise", "question.json"]).output().unwrap();
-        assert!(!output.status.success() && output.stdout.is_empty());
+        if output.status.success() {
+            return String::from_utf8(output.stdout).unwrap();
+        }
+        assert!(output.stdout.is_empty());
         String::from_utf8(output.stderr).unwrap()
     };
     let one = json!({"id":"move","question":"Go?","evidence":[{"id":"contract","text":FEE}]});
-    assert!(ask(one.clone(), "on").contains("same evidence. Ask one model instead"));
+    assert!(ask(one.clone(), "on").contains("Leave on the 15th."));
+    let asked = gateway.requests().len();
     assert!(ask(one.clone(), "off").contains("switched off"));
     // Neither could be named to `advise forget`.
     for id in ["", "-move"] {
@@ -249,7 +253,7 @@ fn a_question_with_one_view_is_declined_and_a_switch_closes_the_room() {
     let mut wrong = one;
     wrong["evidence"][0]["to"] = json!(["nobody"]);
     assert!(ask(wrong, "on").contains("invalid question"));
-    assert!(gateway.requests().is_empty());
+    assert_eq!(gateway.requests().len(), asked);
 }
 
 #[test]

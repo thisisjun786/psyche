@@ -91,6 +91,11 @@ each request. The runtime supplies `run`, `message` and `permission` identifiers
 {"type":"map","id":29,"action":"check"}
 {"type":"map","id":30,"action":{"brief":{"card":"berths/waiting-list"}}}
 {"type":"map","id":31,"action":{"record":{"entry":"decision.json","aligned":true}}}
+{"type":"goal","id":36,"action":"status"}
+{"type":"goal","id":37,"action":{"open":{"name":"quay","cards":["berths/waiting-list"],"method":"tdd"}}}
+{"type":"goal","id":38,"action":{"begin":{"goal":"quay","step":"berths/waiting-list/red"}}}
+{"type":"goal","id":39,"action":{"done":{"goal":"quay","step":"berths/waiting-list/red","seen":true}}}
+{"type":"goal","id":40,"action":{"close":{"goal":"quay","reason":"The harbor moved"}}}
 {"type":"debug","id":34}
 {"type":"models","id":35}
 ```
@@ -403,6 +408,7 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"skill_added","id":26,"skill":"tdd"}
 {"type":"skill_added","id":26,"skill":"deploy","project":true}
 {"type":"map","id":29,"ok":true,"text":"The design map is valid: 3 cards, 12 decisions, 1 evidence files."}
+{"type":"goal","id":36,"ok":true,"text":"No goal is open in this project. Start one with /goal open NAME CARD... for cards of the design map.\n"}
 {"type":"usage","seq":26,"run":"r1","request":1,"attempt":1,"rejected":false,"model":"example","used":null,"format":"openai-responses","account":null,"sent_ms":1700000000000,"first_ms":1700000000150,"ended_ms":1700000000400,"front_length":4100,"front":"abc","reset":null,"plain":64,"read":0,"written":1024,"output":8,"miss":"first"}
 {"type":"usage","session":"s1-child","parent":"s1","seq":5,"run":"1","request":1,"attempt":1,"rejected":false,"model":"example","used":null,"format":"openai-responses","account":null,"sent_ms":1700000000000,"first_ms":1700000000150,"ended_ms":1700000000400,"front_length":4100,"front":"abc","reset":null,"plain":64,"read":0,"written":1024,"output":8,"miss":"first"}
 {"type":"answered","run":"r1","before":"m2","text":"The guide has three parts."}
@@ -430,6 +436,7 @@ An error without a run rejects a request. `id` is null when unreadable.
 The code `model_unavailable` ends the run because the model cannot answer, for
 example at the limit of a subscription. The session stays open for another
 message, `change_model` or `close`. After `module_unavailable` the process ends.
+`endless_failures` ends a run whose last 50 steps all failed. The session stays open too.
 On EOF let accepted work finish. A pending question stays unanswered.
 
 A `usage` event with `request` 0 is a summary prepared beside the conversation.
@@ -448,7 +455,8 @@ that is not a read or a web lookup, without a `permission` question. `delegate`
 can still start a child unless it asks for `edit` or a tool that changes
 something, and the child gets the same limits. `skills` lists what the person can ask for. `project` marks a skill from the working
 folder, which replaces a bundled one of the same name. `skipped` counts folders
-there without a valid one. Send `use_skill` only for a name the person chose.
+there without a valid one. `left_out` then names each `folder` and says `why`.
+Send `use_skill` only for a name the person chose.
 With `text` it sends that message once the skill is in, and `accepted` follows
 as for a `prompt`. `dw`, `du` and `dc` also turn on plan mode and the bundled
 `dg` ends it. Their old names `fw`, `fu`, `fc` and `fg` do the same. Each can end with `sw` or `vs`, such as `dwsw`, which
@@ -461,6 +469,15 @@ idle session. `record` takes the decision as JSON or the path of a file in the
 folder. Send it only for a decision the person made. `ok` is false when there
 is no valid map or the request was refused, and nothing was recorded unless the
 text names a file to finish. T3 sessions refuse all of these.
+
+`goal` keeps the [goals of the project](README.md#open-a-goal). `status` can run
+at any time. `open`, `begin`, `done`, `skip`, `again`, `accept` and `close` need an
+idle session, and tell the model what changed. Send them only for the person. `open`
+takes `name` and optionally `goal`, `cards`, `method` or `steps`, `scope` and
+`stop`. An entry of `steps` may name up to two `skills`. `done` takes `run`,
+`files`, `seen` and `receipt`. `close` takes `goal` and optionally `reason`, and
+ends a goal that is not finished. `ok` is false when
+nothing was recorded, and the text says why.
 
 `delegate` takes `name`, `task`, optional relative `folder` and optional
 `tools`. Omitting `tools` inherits the parent's file, web and shell catalog.

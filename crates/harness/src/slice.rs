@@ -49,6 +49,27 @@ impl Ledger {
 }
 
 impl Slice {
+    /// A piece of work that is no step of a ledger, such as one that a conversation
+    /// hands out. It has no earlier step to get anything from.
+    ///
+    /// # Errors
+    /// It asks for more than the whole has.
+    pub fn of(whole: &Envelope, name: &str, task: &str, ask: Ask) -> Result<Self, Wider> {
+        Ok(Self {
+            envelope: whole.piece(task, Vec::new(), ask)?,
+            assignment: Assignment {
+                step: name.into(),
+                attempt: 1,
+                inputs: Vec::new(),
+                absent: Vec::new(),
+                faults: Vec::new(),
+            },
+            gives: Vec::new(),
+            kit: None,
+            skills: Vec::new(),
+        })
+    }
+
     #[must_use]
     pub fn with(mut self, kit: Option<Page>, skills: Vec<Page>) -> Self {
         self.kit = kit;

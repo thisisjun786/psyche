@@ -40,6 +40,7 @@ impl Core {
             .current_dir(root)
             .env("PSYCHE_HOME", root.join("home"))
             .env("PSYCHE_PRESET", "coding")
+            .env_remove("PSYCHE_APPROVALS")
             .env("PSYCHE_ENGINES", engines)
             .env("PSYCHE_FORMAT", "openai-responses")
             .env("PSYCHE_ADAPTATION", "2")
@@ -512,7 +513,7 @@ fn an_endless_row_of_failures_ends_the_answer_and_the_next_message_goes_on() {
     let root = tempfile::tempdir().unwrap();
     let mut asked = 0;
     let gateway = Gateway::routed(80, move |sent| {
-        if String::from_utf8_lossy(sent).contains("Leave it") {
+        if String::from_utf8_lossy(sent).contains("No more plums") {
             return Some(reply(&[text("Left")]));
         }
         asked += 1;
@@ -521,10 +522,18 @@ fn an_endless_row_of_failures_ends_the_answer_and_the_next_message_goes_on() {
     });
     let mut core = Core::open(root.path(), &gateway, "none");
     core.send(&json!({"type":"prompt","id":1,"text":"Find the plum"}));
-    let events = core.until(|event| event.to_string().contains("steps all failed"));
+    let events = core.until(|event| event["type"] == "error");
+    let error = events.last().unwrap();
+    assert_eq!(error["code"], "endless_failures", "{error}");
+    assert!(
+        error["cause"]
+            .as_str()
+            .unwrap()
+            .contains("50 steps all failed")
+    );
     assert!(of(&events, "done").is_empty());
     assert_eq!(gateway.requests().len(), 50);
-    core.send(&json!({"type":"prompt","id":2,"text":"Leave it"}));
+    core.send(&json!({"type":"prompt","id":2,"text":"No more plums"}));
     let events = core.until(|event| event["type"] == "done");
     let told = events
         .iter()

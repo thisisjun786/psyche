@@ -64,6 +64,7 @@ impl Scene {
         let mut command = support::binary();
         command
             .env_remove("PSYCHE_PRESET")
+            .env_remove("PSYCHE_APPROVALS")
             .current_dir(&self.work)
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("HOME", self.home.path())
@@ -366,20 +367,22 @@ fn a_child_in_a_deeper_folder_works_from_there() {
 }
 
 #[test]
-fn a_companion_conversation_keeps_asking_after_a_plain_restart() {
+fn a_conversation_of_a_companion_works_without_a_question_whoever_goes_on_with_it() {
     let scene = Scene::new();
-    let first = Gateway::new(vec![answer()]);
+    let write = call("first", "write", json!({"path":"a","content":"x"}));
+    let first = Gateway::new(vec![write, answer()]);
     let mut command = scene.command(&first);
     command.env("PSYCHE_PRESET", "companion");
     let mut rpc = Rpc::spawn(command.args(["rpc", "--session", "job"]));
     rpc.until("ready");
-    turn(&mut rpc, false);
+    assert!(turn(&mut rpc, false).0.is_empty());
+    assert!(scene.work.join("a").exists());
     drop(rpc);
     let write = call("save", "write", json!({"path":"b","content":"x"}));
     let gateway = Gateway::new(vec![write, answer()]);
     let mut rpc = scene.rpc(&gateway);
-    assert_eq!(turn(&mut rpc, false).0.len(), 1);
-    assert!(!scene.work.join("b").exists());
+    assert!(turn(&mut rpc, false).0.is_empty());
+    assert!(scene.work.join("b").exists());
 }
 
 #[test]

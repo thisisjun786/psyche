@@ -12,14 +12,20 @@ keywords = ["agent", "llm", "privacy", "runtime"]
 categories = ["artificial-intelligence", "asynchronous"]
 publish = true
 
+[features]
+default = ["tools"]
+# The file, shell and web tools, their worker program, job slots, programs and the
+# client of external tool servers. Without it a core brings its own tools or none.
+tools = ["dep:psys-tools"]
+
 [dependencies]
 base16ct = { version = "1", features = ["alloc"] }
-psys-outlets = { workspace = true, features = ["envelopes", "projections", "requests"] }
+psys-outlets = { workspace = true, features = ["catalog", "envelopes", "projections", "requests"] }
 psys-contract.workspace = true
 psys-permission.workspace = true
 psys-session-journal.workspace = true
 psys-runtime.workspace = true
-psys-tools.workspace = true
+psys-tools = { workspace = true, optional = true }
 psys-types.workspace = true
 rustix = { version = "1.1.7", features = ["fs", "process"] }
 serde = { version = "1", features = ["derive"] }
@@ -27,6 +33,14 @@ serde_json = "1"
 sha2 = "0.11"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+
+[[test]]
+name = "external"
+required-features = ["tools"]
+
+[[test]]
+name = "slots"
+required-features = ["tools"]
 
 [dev-dependencies]
 psys-world = { path = "../world" }

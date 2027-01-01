@@ -72,6 +72,16 @@ enum Target {
     Person,
 }
 
+/// What a provider knows a conversation of this folder by.
+pub(crate) fn affinity(dir: &Path, name: &str) -> std::io::Result<String> {
+    let hash = Sha256::new()
+        .chain_update(dir.canonicalize()?.as_os_str().as_encoded_bytes())
+        .chain_update([0])
+        .chain_update(name.as_bytes())
+        .finalize();
+    Ok(base16ct::lower::encode_string(&hash))
+}
+
 impl PeerPolicy {
     async fn bind(
         self,
@@ -801,6 +811,13 @@ impl Backend for App {
         }
         Ok(report)
     }
+    fn lane_receipts(
+        &self,
+        dir: &Path,
+    ) -> Result<psys_runtime::drive::receipts::LaneReport, Failure> {
+        let files = psys_runtime::drive::receipts::FileLanes::at(dir);
+        Ok(files.read(&self.product()?.owner)?)
+    }
     fn fork(&self, dir: &Path, from: &str, to: &str) -> Result<(), Failure> {
         index::fork(&self.product()?.owner, dir, from, to)
     }
@@ -985,6 +1002,7 @@ impl Backend for App {
             corpus,
             db,
             place,
+            collection: _,
         } = rt
             .block_on(crate::seat::select_for_chat(
                 dir,
@@ -1047,7 +1065,10 @@ impl Backend for App {
             Approvals::Workspace => Reach::Workspace,
             Approvals::Every => Reach::Confined,
         };
-        let contexts = crate::contexts::Contexts::new(&product.packs, &product.agent)?;
+        let contexts = Arc::new(crate::contexts::Contexts::new(
+            &product.packs,
+            &product.agent,
+        )?);
         // A client that fixes its own tools gets none of the others.
         let servers = if bridged {
             Vec::new()
@@ -1244,15 +1265,17 @@ impl Backend for App {
             ));
         }
         // Only host note names select policy. No model or note text can grant access.
-        let mode = options.mode.or_else(|| {
-            items.iter().rev().find_map(|item| match &item.event {
-                Entry::Note(name, _) if name == "mode-plan" => Some(WorkMode::Plan),
-                Entry::Note(name, _) if name == "mode-default" => Some(WorkMode::Default),
-                _ => None,
-            })
-        });
-        let plan = mode == Some(WorkMode::Plan);
+        use psys_harness::Reach as Standing;
+        let standing = match options.mode {
+            Some(WorkMode::Plan) => Standing::Look,
+            Some(WorkMode::Default) => Standing::Act,
+            None => crate::door::standing(&items).reach,
+        };
+        let plan = standing != Standing::Act;
         let planning = psys_kit::hands::PlanMode::new(plan);
+        if standing == Standing::Probe {
+            planning.probe();
+        }
         let allowed = contexts.allowed(&product.agent);
         let unattended_shell = !plan
             && matches!(start, Start::Run(_))
@@ -1276,18 +1299,14 @@ impl Backend for App {
                 external.read_only(),
             ),
         };
-        let affinity = Sha256::new()
-            .chain_update(dir.canonicalize()?.as_os_str().as_encoded_bytes())
-            .chain_update([0])
-            .chain_update(opening.affinity.name.as_bytes())
-            .finalize();
-        let affinity = base16ct::lower::encode_string(&affinity);
+        let affinity = affinity(dir, &opening.affinity.name)?;
         let windows = windows.through(routes.chat.as_ref());
         let tiers = Arc::new(tiers::Tiers::open(dir, &key, routes, &affinity)?);
         let collection = corpus.map(crate::corpus::Collection::new);
         let witness = collection
             .as_ref()
             .map(|all| all.witness(&key, &items, &db));
+        let recalled = witness.clone().map(crate::corpus::recall::Recall);
         let judgments = dedicated.map(|gateway| {
             Arc::new(judgments::route(
                 gateway,
@@ -1418,7 +1437,11 @@ impl Backend for App {
         parts.outlive_outage = outlive_outage;
         // It also has no later request that a prepared summary could serve.
         parts.early_summary = outlive_outage;
-        parts.relevance = crate::stencil::pass().and_then(crate::stencil::Pass::relevance);
+        let lanes = crate::accessory::receipts(dir, &key.owner);
+        if let Some(pass) = crate::stencil::pass() {
+            parts.relevance = pass.relevance(lanes.clone());
+            psys_kit::hands::use_web(pass.web(lanes.clone()));
+        }
         parts.outline = Some(Arc::new(psys_kit::outline::Folded(parts.relevance.clone())));
         parts.private_model = Some(tiers.periodic());
         if pieria {
@@ -1518,6 +1541,61 @@ impl Backend for App {
         };
         if !bridged {
             external.serve_programs(&mut parts);
+            // Only a child that the model delegates to gets a copy, never a program.
+            let plain = parts.child_hands.clone().expect("bound above");
+            let copies = psys_kit::copies::Copies::new(
+                // Nothing is made before a child needs one, so no folder of
+                // Psyche's own is needed to open a session.
+                config::home()
+                    .unwrap_or_else(|_| dir.to_path_buf())
+                    .join("copies"),
+                &affinity,
+                planning.clone(),
+            );
+            parts.child_hands = Some(hands::copying(plain, dir, reach, copies)?);
+        }
+        let goals = Arc::new(if bridged {
+            crate::goals::Goals::default()
+        } else {
+            let (db, key) = (db.clone(), key.clone());
+            let folder = std::path::PathBuf::from(&opening.grant.folder);
+            // Every conversation of the project reads the same pages.
+            let project = psys_kit::project::top(&folder);
+            let packs = product.packs.clone();
+            crate::goals::Goals::new(crate::goals::Desk {
+                seat: seat.clone(),
+                owner: key.owner.clone(),
+                folder,
+                pages: {
+                    let (packs, project) = (packs.clone(), project.clone());
+                    Box::new(move |name| crate::workflow::page(&packs, &project, name))
+                },
+                methods: Box::new(move |name| crate::workflow::steps(&packs, &project, name)),
+                journal: Box::new(move || {
+                    let entries = db
+                        .entries(&key)
+                        .map_err(|e| format!("The journal cannot be read: {e:?}"))?;
+                    Ok(entries.items)
+                }),
+                now: || Wall.now(),
+            })
+        });
+        // A goal that cannot be read must not keep the conversation closed.
+        let goal_note = rt.block_on(goals.load()).unwrap_or_else(|cause| {
+            eprintln!("psyche: The open goals cannot be read. {cause}");
+            None
+        });
+        let goal_note = goal_note.filter(|text| crate::goals::news(&items, text));
+        if !bridged {
+            let (planning, goals) = (planning.clone(), goals.clone());
+            parts.child_brief = Some(Arc::new(move |items, spec| {
+                let (planning, goals, contexts) =
+                    (planning.clone(), goals.clone(), contexts.clone());
+                Box::pin(async move {
+                    let kit = |kind: &str| contexts.page(kind);
+                    crate::door::brief(items, spec, &planning, &goals, &kit).await
+                })
+            }));
         }
         parts.hands = Some(external.wrap(hands, key.clone()));
         let pieria_error = |cause: &str| Failure::new(Exit::Session, cause);
@@ -1649,11 +1727,18 @@ impl Backend for App {
                 crate::memory::workspace::scope(&db, &opening.grant.folder, originals.clone())
                     .ok_or_else(|| Failure::new(Exit::Session, "session has no folder"))?;
             if switch_or("PSYCHE_MIND", true)? {
-                let own = |remote| {
+                let watched = |models, embed, local| match &recalled {
+                    Some(told) => told.watch(models, embed, local),
+                    None => models,
+                };
+                let own = |remote: Option<Arc<dyn psys_outlets::embed::Embed>>| {
+                    use crate::{corpus::recall::LOCAL, opengateway::ACCOUNT};
+                    let embed = if remote.is_some() { ACCOUNT } else { LOCAL };
                     // A typed judge takes the place of the local one.
                     let local = RecallModels::local(judgments.is_none(), remote)?;
+                    let local = watched(local, Some(embed), Some(LOCAL));
                     Ok::<_, Failure>(match crate::stencil::pass().zip(pass_judge.clone()) {
-                        Some((pass, judge)) => pass.rerank(local, judge),
+                        Some((pass, judge)) => pass.rerank(local, judge, recalled.clone()),
                         None => local,
                     })
                 };
@@ -1665,11 +1750,16 @@ impl Backend for App {
                 };
                 let remote = match &self.models {
                     Some(_) => None,
-                    None => rt.block_on(crate::opengateway::chosen(durable.as_deref(), &key.owner)),
+                    None => rt.block_on(crate::opengateway::chosen(
+                        durable.as_deref(),
+                        &key.owner,
+                        lanes.clone(),
+                    )),
                 };
                 let chosen = remote.is_some();
                 let mut models = match &self.models {
-                    Some(models) => models.clone(),
+                    // The host does not say over which connection they answer.
+                    Some(models) => watched(models.clone(), None, None),
                     None => own(remote)?,
                 };
                 let mut kept = attach(&models);
@@ -2003,6 +2093,10 @@ impl Backend for App {
         if !active && let Some(text) = map_note {
             notes.push((crate::map::NOTE, text));
         }
+        // An unfinished turn goes on with what it knows. `/goal` tells it more.
+        if !active && let Some(text) = goal_note {
+            notes.push((crate::goals::NOTE, text));
+        }
         // The files of this message are refused or saved by the open session.
         let attachments = if with_words {
             std::mem::take(&mut folder.attachments)
@@ -2262,6 +2356,7 @@ impl Backend for App {
                 plan: planning,
                 folder: work_folder.into(),
                 packs: product.packs.clone(),
+                goals,
             });
         let erase = durable.map(|index| (index, erasing));
         Bridge::new(

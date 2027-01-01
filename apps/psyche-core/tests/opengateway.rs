@@ -627,6 +627,21 @@ fn ask(home: &Path, session: &str, engines: &str, text: &str, set: &[(&str, &str
     [chat["input"].to_string(), log]
 }
 
+/// What `psyche cache` says about sends to services.
+fn receipts(home: &Path) -> Vec<Value> {
+    let output = support::binary()
+        .args(["cache", "--jsonl"])
+        .env("PSYCHE_HOME", home)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(!text.contains(KEY));
+    let rows = text.lines().map(|line| serde_json::from_str(line).unwrap());
+    rows.filter(|row: &Value| row["type"] == "lane_usage")
+        .collect()
+}
+
 fn meaning(text: &str) -> [f32; 2] {
     if text.ends_with(QUESTION) || text == MEMORY {
         [1.0, 0.0]
@@ -649,6 +664,17 @@ fn a_session_finds_by_remote_meaning_and_goes_on_without_it() {
     assert!(sent.contains(MEMORY), "{sent} {log}");
     assert!(!log.contains(KEY) && !log.contains("OpenGateway"), "{log}");
     assert!(!log.contains("embedding model is not"), "{log}");
+    // Every send left one receipt, the first look at the service included.
+    let sends = receipts(home.path());
+    assert_eq!(sends.len(), working.embedding_requests().len());
+    for send in &sends {
+        assert_eq!(
+            (&send["lane"], &send["account"]),
+            (&json!("embed"), &json!("opengateway"))
+        );
+        assert_eq!(send["outcome"], "completed");
+        assert!(send["input_tokens"].as_u64().is_some(), "{send}");
+    }
 
     // No key, or a model that the owner chose, sends nothing there.
     let before = working.embedding_requests().len();
@@ -667,6 +693,9 @@ fn a_session_finds_by_remote_meaning_and_goes_on_without_it() {
     assert_eq!(log.matches("OpenGateway does not answer").count(), 1);
     assert!(log.contains("uses the local embedding model") && !log.contains(KEY));
     assert_eq!(refusing.embedding_requests().len(), 1);
+    let all = receipts(home.path());
+    assert_eq!(all.len(), before + 1);
+    assert_eq!(all[before]["outcome"], "failed");
 
     // So does a key that others can read, which is never sent.
     let file = home.path().join(".config/psyche/opengateway.key");

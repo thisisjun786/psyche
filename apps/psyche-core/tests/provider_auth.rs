@@ -97,6 +97,21 @@ fn a_look_asks_nothing_and_a_logout_waits_for_the_person_every_time() {
 }
 
 #[test]
+fn an_ordinary_session_signs_out_when_it_is_told_to() {
+    let root = scene();
+    let slot = root.path().join("home/subscriptions/claude/work");
+    let logout = json!({"action":"logout","provider":"claude","account":"work"});
+    let gateway = Gateway::new(vec![call(logout), answer()]);
+    let output = command(root.path(), &gateway)
+        .env_remove("PSYCHE_APPROVALS")
+        .args(["run", "--model", "fixture", "Sign me out."])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(!slot.exists());
+}
+
+#[test]
 fn a_command_that_allows_everything_still_changes_no_sign_in() {
     let root = scene();
     let slot = root.path().join("home/subscriptions/claude/work");

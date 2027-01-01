@@ -61,9 +61,12 @@ pub fn binary() -> Command {
     static BUILD: Once = Once::new();
     BUILD.call_once(worker);
     let mut command = Command::new(env!("CARGO_BIN_EXE_psyche"));
-    // Most suites follow the companion, whose calls all wait for an answer.
-    // tests/coding.rs covers the default.
-    command.env_clear().env("PSYCHE_PRESET", "companion");
+    // Most suites follow a companion whose calls all wait for an answer.
+    // tests/coding.rs covers the defaults of both.
+    command
+        .env_clear()
+        .env("PSYCHE_PRESET", "companion")
+        .env("PSYCHE_APPROVALS", "every");
     command
 }
 

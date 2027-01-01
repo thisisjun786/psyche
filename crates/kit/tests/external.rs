@@ -488,9 +488,10 @@ fn a_program_makes_every_external_call_of_an_open_session_and_known_ones_of_one_
             |open, plan| matches!(judge(open, plan, call.clone(), true), Judged::Allowed(_));
         let asking = (allowed(false, false), allowed(false, true));
         assert_eq!(asking, (free, planned), "{call:?}");
-        // An open session lets a program make each of them, except while planning.
+        // An open session lets a program make each of them, except while planning. What an
+        // engine does, such as remembering, is no tool of a program there either.
         let open = (allowed(true, false), allowed(true, true));
-        assert_eq!(open, (true, planned), "{call:?}");
+        assert_eq!(open, (call.0 != "remember", planned), "{call:?}");
         // A delegated child gets none of them, whatever was allowed.
         for (open, plan) in [(false, false), (false, true), (true, false), (true, true)] {
             let judged = judge(open, plan, call.clone(), false);

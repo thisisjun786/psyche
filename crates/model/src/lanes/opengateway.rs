@@ -101,6 +101,15 @@ impl OpenGateway {
         })
     }
 
+    /// The same service with its receipts going elsewhere, such as to the
+    /// session that asks. Both still share what the service asked for.
+    #[must_use]
+    pub fn reporting(&self, receipts: Receipts) -> Self {
+        let mut service = self.clone();
+        service.wire.route.receipts = receipts;
+        service
+    }
+
     /// The key itself, for a host that has to mask it.
     #[must_use]
     pub fn hidden(&self) -> &str {

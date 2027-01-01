@@ -278,6 +278,7 @@ fn a_changed_document_reaches_the_memory_and_the_person_until_it_is_forgotten() 
     assert_eq!(of(&seen, "space_grasp").len(), 1);
 
     // Another layout, what a build wrote and a version that says nothing new bring none.
+    let told = of(&seen, "news").len();
     let plan = format!("Ferry\n=====\n\n*  {MONDAY}  \n");
     write(home, &plan, 19);
     fs::create_dir_all(home.join("work/dist")).unwrap();
@@ -288,7 +289,7 @@ fn a_changed_document_reaches_the_memory_and_the_person_until_it_is_forgotten() 
     open.say("And now?");
     wait("the draft", || has("space_grasp", 2));
     assert!(open.close().is_empty(), "nothing to tell");
-    assert_eq!(of(&seen, "news").len(), 1);
+    assert_eq!(of(&seen, "news").len(), told);
     assert_eq!(of(&seen, "space_grasp").len(), 2);
 
     // The words of the document come back in another session, with the document as their source.
@@ -343,6 +344,8 @@ fn the_coding_agent_follows_its_folder_without_any_setting() {
         let mut command = psyche(home, &gateway);
         command
             .env_remove("PSYCHE_PRODUCT")
+            .env_remove("PSYCHE_PRESET")
+            .env_remove("PSYCHE_APPROVALS")
             .env_remove("PSYCHE_AGENT");
         if let Some(switch) = switch {
             command.env("PSYCHE_SPACES", switch);
@@ -353,7 +356,7 @@ fn the_coding_agent_follows_its_folder_without_any_setting() {
     let mut open = start(None, "first");
     open.say("Good morning.");
     let state = open.debug();
-    assert_eq!(state["cradle"]["state"], "active", "{state}");
+    assert!(state["cradle"]["done"].is_u64(), "{state}");
     assert!(of(&seen, "space_grasp").is_empty());
     write(home, &format!("# Ferry\n{MONDAY}\n"), 20);
     open.say("I am making coffee.");

@@ -8,6 +8,8 @@ mod rpc;
 mod support;
 
 use psys_mock_gateway::{MockGateway, Reply, Request, lanes};
+use psys_outlets::receipt::{LaneReceipt, Outcome};
+use psys_runtime::drive::receipts::FileLanes;
 use psys_types::{Entry, Format, Item, Owner, SessionKey};
 use rpc::Rpc;
 use serde_json::{Value, json};
@@ -51,6 +53,7 @@ impl Scene {
         let mut command = support::binary();
         command
             .env_remove("PSYCHE_PRESET")
+            .env_remove("PSYCHE_APPROVALS")
             .current_dir(self.work())
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("PSYCHE_HOME", self.root.path().join("home"))
@@ -96,6 +99,12 @@ impl Scene {
         let owner = Owner::new("psyche", "local", "core").unwrap();
         let name = "work".into();
         sessions.entries(&SessionKey { owner, name }).unwrap().items
+    }
+
+    fn receipts(&self) -> Vec<LaneReceipt> {
+        let owner = Owner::new("psyche", "local", "core").unwrap();
+        let files = FileLanes::at(self.root.path().join("home/sessions"));
+        files.read(&owner).unwrap().sends
     }
 
     /// The bodies that Spotlight got.
@@ -173,6 +182,11 @@ fn a_long_result_keeps_its_scored_lines_and_the_rest_reads_back_exactly() {
     let asked = scene.asked();
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0]["state"]["task"], "Which port does it use?");
+    let sends = scene.receipts();
+    assert_eq!(sends.len(), 1);
+    assert_eq!(sends[0].lane, psys_outlets::capability::Lane::Rerank);
+    assert_eq!(sends[0].outcome, Outcome::Completed);
+    assert_eq!(sends[0].account, "stencil");
 
     let (seq, saved, gaps) = kept(&scene.items());
     assert!(saved.contains(whole.trim_end()) && !gaps.is_empty());
@@ -271,6 +285,7 @@ fn port() -> Option<MockGateway> {
 
 #[test]
 fn a_read_about_something_shows_its_lines_and_the_rest_reads_back() {
+    // This goes through the file tools, which have their own way to the pass.
     let about = json!({"path":"app.log","about":"the listening port"});
     let (scene, log, shown) = read_log(port(), 4000, about.clone());
     assert!(shown.contains(NEEDLE), "{shown}");
@@ -279,6 +294,7 @@ fn a_read_about_something_shows_its_lines_and_the_rest_reads_back() {
     let asked = scene.asked();
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0]["state"]["intent"], "the listening port");
+    assert_eq!(scene.receipts().len(), 1);
 
     let (seq, saved, gaps) = kept(&scene.items());
     assert!(saved == log && !gaps.is_empty());
@@ -461,6 +477,7 @@ fn measured(spotlight: bool) -> Run {
     let mut command = support::binary();
     command
         .env_remove("PSYCHE_PRESET")
+        .env_remove("PSYCHE_APPROVALS")
         .current_dir(scene.work())
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("PSYCHE_HOME", scene.root.path().join("home"))

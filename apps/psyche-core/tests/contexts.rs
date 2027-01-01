@@ -207,7 +207,11 @@ fn an_agent_with_one_kind_of_work_carries_no_table_of_contents() {
     let root = work();
     // The bundled coding agent declares no kits.
     let gateway = Gateway::new(vec![answer()]);
-    let mut rpc = open(command(root.path(), &gateway).env("PSYCHE_PRESET", "coding"));
+    let mut rpc = open(
+        command(root.path(), &gateway)
+            .env("PSYCHE_PRESET", "coding")
+            .env_remove("PSYCHE_APPROVALS"),
+    );
     say(&mut rpc, 1, "Hello.");
     rpc.finish(0);
     let request = &gateway.requests()[0];

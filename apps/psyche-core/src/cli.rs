@@ -203,6 +203,9 @@ Rate the last answer of a conversation, if PostgreSQL keeps its records:
                                The latest conversation unless --session names one.
                                Rating it again replaces the earlier rating
 
+Take out what was collected for training, run it again or delete it:
+  psyche corpus --help
+
 Run only:
   --wait-engines               Wait for the selected engines before exiting
   --jsonl                      Stream events instead of printing the answer text
@@ -375,7 +378,7 @@ fn session_name(s: String) -> Result<String, &'static str> {
     Ok(s)
 }
 
-const COMMANDS: [&str; 35] = [
+const COMMANDS: [&str; 36] = [
     "chat",
     "run",
     "rpc",
@@ -411,6 +414,7 @@ const COMMANDS: [&str; 35] = [
     "originals",
     "mail",
     "feedback",
+    "corpus",
 ];
 
 /// The help for a command line that asks for it. A person asks before anything
@@ -432,6 +436,9 @@ pub fn help(args: &[String]) -> Option<&'static str> {
     }
     if command == "hub" {
         return rest.iter().any(asks).then_some(crate::hub::HELP);
+    }
+    if command == "corpus" {
+        return (rest.is_empty() || rest.iter().any(asks)).then_some(crate::corpus::command::HELP);
     }
     let grouped = [
         "t3",
@@ -561,16 +568,9 @@ fn skill_instructions(name: &str) -> Result<String, &'static str> {
     let product = crate::pieria::Product::load().map_err(
         |_| "cannot read the product whose packs hold the skill. Leave out --skill to see why",
     )?;
-    let skill = psys_method::Library::new(&product.packs)
-        .and_then(|library| library.on_request("conversation", name))
-        .map_err(|_| "unknown or unavailable Larnax skill")?;
-    let name = &skill.summary().name;
-    let layer = skill.layer();
-    let hash = base16ct::lower::encode_string(&skill.hash());
-    Ok(format!(
-        "Larnax skill {name} ({layer:?}, {hash})\n{}",
-        skill.body()
-    ))
+    let folder = std::env::current_dir().map_err(|_| "cannot read the working folder")?;
+    crate::workflow::instructions(&product.packs, &folder, name)
+        .map_err(|_| "unknown or unavailable skill. Use /skills in a conversation to list them")
 }
 
 fn allowed_tools(value: &str) -> Result<Vec<String>, &'static str> {

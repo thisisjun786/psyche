@@ -207,7 +207,7 @@ impl Driver {
                 self.load_tasks()?;
                 let items = self.session.items()?;
                 let opening = delegation::settings(items)?;
-                let child = self.child_offer(&call, opening);
+                let child = self.child_offer(&call, opening).await;
                 // Only a session with these tools can look after the command.
                 let stranded = tasks::detaches(&call)
                     && !opening.grant.tools.iter().any(|tool| tool == tasks::OUTPUT);

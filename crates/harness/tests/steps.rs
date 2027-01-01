@@ -197,6 +197,79 @@ fn an_optional_step_leaves_its_reason_and_the_work_goes_on() {
     assert_eq!(assignment.inputs.len(), 1);
 }
 
+/// A required step, an optional one after it, one more, and the last step.
+fn chain() -> Plan {
+    let step = |id: &str| Step::new(id, "Do it").gives(Slot::file("out"));
+    Plan {
+        envelope: Envelope::new(Route::method(Method::Change, None), "Mend the pier"),
+        cards: vec![],
+        steps: vec![
+            step("measure"),
+            step("sketch").needs(&["measure"]).optional(),
+            step("colour").needs(&["sketch"]).optional(),
+            step("build").needs(&["colour"]),
+        ],
+    }
+}
+
+fn out(ledger: &Ledger, step: &str) -> Reports {
+    let plan = ledger.plan();
+    let step = plan.steps.iter().find(|s| s.id == step).unwrap();
+    Reports {
+        handed: vec![step.gives[0].inspect(b"planks")],
+        ..Reports::default()
+    }
+}
+
+#[test]
+fn skipping_optional_steps_early_still_owes_the_required_one_before_them() {
+    let mut ledger = Ledger::new(chain()).unwrap();
+    ledger.skip("colour", "grey is fine").unwrap();
+    ledger.skip("sketch", "we know the pier").unwrap();
+    assert_eq!(ledger.ready(), ["measure"]);
+    assert_eq!(ledger.state("build"), Some(State::Waiting));
+    let refused = Refusal::NotReady("build".into());
+    assert_eq!(ledger.start("build", same), Err(refused));
+    // Leaving the required step out as well opens nothing.
+    ledger.skip("measure", "no time").unwrap();
+    assert_eq!(ledger.ready(), Vec::<&str>::new());
+    ledger.again("measure").unwrap();
+
+    let found = out(&ledger, "measure");
+    run(&mut ledger, "measure", Ending::Done, found);
+    assert_eq!(reopened(&ledger).ready(), ["build"]);
+    let found = out(&ledger, "build");
+    run(&mut ledger, "build", Ending::Done, found);
+    assert!(ledger.standing().can_be_accepted());
+}
+
+#[test]
+fn a_ledger_from_before_that_rule_is_still_read() {
+    let mut events = Ledger::new(chain()).unwrap().events().to_vec();
+    for step in ["sketch", "colour"] {
+        events.push(Event::Skipped {
+            step: step.into(),
+            reason: "no time".into(),
+        });
+    }
+    let build = || "build".to_owned();
+    events.push(Event::Started {
+        step: build(),
+        attempt: 1,
+    });
+    let mut ledger = Ledger::replay(events).unwrap();
+    assert_eq!(ledger.state("build"), Some(State::Running));
+    let found = out(&ledger, "build");
+    ledger.end("build", 1, Ending::Done, found).unwrap();
+    // Its evidence counts once the step it jumped over has passed.
+    assert_eq!(ledger.state("build"), Some(State::Waiting));
+    assert!(!ledger.standing().can_be_accepted());
+    let found = out(&ledger, "measure");
+    run(&mut ledger, "measure", Ending::Done, found);
+    assert_eq!(ledger.state("build"), Some(State::Done));
+    assert!(reopened(&ledger).standing().can_be_accepted());
+}
+
 #[test]
 fn another_kind_of_proof_or_one_without_a_source_proves_nothing() {
     let mut ledger = Ledger::new(letter()).unwrap();
@@ -265,6 +338,9 @@ fn a_crash_repeats_only_the_step_it_hit() {
     let lost = ledger.start("write", same).unwrap();
     let mut next = reopened(&ledger);
     assert_eq!(next.states(), ledger.states());
+    // Whoever opens it again knows what the running step was started with.
+    assert_eq!(next.assignment("write").as_ref(), Some(&lost));
+    assert_eq!(next.assignment("research"), None);
     assert_eq!(next.recover().unwrap(), ["write"]);
     assert_eq!(next.state("research"), Some(State::Done));
     assert_eq!(next.ready(), ["write"]);

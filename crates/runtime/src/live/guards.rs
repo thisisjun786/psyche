@@ -49,7 +49,8 @@ pub(super) fn own(name: &str) -> bool {
 const FAILURES: u32 = 3;
 /// Steps in a row without one call that worked before a run ends by itself.
 const SPIN: usize = 50;
-pub(super) const SPINS: &str =
+/// Why such a run ended, as an [`EventKind::Failure`](super::EventKind::Failure) says it.
+pub const SPINS: &str =
     "The last 50 steps all failed, so the run ended. Say what to do next to go on.";
 /// Leave enough turns to check, repair and answer. A reminder must never
 /// turn a finished answer into a run that hit its limit.

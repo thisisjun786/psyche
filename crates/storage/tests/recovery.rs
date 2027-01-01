@@ -1673,8 +1673,8 @@ async fn check_corpus(mut source: Client, mut target: Client, dir: Temp) {
              INSERT INTO psyche_corpus.signals(id,revision,episode,kind,good,reason,at)
               VALUES ('rating',1,'talk','feedback',false,'too long',now());
              INSERT INTO psyche_corpus.datasets
-              (name,version,criteria,episodes,steps,left_out,fingerprint)
-              VALUES ('set',1,'{}',1,1,'{}',sha256('print'));
+              (name,version,criteria,episodes,steps,left_out,fingerprint,format,contents)
+              VALUES ('set',1,'{}',1,1,'{}',sha256('print'),'sft','{\"files\":[]}');
              INSERT INTO psyche_ingest.accounts(holder,connector,account) VALUES ('ann','mail','box');
              INSERT INTO psyche_ingest.rooms(account,room)
               SELECT id,'inbox' FROM psyche_ingest.accounts;

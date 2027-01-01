@@ -3,12 +3,13 @@
 #![doc = include_str!("../README.md")]
 
 mod book;
+pub mod design_map;
 mod evidence;
 mod ledger;
 mod plan;
 mod slice;
 
-pub use book::{Book, BookError, ENGINE, KIND};
+pub use book::{Book, BookError, ENGINE, Hold, KIND};
 pub use evidence::{Ending, Fault, Outcome, Reports, Why};
 pub use ledger::{
     Assignment, Blocker, CardView, Event, Halt, Input, Ledger, Refusal, Standing, State,

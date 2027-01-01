@@ -42,6 +42,7 @@ fn models(base: &str) -> Value {
         .current_dir(root.path())
         .env("PSYCHE_HOME", root.path().join("home"))
         .env("PSYCHE_PRESET", "coding")
+        .env_remove("PSYCHE_APPROVALS")
         .env("PSYCHE_ENGINES", "none")
         .env("PSYCHE_FORMAT", "openai-responses")
         .env("PSYCHE_CONTEXT_WINDOW", "20000")

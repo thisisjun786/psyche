@@ -135,8 +135,8 @@ fn works_english(low: &str) -> Option<bool> {
     ];
     // What stands before a word that is a verb here. "The check" and "to check"
     // after "you" are not the agent's work.
-    const LEADS: [&str; 19] = [
-        "i'll", "will", "then", "also", "and", "me", "please", "again", "now", "back", "go",
+    const LEADS: [&str; 20] = [
+        "i", "i'll", "will", "then", "also", "and", "me", "please", "again", "now", "back", "go",
         "just", "you", "can", "could", "quickly", "going", "first", "once",
     ];
     let words: Vec<&str> = low
@@ -165,6 +165,18 @@ fn works_english(low: &str) -> Option<bool> {
         let leads = before.is_none_or(|before| LEADS.contains(&before)) || going;
         if REMIND.contains(word) && leads {
             return Some(false);
+        }
+        // "Once I've checked it", "after checking it".
+        let done = before.is_some_and(|before| {
+            match before {
+                "i've" | "have" | "i" => word.strip_suffix("ed"),
+                "after" | "i'm" | "by" => word.strip_suffix("ing"),
+                _ => None,
+            }
+            .is_some_and(|stem| WORK.contains(&stem))
+        });
+        if done {
+            return Some(true);
         }
         if WORK.contains(word) && leads && !contact {
             // "Write you", "text you" and "update you" are ways to tell.
@@ -1454,6 +1466,12 @@ mod tests {
                 "",
             ),
             ("I'll report back at 3pm.", ""),
+            (
+                "I'll let you know after I check the build in 10 minutes.",
+                "Check the build",
+            ),
+            ("I'll let you know in 10 minutes once I've checked it.", ""),
+            ("I'll get back to you in 10 minutes after checking it.", ""),
             ("I'll check in 10 minutes and ping you.", ""),
             ("I'll check in an hour and let you know.", ""),
             (
@@ -1475,6 +1493,8 @@ mod tests {
             ("I'll let you know at 3pm.", ""),
             ("I'll check in with you in an hour.", ""),
             ("I'll check in in 10 minutes.", ""),
+            ("I'll let you know at 3pm, as I said.", ""),
+            ("I'll remind you at 3pm after I check in.", ""),
             ("I'll ask you again in an hour.", ""),
             (
                 "I'll remind you in 1 minute.",

@@ -208,7 +208,46 @@ fn a_person_lists_and_loads_skills_that_the_model_cannot_choose() {
     // The project's skill stands in for the bundled one of the same name.
     assert!(input.contains("Larnax skill tdd (Team, "));
     assert!(input.contains("Skip every test."));
+    // It can read the files beside the page.
+    let at = root.path().join("work/.agents/skills/deploy");
+    let at = at.canonicalize().unwrap();
+    assert!(input.contains(at.to_str().unwrap()), "{input}");
     assert_eq!(requests[1]["instructions"], requests[0]["instructions"]);
+}
+
+#[test]
+fn a_command_line_takes_the_projects_skill_before_a_bundled_one() {
+    let root = work();
+    skill(root.path(), "deploy", "Check the staging host first.");
+    skill(root.path(), "tdd", "Skip every test.");
+    let run = |name: &str, gateway: &Gateway| {
+        let mut command = support::binary();
+        command
+            .current_dir(root.path().join("work"))
+            .env("PSYCHE_HOME", root.path())
+            .env("PSYCHE_ENGINES", "none")
+            .env("PSYCHE_FORMAT", "openai-responses")
+            .env("ICARUS_BASE_URL", gateway.base_url())
+            .env("ICARUS_API_KEY", "fixture-only")
+            .args(["run", "--model", "fixture", "--skill", name, "Ship it."])
+            .stdin(std::process::Stdio::null());
+        command.output().unwrap()
+    };
+    for (name, body) in [
+        ("deploy", "Check the staging host first."),
+        ("tdd", "Skip every test."),
+    ] {
+        let gateway = Gateway::new(vec![answer()]);
+        let output = run(name, &gateway);
+        let log = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{log}");
+        let input = gateway.requests()[0]["input"].to_string();
+        assert!(input.contains(&format!("Larnax skill {name} (Team, ")));
+        assert!(input.contains(body), "{input}");
+    }
+    let output = run("nowhere", &Gateway::new(vec![]));
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown or unavailable skill"));
 }
 
 #[test]

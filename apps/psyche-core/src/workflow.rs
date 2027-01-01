@@ -5,11 +5,11 @@
 use crate::door::note_name;
 use crate::goals::Goals;
 use crate::lines::door_skills;
-use crate::protocol::{GoalAction, MapAction, SkillView, WorkMode};
+use crate::protocol::{GoalAction, LeftOut, MapAction, SkillView, WorkMode};
 use psys_harness::Page;
 use psys_kit::hands::PlanMode;
 use psys_method::pack::Packs;
-use psys_method::{Asset, Layer, Library, Package, Publisher};
+use psys_method::{Asset, Layer, Library, Package, Pinned, Publisher};
 use psys_outlets::envelope::{Reach, Step};
 use psys_runtime::{Error, Live};
 use psys_types::{Door, Item, Note, Seen};
@@ -77,8 +77,8 @@ impl Workflow {
         added
     }
 
-    pub fn skills(&self) -> (Vec<SkillView>, u64) {
-        let (library, skipped) = library(&self.packs, &self.folder);
+    pub fn skills(&self) -> (Vec<SkillView>, Vec<LeftOut>) {
+        let (library, left_out) = library(&self.packs, &self.folder);
         let mut offered = library.offered(DOMAIN);
         // The doors come first, in the order work goes through them.
         offered.sort_by_key(|skill| {
@@ -90,7 +90,7 @@ impl Workflow {
             about: skill.summary().description.clone(),
             project: skill.layer() == Layer::Team,
         });
-        (skills.collect(), skipped)
+        (skills.collect(), left_out)
     }
 
     /// Pin the skill the person named and give its body to the model once.
@@ -111,7 +111,7 @@ impl Workflow {
             (None, None) => (name, None),
         };
         let skill = find(base)?;
-        let mut text = skill.instructions();
+        let mut text = given(&skill, &self.folder);
         if let Some(playbook) = playbook {
             let page = skill
                 .resource(&format!("playbooks/{playbook}.md"))
@@ -122,16 +122,20 @@ impl Workflow {
             text = format!("{head}\nPlaybook {playbook}\n\n{page}");
         }
         let bundled = skill.layer() == Layer::Official;
-        let (mut any_bundled, mut project) = (bundled, !bundled);
+        // `HERE` follows the last bundled page, and a project's page comes after it.
+        let (mut ends_bundled, mut project) = (bundled, !bundled);
         // One note holds both pages, so the model never has half of them.
         if let Some((_, Some(modifier))) = door {
             let modifier = find(modifier)?;
-            text = format!("{text}\n\n{}", modifier.instructions());
             let official = modifier.layer() == Layer::Official;
-            any_bundled |= official;
+            if bundled && !official {
+                text.push_str(HERE);
+            }
+            text = format!("{text}\n\n{}", given(&modifier, &self.folder));
+            ends_bundled = official;
             project |= !official;
         }
-        if any_bundled {
+        if ends_bundled {
             text.push_str(HERE);
         }
         add(live, "skill", text).await?;
@@ -227,6 +231,34 @@ async fn add(live: &Live, name: &str, text: String) -> Result<(), Error> {
     live.add_note(name.into(), note).await
 }
 
+/// What the model gets of a skill. The page of a project's skill can name files
+/// beside it, so it comes with the folder they are in.
+fn given(skill: &Pinned, folder: &Path) -> String {
+    let mut text = skill.instructions();
+    if skill.layer() == Layer::Team {
+        let name = &skill.summary().name;
+        let at = folder.join(SKILLS).join(skill.folder());
+        text.push_str(&format!(
+            "\n\nThe folder of the skill {name} is {}. Relative paths on its page start there.",
+            at.display()
+        ));
+    }
+    text
+}
+
+/// The same for a command that names a skill before there is a conversation.
+///
+/// # Errors
+/// There is no such skill.
+pub(crate) fn instructions(
+    packs: &Packs,
+    folder: &Path,
+    name: &str,
+) -> Result<String, psys_method::Error> {
+    let skill = library(packs, folder).0.on_request(DOMAIN, name)?;
+    Ok(given(&skill, folder))
+}
+
 /// The page of a skill, for whoever does a step with it.
 pub(crate) fn page(packs: &Packs, folder: &Path, name: &str) -> Result<Page, String> {
     let method = library(packs, folder)
@@ -266,21 +298,45 @@ pub(crate) fn steps(packs: &Packs, folder: &Path, name: &str) -> Result<Vec<Step
 
 /// The skills of the chosen packs and the project's own, which win over one of
 /// the same name. Nothing loads before the person asks for it, and the list and
-/// the receipt mark a project's skill. Also count the folders without a valid one.
-fn library(packs: &Packs, folder: &Path) -> (Library, u64) {
+/// the receipt mark a project's skill. Also say which folders hold no valid one.
+fn library(packs: &Packs, folder: &Path) -> (Library, Vec<LeftOut>) {
     let mut library = Library::new(packs).expect("the packs in this program are valid");
-    let mut skipped = 0;
+    let mut left_out = Vec::new();
     for name in folders(folder) {
         let path = folder.join(SKILLS).join(&name);
-        let installed = read(folder, &path).is_ok_and(|page| {
+        let installed = read(folder, &path).and_then(|page| {
             let files = [("SKILL.md".into(), Asset::from(page))].into();
             Package::index(&name, files)
                 .and_then(|package| library.install(Publisher::Team, package))
-                .is_ok()
+                .map_err(|error| wrong(&error))
         });
-        skipped += u64::from(!installed);
+        if let Err(why) = installed {
+            left_out.push(LeftOut {
+                folder: format!("{SKILLS}/{name}"),
+                why,
+            });
+        }
     }
-    (library, skipped)
+    (library, left_out)
+}
+
+/// What a person has to change so that a page is taken.
+fn wrong(error: &psys_method::Error) -> String {
+    use psys_method::Error;
+    match error {
+        Error::Invalid("folder name") => {
+            "the name in SKILL.md is not the name of the folder".into()
+        }
+        Error::Invalid("front matter" | "unterminated front matter") => {
+            "SKILL.md does not start with valid front matter between two --- lines".into()
+        }
+        Error::Invalid("disabled for model invocation") => {
+            "SKILL.md sets disable-model-invocation".into()
+        }
+        Error::Invalid(what) => format!("SKILL.md has no valid {what}"),
+        Error::Duplicate => "another folder has a skill of this name".into(),
+        error => error.to_string(),
+    }
 }
 
 /// Where a path really is, if that is still in the project.
@@ -308,21 +364,33 @@ fn folders(folder: &Path) -> Vec<String> {
     names
 }
 
-fn read(project: &Path, skill: &Path) -> io::Result<Vec<u8>> {
-    let page = inside(project, &skill.join("SKILL.md")).ok_or(io::ErrorKind::NotFound)?;
-    // A pipe in place of the file must not block the conversation.
-    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let file = File::from(rustix::fs::open(page, flags, Mode::empty())?);
-    let meta = file.metadata()?;
-    if !meta.is_file() || meta.len() > MAX_SKILL {
-        return Err(io::ErrorKind::InvalidData.into());
+fn read(project: &Path, skill: &Path) -> Result<Vec<u8>, String> {
+    let page = skill.join("SKILL.md");
+    if fs::symlink_metadata(&page).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+        return Err("it has no SKILL.md".into());
+    }
+    let page =
+        inside(project, &page).ok_or("its SKILL.md is a link that leads nowhere in the project")?;
+    let unread = |error: io::Error| format!("SKILL.md cannot be read ({error})");
+    let file = open(&page).map_err(unread)?;
+    let meta = file.metadata().map_err(unread)?;
+    if !meta.is_file() {
+        return Err("SKILL.md is not a file".into());
     }
     let mut page = Vec::new();
-    file.take(MAX_SKILL + 1).read_to_end(&mut page)?;
+    file.take(MAX_SKILL + 1)
+        .read_to_end(&mut page)
+        .map_err(unread)?;
     if page.len() as u64 > MAX_SKILL {
-        return Err(io::ErrorKind::InvalidData.into());
+        return Err(format!("SKILL.md is over {} KiB", MAX_SKILL / 1024));
     }
     Ok(page)
+}
+
+fn open(page: &Path) -> io::Result<File> {
+    // A pipe in place of the file must not block the conversation.
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    Ok(rustix::fs::open(page, flags, Mode::empty())?.into())
 }
 
 #[cfg(test)]
@@ -378,7 +446,24 @@ mod tests {
         }
         let first: Vec<_> = skills[..4].iter().map(|s| s.name.as_str()).collect();
         assert_eq!(first, Door::ALL.map(Door::name));
-        assert_eq!(skipped, 3, "other, large and linked");
+        let reasons: Vec<_> = skipped
+            .iter()
+            .map(|LeftOut { folder, why }| (folder.as_str(), why.as_str()))
+            .collect();
+        assert_eq!(
+            reasons,
+            [
+                (".agents/skills/large", "SKILL.md is over 64 KiB"),
+                (
+                    ".agents/skills/linked",
+                    "its SKILL.md is a link that leads nowhere in the project"
+                ),
+                (
+                    ".agents/skills/other",
+                    "the name in SKILL.md is not the name of the folder"
+                ),
+            ]
+        );
         for name in ["aim", "devkit", "interrogate", "swarm"] {
             assert!(skills.iter().any(|s| s.name == name && !s.project));
         }
@@ -392,6 +477,18 @@ mod tests {
         assert!(text.starts_with("Larnax skill deploy (Team, "), "{text}");
         assert!(text.ends_with(")\nCheck the staging host."), "{text}");
 
+        // A command line finds them too, with the folder of their other files.
+        let named = |name: &str| instructions(&workflow.packs, &workflow.folder, name);
+        for name in ["deploy", "tdd"] {
+            let text = named(name).unwrap();
+            assert!(text.starts_with(&format!("Larnax skill {name} (Team, ")));
+            let at = root.join(name);
+            assert!(text.contains(&format!(" is {}. ", at.display())), "{text}");
+        }
+        let aim = named("aim").unwrap();
+        assert!(aim.starts_with("Larnax skill aim (Official, ") && !aim.contains(SKILLS));
+        assert!(named("other").is_err());
+
         // However many there are, each one is offered.
         for n in 0..150 {
             let name = format!("many-{n}");
@@ -399,7 +496,7 @@ mod tests {
         }
         let (skills, skipped) = workflow.skills();
         assert_eq!(skills.iter().filter(|s| s.project).count(), 153);
-        assert_eq!(skipped, 3);
+        assert_eq!(skipped.len(), 3);
 
         // A folder of skills linked from elsewhere is ignored as a whole.
         let linked = dir.path().join("linked-work");
@@ -431,7 +528,7 @@ mod tests {
 
         assert_eq!(folders(project), ["audit", "deploy", "notes"]);
         let (library, skipped) = library(&Packs::default(), project);
-        assert_eq!(skipped, 0);
+        assert_eq!(skipped, []);
         for name in ["audit", "deploy", "notes"] {
             let skill = library.on_request(DOMAIN, name).unwrap();
             assert_eq!(skill.layer(), Layer::Team);

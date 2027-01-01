@@ -11,6 +11,11 @@ The kit names no engine and depends on none, nor on a model gateway. The
 [layer check](../../scripts/ci/check_icarus_layers.py) refuses such a dependency.
 [`psys-second-core`](../second-core/README.md) is a small core built this way.
 
+The feature `tools`, which is on by default, brings [`psys-tools`](../tools/README.md): the
+session's own tools and their worker, `slots`, `copies`, `code_mode`, `outline`, `outbound` and the
+client in `external`. Turn it off for a core that has no such tools or brings its own. The
+gates, plan mode and the check for a wipe work the same without it.
+
 ## Assemble a core
 
 1. List the engines in one [`Engines`](src/engines.rs) table. Each entry has the
@@ -132,6 +137,7 @@ allowed or not.
 
 ```sh
 cargo test --locked -p psys-kit
+cargo test --locked -p psys-kit --no-default-features
 ```
 
 ## Delegate to workers

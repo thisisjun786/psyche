@@ -1,61 +1,99 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Psyche System
 
-`psyche-system` brings the core slot and every module of
-[Psyche](../../README.md) that has code into one dependency. Write your own core on top of it.
-It is an alpha: any `0.0.1-alpha` release may change the contract, so pin the
-exact version.
+`psyche-system` is [Psyche](../../README.md) in one dependency. Without a feature it is the
+smallest core: the Core Slot, and Icarus with its journal. Turn on each module you
+want and write your own core on top of it. It is an alpha: any `0.0.1-alpha` release may
+change the contract, so pin the exact version.
 
 ```toml
 [dependencies]
-psyche-system = "=0.0.1-alpha.1"
+psyche-system = { version = "=0.0.1-alpha.1", features = ["behavior", "cognition", "model", "tools"] }
 ```
 
-| Module | Package | What it does |
+`0.0.1-alpha.1` on crates.io has no such features and brings everything. From the next
+release on, `full` does that.
+
+## Always there
+
+| Path | Package | What it does |
 | --- | --- | --- |
-| `types`, `outlets`, `permission`, `contract`, `kit`, `backend` | `psys-types`, `psys-outlets`, `psys-permission`, `psys-contract`, `psys-kit`, `psys-backend` | The **Core Slot**: shared data, Outlets and Plugs, permission checks, product declarations, the assembly kit, and the shared clock, the ledger of deliveries and the approval relay |
-| `git_sync` | `psys-git-sync` | Part of the Core Slot: keeps branches in step with another Git host and merges there on exact checks |
-| `phoebe` | `psys-fleet` | **Phoebe**: a hub, the workers that connect to it, and the leases of their jobs |
-| `icarus` | `psys-runtime` | **Icarus** runs sessions, model calls, tools and child sessions |
-| `daedalus` | `psys-harness` | **Daedalus** keeps the steps of a goal, what comes next and what proves it |
-| `session_journal` | `psys-session-journal` | The session journal that Icarus writes |
-| `lachesis` | `psys-behavior` | **Lachesis** turns an agent's definition into instructions |
-| `atropos` | `psys-cognition` | **Atropos** records and recalls memories |
-| `clotho` | `psys-world` | **Clotho** runs the field agents live and work in: spaces that watch for change, a simulated village and a room for advice |
-| `mnemosyne` | `psys-storage` | **Mnemosyne** keeps the database schemas, the Git server, backups and large files |
-| `theia::capture` | `psys-capture` | **Theia**: the originals of what was on a screen or heard, and the contract of their store |
-| `tethys::channel` | `psys-channel` | **Tethys**: the contract for the messengers and mail an agent talks through |
-| `tethys::channel_telegram`, `tethys::channel_mail` | `psys-channel-telegram`, `psys-channel-mail` | Telegram, and mail that is sent over SMTP and looked up in the Sent folder |
-| `ledger_pg` | `psys-ledger-pg` | The PostgreSQL adapter for the one ledger, its receipts and withdrawals |
-| `session_journal_pg` | `psys-session-journal-pg` | The PostgreSQL store of the conversations |
-| `fleet_pg` | `psys-fleet-pg` | The PostgreSQL ledger of Phoebe's hub |
-| `corpus` | `psys-corpus` | **Mnemosyne** collects what agents did and how people took it, to teach models later |
-| `tethys::ingest` | `psys-ingest` | The half of **Tethys** that reads messages in and never sends |
-| `connector_runner` | `psys-connector-runner` | Runs a connector program that the owner installed |
-| `themis` | `psys-method` | **Themis** selects reviewed methods and pins their versions. It starts empty |
-| `packs::coding`, `packs::general` | `psys-pack-coding`, `psys-pack-general` | The official packs of methods, behind the features `pack-coding` and `pack-general` |
-| `theia::surface` | `psys-surface` | **Theia**: the contract for seeing and operating a screen. The feature `surface-browser` adds `theia::surface_browser` from `psys-surface-browser` for browser pages |
-| `rhea` | `psys-model` | **Rhea** carries model calls to the provider and account the core chose |
+| `types`, `outlets`, `permission`, `contract`, `kit`, `backend` | `psys-types`, `psys-outlets`, `psys-permission`, `psys-contract`, `psys-kit`, `psys-backend` | The **Core Slot**: shared data, Outlets and Plugs, permission checks, product declarations, the assembly kit, and the shared clock and approval relay |
+| `icarus`, `session_journal` | `psys-runtime`, `psys-session-journal` | **Icarus** runs sessions, model calls and child sessions, and writes their journal |
+
+This is enough to start a session with your own model, talk, stop and go on after a
+restart ([`tests/bare.rs`](tests/bare.rs)). The gate still asks before a command that would wipe
+the computer.
+
+## Features
+
+A feature is named by role, which is the package name without `psys-`. A path is named by
+module, and the two halves of Tethys and Theia stand below theirs.
+
+| Feature | Path | What it adds |
+| --- | --- | --- |
+| `tools` | `tools`, and in `kit` the modules `slots`, `code_mode`, `outline` and the binding of workers | The file, shell and web tools of Icarus, their list for a model and the protocol of `psyche-worker`. Also the client of external tool servers |
+| `harness` | `daedalus` | **Daedalus** keeps the steps of a goal, what comes next and what proves it |
+| `git-sync` | `git_sync` | Keeps branches in step with another Git host and merges there on exact checks |
+| `behavior` | `lachesis` | **Lachesis** turns an agent's definition into instructions |
+| `cognition` | `atropos` | **Atropos** records and recalls memories |
+| `world` | `clotho` | **Clotho** runs the field agents live and work in: spaces that watch for change, a simulated village and a room for advice |
+| `storage` | `mnemosyne` | **Mnemosyne** keeps the database schemas, the Git server, backups and large files |
+| `corpus` | `corpus` | **Mnemosyne** collects what agents did and how people took it, to teach models later |
+| `method` | `themis` | **Themis** selects reviewed methods and pins their versions. It starts empty |
+| `pack-coding`, `pack-general` | `packs::coding`, `packs::general` | The official packs of methods. Each brings `method` |
+| `model` | `rhea` | **Rhea** carries model calls to the provider and account the core chose |
+| `model-relay` | `model_relay` | Lends the model calls of Rhea to worker computers. Brings `model` |
+| `embed` | `embed` | Embedding and reranking models of Rhea on this computer |
+| `surface` | `theia::surface` | **Theia**: the contract for seeing and operating a screen |
+| `surface-browser` | `theia::surface_browser` | Browser pages over the DevTools protocol. Brings `surface` |
+| `capture` | `theia::capture` | The originals of what was on a screen or heard, and the contract of their store. Brings `connector-runner` |
+| `fleet` | `phoebe` | **Phoebe**: a hub, the workers that connect to it, and the leases of their jobs |
+| `channel` | `tethys::channel`, `backend::channel`, `backend::delivery` | **Tethys**: the contract for the messengers and mail an agent talks through, and the ledger of deliveries |
+| `channel-telegram`, `channel-mail` | `tethys::channel_telegram`, `tethys::channel_mail` | Telegram, and mail that is sent over SMTP and looked up in the Sent folder. Each brings `channel` |
+| `ingest` | `tethys::ingest` | The half of Tethys that reads messages in and never sends. Brings `connector-runner` |
+| `connector-runner` | `connector_runner` | Runs a connector program that the owner installed |
+| `full` | | Everything in both tables |
+
+### PostgreSQL
+
+Every adapter follows one rule. Its feature and its path are the name of its package, it
+stands at the top, and it brings `storage` and the contract it serves. `pg` turns on all seven.
+
+| Feature | Path | What it stores | Brings |
+| --- | --- | --- | --- |
+| `ledger-pg` | `ledger_pg` | The one ledger, its receipts and withdrawals | `storage` |
+| `session-journal-pg` | `session_journal_pg` | The conversations | `storage` |
+| `ingest-pg` | `ingest_pg` | The originals of messages that were read in | `storage`, `ingest` |
+| `capture-pg` | `capture_pg` | The originals of captures | `storage`, `capture` |
+| `corpus-pg` | `corpus_pg` | What is collected to teach models | `storage`, `corpus` |
+| `recall-pg` | `recall_pg` | The search index of memories | `storage`, `cognition` |
+| `fleet-pg` | `fleet_pg` | The ledger of Phoebe's hub | `storage`, `fleet` |
+
+### Older names
 
 The names of `0.0.1-alpha.1` still work and go away in `0.1.0`. `pieria`, `moirai`,
 `larnax` and `riya` open `lachesis`, `atropos`, `themis` and `rhea`, `cradle` opens
-`clotho`, and `record` opens `session_journal`. `fleet` is also `phoebe`.
+`clotho`, and `record` opens `session_journal`. `fleet` is also `phoebe`. Each needs the
+feature of its module.
+
+## Use it
 
 Each module is the whole package under a shorter name, so its own guide applies.
-Depend on a single `psys-*` package instead when you need only that part. Worker
-programs, the PostgreSQL stores for captures, for read messages and for `corpus`, and the
-parts of memory search stay separate: `psys-tools`, `psys-capture-pg`, `psys-ingest-pg`,
-`psys-corpus-pg`, `psys-recall-pg` and `psys-embed`.
+Cargo builds no program of a dependency, so install `psyche-worker` with
+`cargo install psys-tools` in the same version. With the features `behavior` and
+`pack-coding`:
 
 ```rust
 use psyche_system::{
     lachesis::Definition,
+    packs::coding,
     themis::{Library, pack::Packs},
 };
 
 // No pack, no methods. A product names the ones it wants.
 assert!(Library::default().catalog("").is_empty());
-let packs = Packs::choose(&[&psys_pack_coding::PACK], ["coding"])?;
+let packs = Packs::choose(&[&coding::PACK], ["coding"])?;
 let methods = Library::new(&packs)?;
 assert!(methods.catalog("coding").iter().any(|method| method.name == "tdd"));
 
@@ -72,8 +110,6 @@ assert!(harbor.compile(&["tides"])?.contains("Skipper"));
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-With the feature `pack-coding` the same pack is `psyche_system::packs::coding::PACK`.
-
 [`tests/harbor.rs`](tests/harbor.rs) builds a small core with seven modules
 and runs two conversations. The same core borrows habits, contact limits, quiet
 hours and open questions from Lachesis in
@@ -81,5 +117,7 @@ hours and open questions from Lachesis in
 [`psys`](../../apps/psyche-core/README.md). This package does not depend on it.
 
 ```sh
-cargo test --locked -p psyche-system
+cargo test --locked -p psyche-system                   # the smallest core
+cargo test --locked -p psyche-system --features full
+python3 scripts/ci/check_umbrella.py --build           # each assembly alone, and the rest without each module
 ```

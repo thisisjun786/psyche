@@ -8,9 +8,10 @@ from scripts.ci.nightly_issue import Api
 from scripts.ci.revert_search import Unproved
 
 JOBS = ("Checks", "Rust", "PostgreSQL seat", "Toolbox")
-# ci.yml dispatches all five jobs with only=rust. Each reports through a required gate.
+# ci.yml dispatches all six jobs with only=rust. Each reports through a required gate.
 RUST_LANES = {
     "rust-workspace": ("Rust workspace", "Rust"),
+    "rust-umbrella": ("Rust umbrella", "Rust"),
     "rust-kits-icarus": ("Rust kits (icarus)", "Rust"),
     "rust-kits-storage": ("Rust kits (storage)", "Rust"),
     "postgres-seat-run": ("PostgreSQL seat run", "PostgreSQL seat"),

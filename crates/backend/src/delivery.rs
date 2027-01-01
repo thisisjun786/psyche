@@ -25,7 +25,7 @@
 //! [attempt ledger](psys_outlets::delivery::Attempts) keeps each attempt there
 //! too, before it goes out. Before a delivery is sent its row is brought up to that
 //! ledger, which no restore takes back.
-use crate::{Error, channel::Outbound};
+use crate::{Error, OPEN, channel::Outbound};
 pub use psys_channel::{Found, Receipt, Sent};
 use psys_outlets::{
     commit::Unsure,
@@ -36,7 +36,6 @@ use psys_types::At;
 use serde::{Deserialize, Serialize};
 
 const ITEMS: &str = "delivery/item/";
-const OPEN: &str = "delivery/open/";
 const NOTICES: &str = "delivery/notice/";
 
 /// A receipt from the ledger of attempts.

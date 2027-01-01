@@ -14,6 +14,7 @@ mod inspection;
 mod lineage;
 mod origins;
 mod search;
+mod shadow;
 mod verdicts;
 
 fn kept(seq: u64, claim: Claim) -> Kept {
@@ -88,7 +89,8 @@ fn depot(line: &Said, city: &str, from: i64) -> Claim {
     }
 }
 
-/// Exercises a view configured for **two-dimensional** vectors. Supply two
+/// Exercises a view configured for **two-dimensional** vectors, and its shadow
+/// index with 384 dimensions. Supply two
 /// distinct disposable owners with no concurrent users. Both are cleared
 /// on entry and again on success.
 ///
@@ -108,6 +110,7 @@ pub async fn assert_view(view: &dyn View, owner: &Owner, other: &Owner) {
     origins::check(view, owner, other).await;
     inspection::check(view, owner, other).await;
     inspection::redrawn(view, owner).await;
+    shadow::check(view, owner, other).await;
     for account in [owner, other] {
         view.clear(account).await.expect("initial clear");
     }

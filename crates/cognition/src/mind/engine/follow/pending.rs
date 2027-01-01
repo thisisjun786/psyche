@@ -69,6 +69,7 @@ impl Engine {
                 base: self.view.clone(),
                 pairs,
                 invalid,
+                shadow: false,
             })
         } else {
             self.view.clone()
@@ -76,8 +77,20 @@ impl Engine {
     }
 }
 
+/// The same view for a question vector of the shadow's model.
+pub(in crate::mind::engine) fn in_shadow(base: Arc<dyn View>) -> Arc<dyn View> {
+    Arc::new(Combined {
+        base,
+        pairs: Pairs::default(),
+        invalid: HashSet::new(),
+        shadow: true,
+    })
+}
+
 struct Combined {
     base: Arc<dyn View>,
+    /// Search by meaning in the shadow index instead of the main one.
+    shadow: bool,
     pairs: Pairs,
     invalid: HashSet<SourceRef>,
 }
@@ -159,7 +172,20 @@ impl View for Combined {
         s: Scope,
         l: usize,
     ) -> Reply<'a, Vec<Hit>> {
-        self.base.by_meaning(o, q, s, l)
+        if self.shadow {
+            self.base.by_shadow(o, q, s, l)
+        } else {
+            self.base.by_meaning(o, q, s, l)
+        }
+    }
+    fn by_shadow<'a>(
+        &'a self,
+        o: &'a Owner,
+        q: &'a [f32],
+        s: Scope,
+        l: usize,
+    ) -> Reply<'a, Vec<Hit>> {
+        self.base.by_shadow(o, q, s, l)
     }
     fn by_time<'a>(&'a self, o: &'a Owner, q: Span, s: Scope, l: usize) -> Reply<'a, Vec<Hit>> {
         self.base.by_time(o, q, s, l)
@@ -285,6 +311,7 @@ mod tests {
         block(base.apply(&owner, &batch)).unwrap();
         let view = Combined {
             base,
+            shadow: false,
             invalid: HashSet::new(),
             pairs: Pairs([(1, 2)].into()),
         };
@@ -333,6 +360,7 @@ mod tests {
         block(base.apply(&owner, &batch)).unwrap();
         let view = Combined {
             base,
+            shadow: false,
             invalid: HashSet::new(),
             pairs: Pairs::default(),
         };

@@ -5,6 +5,7 @@ use super::{Engine, NAME, record};
 use crate::mind::{
     claim::{Moment, Ref},
     ports::{Batch, EmbeddingSpace, Item, JournalDelta, Mark, Said},
+    recall::both,
 };
 use psys_outlets::{
     At, Cancel, Owner,
@@ -20,6 +21,7 @@ use std::{
 
 mod journal;
 mod pending;
+pub(super) use pending::in_shadow;
 mod revisions;
 #[cfg(test)]
 mod tests;
@@ -28,6 +30,20 @@ mod vectors;
 pub(super) const PAGE: usize = 256;
 /// Each reread takes a fresh list of runs, so one is almost always enough.
 const STALE_READS: usize = 3;
+
+/// One of the two vector indexes. Each has its own model and its own gaps.
+#[derive(Clone, Copy)]
+enum Index {
+    Main,
+    Shadow,
+}
+
+/// Whose gaps a follow fills.
+#[derive(Clone, Copy)]
+struct Recover {
+    main: bool,
+    shadow: bool,
+}
 
 /// How one try at a current view went.
 enum Pass {
@@ -47,6 +63,8 @@ pub(super) struct NoteBudget {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Followed {
     pub missing_vectors: usize,
+    /// The same for the shadow index, whose gaps are its own.
+    pub missing_shadow: usize,
 }
 
 pub(super) struct Talk {
@@ -78,6 +96,12 @@ struct Progress {
     stretches: HashMap<SourceRef, journal::Position>,
     next_place: HashMap<String, u64>,
     witness: Option<Ref>,
+}
+
+/// How many slots have no vector.
+fn empty(batch: &Batch) -> usize {
+    batch.said.iter().filter(|(_, v)| v.is_empty()).count()
+        + batch.claims.iter().filter(|(_, _, v)| v.is_empty()).count()
 }
 
 fn unsure(error: Unsure) -> WorkerError {
@@ -326,6 +350,15 @@ impl Engine {
         }
     }
 
+    /// Whether the shadow index can serve this engine's shadow model.
+    pub(super) async fn shadow_ready(&self, owner: &Owner) -> Result<bool, Unsure> {
+        let Some(shadow) = &self.shadow else {
+            return Ok(false);
+        };
+        let bound = self.view.bind_shadow(owner, shadow.name(), shadow.dims());
+        Ok(bound.await? == EmbeddingSpace::Compatible)
+    }
+
     /// Index new original lines, committed claims and verdicts in one apply.
     /// An incompatible model is reported after text indexing succeeds.
     /// Failed embeddings leave the words searchable and are retried by identity.
@@ -348,7 +381,10 @@ impl Engine {
         let incompatible = note.is_none()
             && self.embedding_space(owner).await.map_err(unsure)?
                 == EmbeddingSpace::RebuildRequired;
-        let recover = note.is_none() && !incompatible && self.embed.is_some();
+        let recover = Recover {
+            main: note.is_none() && !incompatible && self.embed.is_some(),
+            shadow: note.is_none() && self.shadow_ready(owner).await.map_err(unsure)?,
+        };
         let mut stale = 0;
         loop {
             running(cancel)?;
@@ -388,7 +424,7 @@ impl Engine {
         cancel: &Cancel,
         ended: &[(SourceRef, At)],
         embed_by: Option<Instant>,
-        recover: bool,
+        recover: Recover,
     ) -> Result<Pass, WorkerError> {
         let mark = self.view.mark(owner).await.map_err(unsure)?;
         let previous = self.progress(owner)?;
@@ -484,7 +520,8 @@ impl Engine {
                     })
             });
         }
-        self.index_vectors(&mut batch, cancel, embed_by, embed_by.is_some())
+        let embed = self.embed.as_ref().filter(|_| embed_by.is_some());
+        self.index_vectors(&mut batch, cancel, embed_by, embed)
             .await?;
         running(cancel)?;
         let mut delta = JournalDelta {
@@ -529,16 +566,26 @@ impl Engine {
                 result => result.map_err(unsure)?,
             }
         }
-        let result = if recover {
-            let Some(missing_vectors) = self.recover(owner, batch.upto, cancel).await? else {
-                return Ok(Pass::Raced);
-            };
-            Followed { missing_vectors }
-        } else {
-            Followed {
-                missing_vectors: batch.said.iter().filter(|(_, v)| v.is_empty()).count()
-                    + batch.claims.iter().filter(|(_, _, v)| v.is_empty()).count(),
-            }
+        // Side by side, so that a slow or absent service never holds up the
+        // index that stands in for it.
+        let fill = async |wanted, index| match wanted {
+            true => self.recover(owner, batch.upto, cancel, index).await,
+            false => Ok(Some(0)),
+        };
+        let (main, shadow) = both(
+            fill(recover.main, Index::Main),
+            fill(recover.shadow, Index::Shadow),
+        )
+        .await;
+        let (Some(mut missing_vectors), Some(missing_shadow)) = (main?, shadow?) else {
+            return Ok(Pass::Raced);
+        };
+        if !recover.main {
+            missing_vectors = empty(&batch);
+        }
+        let result = Followed {
+            missing_vectors,
+            missing_shadow,
         };
         if batch.upto == mark
             && batch.fallen.is_empty()
@@ -583,7 +630,7 @@ impl Engine {
         Ok(Pass::Current(result))
     }
 
-    async fn fill(&self, owner: &Owner, batch: &Batch) -> Result<bool, WorkerError> {
+    async fn fill(&self, owner: &Owner, batch: &Batch, index: Index) -> Result<bool, WorkerError> {
         let vectors: Vec<_> = batch
             .said
             .iter()
@@ -606,10 +653,12 @@ impl Engine {
         {
             return Ok(false);
         }
-        self.view
-            .supplement(owner, batch.upto, &[], &vectors)
-            .await
-            .map_err(unsure)
+        match index {
+            Index::Main => self.view.supplement(owner, batch.upto, &[], &vectors),
+            Index::Shadow => self.view.fill_shadow(owner, batch.upto, &vectors),
+        }
+        .await
+        .map_err(unsure)
     }
 
     async fn recover(
@@ -617,16 +666,22 @@ impl Engine {
         owner: &Owner,
         upto: Mark,
         cancel: &Cancel,
+        index: Index,
     ) -> Result<Option<usize>, WorkerError> {
+        let embed = match index {
+            Index::Main => &self.embed,
+            Index::Shadow => &self.shadow,
+        };
         let mut after = None;
         let mut missing = 0;
         loop {
             running(cancel)?;
-            let keys = self
-                .view
-                .missing(owner, after.as_ref(), PAGE)
-                .await
-                .map_err(unsure)?;
+            let keys = match index {
+                Index::Main => self.view.missing(owner, after.as_ref(), PAGE),
+                Index::Shadow => self.view.missing_shadow(owner, after.as_ref(), PAGE),
+            }
+            .await
+            .map_err(unsure)?;
             if keys.is_empty() {
                 break;
             }
@@ -662,13 +717,13 @@ impl Engine {
                     .map(|k| (k.seq, k.claim, vec![]))
                     .collect();
             }
-            self.index_vectors(&mut batch, cancel, None, true).await?;
+            self.index_vectors(&mut batch, cancel, None, embed.as_ref())
+                .await?;
             running(cancel)?;
-            if !self.fill(owner, &batch).await? {
+            if !self.fill(owner, &batch, index).await? {
                 return Ok(None);
             }
-            missing += batch.said.iter().filter(|(_, v)| v.is_empty()).count()
-                + batch.claims.iter().filter(|(_, _, v)| v.is_empty()).count();
+            missing += empty(&batch);
             if keys.len() < PAGE {
                 break;
             }

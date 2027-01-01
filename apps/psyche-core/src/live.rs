@@ -1487,8 +1487,8 @@ impl Backend for App {
                 // Without PostgreSQL the index lives in this process.
                 let attach = |models: &RecallModels| {
                     let index = durable.as_ref()?;
-                    let view = rt.block_on(index.attach(&key.owner, models.embed.as_deref()));
-                    Some(view.map(|view| (index, view)))
+                    let opened = rt.block_on(index.attach(&key.owner, models));
+                    Some(opened.map(|(view, models)| (index, view, models)))
                 };
                 let remote = match &self.models {
                     Some(_) => None,
@@ -1505,7 +1505,7 @@ impl Backend for App {
                     // instead of sending every memory for one of our own.
                     let local = own(None)?;
                     if let Some(Ok(joined)) = attach(&local) {
-                        (models, kept) = (local, Some(Ok(joined)));
+                        kept = Some(Ok(joined));
                     }
                 }
                 let kept = kept.and_then(|kept| {
@@ -1513,7 +1513,9 @@ impl Backend for App {
                     if let Some(cause) = cause {
                         eprintln!("psyche: {cause}. This session builds its own in memory");
                     }
-                    kept.ok()
+                    let (index, view, settled) = kept.ok()?;
+                    models = settled;
+                    Some((index, view))
                 });
                 let view: Arc<dyn View> = match &kept {
                     Some((_, view)) => view.clone(),
@@ -1584,7 +1586,7 @@ impl Backend for App {
                 });
                 // Words are searchable now. Add vectors within a time limit.
                 engine = models.attach(engine);
-                if models.embed.is_some() {
+                if models.embed.is_some() || models.shadow.is_some() {
                     let limit = if options.wait_engines {
                         std::time::Duration::MAX
                     } else {

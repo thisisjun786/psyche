@@ -13,11 +13,15 @@ it and keeps those parts itself.
 | `api` | `Bot`: calls, updates, files and waiting as long as Telegram asks. No error shows the token |
 | `channel` | `Channel` sends through the shared ledger |
 | `route` | Which chat, group or topic a message belongs to, whether it addresses the bot, and the commands of a gateway |
-| `state` | What a gateway keeps over a restart. One folder serves one gateway |
+| `state` | Pending updates and their offset saved together, chat sessions and missing receipts |
 | `text` | Markdown as Telegram shows it, split into messages that fit |
 
 - The Bot API shows no sent messages, so `look_up` cannot tell. A delivery whose answer
-  was lost stays unknown until a person decides.
+  was lost stays unknown until a person decides. Only connection failures before
+  sending and explicit rate limits allow another attempt at a new message.
+- A gateway calls `update_batch` and `State::received` before advancing its offset.
+  It starts work with `State::start`, removes finished updates with `State::complete`
+  and dispatches `State::waiting` when it restarts.
 - Voice messages are bytes here. `Bot::load` fetches a recording and `Bot::speak` sends
   one. The product puts its own `SpeechToText` and `TextToSpeech` from
   [`psys-outlets`](../outlets/README.md) between them.

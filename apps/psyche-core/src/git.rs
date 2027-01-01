@@ -10,11 +10,13 @@ use crate::{
     cli::Exit,
     config,
     database::{self, Database},
+    files,
     program::Failure,
 };
 pub use command::{HELP, execute};
 use psys_storage::{
-    forge::{Caller, Forge, ForgeError, Service},
+    forge::{Caller, Forge, ForgeError, Service, Threshold, folder, lfs_agent},
+    large_files::catalog::Catalog,
     recovery::Ledger,
 };
 use serde::Deserialize;
@@ -23,37 +25,39 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     process::{Output, Stdio},
+    sync::Arc,
 };
+use tokio_postgres::{Client, Config};
 
 /// In the configuration of a working folder: the repository it was cloned from.
 const ORIGIN: &str = "psyche.repository";
+/// Beside it: where its large files are.
+const FILES: &str = "psyche.files";
 
 fn failed(error: impl std::fmt::Display) -> Failure {
     Failure::new(Exit::Failed, error.to_string())
 }
 
-fn home() -> Result<PathBuf, Failure> {
+pub(crate) fn home() -> Result<PathBuf, Failure> {
     let home = config::home().map_err(|cause| Failure::new(Exit::Config, cause))?;
     Ok(std::path::absolute(home)?)
 }
 
 /// What the Git server has to know of the backup settings.
 #[derive(Deserialize)]
-struct Recovery {
-    data: PathBuf,
+pub(crate) struct Recovery {
+    pub data: PathBuf,
     ledger: PathBuf,
     state: PathBuf,
 }
 
-impl Recovery {
-    fn read() -> Result<Option<Self>, Failure> {
-        let Some(path) = env::var_os("PSYCHE_RECOVERY").filter(|path| !path.is_empty()) else {
-            return Ok(None);
-        };
-        let wrong = || Failure::new(Exit::Config, "PSYCHE_RECOVERY cannot be read");
-        let text = fs::read(path).map_err(|_| wrong())?;
-        serde_json::from_slice(&text).map(Some).map_err(|_| wrong())
-    }
+pub(crate) fn recovery() -> Result<Option<Recovery>, Failure> {
+    let Some(path) = env::var_os("PSYCHE_RECOVERY").filter(|path| !path.is_empty()) else {
+        return Ok(None);
+    };
+    let wrong = || Failure::new(Exit::Config, "PSYCHE_RECOVERY cannot be read");
+    let text = fs::read(path).map_err(|_| wrong())?;
+    serde_json::from_slice(&text).map(Some).map_err(|_| wrong())
 }
 
 /// The folder of the repositories below the live data that is backed up. What
@@ -95,24 +99,32 @@ pub fn backed_up(data: &Path) -> Result<PathBuf, Failure> {
 /// Whether this installation has repositories. It makes none.
 pub(crate) fn in_use() -> bool {
     let there = |folder: PathBuf| folder.join("git").is_dir();
-    home().is_ok_and(there)
-        || Recovery::read().is_ok_and(|set| set.is_some_and(|set| there(set.data)))
+    home().is_ok_and(there) || recovery().is_ok_and(|set| set.is_some_and(|set| there(set.data)))
+}
+
+/// The database that the settings name, or the managed one.
+pub(crate) async fn database() -> Result<(Database, Config), Failure> {
+    let invalid = |_| Failure::new(Exit::Config, database::INVALID);
+    let setting = match env::var_os(database::SETTING) {
+        Some(text) => text.into_string().map_err(invalid)?,
+        None => database::MANAGED.into(),
+    };
+    let database = Database::open(&setting).await?;
+    let config = Database::config(database.address())?;
+    Ok((database, config))
 }
 
 /// The repositories, with the hold that keeps their database running.
 pub(crate) struct Server {
     pub service: Service,
+    catalog: Arc<Catalog>,
+    config: Config,
     _database: Database,
 }
 
 impl Server {
     pub async fn open() -> Result<Self, Failure> {
-        let invalid = |_| Failure::new(Exit::Config, database::INVALID);
-        let setting = match env::var_os(database::SETTING) {
-            Some(text) => text.into_string().map_err(invalid)?,
-            None => database::MANAGED.into(),
-        };
-        let forge = match Recovery::read()? {
+        let forge = match recovery()? {
             None => Forge::open(home()?.join("git"), None),
             Some(set) => {
                 let checkpoint = set.state.join("checkpoint");
@@ -124,12 +136,47 @@ impl Server {
                 Forge::open(backed_up(&set.data)?, log)
             }
         };
-        let database = Database::open(&setting).await?;
-        let config = Database::config(database.address())?;
+        let (database, config) = database().await?;
+        let catalog = files::catalog(&config).await?;
+        let forge = forge.with_large_files(catalog.clone(), Threshold::default());
         Ok(Self {
-            service: Service::open(forge, config).await.map_err(failed)?,
+            service: Service::open(forge, config.clone()).await.map_err(failed)?,
+            catalog,
+            config,
             _database: database,
         })
+    }
+
+    /// Remove large files that nobody holds any more, while this serves.
+    pub fn tidy(&self) {
+        let (config, catalog) = (self.config.clone(), self.catalog.clone());
+        tokio::spawn(async move { files::tidy(&config, &catalog).await });
+    }
+
+    /// Make a copy with the large files themselves, where new ones become
+    /// pointers as soon as Git takes them.
+    async fn copy(
+        &self,
+        db: &mut Client,
+        repo: &str,
+        branch: Option<&str>,
+        folder: &Path,
+    ) -> Result<(), ForgeError> {
+        let forge = &self.service.forge;
+        forge.clone_into(db, repo, branch, folder).await?;
+        large(folder).await?;
+        // Git saw the pointers. It forgets what it saw and looks again, and finds
+        // that the files stand for them. What is to be committed stays the commit,
+        // also where another filter would make something else of a file.
+        git(folder, &["read-tree", "HEAD"]).await?;
+        let _ = run(folder, &["update-index", "-q", "--refresh"]).await;
+        let lfs = ["config", "--get-regexp", r"^filter\.lfs\.(clean|process)$"];
+        if git(folder, &lfs).await.is_ok() {
+            // For a person without Git LFS its pointers stay. So do those of
+            // files that the repository came without.
+            let _ = run(folder, &["lfs", "pull"]).await;
+        }
+        Ok(())
     }
 
     /// Make a working folder, or bring the `origin` branches of one that was made
@@ -145,8 +192,7 @@ impl Server {
             if let Some(parent) = folder.parent() {
                 fs::create_dir_all(parent)?;
             }
-            let forge = &self.service.forge;
-            forge.clone_into(&mut db, repo, branch, folder).await?;
+            self.copy(&mut db, repo, branch, folder).await?;
             git(folder, &["config", ORIGIN, repo]).await?;
         } else if origin(folder).await.as_deref() == Some(repo) {
             let source = self.service.forge.folder(&mut db, repo).await?;
@@ -155,6 +201,7 @@ impl Server {
             let heads = "+refs/heads/*:refs/remotes/origin/*";
             let source = source.to_string_lossy();
             git(folder, &[&args[..], &[&source, heads]].concat()).await?;
+            large(folder).await?;
         } else {
             let why = format!("{} is there and is no clone of {repo}", folder.display());
             return Err(ForgeError::Conflict(why));
@@ -196,6 +243,28 @@ impl Server {
         }
         Ok(json!({ "repo": repo, "branch": branch, "commit": commit }))
     }
+}
+
+/// Let Git in this folder keep large files out of the history.
+async fn large(folder: &Path) -> Result<(), ForgeError> {
+    let invalid = |Failure(_, why)| ForgeError::Invalid(why);
+    let data = files::folder().map_err(invalid)?;
+    let data = std::path::absolute(data)?;
+    git(folder, &["config", FILES, &data.to_string_lossy()]).await?;
+    folder::prepare(folder, &filter()?)?;
+    let program = env::current_exe()?;
+    Ok(lfs_agent::prepare(
+        folder,
+        &program.to_string_lossy(),
+        "git lfs-agent",
+    )?)
+}
+
+/// The command of this program that Git runs as its filter.
+pub(crate) fn filter() -> std::io::Result<String> {
+    let program = env::current_exe()?;
+    let program = program.to_string_lossy().replace('\'', r"'\''");
+    Ok(format!("'{program}' git filter"))
 }
 
 async fn origin(folder: &Path) -> Option<String> {

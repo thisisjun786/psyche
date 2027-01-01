@@ -3,6 +3,8 @@
 //! another computer, a backup and an optional counterpart elsewhere.
 #[path = "support/computer.rs"]
 mod computer;
+#[path = "git/large.rs"]
+mod large;
 #[path = "stop_work/rpc.rs"]
 #[expect(dead_code)]
 mod rpc;
@@ -50,7 +52,7 @@ impl Computer {
     }
 
     /// Change files of a working folder and commit them.
-    fn commit(&self, folder: &str, name: &str, text: &str) -> String {
+    fn commit(&self, folder: &str, name: &str, text: impl AsRef<[u8]>) -> String {
         let made = self.made.get() + 1;
         self.made.set(made);
         fs::write(self.at(folder).join(name), text).unwrap();

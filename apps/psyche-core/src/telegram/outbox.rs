@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Everything sent to one chat, in order. Telegram's limits and a lost
-//! connection only delay this task, never the conversation behind it.
+//! Everything sent to one chat, in order. A lost receipt never repeats a send.
 use super::{
     Gateway,
     api::{Backoff, Bot, Error},
@@ -28,6 +27,8 @@ const TYPING_EVERY: Duration = Duration::from_millis(4500);
 const QUESTION: usize = text::LIMIT - 96;
 
 pub enum Out {
+    /// Someone addressed this chat. Report an earlier unknown outcome once.
+    Contact,
     /// Markdown from the model or the gateway.
     Say(String),
     /// An answer to say aloud. What speech cannot carry comes as text.
@@ -66,6 +67,8 @@ struct Outbox {
     bubble: Option<(i64, String)>,
     wanted: Option<String>,
     next_edit: Instant,
+    /// No message ID to edit. Wait for the next run instead of creating a duplicate.
+    progress_unknown: bool,
 }
 
 fn with(mut place: Value, more: Value) -> Value {
@@ -84,6 +87,7 @@ pub async fn run(gateway: Arc<Gateway>, scope: Scope, mut queue: UnboundedReceiv
         bubble: None,
         wanted: None,
         next_edit: Instant::now(),
+        progress_unknown: false,
     };
     let mut typing = false;
     let mut next_typing = Instant::now();
@@ -122,11 +126,26 @@ pub async fn run(gateway: Arc<Gateway>, scope: Scope, mut queue: UnboundedReceiv
 
 impl Outbox {
     fn stale(&self) -> bool {
-        self.wanted.is_some() && self.wanted.as_ref() != self.bubble.as_ref().map(|(_, text)| text)
+        !self.progress_unknown
+            && self.wanted.is_some()
+            && self.wanted.as_ref() != self.bubble.as_ref().map(|(_, text)| text)
     }
 
     async fn send(&mut self, out: Out) {
         match out {
+            Out::Contact => {
+                if self.mark(false) {
+                    // A lost notice must not generate another copy of itself.
+                    let notice = json!({
+                        "text": "I could not confirm delivery of an earlier message. I did not send it again.",
+                        "disable_notification": true,
+                    });
+                    let arguments = with(self.scope.place(), notice);
+                    if let Err(error) = self.bot.deliver("sendMessage", &arguments).await {
+                        self.bot.log(&format!("delivery notice: {error}"));
+                    }
+                }
+            }
             Out::Say(markdown) | Out::Speak(markdown) => {
                 for part in text::chunks(&markdown, text::LIMIT) {
                     self.post(&part, json!({})).await;
@@ -146,6 +165,7 @@ impl Outbox {
             }
             Out::Progress(None) => {
                 self.wanted = None;
+                self.progress_unknown = false;
                 if let Some((id, _)) = self.bubble.take() {
                     self.refused("deleteMessage", json!({"message_id": id}))
                         .await;
@@ -161,8 +181,32 @@ impl Outbox {
         }
     }
 
-    /// Say an answer aloud. It comes as text if that fails, or if the gateway stops
-    /// meanwhile, so no answer is lost.
+    /// Before the first attempt, leave a marker that survives even a process
+    /// crash. A later success must not erase an earlier missing receipt.
+    fn mark(&self, on: bool) -> bool {
+        self.gateway
+            .state()
+            .set_unconfirmed(self.scope, on)
+            .unwrap_or_else(|error| {
+                self.bot
+                    .log(&format!("cannot record Telegram delivery: {error}"));
+                false
+            })
+    }
+
+    async fn tracked<T>(&self, send: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
+        let armed = self.mark(true);
+        let result = send.await;
+        if result.as_ref().is_err_and(Error::unknown) {
+            self.bot.log("Telegram delivery unknown. Not sending again");
+        } else if armed {
+            self.mark(false);
+        }
+        result
+    }
+
+    /// A failed recording can fall back to text. Once the upload starts,
+    /// only a definite refusal permits that fallback.
     async fn speak(
         &mut self,
         answer: String,
@@ -177,31 +221,36 @@ impl Outbox {
             self.send(Out::Say(answer.clone())).await;
         }
         let gateway = self.gateway.clone();
-        let place = self.scope.place();
-        let said = async {
-            let clip = match gateway.voice.say(&words).await {
-                Some(Ok(clip)) => clip,
-                Some(Err(cause)) => return Err(cause.to_string()),
-                None => return Err("There is no speech service".into()),
-            };
-            loop {
-                match gateway.bot.speak(&place, &clip.bytes).await {
-                    Err(Error::Wait(time)) => tokio::time::sleep(time).await,
-                    // It may have arrived. An answer that comes twice is better
-                    // than a lost one.
-                    done => return done.map_err(|error| error.to_string()),
-                }
-            }
-        };
-        let mut said = std::pin::pin!(said);
-        let done = loop {
+        let recording = gateway.voice.say(&words);
+        let mut recording = std::pin::pin!(recording);
+        let clip = loop {
             tokio::select! {
-                done = &mut said => break done,
+                done = &mut recording => break match done {
+                    Some(Ok(clip)) => Ok(clip),
+                    Some(Err(cause)) => Err(cause.to_string()),
+                    None => Err("There is no speech service".into()),
+                },
                 out = queue.recv() => match out {
                     Some(out) => early.push_back(out),
                     None => break Err("the gateway is stopping".into()),
                 },
             }
+        };
+        let done = match clip {
+            Ok(clip) => {
+                let place = self.scope.place();
+                let mut pause = Backoff::default();
+                loop {
+                    match self.tracked(gateway.bot.speak(&place, &clip.bytes)).await {
+                        Err(error) if error.unknown() => return,
+                        Err(error @ (Error::Wait(_) | Error::Network(_))) => {
+                            tokio::time::sleep(pause.after(&error)).await
+                        }
+                        done => break done.map_err(|error| error.to_string()),
+                    }
+                }
+            }
+            Err(cause) => Err(cause),
         };
         if let Err(cause) = done {
             self.bot
@@ -219,7 +268,13 @@ impl Outbox {
     /// Deliver and log a refusal.
     async fn refused(&self, method: &str, arguments: Value) -> Option<Value> {
         let arguments = with(self.scope.place(), arguments);
-        match self.bot.deliver(method, &arguments).await {
+        let send = self.bot.deliver(method, &arguments);
+        let result = if method == "sendMessage" {
+            self.tracked(send).await
+        } else {
+            send.await
+        };
+        match result {
             Ok(result) => Some(result),
             Err(error) => {
                 self.bot.log(&format!("{method}: {error}"));
@@ -228,16 +283,19 @@ impl Outbox {
         }
     }
 
-    /// Plain text through the shared messenger contract. The conversation is still
-    /// open here, so an unclear result is sent again: a note that appears twice is
-    /// better than a lost one. A message that must not repeat belongs in the ledger.
+    /// Only refusals with a retry time can be repeated.
     async fn note(&self, text: String) {
         let channel = Channel(self.bot.clone());
         let mut message = Outbound::text(self.scope.address(), text);
         message.silent = true;
         let mut pause = Backoff::default();
         loop {
-            let wait = match channel.send("", &message).await {
+            let armed = self.mark(true);
+            let sent = channel.send("", &message).await;
+            if armed && !matches!(sent, Sent::Unknown { .. }) {
+                self.mark(false);
+            }
+            let wait = match sent {
                 Sent::Delivered(_) => return,
                 Sent::Refused {
                     reason,
@@ -250,7 +308,11 @@ impl Outbox {
                     retry_after_ms: Some(after),
                     ..
                 } => Duration::from_millis(after).max(pause.longer()),
-                Sent::Unknown { .. } => pause.longer(),
+                Sent::Unknown { reason } => {
+                    self.bot
+                        .log(&format!("sendMessage: delivery unknown: {reason}"));
+                    return;
+                }
             };
             tokio::time::sleep(wait).await;
         }
@@ -264,7 +326,10 @@ impl Outbox {
         if !html.is_empty() {
             let styled = with(more.clone(), json!({"text": html, "parse_mode": "HTML"}));
             let arguments = with(self.scope.place(), styled);
-            match self.bot.deliver("sendMessage", &arguments).await {
+            match self
+                .tracked(self.bot.deliver("sendMessage", &arguments))
+                .await
+            {
                 Ok(sent) => return sent["message_id"].as_i64(),
                 Err(Error::Refused(400, _)) => {}
                 Err(error) => {
@@ -286,7 +351,7 @@ impl Outbox {
         }
     }
 
-    /// One attempt. The next progress replaces a lost one.
+    /// If creation was uncertain, there is no ID we can safely edit.
     async fn show_progress(&mut self) {
         self.next_edit = Instant::now() + EDIT_EVERY;
         let Some(wanted) = self.wanted.clone() else {
@@ -298,13 +363,20 @@ impl Outbox {
             None => ("sendMessage", json!({"disable_notification": true})),
         };
         let arguments = with(self.scope.place(), with(shown, more));
-        match self.bot.call(method, &arguments).await {
+        let send = self.bot.call(method, &arguments);
+        let result = if self.bubble.is_none() {
+            self.tracked(send).await
+        } else {
+            send.await
+        };
+        match result {
             Ok(sent) => {
                 let sent = sent["message_id"].as_i64();
                 let id = self.bubble.as_ref().map(|(id, _)| *id).or(sent);
                 self.bubble = id.map(|id| (id, wanted));
             }
             Err(Error::Wait(time)) => self.next_edit = Instant::now() + time,
+            Err(error) if self.bubble.is_none() && error.unknown() => self.progress_unknown = true,
             Err(Error::Network(_)) => self.next_edit = Instant::now() + 4 * EDIT_EVERY,
             Err(Error::Refused(..)) => {
                 // Unchanged, or someone deleted it. Do not insist on this text.
@@ -330,7 +402,10 @@ impl Outbox {
             let mut pause = super::api::Backoff::default();
             let place = self.scope.place();
             loop {
-                match self.bot.upload(&place, "action.json", &file).await {
+                match self
+                    .tracked(self.bot.upload(&place, "action.json", &file))
+                    .await
+                {
                     Ok(()) => break,
                     Err(error @ Error::Wait(_)) => tokio::time::sleep(pause.after(&error)).await,
                     Err(error) => {

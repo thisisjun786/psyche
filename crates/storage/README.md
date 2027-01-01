@@ -125,11 +125,13 @@ between the two kinds of store:
 - **Signed addresses.** `large_files::transfer::Transfers` signs one object, size,
   type and direction for an hour. The router answers ranges with 206 and sends
   `nosniff` and a `sandbox` policy, so a stored page cannot act as the host.
-  The host mounts the router and decides who gets an address. Psyche Core does
-  not mount it yet.
+  The host mounts the router and decides who gets an address. `Transfers::reached`
+  takes the name and the tunnel by which a client came, and `transfer::open` and
+  `transfer::send` are its side. The [Git server](#the-git-server) mounts it.
 - **Inputs of a job.** `large_files::input::InputCache` gives a worker a stream or a
   staged file. Jobs that ask together share one download. The least recently used
-  file makes room, never one in use. The job queue does not call it yet.
+  file makes room, never one in use. `psyche fleet`
+  brings the files of a job this way.
 
 ### Large files in Git
 
@@ -145,9 +147,18 @@ size <bytes>
 
 `read`, `show` and `clone_into` return the file itself. A push uploads the files
 first and is refused if one is missing. Files that are read and written on the
-[Git server](#the-git-server) follow the same rule, up to 100 MiB at once. A Git
-client that fetches from the server gets the pointer. Standard Git LFS pointers are also
-recognized and keep their own form.
+[Git server](#the-git-server) follow the same rule, up to 100 MiB at once.
+
+An ordinary Git client gets the pointer. In a folder that `forge::folder::prepare`
+set up, Git runs `forge::folder::filter` in the program of the host instead. The
+person or job works with the file, and `git add` makes the pointer. New bytes wait
+in the Git data of the folder until `take` brings them to the store, or go to the server of
+another computer at once.
+
+The server also answers the batch interface of standard Git LFS, so `git lfs` keeps
+its bytes in the same store. Its pointers keep their own form. In a folder that
+`forge::lfs_agent::prepare` set up, its client gets every version from the store
+without a server, through `forge::lfs_agent::answer` in the program of the host.
 
 ## Move a job to another computer
 
@@ -364,7 +375,7 @@ holds every branch and tag, and a restore brings each commit back under its own 
 To remove a file, delete it: `delete` takes that one file off the branch, and `restore` can bring it back.
 `checkout` and `write_from` are for a core that writes quotations itself. `write_from` refuses a source that is gone.
 
-Keep the folder, the ledger and the archives out of reach of agents. Git LFS objects are not served yet.
+Keep the folder, the ledger and the archives out of reach of agents.
 [`with_large_files`](#large-files-in-git) keeps large files out of the history. To sync with GitHub or another host, use the separate
 [`psys-git-sync`](../git-sync/README.md).
 

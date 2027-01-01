@@ -94,6 +94,13 @@ fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Gateway {
+    fn complete(&self, id: i64) {
+        if let Err(error) = self.state().complete(id) {
+            self.bot
+                .log(&format!("cannot finish Telegram update {id}: {error}"));
+        }
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         lock(&self.state)
     }
@@ -242,6 +249,8 @@ async fn serve(
     let mut signals = Signals::new()?;
     let chats = Arc::new(Mutex::new(Chats {
         gateway: gateway.clone(),
+        allowed: allowed.clone(),
+        me: None,
         open: HashMap::new(),
         workers: JoinSet::new(),
     }));
@@ -265,7 +274,7 @@ async fn serve(
     };
     let mut reports = std::pin::pin!(reports);
     let mut waiting = true;
-    let mut polling = std::pin::pin!(poll(&gateway, allowed, &chats));
+    let mut polling = std::pin::pin!(poll(&gateway, &chats));
     let ended = loop {
         tokio::select! {
             exit = signals.next() => break Ok(exit),
@@ -304,7 +313,7 @@ fn refused(error: &Error) -> Failure {
 }
 
 /// Runs until Telegram refuses the bot itself.
-async fn poll(gateway: &Gateway, allowed: &BTreeSet<i64>, chats: &Mutex<Chats>) -> Failure {
+async fn poll(gateway: &Gateway, chats: &Mutex<Chats>) -> Failure {
     let bot = &gateway.bot;
     let mut pause = Backoff::default();
     let me = loop {
@@ -322,6 +331,13 @@ async fn poll(gateway: &Gateway, allowed: &BTreeSet<i64>, chats: &Mutex<Chats>) 
         return Failure::new(Exit::Failed, "Telegram sent an unreadable answer");
     };
     gateway.state().serve(me.id);
+    let users = {
+        let mut chats = lock(chats);
+        chats.me = Some(me.clone());
+        let waiting = gateway.state().waiting();
+        chats.dispatch(waiting);
+        chats.allowed.len()
+    };
     gateway.ready.notify_one();
     let menu: Vec<Value> = route::MENU
         .iter()
@@ -333,14 +349,17 @@ async fn poll(gateway: &Gateway, allowed: &BTreeSet<i64>, chats: &Mutex<Chats>) 
     bot.log(&format!(
         "@{} is ready for {} user(s) in {}",
         me.username,
-        allowed.len(),
+        users,
         gateway.folder.display()
     ));
 
     pause.reset();
     loop {
         let offset = gateway.state().offset();
-        let updates = match bot.updates(offset).await {
+        let response = bot.update_batch(offset).await;
+        // A worker may have exited even if this poll returned no new messages.
+        lock(chats).recover();
+        let updates = match response {
             Ok(updates) => updates,
             Err(error @ Error::Refused(401 | 404, _)) => return refused(&error),
             Err(error) => {
@@ -357,20 +376,11 @@ async fn poll(gateway: &Gateway, allowed: &BTreeSet<i64>, chats: &Mutex<Chats>) 
             }
         };
         pause.reset();
-        let Some(last) = updates.iter().map(|(number, _)| *number).max() else {
-            continue;
-        };
-        let received = gateway.state().received(last);
+        let received = lock(chats).receive(updates);
         if let Err(error) = received {
-            // Acting now could repeat the messages after a restart.
+            // Neither dispatch nor acknowledge a batch we could lose.
             bot.log(&format!("cannot write telegram/state.json: {error}"));
             tokio::time::sleep(FLUSH).await;
-            continue;
-        }
-        for (_, update) in updates {
-            if let Some((scope, message)) = update.and_then(|update| admit(update, allowed, &me)) {
-                lock(chats).deliver(scope, message);
-            }
         }
     }
 }
@@ -417,31 +427,106 @@ fn admit(update: Update, allowed: &BTreeSet<i64>, me: &User) -> Option<(Scope, I
     if message.sticker.is_some() {
         return Some((scope, Inbound::Sticker));
     }
-    (!text.is_empty()).then_some((scope, Inbound::Text(text)))
+    (!text.is_empty()).then_some((scope, Inbound::Text(route::Command::read(&text))))
 }
 
 struct Chats {
     gateway: Arc<Gateway>,
-    open: HashMap<Scope, UnboundedSender<Inbound>>,
+    allowed: BTreeSet<i64>,
+    me: Option<User>,
+    open: HashMap<Scope, UnboundedSender<(Option<i64>, Inbound)>>,
     workers: JoinSet<()>,
 }
 
 impl Chats {
-    fn deliver(&mut self, scope: Scope, message: Inbound) {
-        let mut message = Some(message);
-        if let Some(worker) = self.open.get(&scope) {
-            message = message.and_then(|message| worker.send(message).err().map(|lost| lost.0));
+    fn receive(&mut self, updates: Vec<Value>) -> io::Result<()> {
+        let batch = self.gateway.state().received(updates)?;
+        self.dispatch(batch);
+        Ok(())
+    }
+
+    fn admitted(&self, raw: Value) -> Option<(Scope, Inbound)> {
+        admit(
+            serde_json::from_value(raw).ok()?,
+            &self.allowed,
+            self.me.as_ref()?,
+        )
+    }
+
+    fn dispatch(&mut self, batch: Vec<(i64, Value)>) {
+        for (id, raw) in batch {
+            if let Some((scope, message)) = self.admitted(raw) {
+                self.deliver(scope, Some(id), message);
+            } else {
+                self.gateway.complete(id);
+            }
         }
-        // The first message, or the worker failed.
-        if let Some(message) = message {
-            let (inbox, inbound) = unbounded_channel();
-            let _ = inbox.send(message);
-            self.open.insert(scope, inbox);
-            self.workers
-                .spawn(chat::run(self.gateway.clone(), scope, inbound));
+    }
+
+    fn recover(&mut self) {
+        let closed: Vec<_> = self
+            .open
+            .iter()
+            .filter_map(|(&scope, worker)| worker.is_closed().then_some(scope))
+            .collect();
+        for scope in closed {
+            self.open_worker(scope, None);
         }
         while self.workers.try_join_next().is_some() {}
     }
+
+    fn deliver(&mut self, scope: Scope, id: Option<i64>, message: Inbound) {
+        let entry = match self.open.get(&scope) {
+            Some(worker) => match worker.send((id, message)) {
+                Ok(()) => return,
+                Err(lost) => lost.0,
+            },
+            None => (id, message),
+        };
+        self.open_worker(scope, Some(entry));
+    }
+
+    fn open_worker(&mut self, scope: Scope, next: Option<(Option<i64>, Inbound)>) {
+        let (inbox, inbound) = unbounded_channel();
+        if self.open.contains_key(&scope) {
+            // Restore only earlier messages owned by the failed worker. The
+            // remainder of this same batch is still being dispatched in order.
+            let before = next.as_ref().and_then(|(id, _)| *id);
+            let waiting = self.gateway.state().waiting();
+            for (id, raw) in waiting {
+                if before.is_some_and(|limit| id >= limit) {
+                    break;
+                }
+                if let Some((target, message)) = self.admitted(raw)
+                    && target == scope
+                {
+                    let _ = inbox.send((Some(id), message));
+                }
+            }
+        }
+        if let Some(entry) = next {
+            let _ = inbox.send(entry);
+        }
+        self.open.insert(scope, inbox);
+        self.workers
+            .spawn(chat::run(self.gateway.clone(), scope, inbound));
+    }
+}
+
+#[cfg(test)]
+fn test_gateway(folder: PathBuf, state: State) -> Arc<Gateway> {
+    Arc::new(Gateway {
+        bot: Arc::new(Bot::new("http://127.0.0.1:0", "12345:test-only_KEY").unwrap()),
+        voice: crate::voice::Voice::open(|_| None, |_| {}),
+        state: Mutex::new(state),
+        program: PathBuf::new(),
+        folder: folder.clone(),
+        sessions: folder.join("sessions"),
+        incoming: folder.join("incoming"),
+        paths: vec![],
+        idle: Duration::from_secs(600),
+        ready: tokio::sync::Notify::new(),
+    })
 }
 
 #[cfg(test)]
@@ -487,6 +572,53 @@ mod tests {
         ] {
             assert!(read(args, Some("3")).is_err());
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn replacing_a_worker_recovers_only_its_unstarted_messages() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = State::open(root.path()).unwrap();
+        let update = |id, chat, text| {
+            json!({"update_id":id,"message":{
+                "chat":{"id":chat,"type":"private"},"from":{"id":5},"text":text
+            }})
+        };
+        state
+            .received(vec![
+                update(40, 5, "/help"),
+                update(41, 5, "/sethome"),
+                update(42, 7, "/sethome"),
+                update(43, 5, "/help"),
+            ])
+            .unwrap();
+        assert!(state.start(40, &[]).unwrap());
+        let gateway = test_gateway(root.path().into(), state);
+        let scope = Scope::Private(5);
+        let (closed, receiver) = unbounded_channel();
+        drop(receiver);
+        let mut chats = Chats {
+            gateway: gateway.clone(),
+            allowed: BTreeSet::from([5]),
+            me: Some(User {
+                id: 9,
+                username: "plum_bot".into(),
+            }),
+            open: HashMap::from([(scope, closed)]),
+            workers: JoinSet::new(),
+        };
+        chats.deliver(scope, Some(43), Inbound::Text(route::Command::Help));
+        chats.open.clear();
+        chats.workers.join_next().await.unwrap().unwrap();
+        let state = gateway.state();
+        assert_eq!(state.home(), Some(scope));
+        assert_eq!(
+            state
+                .waiting()
+                .iter()
+                .map(|(id, _)| *id)
+                .collect::<Vec<_>>(),
+            [42]
+        );
     }
 
     #[test]

@@ -2,11 +2,13 @@
 //! Files too large for the history. A worktree commits a pointer in their place
 //! and keeps the bytes beside it until a push brings them to the large-file store.
 use super::{
-    Error, Forge, ForgeError, Result, command, git, invalid,
+    Error, Forge, ForgeError, Result, command,
+    folder::Beside,
+    git, invalid,
     pointer::{self, Pointer},
 };
 use crate::large_files::{
-    Bucket, LARGEST, Sha256, StoreError,
+    Bucket, LARGEST, LargeFilesError, Sha256, StoreError,
     catalog::{About, Catalog, CatalogError, Holder, Kind, pieces},
 };
 use std::{
@@ -50,7 +52,7 @@ pub(super) struct Large {
 }
 
 impl Large {
-    fn holder(repo: &str) -> Holder<'_> {
+    pub fn holder(repo: &str) -> Holder<'_> {
         // A repository belongs to the installation, as the catalog of the Forge does.
         Holder {
             kind: Kind::Forge,
@@ -59,19 +61,42 @@ impl Large {
         }
     }
 
-    /// Bring the staged bytes that this history points to into the store.
-    pub async fn bring(&self, dir: &Path, staged: &Staged) -> Result<()> {
-        for (sha256, size) in pointed(dir).await? {
-            if let Some(path) = staged.find(&sha256) {
-                let file = tokio::fs::File::open(path).await?;
+    /// Bring what `find` has of the bytes that this history points to into the
+    /// store. Returns what was brought.
+    pub async fn bring(
+        &self,
+        repo: &str,
+        dir: &Path,
+        find: impl Fn(&Pointer) -> Option<PathBuf>,
+    ) -> Result<Vec<(Sha256, PathBuf)>> {
+        let held = self.catalog.held(Self::holder(repo)).await?;
+        let mut brought = Vec::new();
+        for pointer in pointed(dir).await? {
+            let sha256 = pointer.named()?;
+            let Some(path) = find(&pointer) else { continue };
+            if held.get(&sha256) != Some(&pointer.size) {
+                let file = tokio::fs::File::open(&path).await?;
                 let files = self.catalog.files();
                 files
-                    .store(Bucket::Files, &sha256, size, file)
+                    .store(Bucket::Files, &sha256, pointer.size, file)
                     .await
                     .map_err(mismatch)?;
             }
+            brought.push((sha256, path));
         }
-        Ok(())
+        Ok(brought)
+    }
+
+    async fn has(&self, (sha256, size): &(Sha256, u64)) -> Result<bool> {
+        match self
+            .catalog
+            .files()
+            .holds(Bucket::Files, sha256, *size)
+            .await
+        {
+            Err(LargeFilesError::SizeMismatch) => Ok(false),
+            found => Ok(found?),
+        }
     }
 
     /// Keep the bytes of one file and return the pointer that stands for it.
@@ -83,10 +108,9 @@ impl Large {
 
     /// The bytes behind a pointer, from the store.
     pub async fn read(&self, pointer: &Pointer, out: &mut tokio::fs::File) -> Result<()> {
-        let (sha256, size) = pointer.stored().ok_or_else(invalid)?;
         let files = self.catalog.files();
         files
-            .read_into(Bucket::Files, &sha256, size, out)
+            .read_into(Bucket::Files, &pointer.named()?, pointer.size, out)
             .await
             .map_err(mismatch)?;
         out.flush().await?;
@@ -103,14 +127,14 @@ fn mismatch(error: StoreError) -> Error {
     }
 }
 
-/// Every object of our own that any blob of this repository points to.
-async fn pointed(dir: &Path) -> Result<Vec<(Sha256, u64)>> {
+/// Every pointer that any blob of this repository is.
+async fn pointed(dir: &Path) -> Result<Vec<Pointer>> {
     let dir = dir.to_owned();
     let found = tokio::task::spawn_blocking(move || look(&dir)).await;
     found.map_err(io::Error::from)?
 }
 
-fn look(dir: &Path) -> Result<Vec<(Sha256, u64)>> {
+fn look(dir: &Path) -> Result<Vec<Pointer>> {
     let all = [
         "cat-file",
         "--batch-all-objects",
@@ -125,14 +149,14 @@ fn look(dir: &Path) -> Result<Vec<(Sha256, u64)>> {
         },
         &[&all],
     )?;
-    Ok(found.iter().filter_map(Pointer::stored).collect())
+    Ok(found.into_iter().collect())
 }
 
-/// The bytes of large files that a worktree wrote and has not pushed.
+/// The bytes of large files that a folder wrote and has not pushed.
 pub(super) struct Staged(pub PathBuf);
 
 impl Staged {
-    fn find(&self, sha256: &Sha256) -> Option<PathBuf> {
+    pub fn find(&self, sha256: &Sha256) -> Option<PathBuf> {
         let path = self.0.join(sha256.to_string());
         path.is_file().then_some(path)
     }
@@ -142,12 +166,22 @@ impl Staged {
         found.map(fs::File::open).transpose()
     }
 
-    /// Copy the bytes in, piece by piece, and name them by their hash.
-    pub fn add(&self, mut bytes: impl Read) -> Result<Pointer> {
-        use sha2::Digest as _;
+    /// Copy the bytes in, piece by piece, and name them by their hash. Also says
+    /// whether they are new here.
+    pub fn add(&self, bytes: impl Read) -> Result<(Pointer, bool)> {
         fs::create_dir_all(&self.0)?;
-        let partial = self.0.join("partial");
-        let mut file = fs::File::create(&partial)?;
+        // Another Git can work in the same folder.
+        let partial = self.0.join(format!("partial-{}", uuid::Uuid::new_v4()));
+        let added = self.copy(bytes, &partial);
+        if added.is_err() {
+            let _ = fs::remove_file(partial);
+        }
+        added
+    }
+
+    fn copy(&self, mut bytes: impl Read, partial: &Path) -> Result<(Pointer, bool)> {
+        use sha2::Digest as _;
+        let mut file = fs::File::create_new(partial)?;
         let (mut hasher, mut size) = (sha2::Sha256::new(), 0);
         let mut chunk = vec![0; crate::large_files::CHUNK];
         loop {
@@ -163,8 +197,9 @@ impl Staged {
             file.write_all(&chunk[..read])?;
         }
         let sha256 = Sha256(hasher.finalize().into());
+        let new = self.find(&sha256).is_none();
         fs::rename(partial, self.0.join(sha256.to_string()))?;
-        Ok(Pointer::own(&sha256, size))
+        Ok((Pointer::own(&sha256, size), new))
     }
 }
 
@@ -183,10 +218,22 @@ impl Forge {
         let Some(large) = &self.large else {
             return Ok(());
         };
-        let objects = pointed(dir).await?;
-        let held = large
-            .catalog
-            .record(Large::holder(repo), About::default(), &objects);
+        let holder = Large::holder(repo);
+        let known = large.catalog.held(holder).await.map_err(Error::from)?;
+        let mut objects = Vec::new();
+        for pointer in pointed(dir).await? {
+            let object = (pointer.named()?, pointer.size);
+            if known.get(&object.0) == Some(&object.1) {
+                continue;
+            }
+            // Git LFS files of a repository that came from elsewhere can be there
+            // alone. What its client sent to this server is in the store.
+            if pointer.stored().is_none() && !large.has(&object).await? {
+                continue;
+            }
+            objects.push(object);
+        }
+        let held = large.catalog.record(holder, About::default(), &objects);
         held.await.map_err(|error| match error {
             CatalogError::Bytes(StoreError::Missing(sha256)) => {
                 ForgeError::Invalid(format!("the large-file store has no file {sha256}"))
@@ -206,13 +253,44 @@ impl Forge {
         let sql = "SELECT generation FROM psyche_forge.repositories WHERE name=$1 FOR UPDATE";
         let id: uuid::Uuid = tx.query_one(sql, &[&repo]).await?.try_get(0)?;
         let objects = pointed(&self.root.join(id.to_string())).await?;
-        let live: Vec<_> = objects.into_iter().map(|(sha256, _)| sha256).collect();
-        large.catalog.keep(Large::holder(repo), &live).await?;
+        let live: Result<Vec<_>> = objects.iter().map(Pointer::named).collect();
+        large.catalog.keep(Large::holder(repo), &live?).await?;
         tx.commit().await?;
         Ok(())
     }
 
-    /// Put the bytes in place of the pointers that a fresh checkout holds.
+    /// Bring the bytes that a person's folder has beside its commits. Hand the
+    /// answer to [`Self::brought`] once the history points to them.
+    pub(super) async fn bring(&self, repo: &str, from: &Path) -> Result<Vec<(Sha256, PathBuf)>> {
+        let Some(large) = &self.large else {
+            return Ok(Vec::new());
+        };
+        let beside = Beside::of(from)?;
+        if beside.is_empty() {
+            return Ok(Vec::new());
+        }
+        let find = |pointer: &Pointer| beside.find(pointer);
+        let mut brought = large.bring(repo, from, find).await?;
+        // Git LFS looks after its own.
+        brought.retain(|(_, path)| beside.owns(path));
+        Ok(brought)
+    }
+
+    /// Free the room of what a push brought. Bytes of a branch that was not
+    /// pushed stay, as the store lets go of what no repository holds.
+    pub(super) async fn brought(&self, repo: &str, brought: Vec<(Sha256, PathBuf)>) -> Result<()> {
+        let (Some(large), false) = (&self.large, brought.is_empty()) else {
+            return Ok(());
+        };
+        let held = large.catalog.held(Large::holder(repo)).await?;
+        for (_, path) in brought.iter().filter(|(sha, _)| held.contains_key(sha)) {
+            fs::remove_file(path)?;
+        }
+        Ok(())
+    }
+
+    /// Put the bytes in place of the pointers that a fresh checkout holds. Those
+    /// of Git LFS are for its own client.
     pub(super) async fn fill(&self, work: &Path) -> Result<()> {
         let Some(large) = &self.large else {
             return Ok(());
@@ -226,8 +304,8 @@ impl Forge {
             if name.is_empty() || !about.is_file() || about.len() > pointer::LONGEST {
                 continue;
             }
-            let found = Pointer::parse(&fs::read(&path)?);
-            let Some(pointer) = found.filter(|pointer| pointer.stored().is_some()) else {
+            let pointer = Pointer::checked_out(&fs::read(&path)?);
+            let Some(pointer) = pointer.filter(|pointer| pointer.stored().is_some()) else {
                 continue;
             };
             // The pointer stays until the bytes are complete.

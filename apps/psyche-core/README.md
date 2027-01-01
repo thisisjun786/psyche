@@ -112,6 +112,12 @@ ordinary ones: `psyche resume ID` continues them on the computer. `/resume ID` d
 the reverse and keeps the session's own folder. Only one program can hold a session.
 The gateway lets go of it after 10 quiet minutes, or as `--idle-minutes N` says.
 
+After a restart, the gateway picks up messages it saved but had not started.
+It never starts a message again if work on it may already have begun.
+If Telegram stops answering during a send, the answer stays in the session.
+The gateway tells you next time you write in that chat or topic that it could
+not confirm delivery. It does not send the answer again.
+
 Send `/help` for the commands. A message sent during work redirects it at once,
 `/follow TEXT` waits until the work is done and `/stop` ends it. Permission questions have
 buttons. A long action arrives as a file, so read it before you allow it.
@@ -133,8 +139,9 @@ described above.
 Answers come as text. `/voice audio` switches a chat or topic to voice messages,
 `/voice text` switches back and `/voice` shows the setting, which survives a restart.
 `/voice MESSAGE` says only the answer to that message aloud. An answer with code,
-tables or links comes as text too, and a very long one only as text. If speech fails,
-the text arrives instead.
+tables or links comes as text too, and a very long one only as text. If recording fails
+or Telegram refuses the voice message, the text arrives instead. A missing
+receipt for a voice message never triggers a second copy as text.
 
 What you say never approves an action. While a question is open, a voice message
 leaves it open and waits behind it. Use the buttons.
@@ -325,6 +332,20 @@ psyche git pull open app job/fix-2 "Fix the table"
 
 The job sees that one repository and can push one branch, `job/fix-2` here or the one `--branch` names. The access
 ends with the run, like the one to models. Create the first repository before you start the hub.
+[Large files](#repositories-on-this-computer) arrive and leave as files there too.
+
+### Give files to a job
+
+```sh
+psyche fleet assign --file film.mp4 --file notes.pdf -- sh -c 'ffprobe "$PSYCHE_INPUTS/film.mp4"'
+```
+
+The job gets the files as they were when you assigned it, to read, in the folder `$PSYCHE_INPUTS`. The hub keeps them in
+[its store for large files](#where-attached-files-are-stored) and gives the worker an address for each, good for an hour.
+With an S3-compatible bucket the worker fetches from there, so it has to reach that address. A computer fetches a
+file once. Later jobs with the same content find it in place, until the 20 GiB for such files are full. Choose
+another size with `--cache GIB` at `psyche worker run` or `psyche fleet serve`. `psyche fleet forget` lets go of the
+files of a job.
 
 ## Repositories on this computer
 
@@ -367,11 +388,18 @@ either. It cannot change the main branch of a program without a pull request.
 `http://git@127.0.0.1:7435/git/app.git`. Use `--listen` with a private address such as Tailscale's for other
 computers, as the connection itself is not encrypted. The hub of `psyche fleet serve` answers at its own encrypted address too.
 
+**Large files stay out of the history.** In a folder from `psyche git clone` you work with a file over 8 MiB as with any
+other. Its commits hold three lines that name it, and the content goes to
+[the store for large files](#where-attached-files-are-stored) once. A clone from `psyche git serve` with ordinary git
+shows the three lines. Use `git lfs track` there, as with any host: the server answers the standard Git LFS client
+and keeps its files in the same store. A pull request check and a job of the fleet get the files
+themselves. For files of Git LFS, its client has to be installed where they run, as anywhere.
+
 **Another host is optional.** `psyche git link app harbor/app` names a repository on GitHub, and `psyche git sync app`
 brings the main branch in step with the sign-in your `git` already has. It only adds commits there. If both sides have
 new ones, nothing is sent: theirs arrive on `outside/main` for a normal pull request here. `publish` offers a pull
 request there, and `checks` records how GitHub Actions went on its exact commit. An act whose answer was lost is
-looked up before it is tried again.
+looked up before it is tried again. The three lines of a large file go there without its content.
 
 The repositories are in `PSYCHE_HOME/git`, and their issues in the database, which is the managed one unless
 `PSYCHE_SEAT_POSTGRES` names another. Once [backups](#recover-a-postgresql-installation) are set up, they move to `git` in the live data, a link
@@ -980,6 +1008,8 @@ Take the number from `/history`. The kind is `method`, `tone`, `greeting`, `pers
 separate approval. Delegated workers never receive corrections or the agent's
 name, voice and specialty.
 
+##### When agents speak first
+
 Promised reports are on without a setting. Agents never speak first unless
 `PSYCHE_CONTACTS` allows check-ins or temporary drafts. `PSYCHE_CONTACTS=off` turns
 promises off too. Otherwise pass a JSON object:
@@ -1452,6 +1482,22 @@ A result waits at most five seconds for the pass. Without an answer it shows wha
 would have shown before. If it is too long for one request, both ends show. A `read` shows its
 ordinary page instead.
 
+### Ask how Psyche works
+
+Ask in a conversation how to use, set up or fix Psyche. The model looks it up with
+`product_guide`, in the manual of the version that is running. The tool changes
+nothing, works in plan mode and needs no approval, and no turn carries the manual
+unless the model asks. Programs and people read the same text in a terminal:
+
+```sh
+psyche guide                 # the topics
+psyche guide fleet           # one of them
+```
+
+The text comes from the help of the commands and from this file, as they were when
+the program was built. A product that lists its `tools` offers it only if the list
+names it.
+
 ### Engine status
 
 The model can read the state of its own engines with `engine_status`: this
@@ -1463,6 +1509,8 @@ tool changes nothing and needs no approval, and no turn carries the state unless
 the model asks. The full screen adds one line on its own only when an engine
 fails several times in a row or gives up on a step. A product
 that lists its `tools` offers it only if the list names it.
+
+### Sessions, files and grants
 
 Resume the parent to collect an interrupted child's answer. Child journals
 are excluded from `sessions`, `resume`, `run` by ID and `fork`. New
@@ -2048,8 +2096,11 @@ Set the same values for conversations and for backup commands. A change of the
 store does not move existing files. To move them, make a backup, set the variables
 and restore it. The restore uploads what the bucket does not have.
 
+The repositories of `psyche git` and the files of jobs use the same store.
+
 Psyche removes a file that nothing has used for seven days, after a backup or,
-without backups, when a conversation opens.
+without backups, when a conversation opens, a Git server starts or a job with
+files is forgotten.
 
 ## Recover a PostgreSQL installation
 

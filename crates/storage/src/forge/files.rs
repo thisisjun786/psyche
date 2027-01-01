@@ -394,6 +394,9 @@ impl Forge {
         commit: &str,
     ) -> Result<()> {
         branch_name(branch)?;
+        caller.may_move(&self.repository(db, repo).await?, branch)?;
+        // A long upload must not keep a transaction open.
+        let brought = self.bring(repo, from).await?;
         let tx = db.transaction().await?;
         let (area, next) = self.change(&tx, repo).await?;
         caller.may_move(&area.about, branch)?;
@@ -419,7 +422,10 @@ impl Forge {
             &["update-ref", &format!("refs/heads/{branch}"), commit],
             b"",
         )?;
-        self.land(tx, &area, next).await
+        self.land(tx, &area, next).await?;
+        // The push is out. Bytes that stay in the folder only take room.
+        let _ = self.brought(repo, brought).await;
+        Ok(())
     }
 
     /// The folder of a repository, to read from while another program sends it on.

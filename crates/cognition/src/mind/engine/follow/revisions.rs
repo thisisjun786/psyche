@@ -2,16 +2,16 @@
 //! A journal edit does not advance either seat cursor. Keep exact, word-free
 //! identities so a later revision of a corrected line is still admissible.
 use super::*;
-use crate::mind::engine::{kind, ledger::parts};
+use crate::mind::engine::{
+    extract, kind,
+    ledger::{parts, talk_key},
+};
+use psys_outlets::commit::StepKey;
 
 #[derive(Default)]
 pub(super) struct Originals {
     pub lines: HashMap<String, (u64, Arc<SourceRef>)>,
     talks: HashMap<String, u64>,
-}
-
-fn talk_key(id: &str) -> String {
-    id.replace('%', "%25").replace('/', "%2F")
 }
 
 impl Originals {
@@ -34,7 +34,13 @@ impl Originals {
         Ok(index)
     }
 
-    fn replaced(&self, key: &psys_outlets::commit::StepKey) -> bool {
+    pub fn stands(&self, line: &Ref, fallen: &HashSet<String>) -> bool {
+        self.lines.get(&line.id).is_some_and(|(revision, talk)| {
+            *revision == line.revision && !fallen.contains(&line.id) && !fallen.contains(&talk.id)
+        })
+    }
+
+    fn replaced(&self, key: &StepKey) -> bool {
         let Some(("form", path)) = parts(key) else {
             return false;
         };
@@ -53,13 +59,26 @@ impl Originals {
 pub(super) struct Revisions {
     pub originals: Arc<Originals>,
     pub retired: Arc<HashSet<SourceRef>>,
+    /// The last step that read several runs, and whether one of them changed.
+    many: Option<(StepKey, bool)>,
 }
 
 impl Revisions {
     // Seat records are topologically ordered. Coverage survives the loss of
     // earlier records and identifies removed lines even on a clean replay.
     pub fn visit(&mut self, row: &Record) -> Result<bool, WorkerError> {
-        let replaced = self.originals.replaced(&row.key);
+        let mut replaced = self.originals.replaced(&row.key);
+        if row.proposal.kind == kind::LEFT_OUT
+            && let Some((runs, _)) = extract::together(&row.key, &row.proposal.body)?
+        {
+            let changed = runs.iter().any(|run| {
+                let now = self.originals.talks.get(&talk_key(&run.id));
+                now.is_some_and(|revision| run.revision < *revision)
+            });
+            self.many = Some((row.key.clone(), changed));
+        }
+        // The first record of such a step names its runs.
+        replaced |= (self.many.as_ref()).is_some_and(|(key, changed)| *changed && *key == row.key);
         if replaced && row.proposal.kind == kind::LEFT_OUT {
             #[derive(serde::Deserialize)]
             struct Coverage {
@@ -117,7 +136,10 @@ impl Engine {
             .clone())
     }
 
-    pub(super) fn progress(&self, owner: &Owner) -> Result<Arc<Progress>, WorkerError> {
+    pub(in crate::mind::engine) fn progress(
+        &self,
+        owner: &Owner,
+    ) -> Result<Arc<Progress>, WorkerError> {
         Ok(self
             .sync
             .0
@@ -182,7 +204,11 @@ impl Engine {
                 }
             }
         }
-        Ok(Revisions { originals, retired })
+        Ok(Revisions {
+            originals,
+            retired,
+            many: None,
+        })
     }
 
     pub(in crate::mind::engine) async fn originals(

@@ -181,6 +181,7 @@ mod tests {
                 plain: vec![byte],
                 ends: vec![1],
                 marks: vec![],
+                once: false,
             };
             let _guard = log.begin(&wire, true);
             let sample = Measurement {

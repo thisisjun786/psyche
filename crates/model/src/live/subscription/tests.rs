@@ -92,9 +92,16 @@ async fn a_busy_client_that_never_answers_ends_at_the_deadline() {
     };
     let cancel = Cancel::default();
     let body = br#"{"model":"m","max_tokens":1,"messages":[{"role":"user","content":[]}]}"#;
+    let wire = Wire {
+        bytes: body.to_vec(),
+        plain: body.to_vec(),
+        ends: vec![],
+        marks: vec![],
+        once: false,
+    };
     let began = tokio::time::Instant::now();
     let attempt = recorder.start("m".into(), Format::Messages, &cancel);
-    let stopped = start(&lane, body, attempt, &cancel).await;
+    let stopped = start(&lane, &wire, attempt, &cancel).await;
     assert_eq!(stopped.err(), Some(later()));
     assert_eq!(began.elapsed(), MAX_ATTEMPT);
     // The provider may have worked the whole time.

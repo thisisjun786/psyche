@@ -7,7 +7,8 @@ use crate::{
 };
 use psys_behavior::{
     advice::Change,
-    contacts::{Held, Notice, Room, Shown, View},
+    contacts::{Held, Notice, Promised, Room, Shown, View},
+    promise::Kind,
 };
 use psys_kit::exclusions::Exclusions;
 use psys_runtime::host::preview::ReadGrant;
@@ -134,15 +135,16 @@ impl Contacts {
     pub async fn run(self: Arc<Self>, events: SyncSender<Input>, cancel: Cancel) {
         self.postman.plan(&self.room).await;
         let show = |notice| {
-            let (events, postman) = (events.clone(), self.postman.clone());
+            let (events, here) = (events.clone(), self.clone());
             let show = async move {
-                if let Notice::Report {
-                    promise, origin, ..
-                } = &notice
-                {
-                    let (promise, origin) = (promise.clone(), origin.clone());
+                if let Notice::Report(promise) = &notice {
+                    let promise = promise.clone();
+                    if promise.kind == Kind::Action {
+                        return here.postman.act(&here.room, promise).await;
+                    }
                     let event = event(notice);
-                    return postman.show(&promise, origin.as_deref(), event).await;
+                    let origin = promise.origin.as_deref();
+                    return here.postman.show(&promise.promise, origin, event).await;
                 }
                 match hand(&events, Input::live(event(notice))).await {
                     true => Shown::Yes,
@@ -182,14 +184,14 @@ fn held(id: u64, Held(reason): Held) -> Event {
 fn event(notice: Notice) -> Event {
     match notice {
         Notice::CheckIn { agent, text } => Event::CheckIn { agent, text },
-        Notice::Report {
+        Notice::Report(Promised {
             promise,
             agent,
             due_ms,
             text,
             notify,
-            origin: _,
-        } => Event::Report {
+            ..
+        }) => Event::Report {
             promise,
             agent,
             due_ms,

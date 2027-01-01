@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Grok through the official `grok` command line client.
 //!
-//! One headless run answers one recorded request. The client's own tools are
-//! off, and it only sees the conversation as text. A call the model wants comes
-//! back as structured output, so Psyche checks and runs it. The client's agent
-//! mode, which runs tools itself, is only asked for account usage here.
+//! One headless run answers one recorded request and ends. The client keeps the
+//! session in its private folder, so the next run resumes it and is told only
+//! what is new. The client's own tools are off, and it only sees the
+//! conversation as text. A call the model wants comes back as structured output,
+//! so Psyche checks and runs it. The client's agent mode, which runs tools
+//! itself, is only asked for account usage here.
 mod acp;
 pub(in crate::live) mod direct;
 pub(super) mod oauth;
 
 use super::{
-    CLIENT, EXTRA_USAGE, Harness, Provider, Resident, UNMANAGED, clock,
+    CLIENT, EXTRA_USAGE, Harness, Provider, Resident, SETTLE, UNMANAGED, clock,
     document::{self, Said},
     fatal,
     process::{self, Process},
     slots::{Halt, Report, Slot},
-    turn::Turn,
+    turn::{Mark, Role, Turn, said},
 };
 use crate::live::{
     MAX_CALLS, Thought,
@@ -91,7 +93,7 @@ const BARE: [&str; 13] = [
     "streaming-json",
 ];
 
-const SYSTEM: &str = "You answer inside another program. The user message is a JSON document. Follow its instructions field as your system prompt and write the next assistant turn of its conversation field. Reply with the turn itself, never with the document.";
+const SYSTEM: &str = "You answer inside another program. The user message is a JSON document. Follow its instructions field as your system prompt and write the next assistant turn of its conversation field. Reply with the turn itself, never with the document. A later document that only has a conversation field goes on with this conversation: the instructions, tools and earlier turns still hold, and it contains what was added. If you asked for calls, it starts with your turn again, now with the ids that the results name.";
 const USE_TOOLS: &str = "To use tools, list the calls in calls. Give arguments as a JSON object encoded in a string, following the tool's schema. The program runs them and returns results in a later turn. Leave calls empty to give a final answer.";
 
 pub(super) struct Grok;
@@ -112,7 +114,6 @@ fn command(program: &Path, slot: &Slot, scratch: &Path) -> Result<Command, Halt>
         return Err(Halt::SignedOut);
     };
     let home = scratch.join("home");
-    std::fs::create_dir(&home).map_err(|_| Halt::from(later()))?;
     let mut command = process::command(program);
     command.env("HOME", &home).env("GROK_HOME", &home);
     for name in [
@@ -136,7 +137,9 @@ fn scratch() -> Result<tempfile::TempDir, Halt> {
         #[cfg(unix)]
         folder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
         let scratch = folder.tempdir()?;
-        std::fs::create_dir(scratch.path().join("work"))?;
+        for name in ["home", "work"] {
+            std::fs::create_dir(scratch.path().join(name))?;
+        }
         Ok(scratch)
     };
     make().map_err(|_: std::io::Error| later().into())
@@ -192,20 +195,39 @@ impl Harness for Grok {
     ) -> BoxFuture<'a, Result<Box<dyn Resident>, Halt>> {
         Box::pin(async move {
             let request = Prepared::new(turn)?;
-            // Only an owner's cutoff needs the use before a request. An unknown
-            // use stops nothing.
-            if slot.guarded()
-                && let Err(Halt::SignedOut) = acp::measure(program, slot).await
-            {
-                return Err(Halt::SignedOut);
-            }
-            if slot.limited(&turn.model).is_some() {
-                return Err(Halt::Exhausted);
-            }
-            let run = Run::start(program, slot, request)?;
+            admit(program, slot, &turn.model).await?;
+            let run = Run::start(program, slot, request, turn)?;
             Ok(Box::new(run) as Box<dyn Resident>)
         })
     }
+}
+
+/// Only an owner's cutoff needs the use before a request. An unknown use stops
+/// nothing.
+async fn admit(program: &Path, slot: &Slot, model: &str) -> Result<(), Halt> {
+    if slot.guarded()
+        && let Err(Halt::SignedOut) = acp::measure(program, slot).await
+    {
+        return Err(Halt::SignedOut);
+    }
+    if slot.limited(model).is_some() {
+        return Err(Halt::Exhausted);
+    }
+    Ok(())
+}
+
+/// The client takes only a UUID as the name of a new session.
+fn session_name() -> Result<String, Halt> {
+    let name = oauth::random_name()?;
+    let parts = [
+        &name[..8],
+        &name[8..12],
+        &name[13..16],
+        &name[17..20],
+        &name[20..],
+    ];
+    let [a, b, c, d, e] = parts;
+    Ok(format!("{a}-{b}-4{c}-8{d}-{e}"))
 }
 
 /// How the answer comes back.
@@ -225,13 +247,26 @@ enum Form {
 }
 
 struct Prepared {
-    model: String,
-    effort: Option<String>,
+    asks: Asks,
     max_output: u32,
     form: Form,
-    schema: Option<String>,
     /// The client's own content blocks.
     prompt: String,
+}
+
+/// What every run of one session is asked with.
+struct Asks {
+    model: String,
+    effort: Option<String>,
+    schema: Option<String>,
+}
+
+/// The client's own content blocks for one document and its images.
+fn blocks(document: &impl Serialize, images: Vec<Value>) -> Result<String, Halt> {
+    let text = serde_json::to_string(document).map_err(|_| Halt::from(failure::invalid_wire()))?;
+    let mut prompt = vec![json!({"type":"text", "text":text})];
+    prompt.extend(images);
+    Ok(Value::Array(prompt).to_string())
 }
 
 /// The conversation as data. JSON escaping keeps a message from posing as
@@ -243,6 +278,12 @@ struct Document<'a> {
     tool_use: Option<&'a str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tools: Vec<Offered<'a>>,
+    conversation: Vec<Said>,
+}
+
+/// What a resumed session has not heard yet.
+#[derive(Serialize)]
+struct Added {
     conversation: Vec<Said>,
 }
 
@@ -266,7 +307,7 @@ impl Prepared {
         let level = level.map_err(|()| refused(failure::GROK_LEVELS))?;
         let (conversation, images) = document::conversation(&turn.messages)?;
         let offered: Vec<_> = turn.tools.iter().map(|tool| tool.name.clone()).collect();
-        let document = serde_json::to_string(&Document {
+        let document = Document {
             instructions: &turn.system,
             tool_use: (!offered.is_empty()).then_some(USE_TOOLS),
             tools: turn
@@ -279,10 +320,8 @@ impl Prepared {
                 })
                 .collect(),
             conversation,
-        })
-        .map_err(|_| Halt::from(failure::invalid_wire()))?;
-        let mut prompt = vec![json!({"type":"text", "text":document})];
-        prompt.extend(images);
+        };
+        let prompt = blocks(&document, images)?;
         let (form, schema) = match (&turn.schema, offered.is_empty()) {
             (None, true) => (Form::Text, None),
             (Some(shape), true) => {
@@ -300,12 +339,14 @@ impl Prepared {
             }
         };
         Ok(Self {
-            model: turn.model.clone(),
-            effort: level.map(Into::into),
+            asks: Asks {
+                model: turn.model.clone(),
+                effort: level.map(Into::into),
+                schema,
+            },
             max_output: turn.max_output,
             form,
-            schema,
-            prompt: Value::Array(prompt).to_string(),
+            prompt,
         })
     }
 }
@@ -347,11 +388,29 @@ fn envelope(shape: Option<&str>) -> Result<String, Halt> {
     ))
 }
 
+/// Where a session stands between its runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    Busy,
+    /// It waits for the next message or, if it `asked`, for its results.
+    Answered {
+        asked: bool,
+    },
+    /// Its last answer cannot be continued.
+    Spent,
+}
+
 struct Run {
     process: Process,
     program: PathBuf,
     slot: Arc<Slot>,
-    model: String,
+    asks: Asks,
+    /// The client's name of the session.
+    session: String,
+    /// What the session has heard and said, to compare with a later request.
+    head: Mark,
+    known: Vec<Mark>,
+    state: State,
     form: Form,
     /// Whether the client reported that it has no tools.
     bare: bool,
@@ -359,38 +418,99 @@ struct Run {
     thought: Thought,
 }
 
+/// Start the client once, in the private folder of its session.
+fn launch(
+    program: &Path,
+    slot: &Slot,
+    scratch: Arc<tempfile::TempDir>,
+    asks: &Asks,
+    session: [&str; 2],
+    prompt: &str,
+) -> Result<Process, Halt> {
+    let folder = scratch.path();
+    let mut command = command(program, slot, folder)?;
+    // Other users can read arguments, so the conversation goes in a file.
+    let file = folder.join("prompt.json");
+    std::fs::write(&file, prompt).map_err(|_| Halt::from(later()))?;
+    command.arg("--prompt-file").arg(file);
+    command.args(session);
+    command.arg("--verbatim").args(BARE);
+    command.args(["--system-prompt-override", SYSTEM]);
+    command.args(["--model", &asks.model]);
+    command.arg("--cwd").arg(folder.join("work"));
+    if let Some(effort) = &asks.effort {
+        command.args(["--effort", effort]);
+    }
+    if let Some(schema) = &asks.schema {
+        command.args(["--json-schema", schema]);
+    }
+    let process =
+        Process::spawn(command, scratch, |_| {}).map_err(|_| Halt::from(fatal(CLIENT)))?;
+    Ok(process.with_grace(GRACE))
+}
+
 impl Run {
-    fn start(program: &Path, slot: &Arc<Slot>, request: Prepared) -> Result<Self, Halt> {
-        let scratch = scratch()?;
-        let folder = scratch.path();
-        let mut command = command(program, slot, folder)?;
-        configure(folder, Some(request.max_output))?;
-        // Other users can read arguments, so the conversation goes in a file.
-        let prompt = folder.join("prompt.json");
-        std::fs::write(&prompt, &request.prompt).map_err(|_| Halt::from(later()))?;
-        command.arg("--prompt-file").arg(prompt);
-        command.arg("--verbatim").args(BARE);
-        command.args(["--system-prompt-override", SYSTEM]);
-        command.args(["--model", &request.model]);
-        command.arg("--cwd").arg(folder.join("work"));
-        if let Some(effort) = &request.effort {
-            command.args(["--effort", effort]);
-        }
-        if let Some(schema) = &request.schema {
-            command.args(["--json-schema", schema]);
-        }
-        let process =
-            Process::spawn(command, scratch, |_| {}).map_err(|_| Halt::from(fatal(CLIENT)))?;
+    fn start(
+        program: &Path,
+        slot: &Arc<Slot>,
+        request: Prepared,
+        turn: &Turn,
+    ) -> Result<Self, Halt> {
+        let scratch = Arc::new(scratch()?);
+        configure(scratch.path(), Some(request.max_output))?;
+        let session = session_name()?;
+        let process = launch(
+            program,
+            slot,
+            scratch,
+            &request.asks,
+            ["--session-id", &session],
+            &request.prompt,
+        )?;
         Ok(Self {
-            process: process.with_grace(GRACE),
+            process,
             program: program.to_owned(),
             slot: slot.clone(),
-            model: request.model,
+            asks: request.asks,
+            session,
+            head: turn.head,
+            known: turn.messages.iter().map(|message| message.mark).collect(),
+            state: State::Busy,
             form: request.form,
             bare: false,
             text: String::new(),
             thought: Thought::default(),
         })
+    }
+
+    /// Ask the same session again with what it has not heard.
+    async fn go_on(&mut self, turn: &Turn<'_>) -> Result<(), Halt> {
+        let asked = self.state == State::Answered { asked: true };
+        self.state = State::Spent;
+        // The client saves the session before it ends.
+        tokio::time::timeout(SETTLE, self.process.ended())
+            .await
+            .map_err(|_| Halt::Stale)?;
+        admit(&self.program, &self.slot, &self.asks.model).await?;
+        // The session holds its calls without the ids that Psyche gave them.
+        let from = self.known.len() - usize::from(asked);
+        let (conversation, images) = document::conversation(&turn.messages[from..])?;
+        let prompt = blocks(&Added { conversation }, images)?;
+        self.process = launch(
+            &self.program,
+            &self.slot,
+            self.process.scratch.clone(),
+            &self.asks,
+            ["--resume", &self.session],
+            &prompt,
+        )?;
+        let new = &turn.messages[self.known.len()..];
+        self.known.extend(new.iter().map(|message| message.mark));
+        self.state = State::Busy;
+        self.bare = false;
+        self.text.clear();
+        self.thought = Thought::default();
+        Ok(())
     }
 
     async fn step(&mut self) -> Result<Vec<Piece>, Halt> {
@@ -402,7 +522,7 @@ impl Run {
                 if !self.bare {
                     return Err(fatal(UNMANAGED).into());
                 }
-                // The client has read the conversation. Do not keep a copy.
+                // The client has read the prompt and keeps the session itself.
                 let _ = std::fs::remove_file(self.process.folder().join("prompt.json"));
             }
             "tool_call" | "tool_call_update" => return Err(fatal(UNMANAGED).into()),
@@ -463,7 +583,7 @@ impl Run {
     fn finish(&mut self, end: &Value) -> Result<Vec<Piece>, Halt> {
         if let Some(models) = end["modelUsage"].as_object()
             && !models.is_empty()
-            && !models.keys().any(|name| same_model(&self.model, name))
+            && !models.keys().any(|name| same_model(&self.asks.model, name))
         {
             return Err(fatal("Rhea received a different model").into());
         }
@@ -475,7 +595,7 @@ impl Run {
             cache_read: counts["cache_read_input_tokens"].as_u64(),
             cache_write: counts["cache_creation_input_tokens"].as_u64(),
             output: counts["output_tokens"].as_u64(),
-            model: Some(self.model.clone()),
+            model: Some(self.asks.model.clone()),
             account: None,
             failure: None,
         });
@@ -487,6 +607,7 @@ impl Run {
             _ => return Err(malformed().into()),
         };
         if stop != Stop::Done {
+            self.state = State::Spent;
             return Ok(vec![usage, Piece::End(stop)]);
         }
         if !self.bare {
@@ -540,6 +661,10 @@ impl Run {
             Stop::Calls
         };
         pieces.extend(calls);
+        self.known.push(said(&pieces)?);
+        self.state = State::Answered {
+            asked: stop == Stop::Calls,
+        };
         pieces.extend([usage, Piece::End(stop)]);
         Ok(pieces)
     }
@@ -574,13 +699,20 @@ impl Resident for Run {
         &self.slot
     }
 
-    /// The headless mode ends with its answer, so every request starts anew.
-    fn continues(&self, _turn: &Turn) -> bool {
-        false
+    /// The client process has ended, but its session goes on from here.
+    fn continues(&self, turn: &Turn) -> bool {
+        let Some((known, new)) = turn.messages.split_at_checked(self.known.len()) else {
+            return false;
+        };
+        matches!(self.state, State::Answered { .. })
+            && turn.head == self.head
+            && known.iter().map(|m| &m.mark).eq(&self.known)
+            && !new.is_empty()
+            && new.iter().all(|message| message.role == Role::User)
     }
 
-    fn resume<'a>(&'a mut self, _turn: &'a Turn) -> BoxFuture<'a, Result<(), Halt>> {
-        Box::pin(async { Err(Halt::Stale) })
+    fn resume<'a>(&'a mut self, turn: &'a Turn) -> BoxFuture<'a, Result<(), Halt>> {
+        Box::pin(self.go_on(turn))
     }
 
     fn next(&mut self) -> BoxFuture<'_, Result<Vec<Piece>, Halt>> {
@@ -592,7 +724,8 @@ impl Resident for Run {
     }
 
     fn ready(&self) -> bool {
-        false
+        matches!(self.state, State::Answered { .. })
+            && self.slot.limited(&self.asks.model).is_none()
     }
 }
 

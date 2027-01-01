@@ -374,7 +374,7 @@ pub fn execute(
             |request, err| {
                 // Words belong to the active run, where the runtime rejects
                 // note edits. Compare the last recorded snapshot at idle.
-                if matches!(request, Request::Prompt { .. }) {
+                if matches!(request, Request::Prompt { .. } | Request::Due { .. }) {
                     match scan_guides(cwd, err) {
                         Ok(current) => {
                             if let Some(note) = guides::change_note(&guides, &current) {

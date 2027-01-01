@@ -36,7 +36,7 @@ use psys_outlets::{
     model::{Answering, Diagnostic},
     thinking::Protocol,
 };
-use psys_types::{At, BudgetStop, ModelError, Piece, Stop, Usage};
+use psys_types::{At, BudgetStop, ModelError, Piece, Stop, Usage, Wire};
 pub use signing::{ClientLogin, ClientStep};
 pub use slots::Standing;
 use slots::{Ask, Slots};
@@ -344,6 +344,14 @@ trait Resident: Send {
     }
 }
 
+/// A client kept between requests.
+struct Kept {
+    resident: Box<dyn Resident>,
+    /// Whether it gave the final answer of a run that no session continues.
+    /// Only a correction of that answer could still use it.
+    spent: bool,
+}
+
 /// Clients kept between requests, oldest first. Parent and child sessions
 /// share a connection, so more than one conversation can wait for tools.
 const RESIDENTS: usize = 4;
@@ -353,7 +361,7 @@ pub(super) struct Lane {
     harness: &'static dyn Harness,
     program: PathBuf,
     pub slots: Slots,
-    residents: Mutex<Vec<Box<dyn Resident>>>,
+    residents: Mutex<Vec<Kept>>,
     /// The most clients to keep.
     keeps: usize,
 }
@@ -436,28 +444,33 @@ impl Lane {
         psys_outlets::capability::public_name(number).then(|| number.to_owned())
     }
 
-    fn residents(&self) -> std::sync::MutexGuard<'_, Vec<Box<dyn Resident>>> {
+    fn residents(&self) -> std::sync::MutexGuard<'_, Vec<Kept>> {
         self.residents
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn take(&self, turn: &Turn) -> Option<Box<dyn Resident>> {
+    fn take(&self, turn: &Turn) -> Option<Kept> {
         let mut residents = self.residents();
-        let found = residents.iter().position(|r| r.continues(turn))?;
+        let found = residents.iter().position(|k| k.resident.continues(turn))?;
         Some(residents.remove(found))
     }
 
-    fn keep(&self, resident: Box<dyn Resident>) {
-        if !resident.ready() {
+    /// Over the limit, a finished background call ends before any client that
+    /// a conversation will come back to.
+    fn keep(&self, kept: Kept) {
+        if !kept.resident.ready() {
             return;
         }
         let mut residents = self.residents();
-        residents.push(resident);
-        let oldest = (residents.len() > self.keeps).then(|| residents.remove(0));
+        residents.push(kept);
+        let ended = (residents.len() > self.keeps).then(|| {
+            let spent = residents.iter().position(|k| k.spent);
+            residents.remove(spent.unwrap_or(0))
+        });
         // Ending a client waits for the process. Never do that under the lock.
         drop(residents);
-        drop(oldest);
+        drop(ended);
     }
 
     async fn begin(
@@ -466,19 +479,20 @@ impl Lane {
         account: &mut Option<String>,
     ) -> Result<Begun, ModelError> {
         let mut failed = None;
-        if let Some(mut resident) = self.take(turn) {
+        if let Some(mut kept) = self.take(turn) {
+            let resident = &mut kept.resident;
             let slot = resident.slot().clone();
             *account = Some(slot.account.clone());
             let Some(seat) = slot.seat() else {
-                self.keep(resident);
+                self.keep(kept);
                 return Err(ModelError::BudgetDeferred(BudgetStop::Busy));
             };
             let started = match resident.resume(turn).await {
-                Ok(()) => first(&mut *resident).await,
+                Ok(()) => first(&mut **resident).await,
                 Err(halt) => Err(halt),
             };
             match started {
-                Ok(pieces) => return Ok(((resident, pieces), seat)),
+                Ok(pieces) => return Ok(((kept.resident, pieces), seat)),
                 Err(Halt::Model(error)) => return Err(error),
                 Err(Halt::Stale) => {}
                 Err(Halt::Exhausted | Halt::SignedOut) => failed = Some(slot),
@@ -531,12 +545,12 @@ fn refused(error: &ModelError) -> bool {
 
 pub(super) async fn start<'a>(
     lane: &'a Lane,
-    body: &[u8],
+    wire: &Wire,
     mut attempt: SendGuard<'a>,
     cancel: &'a Cancel,
 ) -> Result<Box<dyn Answering + 'a>, ModelError> {
     let deadline = tokio::time::Instant::now() + MAX_ATTEMPT;
-    let turn = Turn::read(body, attempt.format).inspect_err(|_| {
+    let turn = Turn::read(&wire.plain, attempt.format).inspect_err(|_| {
         attempt.completion = Completion::Failed;
         unused(&mut attempt.usage);
     })?;
@@ -569,6 +583,7 @@ pub(super) async fn start<'a>(
     };
     let mut answer = Answer {
         lane,
+        once: wire.once,
         resident: Some(resident),
         attempt: Some(attempt),
         cancel,
@@ -581,6 +596,8 @@ pub(super) async fn start<'a>(
 
 struct Answer<'a> {
     lane: &'a Lane,
+    /// Whether the request belongs to no session.
+    once: bool,
     resident: Option<Box<dyn Resident>>,
     attempt: Option<SendGuard<'a>>,
     cancel: &'a Cancel,
@@ -668,10 +685,11 @@ impl Answering for Answer<'_> {
             }
             // Dropping an unfinished client is what ends a cancelled request.
             let resident = self.resident.take();
-            if matches!(result, Ok(Piece::End(Stop::Done | Stop::Calls)))
-                && let Some(resident) = resident
+            if let (Ok(Piece::End(stop @ (Stop::Done | Stop::Calls))), Some(resident)) =
+                (&result, resident)
             {
-                self.lane.keep(resident);
+                let spent = self.once && *stop == Stop::Done;
+                self.lane.keep(Kept { resident, spent });
             }
             self.attempt = None;
             Some(result)

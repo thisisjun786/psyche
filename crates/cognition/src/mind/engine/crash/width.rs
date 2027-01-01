@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+mod batches;
 mod pages;
 mod reads;
 mod selective;

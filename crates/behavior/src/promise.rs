@@ -4,6 +4,7 @@
 //! unclear time or promise books nothing.
 use crate::{speech::sentences, wording::restates};
 use psys_types::At;
+use serde::{Deserialize, Serialize};
 
 const MINUTE: u64 = 60_000;
 const HOUR: u64 = 60 * MINUTE;
@@ -29,6 +30,304 @@ pub fn spoken(answer: &str, now: At, offset: Option<i32>) -> Vec<Spoken> {
 /// judge: "5분 뒤에 다시 볼게요" does, and "the train leaves at 3pm" does not.
 pub(crate) fn unclear(answer: &str, now: At, offset: Option<i32>) -> Vec<Spoken> {
     timed(answer, now, offset, |low| !(english(low) || korean(low)))
+}
+
+/// What keeping a promise takes once it is due.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// "I'll remind you at 3": its words are delivered as they are.
+    #[default]
+    Reminder,
+    /// "I'll check the build at 3": the agent has to do it first.
+    Action,
+}
+
+impl Kind {
+    pub(crate) fn reminds(&self) -> bool {
+        *self == Self::Reminder
+    }
+}
+
+/// Which kind `promise` is. `asked` is the person's message before it: after
+/// "check the build in a minute", "I'll let you know in a minute" means the
+/// result. If neither names any work, it only reminds.
+pub fn kind(promise: &str, asked: &str) -> Kind {
+    let low = |text: &str| text.to_lowercase().replace('\u{2019}', "'");
+    let promise = low(promise);
+    let own = works(&promise);
+    let action = own.unwrap_or_else(|| {
+        asked
+            .lines()
+            .filter(|line| !line.trim_start().starts_with('>'))
+            .flat_map(|line| sentences(&joined(line)))
+            .map(|(sentence, _)| low(&sentence.replace(JOINED, ".")))
+            // Work asked for now is done already. Only work with a time waits.
+            .filter(|said| !relative(said).is_empty() || !clock(said).is_empty())
+            .any(|said| works(&said) == Some(true))
+    });
+    if action { Kind::Action } else { Kind::Reminder }
+}
+
+/// Whether the words name work of the agent, `Some(false)` if they only remind
+/// the person, and `None` if they do not say.
+fn works(low: &str) -> Option<bool> {
+    let korean = low.contains(|c: char| ('가'..='힣').contains(&c));
+    if korean {
+        works_korean(low)
+    } else {
+        works_english(low)
+    }
+}
+
+/// The first word that decides: "check the build and ping you" is work, and
+/// "remind you to check the build" is not.
+fn works_english(low: &str) -> Option<bool> {
+    const WORK: [&str; 37] = [
+        "check",
+        "recheck",
+        "look",
+        "verify",
+        "review",
+        "inspect",
+        "test",
+        "run",
+        "rerun",
+        "build",
+        "rebuild",
+        "deploy",
+        "investigate",
+        "analyze",
+        "analyse",
+        "monitor",
+        "compare",
+        "measure",
+        "summarize",
+        "summarise",
+        "fetch",
+        "search",
+        "find",
+        "read",
+        "see",
+        "query",
+        "update",
+        "prepare",
+        "write",
+        "draft",
+        "generate",
+        "create",
+        "fix",
+        "finish",
+        "confirm",
+        "report",
+        "follow",
+    ];
+    const REMIND: [&str; 10] = [
+        "remind", "reminder", "nudge", "wake", "ping", "ask", "hello", "hi", "greet", "notify",
+    ];
+    /// What the agent can only tell after it has looked.
+    const FINDINGS: [&str; 17] = [
+        "whether", "how", "what", "which", "result", "results", "outcome", "status", "update",
+        "summary", "report", "findings", "progress", "numbers", "news", "list", "draft",
+    ];
+    const TELL: [&str; 9] = [
+        "tell", "know", "send", "give", "share", "post", "message", "text", "write",
+    ];
+    // What stands before a word that is a verb here. "The check" and "to check"
+    // after "you" are not the agent's work.
+    const LEADS: [&str; 20] = [
+        "i", "i'll", "will", "then", "also", "and", "me", "please", "again", "now", "back", "go",
+        "just", "you", "can", "could", "quickly", "going", "first", "once",
+    ];
+    let words: Vec<&str> = low
+        .split(|c: char| c.is_whitespace() || ",;:()!?".contains(c))
+        .map(|word| word.trim_matches(|c: char| ".\"".contains(c)))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let mut told = false;
+    for (at, word) in words.iter().enumerate() {
+        let before = at.checked_sub(1).map(|at| words[at]);
+        let next = words.get(at + 1).copied();
+        // "I'll check in" and "check back with you" only make contact. "I'll check
+        // in 10 minutes" says when.
+        let object = words.get(at + 2).is_some_and(|word| {
+            [
+                "on", "a", "an", "half", "about", "one", "two", "three", "five", "ten",
+            ]
+            .contains(word)
+                || word.starts_with(|c: char| c.is_ascii_digit())
+        });
+        let contact = *word == "check"
+            && (next == Some("in") && !object
+                || next == Some("back") && words.get(at + 2) == Some(&"with"));
+        let going = before == Some("to") && at > 1 && words[at - 2] == "going";
+        // "Tell you to check", "let you know to check".
+        let leads = before.is_none_or(|before| LEADS.contains(&before)) || going;
+        if REMIND.contains(word) && leads {
+            return Some(false);
+        }
+        // "Once I've checked it", "after checking it".
+        let done = before.is_some_and(|before| {
+            match before {
+                "i've" | "have" | "i" => word.strip_suffix("ed"),
+                "after" | "i'm" | "by" => word.strip_suffix("ing"),
+                _ => None,
+            }
+            .is_some_and(|stem| WORK.contains(&stem))
+        });
+        if done {
+            return Some(true);
+        }
+        if WORK.contains(word) && leads && !contact {
+            // "Write you", "text you" and "update you" are ways to tell.
+            if next != Some("you") || *word == "update" {
+                return Some(true);
+            }
+        }
+        if told && FINDINGS.contains(word) {
+            return Some(true);
+        }
+        if told && ["to", "reminder"].contains(word) {
+            return Some(false);
+        }
+        told |= TELL.contains(word) && leads;
+    }
+    None
+}
+
+/// "확인해서 알려드릴게요" is work. "확인하시라고 알려드릴게요" tells the person to.
+fn works_korean(low: &str) -> Option<bool> {
+    /// Nouns that become work with 하다 or 드리다.
+    const WORK: [&str; 29] = [
+        "확인",
+        "점검",
+        "검토",
+        "조사",
+        "검사",
+        "분석",
+        "실행",
+        "파악",
+        "측정",
+        "테스트",
+        "빌드",
+        "정리",
+        "작성",
+        "비교",
+        "체크",
+        "검색",
+        "업데이트",
+        "보고",
+        "공유",
+        "요약",
+        "배포",
+        "수정",
+        "처리",
+        "진행",
+        "준비",
+        "모니터링",
+        "조회",
+        "계산",
+        "재시도",
+    ];
+    /// What follows such a noun if the agent does it.
+    const OURS: [&str; 15] = [
+        "해",
+        "하고",
+        "하겠",
+        "할게",
+        "한뒤",
+        "한후",
+        "한다음",
+        "한결과",
+        "후",
+        "뒤",
+        "드리",
+        "드릴",
+        "하여",
+        "을해",
+        "를해",
+    ];
+    /// What makes it the person's after all: "확인해달라고", "확인해야 한다고".
+    const THEIRS: [&str; 7] = [
+        "해달라고",
+        "해야",
+        "해주시",
+        "해주세",
+        "해주라",
+        "해라",
+        "해요",
+    ];
+    /// Verbs that take the words of trying.
+    const VERBS: [&str; 15] = [
+        "살펴보고",
+        "살펴봐",
+        "살펴볼",
+        "살펴보겠",
+        "찾아보고",
+        "찾아봐",
+        "찾아볼",
+        "찾아서",
+        "알아보고",
+        "알아봐",
+        "알아볼",
+        "들여다보",
+        "들여다볼",
+        "돌려보고",
+        "만들어",
+    ];
+    const LOOKS: [&str; 6] = [
+        "다시볼게",
+        "다시보겠",
+        "다시봐",
+        "가서볼",
+        "돌려볼",
+        "돌려서",
+    ];
+    const REMIND: [&str; 14] = [
+        "리마인드",
+        "챙겨",
+        "깨워",
+        "깨우",
+        "잊지",
+        "라고",
+        "도록",
+        "물어",
+        "인사",
+        "알림",
+        "자고",
+        "시간이라",
+        "시간임을",
+        "때가됐",
+    ];
+    let packed: String = low.split_whitespace().collect();
+    let first = |found: Vec<usize>| found.into_iter().min();
+    let nouns = WORK.iter().flat_map(|noun| {
+        packed.match_indices(noun).filter_map(|(at, _)| {
+            let rest = packed[at + noun.len()..].trim_start_matches(['을', '를']);
+            // In "확인해보고" and "살펴보고" it is only an ending.
+            let ending =
+                *noun == "보고" && packed[..at].ends_with(['해', '펴', '아', '려', '어', '다']);
+            (!ending
+                && OURS.iter().any(|ours| rest.starts_with(ours))
+                && !THEIRS.iter().any(|theirs| rest.starts_with(theirs)))
+            .then_some(at)
+        })
+    });
+    let verbs = VERBS.iter().chain(&LOOKS).filter_map(|verb| {
+        let at = packed.find(verb)?;
+        // "살펴보시라고" has another ending, and "찾아보라고" as well.
+        let rest = &packed[at + verb.len()..];
+        (!rest.starts_with("라고") && !rest.starts_with("달라")).then_some(at)
+    });
+    let work = first(nouns.chain(verbs).collect());
+    let remind = first(REMIND.iter().filter_map(|word| packed.find(word)).collect());
+    match (work, remind) {
+        (Some(work), Some(remind)) => Some(work < remind),
+        (Some(_), None) => Some(true),
+        (None, Some(_)) => Some(false),
+        // "결과를 알려드릴게요": nobody knows it before.
+        (None, None) => packed.contains("결과").then_some(true),
+    }
 }
 
 fn timed(answer: &str, now: At, offset: Option<i32>, wanted: impl Fn(&str) -> bool) -> Vec<Spoken> {
@@ -1146,6 +1445,79 @@ mod tests {
         found
             .first()
             .map(|s| (s.due.0 as i64 - NOON as i64) / MINUTE as i64)
+    }
+
+    #[test]
+    fn work_that_the_agent_owes_is_not_taken_for_a_reminder() {
+        for (promise, asked) in [
+            ("1분 뒤에 빌드 결과를 확인해서 알려드리겠습니다", ""),
+            ("1분 뒤에 빌드 결과 확인해 알려드리겠습니다.", ""),
+            ("5분 뒤에 다시 볼게요.", ""),
+            ("5분 뒤에 확인하겠습니다", ""),
+            ("10분 뒤에 로그를 살펴보고 알려드릴게요.", ""),
+            ("오후 3시에 보고드리겠습니다.", ""),
+            ("10분 뒤에 결과를 알려드릴게요.", ""),
+            ("10분 뒤에 테스트 결과 알려드릴게요.", ""),
+            ("1분 뒤에 알려드릴게요.", "1분 뒤에 빌드 확인해서 알려줘"),
+            ("I'll check the deploy at 3pm.", ""),
+            ("I will check the build in 1 minute and let you know.", ""),
+            (
+                "I'm going to run the tests in 5 minutes and remind you.",
+                "",
+            ),
+            ("I'll report back at 3pm.", ""),
+            (
+                "I'll let you know after I check the build in 10 minutes.",
+                "Check the build",
+            ),
+            ("I'll let you know in 10 minutes once I've checked it.", ""),
+            ("I'll get back to you in 10 minutes after checking it.", ""),
+            ("I'll check in 10 minutes and ping you.", ""),
+            ("I'll check in an hour and let you know.", ""),
+            (
+                "I'll let you know in 10 minutes whether the build passed.",
+                "",
+            ),
+            ("I'll send you the summary at 6pm.", ""),
+            (
+                "I'll let you know in 1 minute.",
+                "Check the build in 1 minute.",
+            ),
+        ] {
+            assert_eq!(kind(promise, asked), Kind::Action, "{promise} / {asked}");
+        }
+        for (promise, asked) in [
+            ("I'll remind you at 3pm.", ""),
+            ("I'll remind you to check the build in 20 minutes.", ""),
+            ("I'll tell you to check the oven in 20 minutes.", ""),
+            ("I'll let you know at 3pm.", ""),
+            ("I'll check in with you in an hour.", ""),
+            ("I'll check in in 10 minutes.", ""),
+            ("I'll let you know at 3pm, as I said.", ""),
+            ("I'll remind you at 3pm after I check in.", ""),
+            ("I'll ask you again in an hour.", ""),
+            (
+                "I'll remind you in 1 minute.",
+                "Remind me to check the build in 1 minute",
+            ),
+            // That work was for now.
+            (
+                "I'll let you know at 3pm.",
+                "Check the build. Tell me at 3pm to leave.",
+            ),
+            ("20분 뒤에 알려드릴게요.", ""),
+            ("3시에 약 챙겨 드시라고 알려드릴게요.", ""),
+            ("10분 뒤에 오븐을 확인하시라고 알려드릴게요.", ""),
+            ("1분 뒤에 빌드 결과를 확인하시라고 알려드리겠습니다.", ""),
+            ("10분 뒤에 빌드를 확인해야 한다고 알려드릴게요.", ""),
+            ("한 시간 뒤에 다시 물어볼게요", ""),
+            (
+                "10분 뒤에 알려드릴게요.",
+                "10분 뒤에 빌드 확인하라고 알려줘",
+            ),
+        ] {
+            assert_eq!(kind(promise, asked), Kind::Reminder, "{promise} / {asked}");
+        }
     }
 
     #[test]

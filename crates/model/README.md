@@ -36,8 +36,9 @@ it implements `Ask` and tells each `Slot` what it learned as a `Report`.
   runs and records it, then receives the recorded result.
 - **Conversation.** One running client serves later requests as long as they
   repeat what it knows byte for byte. After masking, shortening or any other change,
-  a new client starts from the journal. Dropping the `Gateway` ends every client
-  and its helpers.
+  a new client starts from the journal. At most four clients wait for a next request. The
+  client of a finished background call gives way before that of any
+  conversation. Dropping the `Gateway` ends every client and its helpers.
 - **Choice.** A conversation keeps its sign-in while that one is open, also after
   reopening the session. A new one starts on `pin`, then follows `order`, then goes
   to the sign-in with the most room left. Within ten points of that, a weekly
@@ -103,9 +104,12 @@ goes into the instructions instead.
 and works with an existing `grok login`. It shares the sign-ins, choice and
 limits above and differs in these ways:
 
-- **One run per request.** `grok -p` ends with its answer. Each request starts
-  a client and sends the whole conversation, so nothing stays resident. The
-  client also asks xAI for a session title, which appears in no receipt.
+- **One run per request.** `grok -p` ends with its answer, but its session stays
+  in the client's private folder. The next request resumes it and sends only what
+  is new, so xAI can reuse the earlier part. If the client cannot continue it, a new
+  session gets the whole conversation. The first run of a session also asks xAI for
+  a title, which appears in no receipt. Resuming is tested with the real client
+  1.0.122 against a local server, without an xAI account.
 - **Tools.** The client runs with no tools. The run stops if it reports any. Psyche's
   tools travel as text, and calls come back as structured output that Psyche checks
   before release. With tools or a schema, text arrives when the answer is complete.
@@ -650,7 +654,8 @@ for all sessions, because its clones share what they learned about an outage.
 
 `Coral::chat` opens an ordinary `Gateway` over Chat Completions for the `MODELS`. Thinking off
 goes out as `reasoning_effort: none`, a thinking budget is refused, and no request
-has a `store` field. Allow at least `PATIENCE`, 180 seconds, for one send to `VALUE`, which waits up to
+has a `store` field. Each request, also one to `Coral::flex`, carries a
+`prompt_cache_key`, so that those with the same opening reach the same cache. Allow at least `PATIENCE`, 180 seconds, for one send to `VALUE`, which waits up to
 two minutes for a place.
 
 | Answer | Result | `Coral::resting` |

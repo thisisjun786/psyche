@@ -16,6 +16,8 @@ pub enum Input {
     /// Tell the sender once this was written out to the person.
     Shown(Box<Event>, tokio::sync::oneshot::Sender<()>),
     Rejected(Box<Event>),
+    /// Start the turn that keeps a promise, unless the agent works already.
+    Due(crate::pieria::turns::Due),
     Eof,
     Disconnected,
 }
@@ -176,6 +178,13 @@ pub(crate) fn drive_with_diagnostics<W: Write>(
                 shown = Some(done);
                 vec![*event]
             }
+            // Dropped, it says that nobody here takes a turn.
+            Input::Due(_) if once => continue,
+            Input::Due(due) if state.active().is_some() => {
+                due.busy();
+                continue;
+            }
+            Input::Due(due) => send(due.into(), err)?,
             command => {
                 let request = match command {
                     Input::Command(request) => Ok(request),
@@ -192,7 +201,7 @@ pub(crate) fn drive_with_diagnostics<W: Write>(
                     }
                     _ => unreachable!(),
                 };
-                match request {
+                match request.map(|request| state.joined(request)) {
                     Err(reason) => vec![reject(None, reason)],
                     Ok(request) if !ids.insert(request.id()) => {
                         vec![reject(Some(request.id()), "Duplicate request ID.")]

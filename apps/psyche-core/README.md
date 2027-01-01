@@ -702,7 +702,9 @@ call you want to change:
 
 On the direct ChatGPT subscription, `gpt-6.2-sol` uses `low` for extraction
 when thinking is unset. Explicit `off` and `minimal` are rejected before
-sending. Choose `default` to leave the effort to the provider.
+sending. Choose `default` to leave the effort to the provider. The official
+Antigravity and Grok clients take only thinking levels, so extraction uses
+`low` there too, and an explicit `off` or token budget is rejected at the start.
 
 An extra `background` entry applies to every kind except `chat`. Each empty
 field takes the value from `background`, then the default above. Without the
@@ -1213,6 +1215,7 @@ and order, dreams, summaries and daily life. That tier can hold a request for
 two minutes until it has room, so one attempt may take 300 seconds and a call with
 its retries 600. While the service has no credits, no room or no connection, the
 background model that you would have without the key answers, and one line says so.
+If that model cannot take the thinking you set for background work, it uses `low`.
 Psyche asks CoralBricks again after a few minutes. `PSYCHE_BACKGROUND_MODEL`, or a
 `PSYCHE_CALL_KINDS` entry with a model of its own on the usual connection, keeps
 background work where it was.

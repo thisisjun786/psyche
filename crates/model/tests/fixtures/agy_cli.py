@@ -24,7 +24,7 @@ FOLDER = sys.argv[1]
 ARGS = sys.argv[2:]
 LOCK = threading.RLock()
 LEVELS = ["low", "medium", "high", "xhigh"]
-MODELS = {"gemini-4-neon": LEVELS, "gemini-4-carbon": LEVELS[:3], "orchestrator": [], "claude-opus-5-5": LEVELS[:3]}
+MODELS = {"gemini-4-neon": LEVELS, "gemini-4-hydrogen": LEVELS, "gemini-4-carbon": LEVELS[:3], "orchestrator": [], "claude-opus-5-5": LEVELS[:3]}
 
 
 def flag(name):

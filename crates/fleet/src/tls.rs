@@ -31,7 +31,7 @@ use tokio::{
     task::JoinSet,
     time::timeout,
 };
-use tokio_rustls::{TlsAcceptor, server::TlsStream};
+use tokio_rustls::{TlsAcceptor, TlsConnector, server::TlsStream};
 
 const HANDSHAKE: Duration = Duration::from_secs(10);
 /// Connections that may be greeting the hub at once.
@@ -186,6 +186,27 @@ pub(crate) fn client(pin: Option<Digest>) -> Result<ClientConfig, Error> {
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(Known { pin, public }))
         .with_no_client_auth())
+}
+
+/// The client's side of one connection, for anything that speaks over TCP.
+pub(crate) struct Caller {
+    tls: TlsConnector,
+    name: ServerName<'static>,
+}
+
+impl Caller {
+    pub(crate) fn new(host: &str, pin: Option<Digest>) -> Result<Self, Error> {
+        let name = ServerName::try_from(host.to_owned()).map_err(failed)?;
+        let tls = Arc::new(client(pin)?).into();
+        Ok(Self { tls, name })
+    }
+
+    pub(crate) async fn greet(
+        &self,
+        tcp: TcpStream,
+    ) -> io::Result<tokio_rustls::client::TlsStream<TcpStream>> {
+        timeout(HANDSHAKE, self.tls.connect(self.name.clone(), tcp)).await?
+    }
 }
 
 type Greeted = Option<(TlsStream<TcpStream>, SocketAddr)>;

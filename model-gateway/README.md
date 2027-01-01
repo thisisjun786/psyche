@@ -342,6 +342,11 @@ client's own history.
 
 ## Lend accounts to worker computers
 
+If the worker takes jobs from `psyche fleet serve`, you need no token. Set `PSYCHE_HUB` as
+below and name the models and accounts
+[with the job](../apps/psyche-core/README.md#let-jobs-use-your-model-accounts). The steps
+here are for programs that are not a job of that hub.
+
 A build server can answer with the accounts of your main computer, the hub. Its
 disk holds no provider key and no sign-in, only a token that expires. On the hub,
 list the accounts that workers may use and start serving:

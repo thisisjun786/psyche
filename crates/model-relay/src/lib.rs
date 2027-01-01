@@ -11,4 +11,4 @@ mod server;
 pub use desk::{Limits, Relay, Upstream};
 pub use grant::{Grant, Grants, Issued, LONGEST_HOURS, Listed, TokenId, label};
 pub use ledger::spent;
-pub use server::{Certificate, Door};
+pub use server::{Certificate, Door, Reply, answer};

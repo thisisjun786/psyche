@@ -831,7 +831,7 @@
         "0010",
         "0011"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "빌드 서버를 한 번 초대하면 일을 받고 내 계정의 모델도 쓴다. 제거하면 둘 다 바로 끊긴다.",
       "must_keep": [
@@ -843,7 +843,7 @@
         "허브와 중계를 따로 켜고 워커마다 토큰 두 개를 사람이 옮겨야 하는 구성",
         "워커를 제거했는데 남은 모델 토큰으로 계속 호출할 수 있는 구현"
       ],
-      "current_gap": "`psys-fleet`과 `psys-model-relay`는 따로 돈다. 사람이 둘 다 켜고 워커에 토큰을 하나씩 준다(0011).",
+      "current_gap": "`psyche fleet serve` 하나로 작업과 모델 중계가 함께 돈다. 두 번째 코어가 직접 조립하는 예시는 아직 없다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -865,7 +865,14 @@
         "워커의 디스크에 공급자 키와 로그인이 남는 일은 0건이다 (test)",
         "워커가 없는 한 대 구성의 모델 호출과 설정은 그대로다 (test)"
       ],
-      "issues": []
+      "issues": [
+        646
+      ],
+      "proof": {
+        "commit": "6fe4c31469219253198e48bb6c8b858bceb0da71",
+        "checked_at": "2027-01-01",
+        "evidence": "Workspace: 4655 of 4655 passed. 4 command tests with separate hub, worker and agent homes cover every done_when line. Scripted provider only, no live account."
+      }
     },
     {
       "id": "core-slot/shared-backend-primitives",

@@ -4,6 +4,7 @@
 use crate::{
     key::{Digest, Secret, Token, fresh_id},
     ledger::{BoxFuture, Change, Error, Ledger, Refusal},
+    pass::Pass,
     records::*,
     spool::{Identity, Spool},
     worker::{Auth, Link, LinkError},
@@ -83,7 +84,12 @@ impl Hub {
     pub async fn command(&self, command: Command) -> Result<Reply, Error> {
         let wakes = !matches!(
             command,
-            Command::Poll { .. } | Command::Receipts { .. } | Command::Settle { .. }
+            Command::Poll { .. }
+                | Command::Receipts { .. }
+                | Command::Settle { .. }
+                | Command::Nodes
+                | Command::Jobs { .. }
+                | Command::Job { .. }
         );
         let change = Change {
             at: self.now(),
@@ -227,6 +233,29 @@ impl Hub {
             Reply::Jobs(jobs) => Ok(jobs),
             _ => Err(unexpected()),
         }
+    }
+
+    /// The job whose present run a [`crate::worker::Task::pass`] belongs to. Ask
+    /// again for each use, because a pass ends with the run, a stop, a change of
+    /// the worker's key or the removal of the worker.
+    ///
+    /// # Errors
+    /// Refuses a pass that is wrong or has ended, or fails if the ledger is
+    /// unavailable.
+    pub async fn bearer(&self, pass: &str) -> Result<Job, Error> {
+        let refused = || Error::Refused(Refusal::Key);
+        let pass = Pass::parse(pass).ok_or_else(refused)?;
+        let nodes = self.nodes().await?;
+        let node = nodes.iter().find(|node| node.id == pass.node);
+        node.filter(|node| node.revoked_at.is_none() && pass.fits(&node.key))
+            .ok_or_else(refused)?;
+        let job = self.job(&pass.job).await?;
+        let run = job.runs.get(&pass.epoch);
+        let present = job.epoch == pass.epoch
+            && job.phase == Phase::Running
+            && job.stop_at.is_none()
+            && run.is_some_and(|run| run.node == pass.node && !run.ended);
+        present.then_some(job).ok_or_else(refused)
     }
 
     /// Hand every waiting receipt to the host, oldest first. Returns how many

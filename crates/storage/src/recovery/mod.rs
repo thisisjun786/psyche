@@ -33,6 +33,9 @@ const DISPOSABLE: [&str; 3] = [
     "psyche_links.edges",
 ];
 const MEMORIES: &str = "psyche_seat.memories";
+/// Schedules, deliveries and approvals, then the sources that they came from.
+/// An installation has them only if a product keeps them in PostgreSQL.
+const BACKEND: [&str; 2] = ["psyche_backend.rows", "psyche_backend.links"];
 
 type Result<T> = std::result::Result<T, Error>;
 

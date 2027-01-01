@@ -6,7 +6,7 @@ use tokio_postgres::Transaction;
 
 /// Records, sources, memories and the product registry, in order. Append only.
 /// Installations keep the number of each one they ran.
-const SEAT: [&str; 7] = [
+const SEAT: [&str; 8] = [
     include_str!("../migrations/seat/001.sql"),
     include_str!("../migrations/seat/002.sql"),
     include_str!("../migrations/seat/003.sql"),
@@ -14,6 +14,7 @@ const SEAT: [&str; 7] = [
     include_str!("../migrations/seat/005.sql"),
     include_str!("../migrations/seat/006.sql"),
     include_str!("../migrations/seat/007_memory.sql"),
+    include_str!("../migrations/seat/008_backend_records.sql"),
 ];
 
 /// The ledger of a hub and its workers. Append only. It has a history of its
@@ -21,7 +22,10 @@ const SEAT: [&str; 7] = [
 const FLEET: [&str; 1] = [include_str!("../migrations/fleet/001.sql")];
 
 /// The records of a product's clock, deliveries and approvals. Append only.
-const BACKEND: [&str; 1] = [include_str!("../migrations/backend/001.sql")];
+const BACKEND: [&str; 2] = [
+    include_str!("../migrations/backend/001.sql"),
+    include_str!("../migrations/backend/002.sql"),
+];
 
 /// Withdraw source `$2` of seat `$1` with everything made from it. The caller
 /// holds the seat row. Returns how many sources this call withdrew.
@@ -44,6 +48,8 @@ pub enum Error {
     Fleet,
     #[error("the PostgreSQL backend schema is newer than this version or incomplete")]
     Backend,
+    #[error("this login does not exist, or row security cannot hold it to one store")]
+    Login,
     #[error(transparent)]
     Database(#[from] tokio_postgres::Error),
 }
@@ -141,6 +147,55 @@ pub async fn install_backend(tx: &Transaction<'_>) -> Result<(), Error> {
     .await?;
     let current = upgrade(tx, "psyche_backend", &BACKEND).await?;
     current.then_some(()).ok_or(Error::Backend)
+}
+
+/// Whether the backend tables are at this version, without changing anything. A
+/// login that was granted a store can ask.
+///
+/// # Errors
+/// Fails if a newer version made the tables or this login may not read them.
+pub async fn backend_ready(db: &tokio_postgres::Client) -> Result<bool, Error> {
+    // `to_regclass` refuses a login without rights on the schema. The catalog
+    // answers anyone, so the refusal comes from the table itself.
+    let exists = "SELECT EXISTS (SELECT FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname='psyche_backend' AND c.relname='migrations')";
+    if !db.query_one(exists, &[]).await?.get::<_, bool>(0) {
+        return Ok(false);
+    }
+    let sql = "SELECT version FROM psyche_backend.migrations ORDER BY version";
+    let rows = db.query(sql, &[]).await?;
+    let done: Vec<i32> = rows.iter().map(|row| row.get(0)).collect();
+    let known: Vec<i32> = (1..).take(BACKEND.len()).collect();
+    if !known.starts_with(&done) {
+        return Err(Error::Backend);
+    }
+    Ok(done == known)
+}
+
+/// Let an existing login use one store of the backend tables, and nothing else
+/// in them. Repeat it on a restored database, since a backup grants no access.
+///
+/// # Errors
+/// [`Error::Login`] for a login that does not exist or that row security cannot
+/// hold: a superuser, one with `BYPASSRLS`, and the owner of the tables.
+pub async fn grant_backend(tx: &Transaction<'_>, store: &str, role: &str) -> Result<(), Error> {
+    let sql = "INSERT INTO psyche_backend.access(principal,store)
+        SELECT oid,$2 FROM pg_catalog.pg_roles
+        WHERE rolname=$1 AND NOT rolsuper AND NOT rolbypassrls AND NOT psyche_backend.owns(rolname)
+        ON CONFLICT (principal,store) DO UPDATE SET store=excluded.store
+        RETURNING pg_catalog.quote_ident($1)";
+    let row = tx.query_opt(sql, &[&role, &store]).await?;
+    let role: String = row.ok_or(Error::Login)?.get(0);
+    tx.batch_execute(&format!(
+        "GRANT USAGE ON SCHEMA psyche_backend TO {role};
+         GRANT SELECT ON psyche_backend.migrations TO {role};
+         GRANT SELECT, INSERT, UPDATE, DELETE ON psyche_backend.rows TO {role};
+         GRANT SELECT, INSERT ON psyche_backend.links TO {role};
+         GRANT SELECT, DELETE ON psyche_backend.restored TO {role}"
+    ))
+    .await?;
+    Ok(())
 }
 
 // Installations of the recall view kept no version numbers. Look for what each

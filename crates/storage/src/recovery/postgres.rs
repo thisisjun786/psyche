@@ -8,6 +8,9 @@ use tokio::{
 };
 use tokio_postgres::Transaction;
 
+/// Stores whose programs have to settle what the backup left open.
+pub(super) const RESTORED: &str = "psyche_backend.restored";
+
 pub(super) async fn configure(tx: &Transaction<'_>) -> Result<()> {
     tx.batch_execute("SET LOCAL search_path=pg_catalog; SET LOCAL row_security=off;
         SET LOCAL DateStyle='ISO, YMD'; SET LOCAL TimeZone='UTC'; SET LOCAL IntervalStyle='postgres';
@@ -98,6 +101,22 @@ impl Table {
         tx: &Transaction<'_>,
         columns: &str,
         filter: &str,
+        file: Option<File>,
+    ) -> Result<Sha256> {
+        if !super::BACKEND.contains(&self.name.as_str()) {
+            return self.copy_out(tx, columns, filter, file).await;
+        }
+        see_every_store(tx, true).await?;
+        let hash = self.copy_out(tx, columns, filter, file).await?;
+        see_every_store(tx, false).await?;
+        Ok(hash)
+    }
+
+    async fn copy_out(
+        &self,
+        tx: &Transaction<'_>,
+        columns: &str,
+        filter: &str,
         mut file: Option<File>,
     ) -> Result<Sha256> {
         let sql = format!(
@@ -159,8 +178,10 @@ impl Plan {
     }
 
     pub(super) async fn check_inventory(&self, db: &Transaction<'_>) -> Result<()> {
-        let mut expected: std::collections::BTreeSet<_> =
-            self.tables.iter().map(|t| t.name.as_str()).collect();
+        let listed = self.tables.iter().map(|t| t.name.as_str());
+        let mut expected: std::collections::BTreeSet<_> = listed
+            .filter(|name| !super::BACKEND.contains(name))
+            .collect();
         // The host reapplies migrations and binds local logins on the target.
         // Registered product data itself must be present in the sealed plan.
         expected.extend([
@@ -171,8 +192,8 @@ impl Plan {
         ]);
         // Every engine can rebuild its projection from the seat and the journal.
         // A restored lease would hand out fencing numbers for a second time, so
-        // the hub starts empty and its machines join again. A restored delivery
-        // would go out for a second time, so the backend parts start empty too.
+        // the hub starts empty and its machines join again. `registered` adds the
+        // tables of the backend parts itself when they hold anything.
         for row in db
             .query(
                 "SELECT n.nspname||'.'||c.relname,
@@ -252,9 +273,11 @@ impl Plan {
                         | "psyche_seat.sources"
                         | "psyche_seat.records"
                         | super::MEMORIES
+                        | "psyche_backend.rows"
                 )
             {
-                // Only the seat cursor, tombstones and erased record or memory bodies may
+                // Only the seat cursor, tombstones, erased record or memory bodies and
+                // records that follow a withdrawn source may
                 // differ from the archive. Freeze their post-replay values too.
                 t.copy(tx, "t.*", "", None).await?
             } else {
@@ -296,6 +319,18 @@ impl Plan {
         // Report the unsupported version before touching either relation.
         configure(tx).await?;
         self.lock_tables(tx, "ACCESS EXCLUSIVE").await?;
+        if manifest
+            .tables
+            .iter()
+            .any(|t| super::BACKEND.contains(&t.name.as_str()))
+        {
+            crate::schema::install_backend(tx)
+                .await
+                .map_err(|error| match error {
+                    crate::schema::Error::Database(error) => error.into(),
+                    error => Error::Mismatch(error.to_string()),
+                })?;
+        }
         self.registered(tx, "ACCESS EXCLUSIVE", Some(manifest))
             .await
     }
@@ -329,14 +364,35 @@ impl Plan {
         if manifest.is_some() && populated {
             return Err(Error::Occupied);
         }
-        if populated
-            || manifest.is_some_and(|m| m.tables.last().is_some_and(|t| t.name == super::MEMORIES))
+        if populated || manifest.is_some_and(|m| m.tables.iter().any(|t| t.name == super::MEMORIES))
         {
             plan.tables.push(Table {
                 name: super::MEMORIES.to_owned(),
                 role: None,
                 registered: false,
             });
+        }
+        let populated = has_backend_rows(tx).await?;
+        if manifest.is_some() && populated {
+            return Err(Error::Occupied);
+        }
+        if populated
+            || manifest.is_some_and(|m| {
+                m.tables
+                    .iter()
+                    .any(|t| super::BACKEND.contains(&t.name.as_str()))
+            })
+        {
+            tx.batch_execute(&format!(
+                "LOCK TABLE {} IN {mode} MODE NOWAIT",
+                super::BACKEND.join(",")
+            ))
+            .await?;
+            plan.tables.extend(super::BACKEND.map(|name| Table {
+                name: name.to_owned(),
+                role: None,
+                registered: false,
+            }));
         }
         Ok(plan)
     }
@@ -359,6 +415,15 @@ impl Plan {
         }
         if self.set_id.is_some() {
             self.check_inventory(tx).await?;
+        }
+        let backend = self
+            .tables
+            .iter()
+            .any(|t| super::BACKEND.contains(&t.name.as_str()));
+        if backend {
+            // COPY refuses to fill a table whose policy binds the writer. The
+            // owner is free of it until the import is complete.
+            force_backend_policy(tx, false).await?;
         }
         for (t, part) in self.tables.iter().zip(&manifest.tables) {
             if t.schema(tx).await? != part.schema {
@@ -475,6 +540,16 @@ impl Plan {
         if self.set_id.is_some() {
             self.install_copy_guards(tx).await?;
         }
+        if backend {
+            check_backend_records(tx).await?;
+            // What was open in the backup may have been done since.
+            tx.batch_execute(&format!(
+                "INSERT INTO {RESTORED} SELECT DISTINCT store FROM psyche_backend.rows
+                 ON CONFLICT DO NOTHING"
+            ))
+            .await?;
+            force_backend_policy(tx, true).await?;
+        }
         Ok(())
     }
 
@@ -501,4 +576,60 @@ async fn has_memories(tx: &Transaction<'_>) -> Result<bool> {
         .query_opt("SELECT FROM psyche_seat.memories LIMIT 1", &[])
         .await?
         .is_some())
+}
+
+/// Look past the policies that keep the stores apart. Only the owner of the
+/// tables can. For anyone else row security stays off, which makes PostgreSQL
+/// refuse the query instead of leaving rows out.
+async fn see_every_store(tx: &Transaction<'_>, on: bool) -> Result<()> {
+    tx.execute(
+        "SELECT set_config('psyche_backend.every_store', CASE WHEN $1 THEN 'on' ELSE '' END, true),
+                set_config('row_security', CASE WHEN $1 AND psyche_backend.owns(CURRENT_USER)
+                                           THEN 'on' ELSE 'off' END, true)",
+        &[&on],
+    )
+    .await?;
+    Ok(())
+}
+
+async fn force_backend_policy(tx: &Transaction<'_>, on: bool) -> Result<()> {
+    let force = if on { "FORCE" } else { "NO FORCE" };
+    for table in super::BACKEND.into_iter().chain([RESTORED]) {
+        let sql = format!("ALTER TABLE {table} {force} ROW LEVEL SECURITY");
+        tx.batch_execute(&sql).await?;
+    }
+    Ok(())
+}
+
+/// Version 2 of the tables brought the links. A database that never opened them
+/// since holds the older ones.
+pub(super) async fn has_backend_tables(tx: &Transaction<'_>) -> Result<bool> {
+    let sql = "SELECT to_regclass('psyche_backend.links') IS NOT NULL";
+    Ok(tx.query_one(sql, &[]).await?.get(0))
+}
+
+async fn has_backend_rows(tx: &Transaction<'_>) -> Result<bool> {
+    if !has_backend_tables(tx).await? {
+        return Ok(false);
+    }
+    see_every_store(tx, true).await?;
+    let sql = "SELECT EXISTS (SELECT FROM psyche_backend.rows)
+                   OR EXISTS (SELECT FROM psyche_backend.links)";
+    let found = tx.query_one(sql, &[]).await?.get(0);
+    see_every_store(tx, false).await?;
+    Ok(found)
+}
+
+// A link names a source that the seat knows, and no record outlives its source.
+async fn check_backend_records(tx: &Transaction<'_>) -> Result<()> {
+    let broken = "SELECT EXISTS (
+        SELECT FROM psyche_backend.links l
+        LEFT JOIN psyche_seat.sources s ON s.seat=l.seat AND s.id=l.source
+        WHERE s.id IS NULL OR (s.fallen IS NOT NULL AND EXISTS (
+            SELECT FROM psyche_backend.rows r
+            WHERE r.store=l.store AND psyche_backend.subject(r.key)=l.subject)))";
+    if tx.query_one(broken, &[]).await?.get(0) {
+        return Err(Error::Mismatch("sources of backend records".into()));
+    }
+    Ok(())
 }

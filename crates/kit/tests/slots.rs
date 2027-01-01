@@ -191,8 +191,30 @@ fn unsent_git_work_is_kept_until_someone_discards_it() {
         git(repo, &["commit", "--quiet", "--all", "-m", "Two"]);
     };
     type Change<'a> = &'a dyn Fn(&Path);
-    let cases: [(Change, Option<&str>); 9] = [
+    let cases: [(Change, Option<&str>); 12] = [
         (&|_| (), None),
+        // Git was told not to look at the file again.
+        (
+            &|repo| {
+                git(repo, &["update-index", "--skip-worktree", "log.txt"]);
+                git(repo, &["update-index", "--assume-unchanged", "log.txt"]);
+            },
+            None,
+        ),
+        (
+            &|repo| {
+                git(repo, &["update-index", "--skip-worktree", "log.txt"]);
+                fs::write(repo.join("log.txt"), "mine\n").unwrap();
+            },
+            Some("uncommitted changes"),
+        ),
+        (
+            &|repo| {
+                git(repo, &["update-index", "--assume-unchanged", "log.txt"]);
+                fs::write(repo.join("log.txt"), "mine\n").unwrap();
+            },
+            Some("uncommitted changes"),
+        ),
         (
             &|repo| fs::write(repo.join("new.txt"), "x").unwrap(),
             Some("uncommitted changes"),
@@ -274,7 +296,7 @@ fn unsent_git_work_is_kept_until_someone_discards_it() {
         }
     }
     let kept = slots.kept().unwrap();
-    assert_eq!(kept.len(), 6);
+    assert_eq!(kept.len(), 8);
     assert_eq!(slots.active(), 0, "kept work takes no slot");
     for left in &kept {
         assert!(slots.discard(left).unwrap());

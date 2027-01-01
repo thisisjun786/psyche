@@ -106,6 +106,29 @@ fn ignore_rules(work: &Path) -> Option<PathBuf> {
     Some(config?.join("git/ignore"))
 }
 
+/// Git can be told not to look at a file again. Its changes would be lost, so
+/// look at each one that is there. One outside a sparse checkout stays as it is.
+fn show_hidden(work: &Path, git: impl Fn(&[&str]) -> Command) -> Result<()> {
+    // `<tag> <mode> <id> <stage>\t<path>`, where `S` skips the file and a small
+    // letter trusts it.
+    let list = text(git(&["ls-files", "-v", "-s", "-z"]))?;
+    let hidden: String = list
+        .split('\0')
+        .filter_map(|entry| entry.split_once(' '))
+        .filter(|(tag, _)| *tag == "S" || tag.starts_with(|tag: char| tag.is_lowercase()))
+        .filter_map(|(_, entry)| Some((entry, entry.split_once('\t')?.1)))
+        .filter(|(_, name)| work.join(name).symlink_metadata().is_ok())
+        .map(|(entry, _)| format!("{entry}\0"))
+        .collect();
+    if !hidden.is_empty() {
+        // The same entries without the flags, and without what Git remembers
+        // of the files.
+        let replace = git(&["update-index", "-z", "--index-info"]);
+        output(replace, hidden.as_bytes())?;
+    }
+    Ok(())
+}
+
 /// What Git LFS keeps in this repository and a server may not have.
 fn large(work: &Path, git: impl Fn(&[&str]) -> Command) -> Result<Vec<(PathBuf, Pointer)>> {
     let shared = text(git(&["rev-parse", "--git-common-dir"]))?;
@@ -192,10 +215,16 @@ pub(crate) fn take(work: &Path, apart: &[String], out: &Path) -> Result<Taken> {
 
     // A copied index keeps `add` from reading unchanged files again.
     let index = out.with_extension("index");
-    if let Err(error) = fs::copy(at("index")?, &index)
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        return Err(error.into());
+    let original = at("index")?;
+    match fs::copy(&original, &index) {
+        // Git reads a file again that changed as late as the index did, so the
+        // copy must not look newer.
+        Ok(_) => fs::File::options()
+            .write(true)
+            .open(&index)?
+            .set_modified(fs::metadata(&original)?.modified()?)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
     }
     let indexed = |args: &[&str]| {
         let mut command = command(work);
@@ -208,6 +237,7 @@ pub(crate) fn take(work: &Path, apart: &[String], out: &Path) -> Result<Taken> {
     };
     let staged = |args: &[&str]| text(indexed(args));
     let index_tree = staged(&["write-tree"])?;
+    show_hidden(work, indexed)?;
     // Before the index takes up the files as they are now.
     let large = large(work, indexed)?;
     let mut add = vec!["-c".to_owned(), "advice.addEmbeddedRepo=false".into()];

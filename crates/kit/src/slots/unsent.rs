@@ -78,6 +78,9 @@ fn look(repo: &Repo, slot: &Path, sent: bool) -> Option<Option<&'static str>> {
     if !sent && !repo.bare && !repo.git(&status)?.is_empty() {
         return Some(Some("uncommitted changes"));
     }
+    if !sent && !repo.bare && hidden(repo)? {
+        return Some(Some("uncommitted changes"));
+    }
     // Branches of a linked worktree live in the repository it belongs to. Only
     // a detached commit would be lost with the folder.
     let linked = !repo.bare && linked(repo, slot)?;
@@ -108,6 +111,36 @@ fn look(repo: &Repo, slot: &Path, sent: bool) -> Option<Option<&'static str>> {
         return Some(Some("a stash"));
     }
     Some(None)
+}
+
+/// Whether a file changed that Git was told not to look at again. Its status
+/// does not show those.
+fn hidden(repo: &Repo) -> Option<bool> {
+    // `<tag> <mode> <id> <stage>\t<path>`, where `S` skips the file and a small
+    // letter trusts it.
+    let list = repo.git(&["ls-files", "-v", "-s", "-z"])?;
+    for entry in list.split(|byte| *byte == 0) {
+        if !entry
+            .first()
+            .is_some_and(|tag| *tag == b'S' || tag.is_ascii_lowercase())
+        {
+            continue;
+        }
+        let (about, name) = std::str::from_utf8(entry).ok()?.split_once('\t')?;
+        let Ok(kind) = repo.folder.join(name).symlink_metadata() else {
+            // Outside a sparse checkout, or removed. Nothing here to lose.
+            continue;
+        };
+        if kind.is_dir() {
+            // A submodule. It is looked at on its own.
+            continue;
+        }
+        let now = repo.git(&["hash-object", "--", name])?;
+        if about.split(' ').nth(2)?.as_bytes() != now.trim_ascii_end() {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 /// Whether this is a linked worktree of a repository that outlives the slot. A

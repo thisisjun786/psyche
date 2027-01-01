@@ -114,6 +114,13 @@ impl Desk {
     }
 }
 
+/// As if the file had been written a while ago.
+fn set_back(path: &Path) {
+    let then = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let file = fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(then).unwrap();
+}
+
 fn status(work: &Path) -> String {
     git(work, &["status", "--porcelain", "--untracked-files=all"])
 }
@@ -400,17 +407,19 @@ async fn the_content_of_lfs_files_travels_and_replaces_only_its_pointer() {
     fs::create_dir(work.join("deep")).unwrap();
     fs::write(work.join(".gitattributes"), "*.weights filter=lfs -text\n").unwrap();
     for name in [named, unnamed] {
-        fs::write(work.join(name), pointer(&sha256, content.len())).unwrap();
+        fs::write(work.join(name), &content).unwrap();
+        set_back(&work.join(name));
     }
     let not_here = pointer(&"0".repeat(64), 5_000_000);
     fs::write(work.join(absent), &not_here).unwrap();
+    // Git LFS commits through a filter like this one.
+    let filter = format!(
+        "filter.lfs.clean=cat >/dev/null; printf '{}'",
+        pointer(&sha256, content.len()).replace('\n', "\\n")
+    );
+    git(&work, &["-c", &filter, "add", named, unnamed]);
     git(&work, &["add", "--all"]);
     git(&work, &["commit", "--quiet", "-m", "Weights"]);
-    // What the filter of Git LFS does after a checkout.
-    for name in [named, unnamed] {
-        fs::write(work.join(name), &content).unwrap();
-        git(&work, &["update-index", "--assume-unchanged", name]);
-    }
     let store = desk.store("store");
     let parcel = desk.pack(&store, &[named]).await.unwrap();
     let apart: Vec<_> = parcel.files.iter().map(|file| file.name.as_str()).collect();
@@ -459,8 +468,11 @@ async fn the_content_of_lfs_files_travels_and_replaces_only_its_pointer() {
         matches!(result, Err(TransportError::InTheWay(_))),
         "{result:?}"
     );
-    // Nor does a damaged file leave here as what the pointer names.
-    fs::write(work.join(unnamed), vec![8; content.len()]).unwrap();
+    // Nor does a damaged object leave here as what the pointer names.
+    let zeros = "0".repeat(64);
+    let object = work.join(".git/lfs/objects/00/00").join(zeros);
+    fs::create_dir_all(object.parent().unwrap()).unwrap();
+    fs::write(object, "damaged").unwrap();
     let result = desk.pack(&store, &[]).await;
     assert!(
         matches!(result, Err(TransportError::Damaged(_))),
@@ -529,6 +541,47 @@ async fn lfs_content_that_no_file_shows_travels_unless_a_remote_has_it() {
         }
         assert_eq!(status(&moved.work), status(&work));
     }
+}
+
+#[tokio::test]
+async fn a_change_that_git_does_not_show_travels_too() {
+    let desk = Desk::new();
+    let work = desk.at("work");
+    git(&work, &["add", "--all"]);
+    for name in ["same.txt", "skipped.txt", "trusted.txt", "sparse.txt"] {
+        fs::write(work.join(name), "old\n").unwrap();
+        set_back(&work.join(name));
+    }
+    git(&work, &["add", "--all"]);
+    git(&work, &["commit", "--quiet", "-m", "Four"]);
+    for name in ["skipped.txt", "sparse.txt"] {
+        git(&work, &["update-index", "--skip-worktree", name]);
+    }
+    git(
+        &work,
+        &["update-index", "--assume-unchanged", "trusted.txt"],
+    );
+    fs::remove_file(work.join("sparse.txt")).unwrap();
+    // `same.txt` has the size and the time of the file that was committed.
+    for name in ["same.txt", "skipped.txt", "trusted.txt"] {
+        fs::write(work.join(name), "new\n").unwrap();
+        set_back(&work.join(name));
+    }
+    set_back(&work.join(".git/index"));
+    let flags = git(&work, &["ls-files", "-v"]);
+    let store = desk.store("store");
+    let parcel = desk.pack(&store, &["skipped.txt"]).await.unwrap();
+    assert_eq!(git(&work, &["ls-files", "-v"]), flags);
+    let moved = unpack(&store, &parcel, &desk.at("job"), &LIMITS)
+        .await
+        .unwrap();
+    for name in ["same.txt", "skipped.txt", "trusted.txt"] {
+        let text = fs::read_to_string(moved.work.join(name)).unwrap();
+        assert_eq!(text, "new\n", "{name}");
+    }
+    // It was only not checked out, not removed.
+    let text = fs::read_to_string(moved.work.join("sparse.txt")).unwrap();
+    assert_eq!(text, "old\n");
 }
 
 #[tokio::test]

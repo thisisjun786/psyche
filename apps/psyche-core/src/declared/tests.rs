@@ -120,6 +120,35 @@ async fn a_space_is_opened_once_and_never_changes_what_it_is() {
     assert!(why.contains("desk"), "{why}");
 }
 
+#[tokio::test]
+async fn a_space_can_go_back_to_an_earlier_withdrawal_policy() {
+    let dir = tempfile::tempdir().unwrap();
+    let seat = crate::seat::open(dir.path().join("seat")).unwrap();
+    let home = crate::index::owner();
+    let views = Views::memory();
+    let mut village = full().spaces.into_iter().find(|s| s.id == "village");
+    let village = village.as_mut().unwrap();
+    let owner = owner("village", &home).unwrap();
+    let policies = [
+        Withdrawal::Keep,
+        Withdrawal::RemoveDerived,
+        Withdrawal::Keep,
+    ];
+    for (at, policy) in (1..).zip(policies) {
+        village.withdrawal = Some(policy);
+        for _ in 0..2 {
+            open(&seat, village, &owner, At(at)).await.unwrap();
+        }
+        let rows = psys_outlets::commit::RecordReader::read(&seat, "clotho", &owner, 0, 9);
+        assert_eq!(rows.await.unwrap().len() as u64, at);
+        let view = views.clotho.as_ref();
+        projection::sync(&seat, view, &owner).await.unwrap();
+        let row = projection::space(view, &owner).await.unwrap().unwrap();
+        let kept = row.withdrawal == canon::Withdrawal::Keep;
+        assert_eq!(kept, policy == Withdrawal::Keep);
+    }
+}
+
 #[test]
 fn a_space_keeps_what_its_author_declared() {
     let of = |id: &str| {

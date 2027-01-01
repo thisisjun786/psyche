@@ -11,7 +11,7 @@ use psys_kit::{
 };
 use psys_outlets::{
     Owner, canon,
-    commit::{Claimed, Commit, Committed, Step, StepKey},
+    commit::{Claimed, Commit, Committed, Step, StepKey, Unsure},
     projection,
     stream::{EngineId, Scope},
 };
@@ -29,6 +29,8 @@ pub(crate) mod spaces;
 pub(crate) const VILLAGE: &str = projection::VILLAGE;
 /// A time that passed longer ago than this was missed.
 const LATE_MS: u64 = 60 * 60 * 1000;
+/// Records read at once.
+const PAGE: usize = 64;
 
 fn config(message: impl std::fmt::Display) -> Failure {
     Failure::new(Exit::Config, message.to_string())
@@ -195,6 +197,29 @@ pub(crate) fn space(
         .map_err(|cause| config(format!("the space {}: {}", declared.id, cause.0)))
 }
 
+/// The opening that holds in a space, with its number.
+async fn opening(
+    seat: &dyn Commit,
+    engine: &str,
+    owner: &Owner,
+) -> Result<Option<(u64, canon::Event)>, Unsure> {
+    let (mut last, mut after) = (None, 0);
+    loop {
+        let page = seat.read(engine, owner, after, PAGE).await?;
+        for record in &page {
+            after = record.seq;
+            if let Some(Ok(event @ canon::Event::SpaceOpened(_))) =
+                canon::Event::read(&record.proposal.kind, &record.proposal.body)
+            {
+                last = Some((record.seq, event));
+            }
+        }
+        if page.len() < PAGE {
+            return Ok(last);
+        }
+    }
+}
+
 /// Put down what a space is before anything happens in it. Doing it again changes nothing.
 pub(crate) async fn open(
     seat: &dyn Commit,
@@ -209,22 +234,30 @@ pub(crate) async fn open(
     let engine = EngineId::Clotho.name();
     seat.start(engine).await.map_err(|_| failed())?;
     let event = psys_kit::core::opened(declared);
-    let policy = match declared.withdrawal() {
-        psys_contract::core::Withdrawal::Keep => "keep",
-        psys_contract::core::Withdrawal::RemoveDerived => "remove_derived",
-    };
+    let mut tried = None;
     for _ in 0..50 {
+        let last = opening(seat, engine, owner).await.map_err(|_| failed())?;
+        if last.as_ref().is_some_and(|(_, last)| *last == event) {
+            return Ok(());
+        }
+        // A later declaration may change what a withdrawal does, and change it back. So each
+        // opening follows the one before it.
+        let after = last.map_or(0, |(seq, _)| seq);
         let step = Step {
             engine: engine.into(),
             owner: owner.clone(),
-            // A later declaration may change what a withdrawal does, and nothing else.
-            key: StepKey(format!("opened/{policy}")),
+            key: StepKey(format!("opened/{after}")),
             basis: vec![],
             seen: None,
         };
         let claimed = seat.claim(step, now, 5_000, u8::MAX).await;
         let claim = match claimed.map_err(|_| failed())? {
-            Claimed::Already => return Ok(()),
+            // Somebody else was faster. Read what they put down, once.
+            Claimed::Already if tried == Some(after) => return Ok(()),
+            Claimed::Already => {
+                tried = Some(after);
+                continue;
+            }
             Claimed::Yours(claim) | Claimed::GiveUp(claim) => claim,
             Claimed::Held(_) => {
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;

@@ -56,6 +56,29 @@ pub struct ChildGuidance<M> {
     pub parent: SessionKey,
 }
 
+const DENIED: &str = "Permission denied.";
+
+fn denied(block: &Block) -> bool {
+    matches!(block, Block::Result { error: true, text, .. } if text == DENIED)
+}
+
+/// What a delegated task reads in place of a plain refusal.
+pub fn guide(request: &mut Request) {
+    let blocks = request.messages.iter_mut().flat_map(|m| &mut m.blocks);
+    for block in blocks.filter(|block| denied(block)) {
+        if let Block::Result { text, .. } = block {
+            guide_result(text);
+        }
+    }
+}
+
+/// The same for the words of one failed result. Others stay as they are.
+pub fn guide_result(text: &mut String) {
+    if text == DENIED {
+        text.push_str(" The parent must perform this action. Report it to the parent.");
+    }
+}
+
 impl<M: Model> Model for ChildGuidance<M> {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
         self.wire_after(request, None)
@@ -65,19 +88,12 @@ impl<M: Model> Model for ChildGuidance<M> {
         if !matches!(&request.affinity, Affinity::Session(key) if key != &self.parent) {
             return self.gateway.wire_after(request, prior);
         }
-        let mut child = std::borrow::Cow::Borrowed(request);
-        for (i, message) in request.messages.iter().enumerate() {
-            for (j, block) in message.blocks.iter().enumerate() {
-                if let Block::Result {
-                    error: true, text, ..
-                } = block
-                    && text == "Permission denied."
-                    && let Block::Result { text, .. } = &mut child.to_mut().messages[i].blocks[j]
-                {
-                    text.push_str(" The parent must perform this action. Report it to the parent.");
-                }
-            }
+        let blocks = request.messages.iter().flat_map(|message| &message.blocks);
+        if !blocks.into_iter().any(denied) {
+            return self.gateway.wire_after(request, prior);
         }
+        let mut child = request.clone();
+        guide(&mut child);
         self.gateway.wire_after(&child, prior)
     }
 

@@ -10,9 +10,13 @@ use crate::{
     program::{Backend as _, Failure},
     seat,
 };
+pub mod command;
+mod originals;
+pub(crate) mod recall;
+
 use psys_corpus::{
     Batch, Collector, Fault, Reached, Store, Worker,
-    journal::{Session, episode_id},
+    journal::{Session, episode_id, original},
     seat as ledger,
 };
 use psys_corpus_pg::PgCorpus;
@@ -111,9 +115,9 @@ impl Collection {
         };
         let process = format!("{}-{}", Wall.now().0, std::process::id());
         let corpus = Arc::new(self.collector.clone());
-        Arc::new(psys_kit::judgments::Witness::new(
-            corpus, &id, find, &process,
-        ))
+        let seat = self.place.seat.clone();
+        let witness = psys_kit::judgments::Witness::new(corpus, &id, find, &process);
+        Arc::new(witness.placing(move |source| original(source, &seat)))
     }
 
     /// Follow this folder until `cancel`: at the start, after every turn and now

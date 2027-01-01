@@ -10,10 +10,10 @@ in the same database as the ledger. The tables belong to
 | `scopes` | The product, person and agent that the work belongs to |
 | `blobs` | Text stored nowhere else, one row for the same content |
 | `episodes` | One conversation, delegated task or engine step, with its lineage |
-| `steps` | What happened in it. A model call and a judgment cannot go in without `route` and `model` |
+| `steps` | What happened in it. A model call, a judgment, an embedding and a ranking cannot go in without `route` and `model` |
 | `refs` | Addresses of originals. There is no foreign key to another schema |
 | `signals` | How people took it, with a rating if the product asks for one |
-| `datasets` | What was taken out, when and by which rules |
+| `datasets` | What was taken out, when and by which rules, with the format and the count and SHA-256 of each file |
 
 Nothing expires and nothing is deleted in cascade.
 
@@ -36,7 +36,12 @@ runs an agent. [`check_projections.py`](../../scripts/ci/check_projections.py) f
 this package and the recovery of Mnemosyne names the schema.
 
 - `export(criteria, originals)` changes nothing.
-- `freeze(name, export)` notes the criteria, counts and fingerprint under the next version
+- `bundle(name, format, criteria, originals, folder)` puts the
+  [files for training](../corpus/README.md#files-for-training) there and then notes their format, criteria,
+  counts and checksums under the next version of that name. It always leaves out answers
+  that may teach no other model. A kept text that no longer has its hash stays out as
+  `altered`.
+- `freeze(name, criteria, export)` notes the criteria, counts and fingerprint under the next version
   of that name. The examples themselves are not stored again.
 - `forget_owner` deletes everything of one owner, and `forget_root` one lineage with the tasks
   and replays below it. Text that somebody else still uses stays. A journal that still

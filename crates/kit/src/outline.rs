@@ -15,7 +15,7 @@ use psys_runtime::{Outline, Printed, Shown};
 use psys_tools::{catalog, output, repeat::Seen, spotlight};
 use psys_types::{
     Cancel, How,
-    output::{VIEW, kept, parts, view},
+    output::{VIEW, fit_repeats, kept, parts, view},
 };
 use std::{
     num::NonZeroU64,
@@ -91,10 +91,10 @@ impl Folded {
             } else {
                 view(Some(call.0), How::Done, text)
             };
+            // A repetition that the view cuts is no exact copy, so it is shown.
+            let mut repeats = shown.repeats.clone();
+            fit_repeats(text, &range, &mut gaps, &mut repeats);
             let parts = parts(&range, &gaps);
-            let inside = |gap: &Range<usize>| {
-                (gap.end.min(range.end)).saturating_sub(gap.start.max(range.start))
-            };
             let count = |bytes: usize| u64::try_from(bytes).unwrap_or(u64::MAX);
             savings(Saving::Fold(Fold {
                 tool: call.0.into(),
@@ -102,7 +102,7 @@ impl Folded {
                 before_tokens: count(output::tokens(whole)),
                 after_bytes: count(parts.iter().map(Range::len).sum()),
                 after_tokens: count(parts.iter().map(|p| output::tokens(&text[p.clone()])).sum()),
-                repeated_bytes: count(shown.repeats.iter().map(|r| inside(&r.range)).sum()),
+                repeated_bytes: count(repeats.iter().map(|r| r.range.len()).sum()),
                 control,
             }));
         }
@@ -306,5 +306,46 @@ mod tests {
         assert_eq!(fold.after_bytes, kept(&end, &shown.gaps) as u64);
         assert!(fold.after_bytes < fold.before_bytes);
         assert!(fold.after_tokens < fold.before_tokens);
+    }
+
+    /// The recorded view of a long log can begin inside a repeated run. The run
+    /// is shown then, so nothing was spared there.
+    #[tokio::test]
+    async fn a_repetition_that_the_view_cuts_spares_nothing() {
+        use std::sync::Mutex;
+        let lines = |from: usize, to: usize| -> String {
+            (from..to)
+                .map(|n| format!("line {n} of the log\n"))
+                .collect()
+        };
+        let (old, new) = (lines(0, 3000), lines(3000, 5000));
+        let log = format!("{old}{new}");
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let savings = heard.clone();
+        let folded = Folded::new(None).reporting(Arc::new(move |saving| {
+            savings.lock().unwrap().push(saving);
+        }));
+        let repeats = vec![psys_types::Repeat {
+            range: 0..old.len(),
+            of: 4,
+            at: 0,
+        }];
+        let shown = Shown {
+            repeats,
+            ..Shown::default()
+        };
+        let call = ("shell", r#"{"command":"cat log"}"#);
+        let end = view(Some("shell"), How::Done, &log);
+        assert!(end.start > 0 && end.start < old.len());
+        folded.settle(call, &Focus::default(), &log, shown);
+        let heard = heard.lock().unwrap();
+        let [Saving::Fold(fold)] = &heard[..] else {
+            panic!("{heard:?}")
+        };
+        assert_eq!(fold.before_bytes, end.len() as u64);
+        assert_eq!(
+            (fold.after_bytes, fold.repeated_bytes),
+            (fold.before_bytes, 0)
+        );
     }
 }

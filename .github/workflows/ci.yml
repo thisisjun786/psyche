@@ -442,7 +442,7 @@ jobs:
       - name: Keep a file of every place once
         env:
           PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
-        run: cargo test --locked -p psyche-system --test large_files -- --ignored
+        run: cargo test --locked -p psyche-system --features capture-pg,ingest-pg,ledger-pg --test large_files -- --ignored
       - name: Live through a year of memories, their archive and withdrawals
         env:
           PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres

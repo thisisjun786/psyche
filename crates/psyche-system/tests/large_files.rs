@@ -6,6 +6,8 @@ mod s3;
 
 use deadpool_postgres::{Manager, Pool};
 use psyche_system::{
+    capture_pg::PgCapture,
+    ingest_pg::PgIngest,
     ledger_pg::files::Originals,
     mnemosyne::{
         forge::{Caller, Forge, Kind as Use, Threshold},
@@ -27,8 +29,6 @@ use psyche_system::{
     theia::capture::{self, Batch, Original, Span, Store as _},
     types::{At, FileRef},
 };
-use psys_capture_pg::PgCapture;
-use psys_ingest_pg::PgIngest;
 use sha2::Digest as _;
 use std::{
     fs,

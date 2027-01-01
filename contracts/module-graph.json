@@ -651,8 +651,6 @@
             "psys-world"
           ],
           "tests_use": [
-            "psys-capture-pg",
-            "psys-ingest-pg",
             "psys-mock-gateway"
           ]
         }

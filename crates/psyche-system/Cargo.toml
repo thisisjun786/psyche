@@ -120,8 +120,6 @@ base64 = "0.23.1"
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 deadpool-postgres = "0.15.0"
 futures-util = "0.3"
-psys-capture-pg = { path = "../capture-pg" }
-psys-ingest-pg = { path = "../ingest-pg" }
 psys-mock-gateway = { path = "../mock-gateway" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -133,6 +131,10 @@ tokio-postgres = "0.7.18"
 [[test]]
 name = "harbor"
 required-features = ["behavior", "cognition", "model", "pack-coding", "storage", "world"]
+
+[[test]]
+name = "large_files"
+required-features = ["capture-pg", "ingest-pg", "ledger-pg"]
 
 [[test]]
 name = "packs"

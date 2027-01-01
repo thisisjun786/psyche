@@ -8,7 +8,9 @@
 //! stay with the core. Nobody votes: what counts is the evidence behind a point.
 mod alone;
 mod ask;
+pub mod board;
 mod observe;
+pub mod research;
 mod room;
 #[cfg(test)]
 mod tests;
@@ -31,7 +33,8 @@ use serde_json::{Value, json};
 /// How a space moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Protocol {
-    /// Notices that something changed. It never asks a model.
+    /// Notices that something changed. By itself it never asks a model. With a
+    /// [`board::Board`] it gathers what changed, and only a change asks one.
     Observe,
     /// Everyone answers alone from their own evidence, then the evidence is compared.
     BlindRound,
@@ -150,8 +153,8 @@ impl Attached {
 }
 
 impl Kernel {
-    /// Attaches a space, switched on or off. `worker` is a [`Room`], an [`Observer`] or a
-    /// village.
+    /// Attaches a space, switched on or off. `worker` is a [`Room`], an [`Observer`], a
+    /// [`board::Board`] or a village.
     ///
     /// # Errors
     /// Refuses two spaces that would share an id or a stream, a village that calls itself real

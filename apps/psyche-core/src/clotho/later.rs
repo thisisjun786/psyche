@@ -120,9 +120,11 @@ impl<D> Metered<D> {
             cost_usd: None,
             retry_reason: None,
         };
-        keep(receipts, owner, (ENGINE, send.clone()), measured);
-        let charge = Charge::measured(usage, None, None);
-        meter.settle_late(Task::World, send, charge);
+        // Another session may watch the same project and have seen the answer just now.
+        if keep(receipts, owner, (ENGINE, send.clone()), measured) {
+            let charge = Charge::measured(usage, None, None);
+            meter.settle_late(Task::World, send, charge);
+        }
     }
 }
 
@@ -301,6 +303,25 @@ mod tests {
             (receipt.plain, receipt.output, receipt.model.as_str()),
             (Some(70), Some(50), "deep")
         );
+    }
+
+    #[test]
+    fn sessions_that_see_an_answer_at_once_leave_one_receipt() {
+        let dir = tempfile::tempdir().unwrap();
+        for round in 1..=20 {
+            let ticket = Ticket(format!("t{round}"));
+            let start = std::sync::Barrier::new(8);
+            std::thread::scope(|scope| {
+                for _ in 0..8 {
+                    scope.spawn(|| {
+                        let session = metered(dir.path(), Provider::default());
+                        start.wait();
+                        block(session.look(&ticket, &Cancel::default())).unwrap();
+                    });
+                }
+            });
+            assert_eq!(written(dir.path()).len(), round);
+        }
     }
 
     #[test]

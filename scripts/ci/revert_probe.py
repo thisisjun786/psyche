@@ -173,6 +173,8 @@ _RUST_STEPS = {
     "postgres-seat-run": {
         "Check PostgreSQL migrations and seat contracts": "test",
         "Commit the hub's ledger with the product's own records": "test",
+        "Run a hub with its jobs in PostgreSQL": "test",
+        "Bring the files of a hub back in step with its jobs": "test",
         "Keep, fork, delete and restore conversations in PostgreSQL": "test",
         "Keep a conversation and the directory of people without any view": "test",
         "Keep, find, delete and restore the originals of captures": "test",

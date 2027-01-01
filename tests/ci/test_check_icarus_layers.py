@@ -10,6 +10,11 @@ import pytest
 from scripts.ci import check_icarus_layers
 
 
+def package(folder: str) -> str:
+    """Two packages are not named after their folder."""
+    return {"record": "psys-session-journal", "seat-pg": "psys-ledger-pg"}.get(folder, f"psys-{folder}")
+
+
 def crate(directory: Path, name: str, dependencies: str = "") -> None:
     (directory / "src").mkdir(parents=True)
     (directory / "src/lib.rs").touch()
@@ -41,7 +46,7 @@ def workspace(tmp_path: Path) -> Path:
                             'psys-masking = { path = "../masking" }',
         "masking": "",
     }.items():
-        crate(root / "crates" / name, f"psys-{name}", deps)
+        crate(root / "crates" / name, package(name), deps)
     return root
 
 
@@ -104,20 +109,20 @@ def test_core_can_select_the_postgres_seat(workspace: Path) -> None:
 def test_forbidden_seat_pg_edges(workspace: Path, owner: str, peer: str) -> None:
     crate(workspace / "crates/runtime", "psys-runtime")
     crate(workspace / "crates/seat-pg", "psys-ledger-pg")
-    add(workspace, owner, f'other = {{ package = "psys-{peer}", path = "../{peer}" }}')
+    add(workspace, owner, f'other = {{ package = "{package(peer)}", path = "../{peer}" }}')
     errors = check_icarus_layers.check_repo(workspace)
-    assert any(f"psys-{owner} -> psys-{peer} as other" in error for error in errors)
+    assert any(f"{package(owner)} -> {package(peer)} as other" in error for error in errors)
 
 
 @pytest.mark.parametrize("name", ["recall-pg", "embed"])
 def test_mind_backends_can_use_outlets_and_cognition_only(workspace: Path, name: str) -> None:
     crate(workspace / "crates/runtime", "psys-runtime")
     crate(workspace / "crates/cognition", "psys-cognition")
-    crate(workspace / f"crates/{name}", f"psys-{name}",
+    crate(workspace / f"crates/{name}", package(name),
           'psys-outlets = { path = "../outlets" }\npsys-cognition = { path = "../cognition" }')
     assert check_icarus_layers.check_repo(workspace) == []
     add(workspace, name, 'other = { package = "psys-runtime", path = "../runtime" }')
-    assert any(f"psys-{name} -> psys-runtime as other" in error
+    assert any(f"{package(name)} -> psys-runtime as other" in error
                for error in check_icarus_layers.check_repo(workspace))
 
 
@@ -163,14 +168,14 @@ def test_no_workspace_member_can_import_the_application(
     header = "" if section == "dependencies" else f"[{section}]\n"
     add(workspace, owner, header + 'app = { package = "psys", path = "../../apps/psyche-core" }')
     errors = check_icarus_layers.check_repo(workspace)
-    assert any(f"psys-{owner} -> psys as app" in error for error in errors)
+    assert any(f"{package(owner)} -> psys as app" in error for error in errors)
 
 
 @pytest.mark.parametrize("owner", ["types", "loop"])
 def test_no_external_dependencies_in_pure_crates(workspace: Path, owner: str) -> None:
     add(workspace, owner, 'external-library = "1"')
     errors = check_icarus_layers.check_repo(workspace)
-    assert any(f"psys-{owner} -> external-library" in error for error in errors)
+    assert any(f"{package(owner)} -> external-library" in error for error in errors)
 
 
 @pytest.mark.parametrize("section", [
@@ -240,11 +245,11 @@ SEPARATE = ["behavior", "cognition", "world", "model", "storage", "method", "run
 @pytest.mark.parametrize("owner,peer", [(a, b) for a in SEPARATE for b in SEPARATE if a != b])
 def test_engines_and_the_runtime_never_depend_on_one_another(workspace: Path, owner: str, peer: str) -> None:
     for name in {owner, peer} - {"model"}:
-        crate(workspace / "crates" / name, f"psys-{name}")
+        crate(workspace / "crates" / name, package(name))
     assert check_icarus_layers.check_repo(workspace) == []
-    add(workspace, owner, f'[dev-dependencies]\nother = {{ package = "psys-{peer}", path = "../{peer}" }}')
+    add(workspace, owner, f'[dev-dependencies]\nother = {{ package = "{package(peer)}", path = "../{peer}" }}')
     errors = check_icarus_layers.check_repo(workspace)
-    assert any(f"psys-{owner} -> psys-{peer} as other (dev)" in error for error in errors)
+    assert any(f"{package(owner)} -> {package(peer)} as other (dev)" in error for error in errors)
 
 
 def test_the_list_itself_cannot_join_two_engines(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -275,10 +280,10 @@ def test_a_second_core_joins_the_runtime_and_the_kit(assembly: Path) -> None:
 @pytest.mark.parametrize("owner", ["kit", "second-core"])
 def test_the_kit_and_the_second_core_bring_no_engine(assembly: Path, owner: str, peer: str) -> None:
     if peer != "model":
-        crate(assembly / "crates" / peer, f"psys-{peer}")
-    add(assembly, owner, f'other = {{ package = "psys-{peer}", path = "../{peer}" }}')
+        crate(assembly / "crates" / peer, package(peer))
+    add(assembly, owner, f'other = {{ package = "{package(peer)}", path = "../{peer}" }}')
     errors = check_icarus_layers.check_repo(assembly)
-    assert any(f"psys-{owner} -> psys-{peer} as other (normal)" in error for error in errors)
+    assert any(f"{package(owner)} -> {package(peer)} as other (normal)" in error for error in errors)
 
 
 def test_only_kit_tests_may_drive_a_real_world(assembly: Path) -> None:
@@ -307,7 +312,7 @@ def test_no_engine_or_runtime_depends_on_the_kit(assembly: Path, owner: str) -> 
     # Cargo itself refuses a normal cycle, so the runtime could only try this in tests.
     add(assembly, owner, '[dev-dependencies]\npsys-kit = { path = "../kit" }')
     errors = check_icarus_layers.check_repo(assembly)
-    assert any(f"psys-{owner} -> psys-kit (dev)" in error for error in errors)
+    assert any(f"{package(owner)} -> psys-kit (dev)" in error for error in errors)
 
 
 @pytest.mark.parametrize("owner", ["psys-kit", "psys-second-core"])
@@ -323,8 +328,8 @@ def test_the_list_itself_cannot_give_the_kit_an_engine(
 @pytest.mark.parametrize("name", ["masking", "contract", "method", "storage", "mock-gateway"])
 def test_self_contained_crates_use_no_other_workspace_crate(workspace: Path, name: str) -> None:
     if name != "masking":
-        crate(workspace / "crates" / name, f"psys-{name}")
+        crate(workspace / "crates" / name, package(name))
     assert check_icarus_layers.check_repo(workspace) == []
     add(workspace, name, "psys-types.workspace = true")
     errors = check_icarus_layers.check_repo(workspace)
-    assert any(f"psys-{name} -> psys-types" in error for error in errors)
+    assert any(f"{package(name)} -> psys-types" in error for error in errors)

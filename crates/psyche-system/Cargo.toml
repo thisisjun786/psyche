@@ -24,8 +24,8 @@ psys-method.workspace = true
 psys-model.workspace = true
 psys-outlets = { workspace = true, features = ["requests"] }
 psys-permission.workspace = true
-psys-session-journal.workspace = true
 psys-runtime.workspace = true
+psys-session-journal.workspace = true
 psys-storage.workspace = true
 psys-types.workspace = true
 psys-world.workspace = true

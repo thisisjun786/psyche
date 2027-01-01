@@ -14,7 +14,7 @@ fn old_and_new_names_are_the_same_types() {
     same::<p::riya::Gateway, p::rhea::Gateway>();
     same::<p::cradle::World, p::clotho::World>();
     same::<p::record::Sessions, p::session_journal::Sessions>();
-    same::<p::fleet::Hub, p::phoebe::Hub>();
+    same::<p::fleet::Refusal, p::phoebe::Refusal>();
 }
 
 #[test]

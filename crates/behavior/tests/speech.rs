@@ -320,6 +320,11 @@ fn lasting_corrections() {
         "앞으로 할 일을 알려줘",
         "앞으로 어떻게 해야 해",
         "앞으로 잘 부탁해?",
+        "앞으로 잘 부탁해",
+        // How often something happens, and a task that starts now.
+        "이 버그 항상 나는데 고쳐줘",
+        "매번 죽는 서버 다시 시작해줘",
+        "지금부터 빌드 시작해",
         "앞으로 연락하지 마",
         "항상 고마워",
         // Without a word that makes it last, it is about this answer.
@@ -382,5 +387,32 @@ fn a_call_or_the_name_of_a_thing_is_no_form_of_address() {
     ] {
         let found = address(words).and_then(|found| found.name);
         assert_eq!(found.as_deref(), Some(name), "{words}");
+    }
+}
+
+#[test]
+fn a_consent_counts_in_every_plain_wording_and_never_with_a_condition() {
+    use psys_behavior::speech::yes;
+    for text in [
+        "네, 그렇게 해 주세요",
+        "네 좋습니다",
+        "네, 부탁드립니다",
+        "응 그렇게 해줘",
+        "그렇게 해주세요.",
+        "Yes, please do",
+        "Sure, go ahead!",
+    ] {
+        assert_eq!(yes(text), Some(true), "{text}");
+    }
+    for text in ["아니요", "필요 없어", "No thanks"] {
+        assert_eq!(yes(text), Some(false), "{text}");
+    }
+    for text in [
+        "네, 근데 표는 빼고요",
+        "please",
+        "부탁드릴 게 있어요",
+        "네?",
+    ] {
+        assert_eq!(yes(text), None, "{text}");
     }
 }

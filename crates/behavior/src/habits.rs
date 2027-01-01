@@ -7,12 +7,19 @@
 //! says lasts, as in "From now on", holds in every case of its scope until they
 //! change or withdraw it. A request for one time only is never kept.
 //!
+//! The person needs no command for any of it. After each turn a judge reads what
+//! they meant: a correction, one that lasts, an answer to the agent's question or
+//! the end of a rule. [`Habits::hear`] acts at once on the few wordings that
+//! leave no doubt, which also hold where no judge answers. Only the person's own
+//! words make, approve or end a rule.
+//!
 //! How far a rule reaches follows its [`Kind`]. Tone holds in every project of
 //! this agent. A method belongs to its project and to every agent that works
 //! there. Anything unclear stays with this agent in this project.
 use crate::{
     adaptation::{
-        Case, Core, Correction, Kind, Origin, Rule, Scope, Status, Verdict, mistaken, restated,
+        Case, Core, Correction, Kind, Message, Origin, Reaches, Rule, Scope, Status, Verdict,
+        meant, mistaken, restated,
     },
     host::{Conversation, Host, Judges, Said, Store},
     judge::CANDIDATE_LIMIT,
@@ -34,7 +41,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
@@ -68,6 +75,8 @@ const HINT_CHARS: usize = 400;
 const EXCERPT: usize = 120;
 /// How much the judge reads from each end of a long message.
 const PASSAGE: usize = 1_000;
+/// A longer sentence is no request about the agent's conduct.
+const SENTENCE: usize = 300;
 /// A question the agent does not put to the person is dropped after this many
 /// messages.
 const OFFERS: u8 = 3;
@@ -127,6 +136,18 @@ pub struct Listing {
     pub case: String,
     pub recipient: String,
     pub rules: Vec<RuleView>,
+    pub heard: Heeded,
+}
+
+/// What the engine made of the conversation without any command.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Heeded {
+    /// Messages read since this process opened the conversation.
+    pub messages: u64,
+    /// Standing corrections taken from a message, also in earlier conversations.
+    pub corrections: u64,
+    /// Messages that no judge has read yet.
+    pub waiting: u64,
 }
 
 /// Something the person likes that keeps coming back, as the memory module
@@ -209,6 +230,10 @@ struct SavedCorrection {
     /// Taken from the conversation without a command.
     #[serde(default)]
     heard: bool,
+    /// Taken from the conversation without a command and without a word that it
+    /// lasts. It holds in its own case, like a first correction by command.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    noticed: bool,
     /// A command that classified a correction the person said would last.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     lasting: bool,
@@ -226,6 +251,37 @@ impl SavedCorrection {
     fn lasts(&self) -> bool {
         self.heard || self.lasting
     }
+}
+
+/// What a message made of the agent's question about a rule.
+enum Answer {
+    /// There was no such question, or the message picked none of its two rules.
+    Unasked,
+    Decided,
+    /// It may still answer the question about this rule.
+    Unclear(String),
+}
+
+/// How a correction came to be kept.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum By {
+    Command {
+        lasting: bool,
+    },
+    /// The person said in the conversation that it lasts.
+    Lasting,
+    /// The person only said it in the conversation.
+    Noticed,
+}
+
+/// A message that a judge has yet to read, and the case it was said in.
+#[derive(Clone)]
+struct Unread {
+    source: SourceRef,
+    sentences: Vec<String>,
+    place: Place,
+    /// The rule that the agent had just asked about.
+    offered: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -466,6 +522,26 @@ fn excerpt(words: &str) -> String {
     }
 }
 
+/// What the person wrote themselves, sentence by sentence. Of a long message,
+/// usually pasted, the two ends say what the person wants.
+fn own_sentences(message: &str) -> Vec<String> {
+    const ENDS: usize = 4;
+    let own = message
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('>'));
+    let own: Vec<_> = own.collect();
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut all: Vec<_> = speech::sentences(&own.join("\n"))
+        .into_iter()
+        .map(|(sentence, asks)| flat(&sentence) + if asks { "?" } else { "" })
+        .filter(|sentence| sentence.chars().count() <= SENTENCE)
+        .collect();
+    if all.len() > 2 * ENDS {
+        all.drain(ENDS..all.len() - ENDS);
+    }
+    all
+}
+
 /// The whole message for the judge. Of a long one, usually pasted, the two
 /// ends say what the person wants.
 fn passage(words: &str) -> String {
@@ -517,6 +593,11 @@ pub struct Habits {
     /// What the learners prepared for the next message, and for which place.
     hints: Mutex<Option<(Place, Vec<Hint>)>>,
     review: Review,
+    /// The latest messages that no judge has read. A restart loses them, and
+    /// then only their plain wordings counted.
+    unread: Mutex<Vec<Unread>>,
+    /// How many messages this process has read.
+    messages: AtomicU64,
     /// Pairs a judge has compared in this process. A switch is its message
     /// and its kind.
     compared: Mutex<BTreeSet<(String, String)>>,
@@ -626,6 +707,8 @@ impl Habits {
             learners: vec![],
             hints: Mutex::default(),
             review: Review::default(),
+            unread: Mutex::default(),
+            messages: AtomicU64::new(0),
             compared: Mutex::default(),
             forked: AtomicBool::new(false),
             kept: Mutex::default(),
@@ -845,6 +928,7 @@ impl Habits {
                     origin: Origin::Direct,
                     change: words.text.clone(),
                     heard: false,
+                    noticed: false,
                     lasting: false,
                     project: words.project.clone(),
                     shared: decided.shared,
@@ -998,24 +1082,94 @@ impl Habits {
         Err(BUSY)
     }
 
-    /// Keep a lasting correction that the person simply said, as in "From now
-    /// on, use commas". Only their words count. It holds for this task and
-    /// recipient, also in later conversations, until they change or withdraw
-    /// it. Returns whether the message held one.
+    /// Read the person's message before the model does. Only their words count.
+    /// Returns whether the message changed what is kept.
+    ///
+    /// A plain "From now on, use commas" or a plain yes to the agent's question
+    /// holds at once. What else the message means is for [`Habits::after_turn`].
     pub async fn hear(&self, source: SourceRef, message: &str) -> Result<bool, &'static str> {
-        let answered = self.consent(message).await?;
-        if !speech::correction(message) {
-            return Ok(answered);
+        self.messages.fetch_add(1, Ordering::Relaxed);
+        let answer = self.consent(message).await?;
+        let lasts = speech::correction(message);
+        if lasts {
+            let change = speech::lasting(message);
+            self.take(source.clone(), &change, By::Lasting).await?;
         }
-        let change = self.checked(&speech::lasting(message), 500)?;
+        let offered = match answer {
+            Answer::Decided => return Ok(true),
+            Answer::Unclear(rule) => Some(rule),
+            Answer::Unasked => None,
+        };
+        self.leave(source, message, offered).await?;
+        Ok(lasts)
+    }
+
+    /// Leave the message for the judge, unless it can hold no correction.
+    async fn leave(
+        &self,
+        source: SourceRef,
+        message: &str,
+        offered: Option<String>,
+    ) -> Result<(), &'static str> {
+        let intent = speech::intent(message);
+        if speech::once(message) || matches!(intent, speech::Intent::Stop | speech::Intent::Quiet) {
+            return Ok(());
+        }
+        let sentences = own_sentences(message);
+        let clean = |text: &String| self.log.host.permitted(text).as_ref() == Some(text);
+        if sentences.is_empty() || !sentences.iter().all(clean) {
+            return Ok(());
+        }
+        let Some((_, place)) = self.load().await?.case else {
+            return Ok(());
+        };
+        let mut unread = lock(&self.unread);
+        if unread.iter().all(|one| one.source != source) {
+            unread.push(Unread {
+                source,
+                sentences,
+                place,
+                offered,
+            });
+        }
+        Ok(())
+    }
+
+    /// The person corrected what another engine remembered from `message`. A
+    /// rule from the same words, such as "always use pnpm", would contradict
+    /// the correction, so it ends. `old` is the remembered part.
+    pub async fn corrected(&self, message: &str, old: &str) -> Result<(), &'static str> {
+        let flat = |text: &str| -> String {
+            let text = text.chars().filter(|c| c.is_alphanumeric());
+            text.flat_map(char::to_lowercase).collect()
+        };
+        let old = flat(old);
+        if old.is_empty() {
+            return Ok(());
+        }
+        let book = self.load().await?;
+        let mut ends = BTreeSet::new();
+        for (_, c, from) in &book.corrections {
+            let change = flat(&c.change);
+            if from.id == message && (change.contains(&old) || old.contains(&change)) {
+                ends.insert(c.rule.clone());
+            }
+        }
+        for rule in ends {
+            self.decide(&rule, Decision::Withdraw, None).await?;
+        }
+        Ok(())
+    }
+
+    /// Keep these words of the person from their message.
+    async fn take(&self, source: SourceRef, words: &str, by: By) -> Result<(), &'static str> {
+        let change = self.checked(words, 500)?;
         let kind = if speech::tone(&change) {
             Kind::Tone
         } else {
             Kind::Ambiguous
         };
-        let class = (kind, Origin::Direct);
-        self.save(source, change, class, (true, false)).await?;
-        Ok(true)
+        self.save(source, change, (kind, Origin::Direct), by).await
     }
 
     pub async fn correct(
@@ -1040,11 +1194,16 @@ impl Habits {
         let same =
             |(_, c, from): &(u64, SavedCorrection, SourceRef)| from.id == source.id && c.lasts();
         let lasting = origin == Origin::Direct && book.corrections.iter().any(same);
-        self.save(source.clone(), change, (kind, origin), (false, lasting))
-            .await?;
+        self.save(
+            source.clone(),
+            change,
+            (kind, origin),
+            By::Command { lasting },
+        )
+        .await?;
         let book = self.load().await?;
         for (seq, c, from) in &book.corrections {
-            if c.heard && from.id == source.id {
+            if (c.heard || c.noticed) && from.id == source.id {
                 self.log.retire(*seq).await?;
             }
         }
@@ -1056,10 +1215,11 @@ impl Habits {
         source: SourceRef,
         change: String,
         (kind, origin): (Kind, Origin),
-        (heard, lasting): (bool, bool),
+        by: By,
     ) -> Result<(), &'static str> {
         let wording = wording::key(&change);
         let (shared, project) = self.belongs(kind);
+        let (heard, noticed) = (by == By::Lasting, by == By::Noticed);
         for _ in 0..ATTEMPTS {
             let book = self.load().await?;
             let (_, place) = book.case.as_ref().ok_or("Set the case first.")?;
@@ -1072,7 +1232,9 @@ impl Habits {
                     && wording::key(&c.change) == wording
             });
             if same.clone().any(|(_, c, from)| {
-                c.place.case == place.case && from.id == source.id && c.heard == heard
+                c.place.case == place.case
+                    && from.id == source.id
+                    && (c.heard, c.noticed) == (heard, noticed)
             }) {
                 return Ok(());
             }
@@ -1100,7 +1262,8 @@ impl Habits {
                 origin,
                 change: change.clone(),
                 heard,
-                lasting,
+                noticed,
+                lasting: by == (By::Command { lasting: true }),
                 project: project.clone(),
                 shared,
             };
@@ -1126,7 +1289,8 @@ impl Habits {
     }
 
     /// Learn from the latest corrections. Call it in the background after a
-    /// turn, a correction or a decision. It counts paraphrases together, asks
+    /// turn, a correction or a decision. It reads what the latest messages meant,
+    /// counts paraphrases together, asks
     /// whether repeated corrections hold beyond their cases, notices a switch to
     /// the wrong kind of work, and lets every
     /// [`Learner`] prepare hints for the next message. Only the person can
@@ -1141,12 +1305,140 @@ impl Habits {
         {
             let _busy = Reviewing(&self.review);
             self.review.again.store(false, Ordering::SeqCst);
+            self.read(cancel).await?;
             self.consolidate(cancel).await?;
             self.advise(cancel).await?;
             self.notice(cancel).await?;
             self.learn(cancel).await?;
         }
         Ok(())
+    }
+
+    /// Ask what the latest messages meant, oldest first. One without an answer
+    /// is asked about again after a later turn.
+    async fn read(&self, cancel: &Cancel) -> Result<(), &'static str> {
+        let open = lock(&self.unread).clone();
+        for one in open {
+            let book = self.load().await?;
+            let here = book.case.as_ref().is_some_and(|(_, at)| *at == one.place);
+            // The person has moved on to another case or withdrawn the message.
+            if here && !self.withdrew(&one.source) && !self.understand(&one, &book, cancel).await? {
+                return Ok(());
+            }
+            lock(&self.unread).retain(|other| other.source != one.source);
+        }
+        Ok(())
+    }
+
+    /// Act on what one message meant. False if nobody could tell.
+    async fn understand(
+        &self,
+        one: &Unread,
+        book: &Book,
+        cancel: &Cancel,
+    ) -> Result<bool, &'static str> {
+        let mut rules: Vec<_> = (book.rules())
+            .filter(|rule| self.before(one, book, rule))
+            .filter(|rule| {
+                book.evaluate(&self.key, self.repetitions, &one.place, rule)
+                    .apply
+            })
+            .collect();
+        // The latest ones, if there are too many for one request.
+        rules.drain(..rules.len().saturating_sub(CANDIDATE_LIMIT));
+        let texts: Vec<_> = rules.iter().map(|rule| book.wording(rule)).collect();
+        let offered = one.offered.as_ref().and_then(|name| book.rule(name));
+        let message = Message {
+            sentences: &one.sentences,
+            rules: &texts,
+            offered: offered.map(|rule| book.wording(rule)),
+        };
+        let cited = rules.iter().copied().chain(offered);
+        let cited = cited.filter_map(|rule| Some(book.newest(rule)?.1.clone()));
+        let sources: BTreeSet<_> = cited.chain([one.source.clone()]).collect();
+        let (scope, outlet) = self.judges.snapshot(
+            format!("heard/{}", self.key.name),
+            sources.into_iter().collect(),
+        );
+        let min = self.judges.min_confidence();
+        let found = meant(outlet.as_ref(), scope, &message, min, cancel).await;
+        let Ok(Some(found)) = found else {
+            return Ok(false);
+        };
+        // Judging took time. The person may have classified or withdrawn it.
+        let book = self.load().await?;
+        let here = book.case.as_ref().is_some_and(|(_, at)| *at == one.place);
+        if !here || self.withdrew(&one.source) {
+            return Ok(true);
+        }
+        if let Some(rule) = offered.filter(|rule| book.undecided(rule)) {
+            let decision = match found.agrees {
+                Some(true) => Some(Decision::Approve),
+                // A taste goes back to being one. A correction holds in its case.
+                Some(false) if book.newest(rule).is_none() => Some(Decision::Withdraw),
+                _ => None,
+            };
+            if let Some(decision) = decision
+                && let Err(cause) = self.decide(&rule.rule, decision, None).await
+            {
+                self.log.host.report(cause);
+            }
+        }
+        let mut replaces = false;
+        for (rule, _) in rules.iter().zip(&found.ends).filter(|(_, ends)| **ends) {
+            // The person may have said it again while the judge was reading.
+            if book.rule(&rule.rule).is_some() && self.before(one, &book, rule) {
+                let approved = book.words(rule).is_some_and(|words| words.version > 0);
+                replaces |= approved || book.lasts(rule);
+                self.decide(&rule.rule, Decision::Withdraw, None).await?;
+            }
+        }
+        let mine = |(_, _, from): &&(u64, SavedCorrection, SourceRef)| from.id == one.source.id;
+        let plain = book.corrections.iter().find(mine);
+        if plain.is_some_and(|(_, c, _)| !c.heard && !c.noticed) {
+            // The person has classified it with a command.
+            return Ok(true);
+        }
+        if plain.is_some() && found.sentences.contains(&None) {
+            // Doubt takes nothing away from a plain wording.
+            return Ok(true);
+        }
+        let asked = one.sentences.iter().zip(&found.sentences);
+        let kept: Vec<_> = asked
+            .filter(|(_, reaches)| matches!(reaches, Some(Reaches::Later | Reaches::Here)))
+            .map(|(sentence, _)| sentence.as_str())
+            .collect();
+        let change = kept.join(". ");
+        // What takes the place of a lasting rule lasts as well.
+        let lasts = replaces || found.sentences.contains(&Some(Reaches::Later));
+        if plain.is_some_and(|(_, c, _)| wording::key(&c.change) == wording::key(&change)) {
+            return Ok(true);
+        }
+        if !change.is_empty() {
+            let by = if lasts { By::Lasting } else { By::Noticed };
+            if let Err(cause) = self.take(one.source.clone(), &change, by).await {
+                let line = format!("a correction in the conversation was not kept ({cause})");
+                self.log.host.report(&line);
+                // The plain wording stays, since nothing took its place.
+                return Ok(true);
+            }
+        }
+        if let Some((seq, ..)) = plain {
+            self.log.retire(*seq).await?;
+        }
+        Ok(true)
+    }
+
+    /// Whether the person last asked for this rule before the message `one`.
+    /// Neither that message nor one that still waits behind it counts.
+    fn before(&self, one: &Unread, book: &Book, rule: &SavedCorrection) -> bool {
+        let Some((_, from)) = book.newest(rule) else {
+            return true;
+        };
+        let unread = lock(&self.unread);
+        let at = unread.iter().position(|other| other.source == one.source);
+        let later = &unread[at.map_or(0, |at| at + 1)..];
+        from.id != one.source.id && later.iter().all(|other| other.source.id != from.id)
     }
 
     /// Count a correction said in other words with the earlier one. Only two
@@ -1332,6 +1624,10 @@ impl Habits {
                 return Ok(());
             }
         };
+        let kept = |said: &SourceRef| {
+            let mut saved = book.corrections.iter();
+            saved.any(|(_, _, from)| from.id == said.id)
+        };
         let clean = |said: &Said| self.log.host.permitted(&said.text).as_ref() == Some(&said.text);
         let first = switches.len().saturating_sub(LESSONS);
         let open: Vec<_> = switches[first..]
@@ -1341,6 +1637,7 @@ impl Habits {
                 !lock(&self.compared).contains(&seen)
                     && !book.noticed(&s.to, &s.after.source)
                     && !speech::correction(&s.after.text)
+                    && !kept(&s.after.source)
                     && !speech::once(&s.after.text)
                     && clean(&s.before)
                     && clean(&s.after)
@@ -1568,8 +1865,8 @@ impl Habits {
 
     /// Read the person's answer to a question about a rule. It counts only if
     /// the agent's last answer asked about the quoted rule here. Any other reply
-    /// decides nothing, and nobody asks again.
-    async fn consent(&self, message: &str) -> Result<bool, &'static str> {
+    /// is left to the judge, and nobody asks again.
+    async fn consent(&self, message: &str) -> Result<Answer, &'static str> {
         let flat = |text: &str| -> String {
             let words: Vec<_> = text.split_whitespace().collect();
             words.join(" ").to_lowercase()
@@ -1579,7 +1876,7 @@ impl Habits {
         let open = book.offers.values();
         let mut open = open.filter(|(_, offer, _)| !offer.done && here(offer));
         if open.clone().next().is_none() {
-            return Ok(false);
+            return Ok(Answer::Unasked);
         }
         let asked = self.talk.answered();
         let asked = asked.map_err(|_| "Cannot read this conversation.")?;
@@ -1598,7 +1895,7 @@ impl Habits {
             quoted.then_some((offer, rule))
         });
         let Some((offer, rule)) = quoted else {
-            return Ok(false);
+            return Ok(Answer::Unasked);
         };
         let done = SavedOffer {
             done: true,
@@ -1607,7 +1904,7 @@ impl Habits {
         self.offered(&done).await?;
         if let Some(other) = book.rival(rule) {
             let Some(first) = speech::first(message) else {
-                return Ok(false);
+                return Ok(Answer::Unasked);
             };
             let (winner, loser) = if first { (rule, other) } else { (other, rule) };
             // The pick approves it. Until now it may have held in its own case
@@ -1619,7 +1916,7 @@ impl Habits {
                     .await?;
             }
             self.decide(&loser.rule, Decision::Suspend, None).await?;
-            return Ok(true);
+            return Ok(Answer::Decided);
         }
         match speech::yes(message) {
             Some(true) => self.decide(&rule.rule, Decision::Approve, None).await?,
@@ -1627,9 +1924,10 @@ impl Habits {
             Some(false) if book.newest(rule).is_none() => {
                 self.decide(&rule.rule, Decision::Withdraw, None).await?
             }
-            _ => return Ok(false),
+            Some(false) => return Ok(Answer::Decided),
+            None => return Ok(Answer::Unclear(rule.rule.clone())),
         };
-        Ok(true)
+        Ok(Answer::Decided)
     }
 
     /// Record how far a question has come, unless the rule is gone or another
@@ -1823,11 +2121,21 @@ impl Habits {
                 }
             })
             .collect();
+        let taken = book
+            .corrections
+            .iter()
+            .filter(|(_, c, _)| c.heard || c.noticed);
+        let heard = Heeded {
+            messages: self.messages.load(Ordering::Relaxed),
+            corrections: taken.count() as u64,
+            waiting: lock(&self.unread).len() as u64,
+        };
         Ok(Listing {
             task: place.task,
             case: place.case,
             recipient: place.recipient,
             rules,
+            heard,
         })
     }
 

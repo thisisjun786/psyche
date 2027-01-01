@@ -128,6 +128,7 @@ async fn recover_committed_memory() {
         Arc::new(Memory {
             seat: seat.clone(),
             enabled: true,
+            rules: Arc::default(),
         }),
     );
     let call = Call {

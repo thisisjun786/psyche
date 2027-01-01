@@ -3,7 +3,10 @@ use super::{
     Engine, HashMap, HashSet, Moment, Owner, PAGE, Ref, Said, SourceRef, Talk, WorkerError,
     running, unsure,
 };
-use crate::mind::ports::ACTION;
+use crate::mind::{
+    form::Acts,
+    ports::{ACTION, SHELL_LOOKUP},
+};
 use psys_outlets::{
     Cancel,
     past::{By, GroupedStretch, Stretch, What},
@@ -12,8 +15,8 @@ use psys_outlets::{
 #[derive(Clone)]
 pub(super) struct Position {
     pub(super) session: String,
-    start: u64,
-    end: u64,
+    pub(super) start: u64,
+    pub(super) end: u64,
     pub(super) lines: std::sync::Arc<[Ref]>,
 }
 
@@ -74,8 +77,15 @@ pub(super) fn convert(
                 (speaker, text)
             }
             What::Did {
-                tool, how, text, ..
-            } => (format!("{ACTION}{tool}:{how:?}"), text),
+                tool,
+                args,
+                how,
+                text,
+            } => {
+                let only_looked = tool == "shell" && only_looks(&args.0);
+                let tool = if only_looked { SHELL_LOOKUP } else { &tool };
+                (format!("{ACTION}{tool}:{how:?}"), text)
+            }
             What::Noted { .. } => continue,
         };
         lines.push(Said {
@@ -94,6 +104,108 @@ pub(super) fn convert(
             .ok_or_else(|| WorkerError("session too long".into()))?;
     }
     Ok(lines)
+}
+
+/// What a tool was asked to do, for the one line that an extraction shows of it.
+fn act(line: &psys_outlets::past::Line) -> Option<(Ref, String)> {
+    let What::Did { args, .. } = &line.what else {
+        return None;
+    };
+    let args = serde_json::from_str::<serde_json::Value>(&args.0).ok()?;
+    let value = |value: &serde_json::Value| match value {
+        serde_json::Value::String(text) => Some(text.clone()),
+        serde_json::Value::Number(number) => Some(number.to_string()),
+        _ => None,
+    };
+    let asked: Vec<_> = match &args["command"] {
+        serde_json::Value::String(command) => vec![command.clone()],
+        _ => args.as_object()?.values().filter_map(value).collect(),
+    };
+    Some((Ref::from(&line.source), asked.join(" · ")))
+}
+
+/// Whether every program of a shell command only prints what is stored, as in
+/// `cd app && rg -n "a|b" src | head`. Any other program, and one that writes
+/// to a file, may have done something worth remembering, so doubt keeps the
+/// result.
+fn only_looks(args: &str) -> bool {
+    const PROGRAMS: [&str; 23] = [
+        "bat", "cat", "cd", "cut", "du", "fd", "file", "find", "grep", "egrep", "fgrep", "head",
+        "less", "ls", "pwd", "rg", "sed", "sort", "stat", "tail", "tree", "uniq", "wc",
+    ];
+    /// With these, `find` and `fd` act on what they find.
+    const ACTS: [&str; 13] = [
+        "-delete",
+        "-exec",
+        "-execdir",
+        "-fls",
+        "-fprint",
+        "-fprint0",
+        "-fprintf",
+        "-ok",
+        "-okdir",
+        "-x",
+        "-X",
+        "--exec",
+        "--exec-batch",
+    ];
+    let args = serde_json::from_str::<serde_json::Value>(args).ok();
+    let Some(command) = args.as_ref().and_then(|args| args["command"].as_str()) else {
+        return false;
+    };
+    // A command inside another one could do anything.
+    if command.contains('`') || command.contains("$(") || command.contains("<(") {
+        return false;
+    }
+    let mut programs = vec![String::new()];
+    let mut quote = None;
+    for c in command.chars() {
+        let last = programs.last_mut().expect("one program at least");
+        match (quote, c) {
+            (Some(open), _) if open == c => quote = None,
+            // Keep quoted words out of the way of the separators.
+            (Some(_), _) => last.push('_'),
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '|' | ';' | '&' | '\n') => programs.push(String::new()),
+            (None, '>') => last.push_str(" > "),
+            (None, _) => last.push(c),
+        }
+    }
+    let mut looked = false;
+    for program in &programs {
+        let mut words = Vec::new();
+        let mut writes = false;
+        for word in program.split_whitespace() {
+            if word == ">" {
+                writes = true;
+            } else if !std::mem::take(&mut writes) {
+                words.push(word);
+            } else if word != "/dev/null" {
+                return false;
+            }
+        }
+        // `2>&1` leaves a bare number behind.
+        let Some((&name, words)) = words.split_first().filter(|(word, _)| **word != "1") else {
+            continue;
+        };
+        let short = |word: &str, flag| {
+            word.strip_prefix('-')
+                .is_some_and(|flags| !flags.starts_with('-') && flags.contains(flag))
+        };
+        let acts = match name {
+            "find" | "fd" => words.iter().any(|word| ACTS.contains(word)),
+            "sed" => (words.iter()).any(|w| w.starts_with("-i") || w.starts_with("--in-place")),
+            "sort" | "tree" => (words.iter()).any(|w| short(w, 'o') || w.starts_with("--output")),
+            // The second file is the one it writes.
+            "uniq" => words.iter().filter(|word| !word.starts_with('-')).count() > 1,
+            _ => false,
+        };
+        if acts || !PROGRAMS.contains(&name) {
+            return false;
+        }
+        looked |= !matches!(name, "cd" | "pwd");
+    }
+    looked
 }
 
 impl Engine {
@@ -170,6 +282,10 @@ impl Engine {
             } else {
                 HashMap::new()
             };
+            let acts = match &fresh {
+                Some(_) => Acts::new(),
+                None => stretch.lines.iter().filter_map(act).collect(),
+            };
             let lines = convert(owner, person_label, self.past_epoch, stretch, place)?;
             positions.insert(
                 source.clone(),
@@ -194,6 +310,7 @@ impl Engine {
                     source,
                     at: past_time(self.past_epoch, at),
                     lines,
+                    acts,
                 });
             }
         }
@@ -281,6 +398,39 @@ mod tests {
         assert_eq!(lines[1].text, " 없음\n");
         assert_eq!(lines[1].source.revision, 2);
         assert_eq!((lines[0].place, lines[1].place, place), (5, 6, 7));
+    }
+
+    #[test]
+    fn a_shell_command_is_a_lookup_only_if_every_program_just_prints() {
+        for (command, looked) in [
+            ("grep -rn 'a|b && c' src", true),
+            (
+                "cd app && rg -n \"fn (a|b)\" . 2>/dev/null | head -50",
+                true,
+            ),
+            ("find . -name '*.rs' 2>&1 | wc -l", true),
+            ("cat Cargo.toml; ls -la\nsed -n '1,80p' src/lib.rs", true),
+            ("find . -name '*.tmp' -delete", false),
+            ("sed -i s/a/b/ src/lib.rs", false),
+            ("grep -rl old src | xargs sed s/old/new/", false),
+            ("cargo test && cat report.txt", false),
+            ("rg TODO src &> /dev/null; ls >/dev/null 2>&1", true),
+            ("rg 'a -> b' src | sort -u | uniq -c", true),
+            ("cat a.md b.md > all.md", false),
+            ("cat notes.md >>\"$OUT\"", false),
+            ("cat <<EOF > plan.md\ncd\nEOF", false),
+            ("sort -uo names.txt names.txt", false),
+            ("sort --output=names.txt names.txt", false),
+            ("uniq names.txt unique.txt", false),
+            ("find . -name '*.rs' -fprint files.txt", false),
+            ("cat $(make report)", false),
+            ("cd app", false),
+            ("", false),
+        ] {
+            let args = serde_json::json!({ "command": command }).to_string();
+            assert_eq!(only_looks(&args), looked, "{command}");
+        }
+        assert!(!only_looks("not json"));
     }
 
     #[test]

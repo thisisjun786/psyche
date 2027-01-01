@@ -4,6 +4,7 @@ use super::{
     limits::{GAP, shares},
     record, wording,
 };
+use crate::mind::ports::ACTION;
 use psys_outlets::commit::Unsure;
 use std::collections::BTreeMap;
 
@@ -23,6 +24,15 @@ fn adds(question: &str, visible: &str, rest: &str) -> bool {
     wording::subjects(question)
         .iter()
         .any(|forms| shares(forms, &rest) && !shares(forms, &visible))
+}
+
+/// Whether a piece of a text still says something once the rest is cut out of
+/// it. A full stop between two quotes does not. An emoji does.
+fn says_something(piece: &str) -> bool {
+    const MARKS: &str = "…·、。，！？：；「」『』《》〈〉【】（）“”‘’–—〜～";
+    piece
+        .chars()
+        .any(|c| !(c.is_whitespace() || c.is_ascii_punctuation() || MARKS.contains(c)))
 }
 
 impl Evidence {
@@ -54,8 +64,10 @@ impl Evidence {
                 if line.text.get(a as usize..b as usize).is_none() {
                     return Err(Unsure("invalid visible UTF-8 range".into()));
                 }
-                if cursor < a {
-                    pieces.push(&line.text[cursor as usize..a as usize]);
+                let piece = line.text.get(cursor as usize..a as usize).unwrap_or("");
+                // An original that nobody has seen stays whole, whatever it says.
+                if !piece.is_empty() && (!visible.contains_key(id) || says_something(piece)) {
+                    pieces.push(piece);
                     kept.push(Quote {
                         line: id.clone(),
                         start: cursor,
@@ -81,7 +93,7 @@ impl Evidence {
                         && row.claim.evidence.iter().any(|q| &q.line == id)
                     {
                         row.claim.text.clone_from(&remainder);
-                        if spent {
+                        if remainder.is_empty() {
                             self.covered.insert(row.seq);
                         }
                     }
@@ -97,6 +109,15 @@ impl Evidence {
                 continue;
             }
             let evidence = &row.claim.evidence;
+            // A long result is cut before the model reads it. A statement drawn
+            // from it a moment ago is still no news in this conversation.
+            let printed_here = query.once
+                && row.claim.holder.starts_with(ACTION)
+                && evidence.iter().any(|q| visible.contains_key(&q.line));
+            if printed_here {
+                self.covered.insert(id);
+                continue;
+            }
             if !evidence.is_empty()
                 && evidence.iter().all(|q| {
                     let Some(ranges) = visible.get(&q.line) else {

@@ -184,7 +184,7 @@ pub(crate) fn recall_chars(value: Option<&OsStr>) -> Result<Option<usize>, &'sta
 pub(crate) fn extract_sources(value: Option<&OsStr>) -> Result<ExtractSourceFilter, &'static str> {
     value.map_or(Ok(ExtractSourceFilter::default()), |value| {
         value.to_str().and_then(|name| name.parse().ok()).ok_or(
-            "PSYCHE_EXTRACT_SOURCE_FILTER must be all, person_and_actions, person_only or none",
+            "PSYCHE_EXTRACT_SOURCE_FILTER must be without_lookups, all, person_and_actions, person_only or none",
         )
     })
 }
@@ -272,9 +272,11 @@ mod tests {
     }
 
     #[test]
-    fn extraction_reads_everything_unless_a_known_filter_is_named() {
+    fn extraction_leaves_out_lookups_unless_a_known_filter_is_named() {
         let read = |value: &str| extract_sources(Some(OsStr::new(value)));
-        assert_eq!(extract_sources(None), Ok(ExtractSourceFilter::All));
+        let default = ExtractSourceFilter::WithoutLookups;
+        assert_eq!(extract_sources(None), Ok(default));
+        assert_eq!(read("all"), Ok(ExtractSourceFilter::All));
         assert_eq!(
             read("person_and_actions"),
             Ok(ExtractSourceFilter::PersonAndActions)

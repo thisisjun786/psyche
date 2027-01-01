@@ -137,15 +137,19 @@ impl Lachesis {
         }
     }
 
-    /// Learn in the background after a turn.
-    pub async fn after_turn(&self, cancel: &Cancel) -> Result<(), &'static str> {
+    /// Learn in the background after a turn. Returns whether the agent turned
+    /// out to have promised something that is booked now.
+    pub async fn after_turn(&self, cancel: &Cancel) -> Result<bool, &'static str> {
         if let Some(habits) = &self.habits {
             habits.after_turn(cancel).await?;
         }
         if let Some(persona) = &self.persona {
             persona.after_turn(cancel).await?;
         }
-        Ok(())
+        match &self.room {
+            Some(room) => room.after_turn(cancel).await,
+            None => Ok(false),
+        }
     }
 
     /// Everything that work may read.

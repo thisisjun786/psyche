@@ -253,6 +253,10 @@ If the next message after a `use_kit` call says that it was the wrong kind of wo
 judge notices it after the turn and later messages in the same case carry a hint. It
 is no rule, so it sends no event and `rules` leaves it out.
 
+A judge also reads every message of the person after its turn. A correction, the
+end of a rule or a yes in any wording then changes the rules without a request of
+its own, so it sends no event. Ask for `rules` to see the current state.
+
 ### Open decisions
 
 These requests need `PSYCHE_DECISIONS=on`. `Undecided` marks the message `seq` as

@@ -430,12 +430,15 @@ Each lane follows the same rules.
 questions. OpenAI has no such setting. The name of a vector space includes the
 protocol, the model and a digest of the address, so moving to another server
 needs a new index. `Embedding::similarity` refuses vectors of another name or
-size. An answer from another model or of another size is an error. Vectors
+size. Recall drops matches by meaning below `Embed::floor`, which is a low 0.2
+for every remote model. Set the measured one of your model with `with_floor`.
+An answer from another model or of another size is an error. Vectors
 arrive with length one. Texts the provider would cut silently are refused where
 it can be told to do so.
 
 A ranking has to name every requested document once. `RankJudge` in
 [`psys-cognition`](../cognition/README.md) lets recall use any `Rerank`.
+`Rerank::floor` is zero here, and recall drops what scores no higher.
 
 ### Images
 

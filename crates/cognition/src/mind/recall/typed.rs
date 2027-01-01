@@ -40,6 +40,9 @@ pub struct RecallScore {
     /// Any finite order. Without one for every passage, fusion decides.
     pub score: Option<f32>,
     pub advice: Option<RecallAdvice>,
+    /// The score at or below which a passage has nothing to do with the
+    /// question, if anybody knows it for this judge.
+    pub floor: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -328,6 +331,7 @@ impl Judge for TypedJudge {
                     // judged passage, whose lowest possible order is zero.
                     return Some(RecallScore {
                         score: Some(-1.0),
+                        floor: None,
                         advice: Some(RecallAdvice {
                             grounding: Some(0.0),
                             ..RecallAdvice::default()
@@ -343,6 +347,7 @@ impl Judge for TypedJudge {
                 };
                 Some(RecallScore {
                     score: advice.order(),
+                    floor: None,
                     advice: (advice != RecallAdvice::default()).then_some(advice),
                 })
             };

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Person-directed memory. A correction records the original location so that
 //! checking its outcome never depends on the old fact remaining visible.
+use psys_behavior::habits::Habits;
 use psys_cognition::{
     mind::claim::Layer,
     moirai::{FactPlace, Remember},
@@ -11,7 +12,7 @@ use psys_session_journal::tools::Effect;
 use psys_types::{At, Call, Json, Owner, Tool};
 use serde::Deserialize;
 use serde_json::json;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 pub(crate) mod workspace;
 
@@ -150,6 +151,22 @@ async fn effect(seat: Arc<dyn Commit>, owner: &Owner, call: &Call, line: &Line) 
 pub(crate) struct Memory {
     pub seat: Arc<dyn SourceSeat>,
     pub enabled: bool,
+    /// Lachesis, once it has started. It may hold a rule from the corrected
+    /// words, and the two must not contradict each other.
+    pub rules: Arc<OnceLock<Arc<Habits>>>,
+}
+
+/// The words of a remembered fact, if it still stands.
+async fn told(seat: &dyn SourceSeat, owner: &Owner, place: &FactPlace) -> Option<String> {
+    let rows = seat.read("moirai", owner, place.record.saturating_sub(1), 1);
+    let rows = rows.await.ok()?;
+    let row = rows.first().filter(|row| row.seq == place.record)?;
+    let body: serde_json::Value = serde_json::from_str(&row.proposal.body.0).ok()?;
+    let fact = body["facts"]
+        .as_array()?
+        .iter()
+        .find(|fact| FactPlace::from_fact(place.record, fact).as_ref() == Some(place))?;
+    fact["quote"].as_str().map(str::to_owned)
 }
 
 impl Actions for Memory {
@@ -167,7 +184,25 @@ impl Actions for Memory {
         call: &'a Call,
         line: &'a Line,
     ) -> BoxFuture<'a, Result<(), String>> {
-        Box::pin(save(self.seat.clone(), owner, call, line))
+        Box::pin(async move {
+            // Read before the correction takes the old words away.
+            let old = match (self.rules.get(), parse(call)) {
+                (Some(rules), Ok((_, Asked::Replace(place)))) => {
+                    let old = told(self.seat.as_ref(), owner, &place).await;
+                    old.map(|old| (rules, place.line, old))
+                }
+                _ => None,
+            };
+            save(self.seat.clone(), owner, call, line).await?;
+            if let Some((rules, message, old)) = old
+                && let Err(cause) = rules.corrected(&message, &old).await
+            {
+                // The memory is saved. The judge still compares the message
+                // with the rules after the turn.
+                eprintln!("psyche: a rule from the corrected words may still stand ({cause})");
+            }
+            Ok(())
+        })
     }
 
     fn effect<'a>(

@@ -26,6 +26,12 @@ pub trait Rerank: Send + Sync {
     /// cannot lose the answer of the model inside it.
     fn reads(&self, query: &str, documents: &[String]) -> bool;
 
+    /// The score at or below which a document has nothing to do with the query.
+    /// Each model has a scale of its own. `None` if nobody has measured it.
+    fn floor(&self) -> Option<f32> {
+        None
+    }
+
     /// The best document first. `top` asks for only that many. An answer
     /// always has exactly the number that was asked for.
     fn rerank<'a>(

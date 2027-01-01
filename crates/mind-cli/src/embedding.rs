@@ -41,6 +41,10 @@ impl Embed for Measured {
         self.model.dims()
     }
 
+    fn floor(&self) -> Option<f32> {
+        self.model.floor()
+    }
+
     fn embed<'a>(
         &'a self,
         texts: &'a [String],

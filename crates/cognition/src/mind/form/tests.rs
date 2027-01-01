@@ -503,6 +503,50 @@ fn each_source_filter_shows_only_its_lines_and_keeps_their_numbers() {
 }
 
 #[test]
+fn lookups_and_listed_build_output_cost_an_extraction_nothing() {
+    let failure = "error: failed to run custom build command for `ring`\n\
+        /w/target/debug/build/ring-1a/build-script-build exited with 1\n";
+    let listed = "/w/target/debug/build/ring-1a/out.o\n\
+        target/debug/build/ring-1a/out.rs:12:use std::fs;\n./node_modules/a/index.js\n";
+    let mut rows = lines(&[
+        "Use tokio, never async-std.",
+        &"src/a.rs:1:use tokio;\n".repeat(5_000),
+        listed,
+        &format!("{listed}{failure}"),
+        "Switched to tokio.",
+    ]);
+    for (row, speaker) in rows.iter_mut().skip(1).zip([
+        "tool:grep:Done",
+        "tool:shell:Done",
+        "tool:shell:Failed",
+        "Pip",
+    ]) {
+        row.speaker = speaker.into();
+        row.person = false;
+    }
+    let owner = Owner::new("studio", "Rio", "Pip").unwrap();
+    let lens = Lens::new(ExtractSourceFilter::default(), owner.agent());
+    let chunks = grouped_chunks(&rows, 0, false, &[], &lens);
+    assert_eq!(chunks.len(), 1);
+    // Every line is settled, so nothing is read again.
+    assert_eq!(chunks[0].new_lines().len(), rows.len());
+    let data: Value = serde_json::from_str(&chunks[0].request(&model(&owner)).input).unwrap();
+    let new = data["new"].as_array().unwrap();
+    let shown: Vec<_> = new
+        .iter()
+        .map(|row| (row["line"].as_u64().unwrap(), row["text"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (1, rows[0].text.as_str()),
+            (4, failure.trim().replace('\n', " ").as_str()),
+            (5, rows[4].text.as_str())
+        ]
+    );
+}
+
+#[test]
 fn a_shortened_reply_is_bounded_in_any_script_and_a_short_one_is_untouched() {
     let mut row = dialogue().remove(1);
     let lens = Lens::new(ExtractSourceFilter::PersonAndActions, "Pip");
@@ -608,8 +652,93 @@ fn source_filters_are_read_by_their_stable_names() {
     for filter in ExtractSourceFilter::EVERY {
         assert_eq!(filter.name().parse(), Ok(filter));
     }
-    assert_eq!(ExtractSourceFilter::default(), ExtractSourceFilter::All);
+    let default = ExtractSourceFilter::default();
+    assert_eq!(default, ExtractSourceFilter::WithoutLookups);
     for name in ["", "ALL", "person", "off"] {
         assert!(name.parse::<ExtractSourceFilter>().is_err(), "{name}");
     }
+}
+
+#[test]
+fn the_instructions_are_the_same_bytes_for_every_chunk_and_place() {
+    let owner = Owner::new("studio", "Rio", "Pip").unwrap();
+    let request = |count: usize, offset| {
+        let mut rows = lines(&vec!["Row"; count]);
+        for row in &mut rows {
+            row.utc_offset_min = offset;
+        }
+        chunks(&rows, 0, false)[0].request(&model(&owner))
+    };
+    let (short, long) = (request(1, None), request(200, Some(540)));
+    assert_eq!(short.instructions, long.instructions);
+    assert_eq!(short.shape.schema, long.shape.schema);
+    let limit = |run: &psys_types::Private| {
+        let input: Value = serde_json::from_str(&run.input).unwrap();
+        input["limit"].as_u64().unwrap()
+    };
+    assert_eq!((limit(&short), limit(&long)), (64, 200));
+    // One-off formatting and volatile output are named as nothing to keep.
+    for part in ["한 줄로 답해", "line numbers", "standing wish"] {
+        assert!(short.instructions.contains(part), "{part}");
+    }
+}
+
+#[test]
+fn a_tool_result_is_one_line_about_what_was_done_and_what_came_of_it() {
+    let passing = (0..4_000).map(|n| format!("test case_{n} ... ok\n"));
+    let passing: String = passing.collect();
+    let results = [
+        (
+            "cargo test\n  -p api",
+            "Done",
+            format!("{passing}test result: ok. 4000 passed\n\n[exit status: 0]"),
+            "cargo test -p api → test result: ok. 4000 passed",
+        ),
+        (
+            "cargo test",
+            "Done",
+            format!("{passing}error: test run failed\n{passing}[exit status: 101]"),
+            "cargo test → error: test run failed (failed, exit status 101)",
+        ),
+        (
+            "web_fetch",
+            "Failed",
+            format!("{passing}error: no answer\n{passing}"),
+            "web_fetch → error: no answer",
+        ),
+        (
+            "git commit",
+            "Done",
+            "[main 1a2b] Move the port\n".into(),
+            "git commit → [main 1a2b] Move the port",
+        ),
+        ("", "Done", "Ticket 77 booked.".into(), "Ticket 77 booked."),
+    ];
+    let mut rows = lines(&results.each_ref().map(|r| r.2.as_str()));
+    let mut acts = source::Acts::new();
+    for (row, (asked, how, ..)) in rows.iter_mut().zip(&results) {
+        row.speaker = format!("tool:shell:{how}");
+        row.person = false;
+        acts.insert(row.source.clone(), (*asked).into());
+    }
+    let owner = Owner::new("studio", "Rio", "Pip").unwrap();
+    for filter in [
+        ExtractSourceFilter::default(),
+        ExtractSourceFilter::PersonAndActions,
+    ] {
+        let lens = Lens::new(filter, owner.agent()).with(acts.clone());
+        // However long the results are, one request holds them all.
+        let chunks = grouped_chunks(&rows, 0, false, &[], &lens);
+        assert_eq!(chunks.len(), 1);
+        let data: Value = serde_json::from_str(&chunks[0].request(&model(&owner)).input).unwrap();
+        let shown = data["new"].as_array().unwrap().iter();
+        let shown: Vec<_> = shown.map(|row| row["text"].as_str().unwrap()).collect();
+        assert_eq!(shown, results.each_ref().map(|r| r.3));
+    }
+    let long = "x".repeat(9_000);
+    let lens = Lens::new(ExtractSourceFilter::default(), owner.agent())
+        .with([(rows[0].source.clone(), long.clone())].into());
+    assert!(lens.text(&rows[0], &long).len() < 500);
+    let all = Lens::new(ExtractSourceFilter::All, owner.agent());
+    assert_eq!(all.text(&rows[0], &long), long);
 }

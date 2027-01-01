@@ -249,20 +249,23 @@ impl Methods {
     /// What the model gets of a skill. A page of the project or the product can
     /// name files beside it, so it comes with the folder they are in.
     fn given(&self, skill: &Pinned, folder: &Path) -> String {
-        let mut text = skill.instructions();
+        skill.instructions() + &self.place(skill, folder)
+    }
+
+    /// Where the files beside a page are. Empty for a page of a pack.
+    fn place(&self, skill: &Pinned, folder: &Path) -> String {
         let skills = match skill.layer() {
             Layer::Team => Some(folder.join(SKILLS)),
             Layer::Product => self.product.as_ref().map(|own| own.join(PRODUCT_SKILLS)),
             _ => None,
         };
-        if let Some(skills) = skills {
-            text.push_str(&format!(
+        skills.map_or_else(String::new, |skills| {
+            format!(
                 "\n\nThe folder of the skill {} is {}. Relative paths on its page start there.",
                 skill.summary().name,
                 skills.join(skill.folder()).display()
-            ));
-        }
-        text
+            )
+        })
     }
 }
 
@@ -288,7 +291,7 @@ pub(crate) fn page(methods: &Methods, folder: &Path, name: &str) -> Result<Page,
     Ok(Page {
         name: name.into(),
         revision: revision(method.body()),
-        text: method.body().into(),
+        text: method.body().to_owned() + &methods.place(&method, folder),
     })
 }
 

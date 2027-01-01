@@ -265,12 +265,14 @@ fn a_skill_of_the_product_works_without_a_pack_and_stands_between_project_and_pa
     assert!(!project);
     for text in [&loaded, &named] {
         assert!(text.contains("Themis skill berth (Product, "), "{text}");
+    }
+    for text in [&loaded, &named, &brief] {
         assert!(text.contains("Measure the draft first."), "{text}");
+        // A page can name files beside it, for a worker as well.
         let at = own.canonicalize().unwrap().join("methods/skills/berth");
         assert!(text.contains(at.to_str().unwrap()), "{text}");
     }
     assert!(steps.contains("as-product: ready"), "{steps}");
-    assert!(brief.contains("Measure the draft first."), "{brief}");
 
     // The product's own page wins over the one of its pack.
     let own = product(root.path(), "packs: [coding]\n");

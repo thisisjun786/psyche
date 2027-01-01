@@ -99,3 +99,36 @@ async fn postgres_replay_appends_after_withdrawal() -> Result<()> {
     ensure!(env::var_os(DATABASE).is_some(), "missing database");
     withdrawal_order(view(&Fixture).await?.into()).await
 }
+
+struct Named(&'static str);
+impl Embed for Named {
+    fn name(&self) -> &str {
+        self.0
+    }
+    fn dims(&self) -> usize {
+        2
+    }
+    fn embed<'a>(
+        &'a self,
+        _: &'a [String],
+        _: Use,
+        _: &'a Cancel,
+    ) -> psys_outlets::BoxFuture<'a, Result<Vec<Vec<f32>>, psys_outlets::PortError>> {
+        panic!("binding embeds nothing")
+    }
+}
+
+#[test]
+fn a_space_follows_the_new_default_and_no_other_change() -> Result<()> {
+    use psys_embed::{DEFAULT_EMBED, PREVIOUS_EMBED};
+    let dir = tempfile::tempdir()?;
+    let ledger = Ledger::open(dir.path(), "space")?;
+    bind(&ledger, &Named(PREVIOUS_EMBED))?;
+    assert!(bind(&ledger, &Named("other")).is_err());
+    bind(&ledger, &Named(DEFAULT_EMBED))?;
+    bind(&ledger, &Named(DEFAULT_EMBED))?;
+    // There is no way back without the owner's word.
+    let error = bind(&ledger, &Named(PREVIOUS_EMBED)).unwrap_err();
+    assert!(error.to_string().contains(DEFAULT_EMBED), "{error}");
+    Ok(())
+}

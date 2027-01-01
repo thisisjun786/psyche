@@ -320,9 +320,20 @@ impl Journal {
 }
 
 pub(crate) fn snapshot(path: &Path, key: &SessionKey) -> Result<Vec<Json>, StoreError> {
+    Ok(read_only(path, key)?.0)
+}
+
+/// Like [`snapshot`], or `None` while the last line waits for recovery. That
+/// line can be the only record of a message.
+pub(crate) fn settled(path: &Path, key: &SessionKey) -> Result<Option<Vec<Json>>, StoreError> {
+    let (lines, torn) = read_only(path, key)?;
+    Ok((!torn).then_some(lines))
+}
+
+fn read_only(path: &Path, key: &SessionKey) -> Result<(Vec<Json>, bool), StoreError> {
     let file = File::open(path).map_err(unsure)?;
     let len = file.metadata().map_err(unsure)?.len();
-    Ok(scan(file.take(len), key, None, None)?.0)
+    scan(file.take(len), key, None, None)
 }
 
 /// The first journal line, without reading past the batch that holds it.

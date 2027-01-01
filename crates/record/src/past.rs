@@ -40,7 +40,9 @@ pub(super) fn withdrawals(items: &[Item]) -> HashSet<SourceRef> {
 }
 
 /// Keep human-readable Responses messages without exposing opaque reasoning.
-pub(super) fn visible(answer: &mut Answer) {
+/// The part of a [`crate::Session::line_source`] counts the blocks that this
+/// leaves, so call it before counting them.
+pub fn visible(answer: &mut Answer) {
     let mut blocks = Vec::new();
     for block in std::mem::take(&mut answer.blocks) {
         match block {

@@ -14,8 +14,38 @@ use std::{fs, sync::Arc};
 #[path = "talks/review.rs"]
 mod review;
 
+/// What the companion below keeps its records under.
+const COMPANION: &str = "Psyche";
+
+/// The bundled companion, except that it also talks in single commands. The
+/// bundled one takes those as work, and nobody tells village news at work.
+fn companion(root: &Path) -> std::path::PathBuf {
+    let preset = Path::new(env!("CARGO_MANIFEST_DIR")).join("preset");
+    let folder = root.join("companion");
+    for part in ["agents", "texts"] {
+        fs::create_dir_all(folder.join(part)).unwrap();
+    }
+    for file in ["product.yaml", "world.yaml", "texts/every-agent.md"] {
+        fs::copy(preset.join(file), folder.join(file)).unwrap();
+    }
+    let agent = fs::read_to_string(preset.join("agents/core.yaml")).unwrap();
+    let (talks, _) = agent.split_once("\ngoal:\n").unwrap();
+    fs::write(folder.join("agents/core.yaml"), talks).unwrap();
+    folder
+}
+
+fn run(root: &Path, gateway: &Gateway, session: &str) -> Command {
+    let mut command = super::run(root, gateway, session);
+    command.env("PSYCHE_PRODUCT", companion(root));
+    command
+}
+
 // Start the CLI at 08:05 with a completed morning action and a dropped plan.
 async fn morning(root: &Path) -> Value {
+    morning_of(COMPANION, root).await
+}
+
+async fn morning_of(product: &str, root: &Path) -> Value {
     let minute = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -30,7 +60,7 @@ async fn morning(root: &Path) -> Value {
         "places":[{"id":"here","name":"Garden"}],
         "seeds":[{"agent":"core","day":0,"aim":"Map the garden."}]
     });
-    let owner = Owner::new("psyche", "local", "world").unwrap();
+    let owner = Owner::new(product, "local", "world").unwrap();
     fs::create_dir(root.join("sessions")).unwrap();
     let seat = Arc::new(FileSeat::open(root.join("sessions/engines.json")).unwrap());
     seat.start("world").await.unwrap();
@@ -123,7 +153,7 @@ fn work_with_world(root: &Path, session: &str, engines: &str, world: &str) -> Ve
 
 fn key(session: &str) -> SessionKey {
     SessionKey {
-        owner: Owner::new("psyche", "local", "core").unwrap(),
+        owner: Owner::new(COMPANION, "local", "core").unwrap(),
         name: session.into(),
     }
 }
@@ -163,8 +193,8 @@ async fn switching_world_off_preserves_work_and_memory_but_skips_the_visit() {
     fs::write(root.join("cradle.json"), file.to_string()).unwrap();
     let path = root.join("sessions/engines.json");
     let memory = "Count pears in pairs";
-    seed(&path, &[("line", memory, true)]).await;
-    let world = Owner::new("psyche", "local", "world").unwrap();
+    seed_of(COMPANION, &path, &[("line", memory, true)]).await;
+    let world = Owner::new(COMPANION, "local", "world").unwrap();
     let seat = FileSeat::open(&path).unwrap();
     let before = seat.read("world", &world, 0, 20).await.unwrap();
     // Both sessions start from the same past. The second would otherwise
@@ -236,13 +266,45 @@ async fn only_active_resident_agents_receive_village_notes() {
 }
 
 #[tokio::test]
+async fn work_given_to_the_bundled_companion_hears_no_village_news() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let file = morning_of("psyche", root).await;
+    fs::write(root.join("cradle.json"), file.to_string()).unwrap();
+    // Neither sentence looks like work. The run was declared as work.
+    for words in ["How was your morning?", "Count fruit"] {
+        let gateway = Gateway::new(vec![answer()]);
+        finish(
+            super::run(root, &gateway, "work").args(["--engines", "cradle"]),
+            words,
+        );
+        let request = gateway.requests()[0]["input"].to_string();
+        assert!(request.contains(words), "{request}");
+        for news in ["Waters the roses.", "Map the garden."] {
+            assert!(!request.contains(news), "{request}");
+        }
+    }
+    let mut key = key("work");
+    key.owner = Owner::new("psyche", "local", "core").unwrap();
+    let items = Sessions::at(root.join("sessions")).entries(&key).unwrap();
+    for item in items.items {
+        let told = match &item.event {
+            Entry::Note(name, _) => name.starts_with("cradle."),
+            Entry::PlugFailed { .. } => true,
+            _ => false,
+        };
+        assert!(!told, "{:?}", item.event);
+    }
+}
+
+#[tokio::test]
 async fn memory_and_village_notes_stay_out_of_delegation_and_its_approval() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::write(root.join("cradle.json"), morning(root).await.to_string()).unwrap();
     let memory = "The orchard is in Bristol";
     let path = root.join("sessions/engines.json");
-    seed(&path, &[("line", memory, true)]).await;
+    seed_of(COMPANION, &path, &[("line", memory, true)]).await;
 
     // The task itself would trigger recall if the child could consult Moirai.
     let task = "Review the orchard map.";

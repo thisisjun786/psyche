@@ -225,7 +225,7 @@ impl PathCounts {
         self.failed = self.failed.saturating_add(ranking.failed());
         for (&path, status) in &ranking.paths {
             let counts = match status {
-                Status::Complete => continue,
+                Status::Complete | Status::Skipped => continue,
                 Status::Late => &mut self.late_by_path,
                 Status::Failed(_) => &mut self.failed_by_path,
             };
@@ -235,7 +235,7 @@ impl PathCounts {
         match ranking.judge {
             Some(Status::Late) => self.judge_late = self.judge_late.saturating_add(1),
             Some(Status::Failed(_)) => self.judge_failed = self.judge_failed.saturating_add(1),
-            Some(Status::Complete) | None => {}
+            Some(Status::Complete | Status::Skipped) | None => {}
         }
     }
 }

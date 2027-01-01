@@ -38,8 +38,8 @@ enum Keys {
         guard let (code, shift) = find(key) ?? find(key.lowercased()) else {
             return Stroke(code: 0, flags: flags, text: key)
         }
-        // An upper case letter alone means the key with Shift, and Meta with S does not.
-        if shift, modifiers.isEmpty { flags.insert(.maskShift) }
+        // Meta with S means the key without Shift. A sign such as } has no other way.
+        if shift, modifiers.isEmpty || key == key.lowercased() { flags.insert(.maskShift) }
         return Stroke(code: code, flags: flags)
     }
 

@@ -49,6 +49,8 @@ import Testing
         #expect(small == large)
         #expect(small.flags == .maskCommand)
         #expect(Keys.stroke("S", with: [])?.flags == .maskShift)
+        let sign = try #require(Keys.stroke("}", with: []))
+        #expect(Keys.stroke("}", with: [.meta])?.flags == sign.flags.union(.maskCommand))
         #expect(Keys.stroke("가", with: [])?.text == "가")
     }
 

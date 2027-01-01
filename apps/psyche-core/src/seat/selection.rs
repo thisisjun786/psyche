@@ -77,7 +77,7 @@ pub(crate) fn recovery(postgres: bool) -> Result<Option<Ledger>, Failure> {
 fn recovery_data() -> Result<Option<PathBuf>, Failure> {
     #[derive(serde::Deserialize)]
     struct Paths {
-        data: PathBuf,
+        data: Option<PathBuf>,
     }
     let Some(path) = env::var_os("PSYCHE_RECOVERY") else {
         return Ok(None);
@@ -85,7 +85,7 @@ fn recovery_data() -> Result<Option<PathBuf>, Failure> {
     let paths = fs::read(path).ok();
     let paths = paths.and_then(|bytes| serde_json::from_slice::<Paths>(&bytes).ok());
     match paths {
-        Some(Paths { data }) if data.is_absolute() => Ok(Some(data)),
+        Some(Paths { data }) if data.as_ref().is_none_or(|data| data.is_absolute()) => Ok(data),
         _ => Err(Failure::new(
             Exit::Config,
             "invalid PSYCHE_RECOVERY data folder",

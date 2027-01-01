@@ -139,8 +139,8 @@ mod tests {
         let at = |sessions: &str, recovery: Option<&str>| {
             data(Path::new(sessions), recovery.map(PathBuf::from))
         };
-        assert_eq!(at("/home/sessions", None), Path::new("/home"));
+        assert_eq!(at("/srv/sessions", None), Path::new("/srv"));
         assert_eq!(at("/tmp/talks", None), Path::new("/tmp/talks"));
-        assert_eq!(at("/home/sessions", Some("/data")), Path::new("/data"));
+        assert_eq!(at("/srv/sessions", Some("/data")), Path::new("/data"));
     }
 }

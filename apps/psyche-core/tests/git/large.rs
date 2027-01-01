@@ -130,6 +130,11 @@ fn a_working_folder_shows_a_large_file_and_its_history_keeps_three_lines() {
             .set_modified(SystemTime::now() - Duration::from_secs(60))
             .unwrap();
         assert_eq!(here.plain("work", &["status", "--porcelain"]), "");
+        // A new repository can start from a folder that has not pushed it yet.
+        here.git(&["create", "other", "--from", "work"]);
+        here.git(&["clone", "other", "copy"]);
+        assert_eq!(here.holds("copy/film"), named(&second));
+        assert_eq!(staged().count(), 1, "the folder still has it");
         here.git(&["push", "work"]);
         // Old and new come back, here and in a new folder.
         here.plain("work", &["checkout", "-q", "HEAD~1"]);

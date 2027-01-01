@@ -238,6 +238,10 @@ impl Forge {
             copy_in(&source, &dir)
         })
         .await?;
+        if let Some(folder) = from.map(Path::new).filter(|from| from.is_dir()) {
+            // They also stay there, as that folder can still push them elsewhere.
+            self.bring(repo, folder).await?;
+        }
         let tx = db.transaction().await?;
         durable(&next.dir)?;
         let made = tx

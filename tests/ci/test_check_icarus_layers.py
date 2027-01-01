@@ -157,7 +157,7 @@ def test_the_showroom_can_assemble_engines_and_core_parts(workspace: Path) -> No
 def test_no_workspace_member_can_import_the_application(
     workspace: Path, owner: str, section: str,
 ) -> None:
-    crate(workspace / "apps/psyche-core", "psys", 'psys-types.workspace = true')
+    crate(workspace / "apps/psyche-core", "psys", "psys-types.workspace = true")
     crate(workspace / "crates/tools", "psys-tools")
     assert check_icarus_layers.check_repo(workspace) == []
     header = "" if section == "dependencies" else f"[{section}]\n"
@@ -332,7 +332,9 @@ def test_self_contained_crates_use_no_other_workspace_crate(workspace: Path, nam
 
 def test_methods_use_the_shared_types_and_nothing_else(workspace: Path) -> None:
     crate(workspace / "crates/method", "psys-method")
-    add(workspace, "method", "psys-types.workspace = true\npsys-outlets.workspace = true")
+    add(workspace, "method", "psys-types.workspace = true")
+    assert check_icarus_layers.check_repo(workspace) == []
+    add(workspace, "method", 'psys-outlets = { path = "../outlets" }')
     errors = check_icarus_layers.check_repo(workspace)
     assert any("psys-method -> psys-outlets" in error for error in errors)
     assert not any("psys-method -> psys-types" in error for error in errors)

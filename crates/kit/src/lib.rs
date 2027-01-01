@@ -3,6 +3,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod actions;
+pub mod advisor;
 pub mod assembly;
 pub mod background;
 pub mod boundary;

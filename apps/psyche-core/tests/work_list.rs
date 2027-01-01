@@ -160,7 +160,7 @@ fn ordinary_turns_are_never_held() {
     assert!(offered.iter().any(|tool| tool["name"] == "work_list"));
     // An invalid list changes nothing.
     let wrong = call("work_list", json!({"items":[{"text":""}]}));
-    let (_, held, _) = play(&[&[wrong, text("Done.")]]);
+    let (_, held, _) = play(&[&[wrong, text("There is nothing to list.")]]);
     assert_eq!(held, 0);
 }
 

@@ -312,10 +312,13 @@ Bind `recall::TypedJudge` to one authenticated snapshot and pass it to
 `with_judge`. It asks about relevance, grounding, premise conflict and
 prompt injection separately. Relevance leads the order. Concrete evidence
 and a contradicted premise raise a passage, and a suspected injection
-lowers it. Nothing is removed, so only the note's size limit can leave out
-a lowered passage. Sharing a speaker with the best match only breaks ties.
+lowers it. A passage is left out only if the judge is sure that it is not
+relevant and no sure answer calls it evidence or a contradiction. A fact on a
+line that leads to an answer stays while any other fact of that line does. If
+every passage of a full window is left out, those ranked behind it go as well.
+Every other passage only competes for the note's size limit. Sharing a speaker with the best match only breaks ties.
 If any relevance answer is missing, the original order
-stands. A missing answer on another axis adds no opinion. Read each answer
+stands, without the passages that are left out. A missing answer on another axis adds no opinion. Read each answer
 from `Ranked::advice`.
 
 For an extracted claim, the grounding question includes the current words

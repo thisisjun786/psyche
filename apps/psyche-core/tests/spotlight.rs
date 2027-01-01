@@ -61,6 +61,7 @@ impl Scene {
             .env("PSYCHE_FORMAT", "openai-responses")
             .env("ICARUS_BASE_URL", gateway.base_url())
             .env("ICARUS_API_KEY", "fixture-only")
+            .env("PSYCHE_STENCIL_JUDGMENT", "0")
             .args(["rpc", "--session", "work", "--model", "fixture"]);
         if let Some(pass) = &self.pass {
             command

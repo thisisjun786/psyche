@@ -611,6 +611,7 @@ pub trait Judge: Send + Sync {
                     score: Some(score),
                     floor: self.floor(),
                     advice: None,
+                    irrelevant: false,
                 })
                 .collect())
         })

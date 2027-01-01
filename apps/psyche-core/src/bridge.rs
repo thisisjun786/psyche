@@ -59,6 +59,7 @@ pub struct Bridge {
     pending_folder: Option<String>,
     exclusions: psys_kit::exclusions::Exclusions,
     background: psys_kit::background::Background,
+    advisor: Arc<psys_kit::advisor::Advisor>,
     interrupted: Option<psys_types::Cancel>,
     live: Live,
     journal: Journal,
@@ -88,6 +89,8 @@ pub(crate) struct Opened {
     pub resumed: bool,
     pub first: bool,
     pub background: psys_kit::background::Background,
+    pub advisor: Arc<psys_kit::advisor::Advisor>,
+    pub noted: Arc<crate::live::noted::Noted>,
     pub pending_folder: Option<String>,
     pub meter: Arc<Meter>,
     pub exclusions: psys_kit::exclusions::Exclusions,
@@ -594,6 +597,8 @@ impl Bridge {
             resumed,
             first,
             background,
+            advisor,
+            noted,
             pending_folder,
             meter,
             exclusions,
@@ -755,6 +760,7 @@ impl Bridge {
                             }
                         }
                     }
+                    let advice = noted.before(event.run, &event.kind);
                     let projected = if matches!(event.kind, EventKind::Failure(_))
                         && let Some(module) = health.cause()
                     {
@@ -778,7 +784,8 @@ impl Bridge {
                             if let Ok(mut spent) = spent.lock() {
                                 public.iter().for_each(|event| spent.add(event));
                             }
-                            public.into_iter().map(Input::live).collect()
+                            let all = advice.into_iter().chain(public);
+                            all.map(Input::live).collect()
                         }
                         Err(_) => vec![Input::Disconnected],
                     }
@@ -810,6 +817,7 @@ impl Bridge {
             pending_folder,
             exclusions,
             background,
+            advisor,
             interrupted,
             rt,
             live,
@@ -1750,6 +1758,9 @@ impl Connection for Bridge {
             && !error.is_cancelled()
         {
             return Err(io::Error::other(error));
+        }
+        if !interrupted {
+            self.rt.block_on(self.advisor.settle());
         }
         // Keep the writer available until draining workers have recorded their
         // last failure or recovery. The event pump no longer holds a wake sender.

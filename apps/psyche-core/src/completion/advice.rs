@@ -59,6 +59,8 @@ pub struct Advice<'a> {
     pub shape: Shape,
     pub steps: BTreeMap<String, Assignment<'a>>,
     pub cost: u64,
+    /// False for the standard plan that stands in for a missing answer.
+    pub judged: bool,
 }
 
 impl Advice<'_> {
@@ -129,6 +131,10 @@ impl Goal {
                 .min_by_key(|w| (w.cost, w.id))?;
             goal.assign(Shape::Sequential, policy.budget, || {
                 Some((*standard, Effort::Medium))
+            })
+            .map(|plan| Advice {
+                judged: false,
+                ..plan
             })
         };
         let Some((outlet, scope)) = judge else {
@@ -288,6 +294,11 @@ impl Goal {
                 },
             );
         }
-        Some(Advice { shape, steps, cost })
+        Some(Advice {
+            shape,
+            steps,
+            cost,
+            judged: true,
+        })
     }
 }

@@ -18,6 +18,7 @@ mod search;
 
 use crate::large_files::{Bucket, LargeFiles, Sha256, catalog::Catalog};
 use crate::products::identifier;
+use crate::schema;
 pub use ledger::{Checkpoint, Ledger, Review, Stage};
 use sha2::Digest;
 use std::{
@@ -34,19 +35,9 @@ const DISPOSABLE: [&str; 4] = [
     "psyche_links.edges",
 ];
 const MEMORIES: &str = "psyche_seat.memories";
-/// Schedules, deliveries and approvals, then the sources that they came from.
-/// An installation has them only if a product keeps them in PostgreSQL.
-const BACKEND: [&str; 2] = ["psyche_backend.rows", "psyche_backend.links"];
-/// What a target makes for itself: its versions, the grants to its own logins and
-/// which stores came out of a backup.
-const BACKEND_LOCAL: [&str; 3] = [
-    "psyche_backend.migrations",
-    "psyche_backend.access",
-    postgres::RESTORED,
-];
-/// The conversations of an installation that keeps them in PostgreSQL. They come
-/// back as they were: nothing derived can rebuild them.
-const SESSIONS: [&str; 2] = ["psyche_session.sessions", "psyche_session.lines"];
+const BACKEND: &[&str] = schema::BACKEND.tables;
+const SESSIONS: &[&str] = schema::SESSION.tables;
+const FILES: &str = schema::FILES.tables[0];
 /// What the Git server adds to the repositories, in foreign-key order. A backup
 /// has these once the server was opened, and an older one has none.
 const FORGE: [&str; 7] = [
@@ -59,122 +50,12 @@ const FORGE: [&str; 7] = [
     "psyche_forge.versions",
 ];
 
-/// Who holds which large file. Every installation that keeps any has it in its
-/// plan without naming it.
-const FILES: &str = "psyche_files.objects";
-
-/// What devices captured, and when. An installation has them only if its owner
-/// turned capture on.
-const CAPTURE: [&str; 3] = [
-    "psyche_capture.originals",
-    "psyche_capture.coverage",
-    "psyche_capture.recorders",
-];
-
-/// The originals of messages that were read in, in foreign-key order. An
-/// installation has them only if it reads messages.
-const INGEST: [&str; 5] = [
-    "psyche_ingest.accounts",
-    "psyche_ingest.rooms",
-    "psyche_ingest.messages",
-    "psyche_ingest.versions",
-    "psyche_ingest.attachments",
-];
-
-/// What is collected to teach models later, in the order of its references. An
-/// installation has them only if it collects.
-const CORPUS: [&str; 7] = [
-    "psyche_corpus.scopes",
-    "psyche_corpus.blobs",
-    "psyche_corpus.episodes",
-    "psyche_corpus.steps",
-    "psyche_corpus.refs",
-    "psyche_corpus.signals",
-    "psyche_corpus.datasets",
-];
-
-/// Tables that an installation has only if it uses them.
-struct Optional {
-    tables: &'static [&'static str],
-    /// What a target makes for itself: its versions and the grants to its own logins.
-    local: &'static [&'static str],
-    /// How many versions of the tables this program knows.
-    versions: usize,
-    /// Held while the tables are installed.
-    lock: &'static str,
-    role: Option<Role>,
-}
-
-const OPTIONAL: [Optional; 5] = [
-    Optional {
-        tables: &CORPUS,
-        local: &["psyche_corpus.migrations"],
-        versions: crate::schema::CORPUS.len(),
-        lock: crate::schema::CORPUS_LOCK,
-        role: None,
-    },
-    Optional {
-        tables: &SESSIONS,
-        local: &["psyche_session.migrations"],
-        versions: crate::schema::SESSION.len(),
-        lock: crate::schema::SESSION_LOCK,
-        role: None,
-    },
-    Optional {
-        tables: &[FILES],
-        local: &["psyche_files.migrations"],
-        versions: crate::schema::FILES.len(),
-        lock: crate::schema::FILES_LOCK,
-        role: Some(Role::Files),
-    },
-    Optional {
-        tables: &CAPTURE,
-        local: &["psyche_capture.migrations"],
-        versions: crate::schema::CAPTURE.len(),
-        lock: crate::schema::CAPTURE_LOCK,
-        role: None,
-    },
-    Optional {
-        tables: &INGEST,
-        local: &["psyche_ingest.migrations", "psyche_ingest.access"],
-        versions: crate::schema::INGEST.len(),
-        lock: crate::schema::INGEST_LOCK,
-        role: None,
-    },
-];
-
-/// A schema that an installation has only if it uses it, every table that it may
-/// have there, and how many versions of it this program knows.
-struct Known {
-    schema: &'static str,
-    tables: Vec<&'static str>,
-    versions: usize,
-}
-
-fn known() -> Vec<Known> {
-    let optional = OPTIONAL
-        .iter()
-        .map(|store| (store.tables, store.local, store.versions));
-    let backend = (
-        &BACKEND[..],
-        &BACKEND_LOCAL[..],
-        crate::schema::BACKEND.len(),
-    );
-    optional
-        .chain([backend])
-        .map(|(tables, local, versions)| Known {
-            schema: tables[0].split('.').next().unwrap_or_default(),
-            tables: [tables, local].concat(),
-            versions,
-        })
-        .collect()
-}
-
 /// Tables of Psyche that a set holds only if they have rows.
 fn optional(name: &str) -> bool {
     name == MEMORIES
-        || BACKEND.contains(&name)
-        || OPTIONAL.iter().any(|store| store.tables.contains(&name))
+        || schema::STORES
+            .iter()
+            .any(|store| store.tables.contains(&name))
 }
 
 pub(crate) type Result<T> = std::result::Result<T, Error>;
@@ -369,7 +250,7 @@ impl Plan {
         let mode = if freeze { "EXCLUSIVE" } else { "ACCESS SHARE" };
         self.lock_tables(&tx, mode).await?;
         let mut absent = Vec::new();
-        for store in &OPTIONAL {
+        for store in schema::optional() {
             if !postgres::lock_found(&tx, store.tables, mode).await? {
                 absent.push(store);
             }

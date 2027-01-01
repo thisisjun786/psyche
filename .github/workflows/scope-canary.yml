@@ -25,6 +25,8 @@ jobs:
       run_id: ${{ steps.inspect.outputs.run_id }}
       rust_kits_icarus: ${{ steps.inspect.outputs.rust_kits_icarus }}
       rust_kits_storage: ${{ steps.inspect.outputs.rust_kits_storage }}
+      rust_workspace: ${{ steps.inspect.outputs.rust_workspace }}
+      toolbox: ${{ steps.inspect.outputs.toolbox }}
       postgres: ${{ steps.inspect.outputs.postgres }}
     steps:
       - id: inspect
@@ -43,14 +45,20 @@ jobs:
           }
           icarus="false"
           storage="false"
+          rust_workspace="false"
+          toolbox="false"
           postgres="false"
           if has_failure "Rust kits (icarus)"; then icarus="true"; fi
           if has_failure "Rust kits (storage)"; then storage="true"; fi
+          if has_failure "Rust workspace"; then rust_workspace="true"; fi
+          if has_failure "Toolbox"; then toolbox="true"; fi
           if has_failure "PostgreSQL seat run" || has_failure "PostgreSQL update run" || has_failure "PostgreSQL seat"; then postgres="true"; fi
           {
             echo "run_id=${RUN_ID}"
             echo "rust_kits_icarus=${icarus}"
             echo "rust_kits_storage=${storage}"
+            echo "rust_workspace=${rust_workspace}"
+            echo "toolbox=${toolbox}"
             echo "postgres=${postgres}"
           } >> "$GITHUB_OUTPUT"
 
@@ -81,6 +89,34 @@ jobs:
     with:
       failed_run_id: ${{ needs.detect.outputs.run_id }}
       failed_lane: rust_kits_storage
+
+  canary-rust-workspace:
+    name: Scope Canary (rust_workspace)
+    needs: [detect]
+    if: needs.detect.outputs.rust_workspace == 'true'
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+      pull-requests: write
+    uses: ./.github/workflows/report-scope-canary.yml
+    with:
+      failed_run_id: ${{ needs.detect.outputs.run_id }}
+      failed_lane: rust_workspace
+
+  canary-toolbox:
+    name: Scope Canary (toolbox)
+    needs: [detect]
+    if: needs.detect.outputs.toolbox == 'true'
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+      pull-requests: write
+    uses: ./.github/workflows/report-scope-canary.yml
+    with:
+      failed_run_id: ${{ needs.detect.outputs.run_id }}
+      failed_lane: toolbox
 
   canary-postgres:
     name: Scope Canary (postgres)

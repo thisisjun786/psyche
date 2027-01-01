@@ -146,6 +146,212 @@ fn every_map_the_pinned_toolkit_refused_is_refused_for_the_same_reasons() {
     }
 }
 
+const MOVES: &str = "item(access/desk-only-moves)";
+const KNOWN: &str = "0123abc";
+
+/// A host that can look up commits and code, like the `psyche-design-map` program.
+struct Searched(Harbor);
+impl Checkout for Searched {
+    fn read(&self, path: &str) -> io::Result<Option<String>> {
+        self.0.read(path)
+    }
+    fn exists(&self, path: &str) -> bool {
+        self.0.exists(path)
+    }
+    fn list(&self, path: &str) -> io::Result<Vec<String>> {
+        self.0.list(path)
+    }
+    fn has_commit(&self, sha: &str) -> Option<bool> {
+        Some(sha == KNOWN)
+    }
+    fn has_code(&self, pattern: &str) -> Option<bool> {
+        let pattern = regex::Regex::new(pattern).unwrap();
+        let mut code = self.0.0.iter().filter(|(path, _)| path.ends_with(".rs"));
+        Some(code.any(|(_, text)| text.lines().any(|line| pattern.is_match(line))))
+    }
+}
+
+/// The faults of the fixture after an edit to its verified card, or none.
+fn faults(searched: bool, edit: impl FnOnce(&mut Value)) -> Vec<String> {
+    let mut raw: Value = serde_json::from_str(&fixture("map.json")).unwrap();
+    edit(&mut raw["items"][2]);
+    let mut harbor = Harbor::new();
+    harbor
+        .0
+        .insert(".design-map/map.json".into(), raw.to_string());
+    let code = "struct Move { asked_by: u8 }\n#[test]\nfn a_skipper_moves_nothing() {}";
+    harbor.0.insert("apps/desk/main.rs".into(), code.into());
+    let loaded = match searched {
+        true => DesignMap::load(&Searched(harbor)),
+        false => harbor.load(),
+    };
+    match loaded {
+        Ok(_) => Vec::new(),
+        Err(Error::Refused(faults)) => faults,
+        Err(other) => panic!("{other}"),
+    }
+}
+
+#[test]
+fn a_proof_needs_a_commit_that_exists() {
+    let zeros = "0".repeat(40);
+    let invented = "1".repeat(40);
+    let commit =
+        |searched, sha: &str| faults(searched, |card| card["proof"]["commit"] = json!(sha));
+    let fault = |sha: &str| [format!("{MOVES}.proof.commit: no such commit ({sha})")];
+    assert_eq!(commit(false, &zeros), fault(&zeros));
+    assert_eq!(commit(true, &zeros), fault(&zeros));
+    assert_eq!(commit(true, &invented), fault(&invented));
+    assert!(commit(true, KNOWN).is_empty());
+    // A host that cannot look does not guess, and another repository is not searched.
+    assert!(commit(false, &invented).is_empty());
+    let elsewhere = faults(true, |card| {
+        card["proof"]["commit"] = json!(invented);
+        card["target_repo"] = json!("example/lighthouse");
+    });
+    assert!(elsewhere.is_empty());
+}
+
+#[test]
+fn a_proof_that_reports_a_failure_is_refused() {
+    let proof = |text: &str| faults(false, |card| card["proof"]["evidence"] = json!(text));
+    for text in [
+        "0 passed, 1 failed",
+        "0 passed",
+        "12 passed, 1 failed in 3s",
+        "12 passed; 1,204 failed; 0 ignored",
+        "2 tests failed",
+        "test result: FAILED. 3 passed",
+    ] {
+        let fault = format!("{MOVES}.proof.evidence: reports a failed check");
+        assert_eq!(proof(text), [fault], "{text}");
+    }
+    for text in [
+        "12 passed, 0 failed",
+        "10 passed, 0 skipped",
+        "12 passed. Doctests: 0 passed",
+        "Recovery of 4 failed stores passed",
+        "Five breaks, each failed a test. 12 passed",
+    ] {
+        assert!(proof(text).is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn a_verified_card_names_only_tests_and_code_that_exist() {
+    let line = |searched, status: &str, text: &str| {
+        faults(searched, |card| {
+            card["status"] = json!(status);
+            card["current_gap"] = json!("Not built.");
+            card["done_when"][0] = json!(text);
+        })
+    };
+    for (text, kind, name) in [
+        ("no_such_test (test)", "test", "no_such_test"),
+        (
+            "Moves nothing: `no_such_test` (test)",
+            "test",
+            "no_such_test",
+        ),
+        ("no_such_test passes (test)", "name", "no_such_test"),
+        // A field is no test, and neither is the start of a longer name.
+        ("It holds: asked_by (test)", "test", "asked_by"),
+        (
+            "It holds: a_skipper_moves (test)",
+            "test",
+            "a_skipper_moves",
+        ),
+    ] {
+        let fault = format!("{MOVES}.done_when: no {kind} \"{name}\" in the code: {text}");
+        assert_eq!(line(true, "verified", text), [fault], "{text}");
+        // Tests may be named before they are written.
+        assert!(line(true, "in_progress", text).is_empty(), "{text}");
+        assert!(line(false, "verified", text).is_empty(), "{text}");
+    }
+    for text in [
+        "a_skipper_moves_nothing (test)",
+        "Moves nothing: `desk::a_skipper_moves_nothing()` (test)",
+        "asked_by와 이름이 기록에 남는다 (test)",
+        "A skipper request changes no berth (test)",
+    ] {
+        assert!(line(true, "verified", text).is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn a_started_or_verified_card_needs_an_issue() {
+    let empty = |status: &str| {
+        faults(false, |card| {
+            card["status"] = json!(status);
+            card["current_gap"] = json!("Not built.");
+            card["issues"] = json!([]);
+        })
+    };
+    for status in ["verified", "in_progress"] {
+        let fault = format!("{MOVES}.issues: {status} status requires at least one issue");
+        assert_eq!(empty(status), [fault]);
+    }
+    for status in ["planned", "shallow"] {
+        assert!(empty(status).is_empty(), "{status}");
+    }
+}
+
+/// The program itself, in a real Git checkout.
+#[test]
+fn the_program_looks_up_commits_and_tests_with_git() {
+    let root = env::temp_dir().join(format!("psyche-design-map-git-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let git = |args: &[&str]| {
+        let identity = [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t",
+            "-c",
+            "commit.gpgsign=false",
+        ];
+        let mut git = Command::new("git");
+        let output = git.arg("-C").arg(&root).args(identity).args(args).output();
+        let output = output.unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    for (path, text) in Harbor::new().0 {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    fs::write(root.join("apps/desk/main.rs"), "fn a_real_test() {}\n").unwrap();
+    git(&["init", "--quiet"]);
+    git(&["add", "."]);
+    git(&["commit", "--quiet", "-m", "start"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    let check = |commit: &str, line: &str| {
+        let mut raw: Value = serde_json::from_str(&fixture("map.json")).unwrap();
+        raw["items"][2]["proof"]["commit"] = json!(commit);
+        raw["items"][2]["done_when"][0] = json!(line);
+        fs::write(root.join(".design-map/map.json"), raw.to_string()).unwrap();
+        let mut program = Command::new(env!("CARGO_BIN_EXE_psyche-design-map"));
+        let output = program
+            .args(["check", "--dir"])
+            .arg(&root)
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stderr).unwrap();
+        (output.status.success(), text)
+    };
+    assert_eq!(check(&head, "a_real_test (test)"), (true, String::new()));
+    assert_eq!(
+        check(&head[..9], "a_real_test (test)"),
+        (true, String::new())
+    );
+    let (ok, text) = check(&"1".repeat(40), "a_missing_test (test)");
+    assert!(!ok);
+    assert!(text.contains("no such commit"), "{text}");
+    assert!(text.contains("no test \"a_missing_test\""), "{text}");
+    fs::remove_dir_all(&root).unwrap();
+}
+
 /// Kept out of the recorded cases, whose file must not hold such text.
 #[test]
 fn private_paths_and_hosts_are_refused_in_text_and_live_paths() {
@@ -456,6 +662,7 @@ fn a_record_keeps_private_or_overlong_text_and_unknown_cards_out() {
 fn only_this_cards_passed_checks_and_a_real_proof_verify_it() {
     let harbor = Harbor::new();
     let map = harbor.load().unwrap();
+    let map = map.link_issue(&harbor, DRAFT, 31).unwrap();
     let scenario = Scenario {
         domain: "harbor",
         kind: "design-map",
@@ -524,6 +731,7 @@ fn a_file_line_needs_the_file_and_a_test_line_needs_a_judgment() {
         .0
         .insert(".design-map/map.json".into(), raw.to_string());
     let map = harbor.load().unwrap();
+    let map = map.link_issue(&harbor, DRAFT, 31).unwrap();
     assert_eq!(
         map.checks(DRAFT).unwrap(),
         [Check::KitJudgment(TEST), Check::NonEmptyArtifact(FILE)]

@@ -88,6 +88,41 @@ def test_the_renderer_and_verifier_use_the_same_checkout(tmp_path, option, publi
     assert verify == ["check", "--dir", root, "--check-doc", "--doc", doc]
 
 
+@pytest.mark.parametrize("named, repo, refused", [
+    ("commit", "o/r", False),
+    ("invented", "o/r", True),
+    ("tree", "o/r", True),
+    ("invented", "o/elsewhere", False),
+])
+def test_a_shallow_checkout_asks_its_origin_for_the_proof_commits(tmp_path, named, repo, refused):
+    def git(*args):
+        return subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t", "-c", "commit.gpgsign=false", *args],
+            check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+    origin, root = tmp_path / "origin", tmp_path / "shallow"
+    git("init", "--quiet", str(origin))
+    git("-C", str(origin), "commit", "--quiet", "--allow-empty", "-m", "proved")
+    shas = {"commit": git("-C", str(origin), "rev-parse", "HEAD"), "invented": "1" * 40,
+            "tree": git("-C", str(origin), "rev-parse", "HEAD^{tree}")}
+    (origin / ".design-map").mkdir()
+    card = {"target_repo": repo, "proof": {"commit": shas[named]}}
+    unproved = {"target_repo": "o/r"}
+    design = {"project": {"repo": "o/r"}, "items": [card, unproved]}
+    (origin / ".design-map/map.json").write_text(json.dumps(design))
+    git("-C", str(origin), "add", ".")
+    git("-C", str(origin), "commit", "--quiet", "-m", "later")
+    git("clone", "--quiet", "--depth=1", origin.as_uri(), str(root))
+    result = subprocess.run(
+        ["bash", "-c", 'cargo() { :; }; source "$0" --root "$1"',
+         str(ROOT / "scripts/ci/check_design_map.sh"), str(root)],
+        env={**os.environ, "RUNNER_TEMP": str(tmp_path)}, text=True, capture_output=True,
+    )
+    assert result.returncode == int(refused), result.stderr
+    assert ("Cannot confirm every proof commit" in result.stderr) == refused
+
+
 @pytest.mark.parametrize("args", [["--root"], ["--repo", "--write-doc"], ["--unknown"]])
 def test_bad_arguments_never_fall_back_to_the_current_checkout(args):
     result = subprocess.run(

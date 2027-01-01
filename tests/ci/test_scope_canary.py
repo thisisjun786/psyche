@@ -17,6 +17,8 @@ JOBS = YAML(typ="safe").load(WORKFLOWS / "scope-canary.yml")["jobs"]
 
 
 @pytest.mark.parametrize("job,conclusion,expected", [
+    ("rust-workspace", "failure", "rust_workspace"),
+    ("toolbox", "timed_out", "toolbox"),
     ("rust-kits-icarus", "failure", "rust_kits_icarus"),
     ("rust-kits-storage", "timed_out", "rust_kits_storage"),
     ("postgres-seat-run", "failure", "postgres"),
@@ -39,9 +41,10 @@ def test_only_the_failed_lane_is_reclassified(job, conclusion, expected, tmp_pat
       cat
     }
     """
+    job_name = gha.render(CI[job]["name"], {"github": {"event_name": "push"}})
     subprocess.run(
         ["bash", "-c", gh + step["run"]], check=True, text=True,
-        input=json.dumps({"name": CI[job]["name"], "conclusion": conclusion}),
+        input=json.dumps({"name": job_name, "conclusion": conclusion}),
         env={**os.environ, "GITHUB_REPOSITORY": "o/r", "GITHUB_OUTPUT": str(output),
              **{k: str(gha.render(v, context)) for k, v in step["env"].items() if k != "GH_TOKEN"}},
     )

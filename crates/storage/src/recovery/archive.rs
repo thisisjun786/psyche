@@ -103,17 +103,12 @@ impl Plan {
         for t in &self.tables {
             let sql = if t.role == Some(Role::Files) {
                 format!("SELECT DISTINCT bucket,sha256,size FROM {}", t.name)
-            } else if t.name == super::CAPTURE[0] {
-                format!(
-                    "SELECT DISTINCT 'files',f->>'sha256',(f->>'size')::bigint
-                     FROM {},jsonb_array_elements(files) f",
-                    t.name
-                )
-            } else if t.name == super::INGEST[4] {
-                format!(
-                    "SELECT DISTINCT 'files',sha256,size FROM {} WHERE sha256 IS NOT NULL",
-                    t.name
-                )
+            } else if let Some((_, sql)) = crate::schema::STORES
+                .iter()
+                .filter_map(|store| store.large_files)
+                .find(|(table, _)| t.name == *table)
+            {
+                sql.to_owned()
             } else {
                 continue;
             };

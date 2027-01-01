@@ -10,7 +10,7 @@ from scripts.ci import main_gate
 
 REPO = "owner/project"
 BASE, HEAD = "a" * 40, "b" * 40
-ACTIVE = "actions/workflows/ci.yml/runs?branch=main&event=push&status=in_progress&per_page=100"
+PUSHES = "actions/workflows/ci.yml/runs?branch=main&event=push&per_page=100"
 RUNS = "actions/workflows/ci.yml/runs?branch=main&event=push&status=completed&per_page=100&page=1"
 DISPATCHES = ("actions/workflows/ci.yml/runs?branch=main&event=workflow_dispatch&status=completed"
               "&actor=github-actions%5Bbot%5D&per_page=100&page=1")
@@ -44,7 +44,7 @@ def responses(tmp_path, monkeypatch):
         for name, attempt in [("Checks", 1), ("Rust", 2), ("PostgreSQL seat", 1), ("Toolbox", 1)]
     ]
     data = {
-        ACTIVE: {"workflow_runs": []},
+        PUSHES: {"workflow_runs": []},
         RUNS: {"workflow_runs": [run]}, DISPATCHES: {"workflow_runs": []}, JOBS: {"jobs": jobs},
         PR: pr, REF: {"object": {"sha": BASE}},
     }
@@ -306,17 +306,18 @@ def test_api_error_blocks(responses, monkeypatch):
 
 
 @pytest.mark.parametrize("result", ["success", "failure", "cancelled"])
-def test_cancelled_push_waits_for_a_newer_push_and_rechecks_it(responses, monkeypatch, result):
+@pytest.mark.parametrize("status", ["queued", "waiting", "pending", "requested", "in_progress"])
+def test_cancelled_push_waits_for_a_newer_push_and_rechecks_it(responses, monkeypatch, result, status):
     runs = responses[RUNS]["workflow_runs"]
-    newer = dict(runs[0], run_number=42, status="in_progress", conclusion=None)
+    newer = dict(runs[0], run_number=42, status=status, conclusion=None)
     runs[0].update(id=41, run_number=41, head_sha="c" * 40, conclusion="cancelled")
     responses[f"compare/{'c' * 40}...{BASE}?per_page=1"] = {"status": "ahead"}
-    responses[ACTIVE] = {"workflow_runs": [newer]}
+    responses[PUSHES] = {"workflow_runs": [newer]}
     waits = []
 
     def finish(seconds):
         waits.append(seconds)
-        responses[ACTIVE]["workflow_runs"].clear()
+        responses[PUSHES]["workflow_runs"].clear()
         runs.insert(0, dict(newer, status="completed", conclusion=result))
 
     monkeypatch.setattr("time.sleep", finish)
@@ -324,10 +325,20 @@ def test_cancelled_push_waits_for_a_newer_push_and_rechecks_it(responses, monkey
     assert len(waits) == 1
 
 
+def test_older_queue_and_finished_pushes_do_not_delay_a_cancellation(responses, monkeypatch):
+    run = responses[RUNS]["workflow_runs"][0]
+    run.update(conclusion="cancelled", run_number=42)
+    responses[PUSHES]["workflow_runs"] = [
+        dict(run, run_number=43), run, dict(run, run_number=41, status="queued", conclusion=None),
+    ]
+    monkeypatch.setattr("time.sleep", lambda _: pytest.fail("No newer push is pending"))
+    assert main_gate.main() == 1
+
+
 def test_a_stalled_replacement_never_turns_a_cancellation_green(responses, monkeypatch):
     run = responses[RUNS]["workflow_runs"][0]
     run.update(conclusion="cancelled", run_number=42)
-    responses[ACTIVE] = {"workflow_runs": [dict(run, id=43, run_number=43, status="in_progress", conclusion=None)]}
+    responses[PUSHES] = {"workflow_runs": [dict(run, id=43, run_number=43, status="in_progress", conclusion=None)]}
     waits = []
     monkeypatch.setattr("time.sleep", waits.append)
     assert main_gate.main() == 1
@@ -337,7 +348,7 @@ def test_a_stalled_replacement_never_turns_a_cancellation_green(responses, monke
 def test_a_rerun_hiding_the_cancellation_cannot_reuse_an_older_green(responses, monkeypatch):
     runs = responses[RUNS]["workflow_runs"]
     runs.insert(0, dict(runs[0], id=43, run_number=43, head_sha=HEAD, conclusion="cancelled"))
-    responses[ACTIVE] = {"workflow_runs": [dict(runs[0], id=44, run_number=44, status="in_progress")]}
+    responses[PUSHES] = {"workflow_runs": [dict(runs[0], id=44, run_number=44, status="in_progress")]}
     responses[f"compare/{HEAD}...{BASE}?per_page=1"] = {"status": "behind"}
     monkeypatch.setattr("time.sleep", lambda _: runs.pop(0))
     assert main_gate.main() == 1

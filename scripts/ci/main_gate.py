@@ -69,11 +69,14 @@ def _latest_main(api: Api, repo: str) -> dict:
 
 def _wait_for_replacement(api: Api, repo: str, run: dict) -> dict:
     # Leave time for the rest of Checks within its ten-minute budget.
-    path = f"repos/{repo}/actions/workflows/ci.yml/runs?branch=main&event=push&status=in_progress&per_page=100"
+    path = f"repos/{repo}/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=100"
     for _ in range(12):
         if run["event"] != "push" or run["conclusion"] != "cancelled":
             break
-        pending = any(row["run_number"] > run["run_number"] for row in api(path)["workflow_runs"])
+        pending = any(
+            row["run_number"] > run["run_number"] and row["status"] != "completed"
+            for row in api(path)["workflow_runs"]
+        )
         if pending:
             time.sleep(30)
         # The newer run may have finished between requests. A rerun can

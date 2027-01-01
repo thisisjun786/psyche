@@ -272,9 +272,12 @@ impl Sessions {
         first: impl Fn(&[(u64, String)], &str, u64) -> String,
         gone: &mut BTreeSet<String>,
     ) -> Result<(), StoreError> {
-        // A journal that cannot be read shows its text to nobody.
-        let Ok(origins) = self.origins(holder) else {
-            return Ok(());
+        // A damaged or newer journal shows its text to nobody, and would stand in
+        // the way of every deletion. Any other failure can pass, and the text is
+        // still there, so the caller has to hear of it.
+        let origins = match self.origins(holder) {
+            Err(StoreError::Damaged { .. } | StoreError::Newer { .. }) => return Ok(()),
+            origins => origins?,
         };
         let here: BTreeSet<u64> = roots
             .iter()
@@ -284,8 +287,9 @@ impl Sessions {
             .collect();
         if here.is_empty() {
             // Most journals quote nothing of it. Leave their writers alone.
-            let Ok(lines) = self.journals.lines(holder) else {
-                return Ok(());
+            let lines = match self.journals.lines(holder) {
+                Err(StoreError::Damaged { .. } | StoreError::Newer { .. }) => return Ok(()),
+                lines => lines?,
             };
             let found = edits(holder, &lines, &here, &mut gone.clone());
             if !found.is_ok_and(|changes| !changes.is_empty()) {
@@ -411,3 +415,6 @@ pub(super) fn hide(items: &mut [Item]) -> BTreeSet<u64> {
     })
     .collect()
 }
+
+#[cfg(test)]
+mod tests;

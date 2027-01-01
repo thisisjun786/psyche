@@ -4,7 +4,7 @@
 //!
 //! A part says what its rows mean and a store keeps them. Neither needs the
 //! other's code, only this contract.
-use crate::{At, BoxFuture};
+use crate::{At, BoxFuture, delivery::Attempts};
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -86,6 +86,11 @@ pub trait RowStore: Send + Sync {
     /// outer transaction is open, because a crash then takes the commit back.
     /// Nothing is sent outward through such a store.
     fn durable(&self) -> bool;
+    /// The delivery ledger that stays as it is when a backup brings these rows back.
+    /// Without one, a delivery that the backup does not know looks like a new one.
+    fn attempts(&self) -> Option<&dyn Attempts> {
+        None
+    }
 }
 
 /// What the parts make of rows that came back from a backup.

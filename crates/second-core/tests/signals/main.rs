@@ -149,7 +149,7 @@ async fn another_product_brings_its_own_routine_and_channel() {
         let count = Outbound::text(place("letters"), "Count the flour");
         ledger.enqueue(&fire.id, &count, At(1)).await.unwrap();
         let done = channels.deliver(&store, &fire.id, At(1)).await.unwrap();
-        assert!(matches!(done.state, State::Confirmed(_)));
+        assert!(matches!(done.state, State::Delivered(_)));
         clock.finish(&fire.id).await.unwrap();
     }
     assert_eq!(letters.arrived.lock().unwrap().len(), 3);

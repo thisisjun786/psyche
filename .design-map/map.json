@@ -4748,7 +4748,12 @@
         "0005",
         "0013"
       ],
-      "status": "planned",
+      "status": "verified",
+      "proof": {
+        "commit": "56cea4c94992003ee47e2a4c70cd19773db42001",
+        "checked_at": "2027-01-01",
+        "evidence": "PostgreSQL restore test: mail sent after the backup, or approved again on its restored card, stays delivered. 2000 random restore histories sent nothing twice. Ledger and report tests passed."
+      },
       "dialogue": "aligned",
       "scene": "어제 백업으로 되돌려도 이미 보낸 아침 보고는 다시 나가지 않는다. 대화와 승인 카드는 그대로 돌아온다.",
       "must_keep": [
@@ -4762,7 +4767,7 @@
         "시작만 하고 결과를 모르는 발송을 완료로 표시해 영영 확인하지 않는 구현",
         "복원 뒤 `planned`로 남은 항목을 확인 없이 모두 다시 보내는 구현"
       ],
-      "current_gap": "`crates/seat-pg/src/receipts.rs`가 `AlreadyStarted`를 `Sent::Before`로 바꾼다. 발송 장부의 상태 이름도 아직 옛 방식이다.",
+      "current_gap": "장부는 백업 밖의 복구 기록 파일에 있다. 그 파일을 읽지 못하는 옛 버전으로는 되돌릴 수 없다. 모르는 상태는 상대에게 묻거나 사람이 정한다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -4779,7 +4784,9 @@
         "crates/storage/",
         "crates/seat-pg/",
         "crates/backend/",
-        "crates/outlets/"
+        "crates/outlets/",
+        "apps/psyche-core/src/pieria/",
+        "apps/psyche-core/src/telegram/"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -4789,7 +4796,9 @@
         "같은 메시지의 두 번째 시도가 첫 시도의 기록을 덮지 않는다 (test)",
         "모르는 형식 버전의 장부를 만나면 보내지 않고 알린다 (test)"
       ],
-      "issues": []
+      "issues": [
+        709
+      ]
     },
     {
       "id": "mnemosyne/learning-corpus",

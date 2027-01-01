@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod common;
 use common::Temp;
-use psys_storage::recovery::{Error, Ledger};
+use psys_storage::recovery::{Checkpoint, Error, Ledger, Stage};
 use std::{
     fs,
     sync::atomic::{AtomicUsize, Ordering},
@@ -23,13 +23,105 @@ fn uncertain_deliveries_are_not_retried_even_after_reopen() {
     );
     let mark = log.checkpoint().unwrap();
     let reopened = Ledger::open(&dir.0, mark).unwrap();
-    for key in ["mail-7", "mail-8"] {
-        assert!(matches!(
-            reopened.dispatch(key, send),
-            Err(Error::AlreadyStarted)
-        ));
-    }
+    // That one began is no proof that it arrived.
+    let again = reopened.dispatch("mail-7", send);
+    assert!(matches!(again, Err(Error::AlreadyDelivered)));
+    let again = reopened.dispatch("mail-8", send);
+    assert!(matches!(again, Err(Error::AlreadyStarted)));
     assert_eq!(sent.load(Ordering::SeqCst), 1);
+    let standing = |key| reopened.standing(key).unwrap();
+    assert_eq!(
+        standing("mail-7"),
+        Some((1, Stage::Delivered(String::new())))
+    );
+    assert_eq!(standing("mail-8"), Some((1, Stage::Uncertain)));
+    assert_eq!(standing("mail-9"), None);
+}
+
+#[test]
+fn a_later_attempt_leaves_the_earlier_ones_as_they_were() {
+    let dir = Temp::new();
+    let log = Ledger::create(&dir.0).unwrap();
+    let stopped = |result| matches!(result, Err(Error::AlreadyStarted));
+    assert!(stopped(log.begin("mail", 0)));
+    log.begin("mail", 1).unwrap();
+    // Begun and nothing else, as after the end of the program.
+    assert_eq!(log.standing("mail").unwrap(), Some((1, Stage::Dispatching)));
+    assert!(stopped(log.begin("mail", 2)));
+    log.record("mail", 1, Stage::Failed).unwrap();
+    assert!(stopped(log.begin("mail", 1)));
+    log.begin("mail", 2).unwrap();
+    log.record("mail", 2, Stage::Uncertain).unwrap();
+    assert!(stopped(log.begin("mail", 3)));
+    // Somebody accepts that it may arrive twice.
+    log.record("mail", 3, Stage::Planned).unwrap();
+    log.begin("mail", 3).unwrap();
+    // News that says less, or comes twice, writes nothing.
+    log.record("mail", 3, Stage::Failed).unwrap();
+    let length = || fs::metadata(dir.0.join("recovery.log")).unwrap().len();
+    let before = length();
+    for (number, stage) in [
+        (2, Stage::Planned),
+        (3, Stage::Failed),
+        (3, Stage::Uncertain),
+    ] {
+        log.record("mail", number, stage).unwrap();
+    }
+    assert_eq!(length(), before);
+    let log = Ledger::open(&dir.0, log.checkpoint().unwrap()).unwrap();
+    let all: Vec<_> = log.attempts("mail").unwrap().into_iter().collect();
+    let expected = [
+        (1, Stage::Failed),
+        (2, Stage::Uncertain),
+        (3, Stage::Failed),
+    ];
+    assert_eq!(all, expected);
+    // The proof for the second one comes late, and ends the delivery for good.
+    let proof = Stage::Delivered("post-7\n\t".into());
+    log.record("mail", 2, proof.clone()).unwrap();
+    log.record("mail", 2, Stage::Failed).unwrap();
+    assert_eq!(log.standing("mail").unwrap(), Some((2, proof)));
+    assert!(matches!(log.begin("mail", 4), Err(Error::AlreadyDelivered)));
+}
+
+/// Append one event as another version of this program would.
+fn append(dir: &Temp, log: &Ledger, event: &str) -> Ledger {
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+    let mark = log.checkpoint().unwrap();
+    let line = format!("{}\t{event}", mark.head);
+    let head = psys_storage::large_files::Sha256(Sha256::digest(line).into());
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(dir.0.join("recovery.log"))
+        .unwrap();
+    writeln!(file, "{head}\t{event}").unwrap();
+    fs::write(dir.0.join("recovery.head"), head.0).unwrap();
+    let ledger = mark.ledger;
+    Ledger::open(&dir.0, Checkpoint { ledger, head }).unwrap()
+}
+
+#[test]
+fn an_old_start_is_uncertain_and_an_unknown_format_sends_nothing() {
+    use sha2::{Digest, Sha256};
+    let dir = Temp::new();
+    let log = Ledger::create(&dir.0).unwrap();
+    let key = psys_storage::large_files::Sha256(Sha256::digest("old").into());
+    let log = append(&dir, &log, &format!("start\t{key}"));
+    assert_eq!(log.standing("old").unwrap(), Some((1, Stage::Uncertain)));
+    let again = log.dispatch::<()>("old", || panic!("sent again"));
+    assert!(matches!(again, Err(Error::AlreadyStarted)));
+
+    let log = append(&dir, &log, "attempt\t2\tsomething\telse");
+    let unknown = |error: Error| matches!(&error, Error::Format(f) if f == "2");
+    let sent = log.dispatch::<()>("new", || panic!("sent on an unknown format"));
+    assert!(unknown(sent.unwrap_err()));
+    assert!(unknown(log.begin("new", 1).unwrap_err()));
+    assert!(unknown(log.standing("new").unwrap_err()));
+    // The rest of the ledger goes on.
+    log.withdraw(&log.id().to_string(), "seat", "source")
+        .unwrap();
+    assert_eq!(log.pending_review().unwrap(), None);
 }
 
 #[test]
@@ -179,7 +271,12 @@ fn attempts(seed: u64) -> u32 {
         assert_eq!(calls, u32::from(!known), "seed {seed} step {step}");
         if known {
             blocked += 1;
-            assert!(matches!(done, Ok(Err(Error::AlreadyStarted))));
+            let arrived = matches!(log.standing(&key), Ok(Some((1, Stage::Delivered(_)))));
+            match done {
+                Ok(Err(Error::AlreadyDelivered)) => assert!(arrived),
+                Ok(Err(Error::AlreadyStarted)) => assert!(!arrived),
+                other => panic!("{other:?}"),
+            }
         } else {
             assert_eq!(matches!(done, Ok(Ok(()))), how > 1);
         }

@@ -26,7 +26,6 @@ pub(crate) async fn announced<T>(work: impl Future<Output = T>) -> T {
 }
 
 mod selection;
-#[cfg(test)]
 pub(crate) use selection::recovery;
 pub(crate) use selection::{
     MARKER, Selected, binding, connected, publish, select, select_for_chat,

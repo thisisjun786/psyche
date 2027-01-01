@@ -18,7 +18,7 @@ mod search;
 
 use crate::large_files::{LargeFiles, Sha256};
 use crate::products::identifier;
-pub use ledger::{Checkpoint, Ledger, Review};
+pub use ledger::{Checkpoint, Ledger, Review, Stage};
 use sha2::Digest;
 use std::{
     fs, io,
@@ -75,6 +75,10 @@ pub enum Error {
     ReviewRequired,
     #[error("this delivery has already started; reconcile its receipt")]
     AlreadyStarted,
+    #[error("this delivery has already arrived")]
+    AlreadyDelivered,
+    #[error("the delivery ledger holds attempts in the unknown format {0}; nothing is sent")]
+    Format(String),
     #[error("invalid product table registration")]
     Registration,
     #[error("expected an empty destination")]

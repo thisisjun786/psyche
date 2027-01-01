@@ -209,7 +209,6 @@ fn round_trip(format: Format) {
 
     // The second read finishes first. It must wait for the first result.
     let second = Entry::ToolResult {
-        gaps: Vec::new(),
         id: "call_a".into(),
         text: r#"missing {"dsn":"private\u002dfixture-value-long-enough"}"#.into(),
         how: How::Failed,
@@ -224,7 +223,6 @@ fn round_trip(format: Format) {
     let follow_up = words(2, "Include the dates.");
     let cutoff = "found ".len() + output.len();
     block(session.record(Entry::ToolResult {
-        gaps: Vec::new(),
         id: "call_z".into(),
         text: format!("found {output} end-of-page"),
         how: How::Done,
@@ -488,7 +486,6 @@ fn late_outcomes_follow_the_uninformed_answer_across_every_reopen() {
                     yes: false,
                 });
                 append(Entry::ToolResult {
-                    gaps: Vec::new(),
                     id: call_id,
                     text: "denied".into(),
                     how: How::Blocked,
@@ -580,7 +577,6 @@ fn two_runs(file: &Journal, format: Format, older: bool) -> (Session<FileStore>,
     let mut s = start(file, format);
     block(s.record(call("c1"))).unwrap();
     let cut = block(s.record(Entry::ToolResult {
-        gaps: Vec::new(),
         id: "c1".into(),
         text: "old result".into(),
         how: How::Unknown,
@@ -624,7 +620,6 @@ fn protected_result_view_survives_restart_on_both_wires() {
         let file = Journal::new("protected");
         let mut session = start(&file, format);
         let result = Entry::ToolResult {
-            gaps: Vec::new(),
             id: "a".into(),
             text: "αkeep tail".into(),
             view: 0..11,
@@ -805,7 +800,6 @@ fn seeded_whitespace_across_every_entry_kind() {
                 question("{}".into()),
                 Entry::Pending { id: "late".into() },
                 Entry::ToolResult {
-                    gaps: Vec::new(),
                     id: "now".into(),
                     text: format!("{value} azure"),
                     how: How::Cut,
@@ -830,7 +824,6 @@ fn seeded_whitespace_across_every_entry_kind() {
                 }),
                 Entry::QuestionClosed { id, yes: false },
                 Entry::LateTool {
-                    gaps: Vec::new(),
                     id: "late".into(),
                     text: value.clone(),
                     view: 0..usize::MAX,
@@ -924,7 +917,6 @@ fn interrupted_output_is_kept_at_every_character_boundary() {
                         },
                     },
                     Entry::ToolResult {
-                        gaps: Vec::new(),
                         id: "call".into(),
                         text: output,
                         how,

@@ -576,7 +576,8 @@ fn zone(low: &str) -> Option<Option<i64>> {
             return None;
         }
         // "3pm Seoul time" and "3pm Eastern", but "3pm your time".
-        if after_clock {
+        let joins = ["to", "on", "with", "for", "in", "and", "about", "so", "or"].contains(word);
+        if after_clock && !joins {
             let near = &words[at..words.len().min(at + 3)];
             let place = near
                 .iter()

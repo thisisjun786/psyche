@@ -10,11 +10,13 @@ use std::process::{Command, Stdio};
 pub(super) fn find(work: &Path, sent: Option<&Path>) -> Option<String> {
     let sent = sent.and_then(|sent| sent.canonicalize().ok());
     let is_sent = |folder: &Path| sent.is_some() && folder.canonicalize().ok() == sent;
+    // All of the slot goes, not only the folder for the work.
+    let slot = work.parent().unwrap_or(work);
     let mut folders = vec![work.to_owned()];
     while let Some(folder) = folders.pop() {
         if folder.join(".git").symlink_metadata().is_ok()
-            && let Some(why) =
-                look(&folder, is_sent(&folder)).unwrap_or(Some("Git cannot read the repository"))
+            && let Some(why) = look(&folder, slot, is_sent(&folder))
+                .unwrap_or(Some("Git cannot read the repository"))
         {
             return Some(why.into());
         }
@@ -29,7 +31,7 @@ pub(super) fn find(work: &Path, sent: Option<&Path>) -> Option<String> {
     None
 }
 
-fn look(folder: &Path, sent: bool) -> Option<Option<&'static str>> {
+fn look(folder: &Path, slot: &Path, sent: bool) -> Option<Option<&'static str>> {
     if !sent
         && !git(
             folder,
@@ -41,7 +43,7 @@ fn look(folder: &Path, sent: bool) -> Option<Option<&'static str>> {
     }
     // Branches of a linked worktree live in the repository it belongs to. Only
     // a detached commit would be lost with the folder.
-    let linked = folder.join(".git").is_file();
+    let linked = linked(folder, slot)?;
     let mine: &[&str] = match (linked, sent) {
         (true, true) => &[],
         (true, false) => &["HEAD", "--not", "--branches", "--remotes"],
@@ -62,6 +64,22 @@ fn look(folder: &Path, sent: bool) -> Option<Option<&'static str>> {
         return Some(Some("a stash"));
     }
     Some(None)
+}
+
+/// Whether this is a linked worktree of a repository that outlives the slot. A
+/// submodule has a `.git` file too, but its repository is its own and goes with
+/// the checkout around it.
+fn linked(folder: &Path, slot: &Path) -> Option<bool> {
+    if !folder.join(".git").is_file() {
+        return Some(false);
+    }
+    let at = |which: &str| {
+        let path = git(folder, &["rev-parse", "--path-format=absolute", which])?;
+        let path = String::from_utf8(path).ok()?;
+        Path::new(path.strip_suffix('\n')?).canonicalize().ok()
+    };
+    let (own, shared) = (at("--git-dir")?, at("--git-common-dir")?);
+    Some(own != shared && !shared.starts_with(slot.canonicalize().ok()?))
 }
 
 /// Whether only a tag still holds a commit that was made here. A clone has

@@ -283,6 +283,79 @@ fn unsent_git_work_is_kept_until_someone_discards_it() {
     assert_eq!(slots.kept().unwrap(), []);
 }
 
+/// A submodule and a linked worktree both have a `.git` file. Only the
+/// repository of the second can live outside the slot.
+#[test]
+fn a_git_file_counts_as_kept_elsewhere_only_when_its_repository_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let origin = origin(dir.path());
+    let library = dir.path().join("library.git");
+    git(
+        dir.path(),
+        &["clone", "--quiet", "--bare", "seed", "library.git"],
+    );
+    let slots = open(&dir.path().join("slots"), 1);
+    let commit = |repo: &Path| {
+        fs::write(repo.join("log.txt"), "two\n").unwrap();
+        git(repo, &["commit", "--quiet", "--all", "-m", "Two"]);
+    };
+    let unsent = Keep::Unsent("commits that were not pushed".into());
+
+    // The parent is pushed in both. Its record of the submodule holds no commit.
+    for pushed in [false, true] {
+        let slot = slots.acquire("submodule").unwrap();
+        let repo = checkout(&slot, &origin);
+        let branch = format!("with-{pushed}");
+        let library = library.to_str().unwrap();
+        let add = ["submodule", "--quiet", "add", library, "lib"];
+        git(
+            &repo,
+            &[&["-c", "protocol.file.allow=always"], &add[..]].concat(),
+        );
+        let lib = repo.join("lib");
+        git(&lib, &["switch", "--quiet", "-c", &branch]);
+        commit(&lib);
+        if pushed {
+            git(&lib, &["push", "--quiet", "origin", &branch]);
+        }
+        git(&repo, &["switch", "--quiet", "-c", &branch]);
+        git(&repo, &["add", "--all"]);
+        git(&repo, &["commit", "--quiet", "-m", "Use the library"]);
+        git(&repo, &["push", "--quiet", "origin", &branch]);
+        match slot.finish().unwrap() {
+            Finished::Removed => assert!(pushed),
+            Finished::Kept { why, .. } => assert!(!pushed && why == unsent, "{why:?}"),
+        }
+    }
+
+    // A worktree of a repository outside the slot, and of one inside it.
+    for outside in [true, false] {
+        let slot = slots.acquire("worktree").unwrap();
+        let home = if outside {
+            dir.path().join("seed")
+        } else {
+            let bare = slot.work().join("home.git");
+            let args = ["clone", "--quiet", "--bare", origin.to_str().unwrap()];
+            git(
+                &slot.work(),
+                &[&args[..], &[bare.to_str().unwrap()]].concat(),
+            );
+            bare
+        };
+        let tree = slot.work().join("tree");
+        let tree_path = tree.to_str().unwrap();
+        git(
+            &home,
+            &["worktree", "add", "--quiet", "-b", "side", tree_path],
+        );
+        commit(&tree);
+        match slot.finish().unwrap() {
+            Finished::Removed => assert!(outside),
+            Finished::Kept { why, .. } => assert!(!outside && why == unsent, "{why:?}"),
+        }
+    }
+}
+
 #[test]
 fn results_and_marked_slots_stay_and_delivered_code_does_not() {
     let dir = tempfile::tempdir().unwrap();

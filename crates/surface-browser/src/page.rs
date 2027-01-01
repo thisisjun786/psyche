@@ -3,7 +3,7 @@
 use crate::{
     browser::{Link, Shared},
     read::{Frame, Tree, accessible, closed_parts, cut, frames, tagged},
-    wire::{Condition, Fail, text},
+    wire::{Condition, Fail, Reply, text},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
 use psys_outlets::BoxFuture;
@@ -12,7 +12,14 @@ use psys_surface::{
     Until, View, Want,
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 use tokio::{sync::watch, time::sleep};
 
 /// Runs beside the page in a world of its own, so the page cannot change what it sees.
@@ -47,6 +54,40 @@ const WORLD: &str = "psyche";
 
 /// The browser keeps a handle on each element that an act resolves, under this name.
 pub const HANDLES: &str = "psyche";
+
+/// Names the handles of one look, since looks run beside each other and beside an act.
+static LOOKS: AtomicU64 = AtomicU64::new(0);
+
+/// What these fields hold now. Their attributes only tell what they began with.
+const LIVE: &str = r"function(...fields) {
+  return fields.map(e => {
+    if (e.tagName === 'OPTION') return { value: e.getAttribute('value'), state: e.selected ? 'selected' : null };
+    if (e.tagName === 'SELECT') return { value: [...e.selectedOptions].map(o => o.label.trim()).join(', '), state: null };
+    if (!/^(checkbox|radio)$/.test(e.type)) return { value: e.value, state: null };
+    return { value: e.getAttribute('value'), state: e.indeterminate ? 'checked=mixed' : e.checked ? 'checked' : null };
+  });
+}";
+
+/// Releases handles on elements, also when nobody waits for the work any longer.
+/// The browser would keep those elements until the page is left.
+pub struct Handles<'a> {
+    page: &'a Page,
+    group: String,
+}
+
+impl<'a> Handles<'a> {
+    pub(crate) fn new(page: &'a Page, group: impl Into<String>) -> Self {
+        let group = group.into();
+        Self { page, group }
+    }
+}
+
+impl Drop for Handles<'_> {
+    fn drop(&mut self) {
+        let params = json!({"objectGroup": self.group});
+        self.page.tell("Runtime.releaseObjectGroup", params);
+    }
+}
 
 /// One tab of a browser.
 pub struct Page {
@@ -133,17 +174,28 @@ impl Page {
         &self,
         method: &'static str,
         all: impl IntoIterator<Item = Value>,
-    ) -> Result<Value, Fail> {
-        let wire = &self.link.wire;
-        let replies = all
-            .into_iter()
-            .map(|params| wire.send(Some(&self.session), method, params))
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut last = Value::Null;
-        for reply in replies {
-            last = reply.get(Some(&self.condition)).await?;
+    ) -> Result<(), Fail> {
+        for reply in self.send_all(method, all)? {
+            reply.get(Some(&self.condition)).await?;
         }
-        Ok(last)
+        Ok(())
+    }
+
+    fn send_all(
+        &self,
+        method: &'static str,
+        all: impl IntoIterator<Item = Value>,
+    ) -> Result<Vec<Reply>, Fail> {
+        let mut replies = Vec::new();
+        for params in all {
+            match self.link.wire.send(Some(&self.session), method, params) {
+                Ok(reply) => replies.push(reply),
+                // The ones before it have left.
+                Err(Fail::Closed) if !replies.is_empty() => return Err(Fail::Lost),
+                Err(fail) => return Err(fail),
+            }
+        }
+        Ok(replies)
     }
 
     /// The only command that a page takes while a dialog is open.
@@ -266,7 +318,14 @@ impl Page {
                     missed.push(Missed::Unsupported { part });
                     let whole = json!({"depth": -1, "pierce": true});
                     let answer = self.ask("DOM.getDocument", whole).await?;
-                    trees.insert(&frame.id, tagged(&answer, &frame.document));
+                    let mut tree = tagged(&answer, &frame.document);
+                    match self.read_fields(frame, &mut tree).await {
+                        Ok(()) => {}
+                        // The fields then have no value, and the look says why.
+                        Err(Fail::Unsupported(part)) => missed.push(Missed::Unsupported { part }),
+                        Err(fail) => return Err(fail),
+                    }
+                    trees.insert(&frame.id, tree);
                     break;
                 }
                 Err(Fail::Refused { .. }) if at > 0 => continue,
@@ -324,6 +383,48 @@ impl Page {
             .first()
             .and_then(|top| done.remove(&*top.id))
             .unwrap_or_default())
+    }
+
+    /// Fill in what the fields of a tree from tags hold now.
+    async fn read_fields(&self, frame: &Frame, tree: &mut Tree) -> Result<(), Fail> {
+        if tree.fields.is_empty() {
+            return Ok(());
+        }
+        let world = self.world(&frame.id).await?;
+        let look = LOOKS.fetch_add(1, Ordering::Relaxed);
+        let handles = Handles::new(self, format!("{HANDLES}-look-{look}"));
+        let asked = tree.fields.iter().map(|(_, node)| {
+            let mut params = json!({"backendNodeId": node, "objectGroup": handles.group});
+            if let Some(world) = world {
+                params["executionContextId"] = world.into();
+            }
+            params
+        });
+        let replies = self.send_all("DOM.resolveNode", asked)?;
+        let (mut places, mut fields) = (Vec::new(), Vec::new());
+        for ((place, _), reply) in tree.fields.iter().zip(replies) {
+            match reply.get(Some(&self.condition)).await {
+                Ok(answer) => {
+                    places.push(*place);
+                    fields.push(json!({"objectId": answer["object"]["objectId"]}));
+                }
+                // The page has taken this field away meanwhile.
+                Err(Fail::Refused { .. }) => {}
+                Err(fail) => return Err(fail),
+            }
+        }
+        let Some(first) = fields.first() else {
+            return Ok(());
+        };
+        let params = json!({"objectId": first["objectId"], "functionDeclaration": LIVE,
+            "arguments": fields, "returnByValue": true});
+        let now = result(self.ask("Runtime.callFunctionOn", params).await?)?;
+        for (place, now) in places.iter().zip(now.as_array().into_iter().flatten()) {
+            let element = &mut tree.elements[*place];
+            element.value = now["value"].as_str().map(Into::into);
+            element.states.extend(now["state"].as_str().map(Into::into));
+        }
+        Ok(())
     }
 
     async fn picture(&self, shot: Shot, missed: &mut Vec<Missed>) -> Result<Option<Picture>, Fail> {

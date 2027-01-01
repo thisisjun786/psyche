@@ -2,7 +2,7 @@
 //! Does the acts on one tab.
 use crate::{
     keys,
-    page::{HANDLES, Page, result},
+    page::{HANDLES, Handles, Page, result},
     read::parse,
     wire::{Fail, PATIENCE, text},
 };
@@ -93,19 +93,6 @@ struct Node {
     frame: String,
 }
 
-/// Releases what an act held on to, also when nobody waits for the act any
-/// longer. The browser would keep those elements until the page is left.
-struct Handles<'a>(&'a Page);
-
-impl Drop for Handles<'_> {
-    fn drop(&mut self) {
-        self.0.tell(
-            "Runtime.releaseObjectGroup",
-            json!({"objectGroup": HANDLES}),
-        );
-    }
-}
-
 /// Where a move in the history ends.
 enum Goal {
     Entry(i64),
@@ -118,6 +105,16 @@ fn sent(fail: Fail) -> Error {
         Fail::Late => Error::Unknown("the page did not answer in time".into()),
         Fail::Lost => Error::Unknown("the page closed or the connection ended".into()),
         fail => fail.into(),
+    }
+}
+
+/// The connection failed after a part of the act, so that part may show. A
+/// reason such as a covered element stays as it is, since the input never left.
+fn partly(error: Error) -> Error {
+    match error {
+        Error::Late => sent(Fail::Late),
+        Error::Closed => sent(Fail::Lost),
+        error => error,
     }
 }
 
@@ -145,7 +142,7 @@ impl Page {
         }
         // One act at a time, since the end of an act releases every handle.
         let _turn = self.shared.turn.lock().await;
-        let _handles = Handles(self);
+        let _handles = Handles::new(self, HANDLES);
         let open = self.condition.borrow().dialog.clone();
         if let Some(dialog) = open {
             return Err(Error::Dialog(dialog));
@@ -190,8 +187,8 @@ impl Page {
                 Err(Error::Refused("a click counts from one".into()).into())
             }
             Act::Click { at, button, count } => {
-                let (x, y) = self.point(lease, at).await?;
-                self.click(lease, (x, y), *button, *count).await
+                let (point, moved) = self.point(lease, at).await?;
+                self.click(lease, point, moved, *button, *count).await
             }
             Act::Type {
                 text,
@@ -202,20 +199,20 @@ impl Page {
                 let events = keys::press(key, with)
                     .ok_or_else(|| Error::Refused(format!("there is no key {key}")))?;
                 self.may(lease, false)?;
-                self.fire("Input.dispatchKeyEvent", events).await
+                self.fire("Input.dispatchKeyEvent", events, false).await
             }
             Act::Scroll { at, right, down } => {
-                let (x, y) = match at {
+                let ((x, y), moved) = match at {
                     Some(at) => self.point(lease, at).await?,
                     None => {
                         let (width, height, ..) = self.view().await?;
-                        (width / 2.0, height / 2.0)
+                        ((width / 2.0, height / 2.0), false)
                     }
                 };
-                self.may(lease, false)?;
+                self.may(lease, moved)?;
                 let wheel =
                     json!({"type": "mouseWheel", "x": x, "y": y, "deltaX": right, "deltaY": down});
-                self.fire("Input.dispatchMouseEvent", [wheel]).await
+                self.fire("Input.dispatchMouseEvent", [wheel], moved).await
             }
             Act::Choose { from, option } => {
                 let node = self.node(from).await?;
@@ -234,18 +231,20 @@ impl Page {
         &self,
         lease: &Lease,
         (x, y): (f64, f64),
+        moved: bool,
         button: Button,
         count: u32,
     ) -> Result<(), Outcome> {
         let (name, down) = keys::button(button);
         for nth in 1..=count {
-            self.may(lease, nth > 1)?;
+            let begun = moved || nth > 1;
+            self.may(lease, begun)?;
             let event = |kind: &str, buttons: u32| json!({"type": kind, "x": x, "y": y, "button": name, "buttons": buttons, "clickCount": nth});
             let pair = [event("mousePressed", down), event("mouseReleased", 0)];
             let moved = (nth == 1).then(|| json!({"type": "mouseMoved", "x": x, "y": y}));
             // The release leaves with the press, so no button ever stays down.
             let events = moved.into_iter().chain(pair);
-            self.fire("Input.dispatchMouseEvent", events).await?;
+            self.fire("Input.dispatchMouseEvent", events, begun).await?;
         }
         Ok(())
     }
@@ -286,17 +285,23 @@ impl Page {
         if text.is_empty() {
             let delete = keys::press("Delete", &[]).filter(|_| replace);
             let delete = delete.into_iter().flatten();
-            return self.fire("Input.dispatchKeyEvent", delete).await;
+            return self.fire("Input.dispatchKeyEvent", delete, begun).await;
         }
-        self.fire("Input.insertText", [json!({"text": text})]).await
+        let text = json!({"text": text});
+        self.fire("Input.insertText", [text], begun).await
     }
 
+    /// Send input. `begun` tells whether an earlier part of the act has left.
     async fn fire(
         &self,
         method: &'static str,
         events: impl IntoIterator<Item = Value>,
+        begun: bool,
     ) -> Result<(), Outcome> {
-        self.ask_all(method, events).await.map(drop).map_err(opened)
+        match self.ask_all(method, events).await.map_err(opened) {
+            Err(Outcome::Failed(error)) if begun => Err(partly(error).into()),
+            done => done,
+        }
     }
 
     async fn history(&self) -> Result<(Value, i64), Error> {
@@ -474,22 +479,34 @@ impl Page {
         ))
     }
 
-    /// Where to put the pointer. An element is brought into view first.
-    async fn point(&self, lease: &Lease, at: &Target) -> Result<(f64, f64), Error> {
+    /// Where to put the pointer, and whether the page may have moved for it. An
+    /// element is brought into view first.
+    async fn point(&self, lease: &Lease, at: &Target) -> Result<((f64, f64), bool), Error> {
         let id = match at {
-            Target::Point { x, y } => return Ok((*x, *y)),
+            Target::Point { x, y } => return Ok(((*x, *y), false)),
             Target::Element(id) => id,
         };
         let node = self.node(id).await?;
         let params = json!({"backendNodeId": node.id});
         // This already moves the page under the person.
         self.may(lease, false)?;
-        match self.ask("DOM.scrollIntoViewIfNeeded", params.clone()).await {
-            Ok(_) | Err(Fail::Unsupported(_)) => {}
+        let moved = match self.ask("DOM.scrollIntoViewIfNeeded", params).await {
+            Ok(_) => true,
+            Err(Fail::Unsupported(_)) => false,
             // The page may have moved.
             Err(fail @ (Fail::Late | Fail::Lost)) => return Err(sent(fail)),
             Err(fail) => return Err(about_node(fail)),
+        };
+        match self.spot(&node).await {
+            Ok(point) => Ok((point, moved)),
+            Err(error) if moved => Err(partly(error)),
+            Err(error) => Err(error),
         }
+    }
+
+    /// The place in view where input meets this element.
+    async fn spot(&self, node: &Node) -> Result<(f64, f64), Error> {
+        let params = json!({"backendNodeId": node.id});
         let quads = self.ask("DOM.getContentQuads", params).await;
         let quads = quads.map_err(about_node)?;
         let (width, height, left, top) = self.view().await?;
@@ -499,7 +516,7 @@ impl Page {
             .flatten()
             .find_map(|quad| middle(quad, width, height))
             .ok_or(Error::Hidden)?;
-        self.uncovered(&node, x, y, (left, top)).await?;
+        self.uncovered(node, x, y, (left, top)).await?;
         Ok((x, y))
     }
 

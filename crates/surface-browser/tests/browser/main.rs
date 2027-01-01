@@ -172,14 +172,21 @@ async fn a_light_browser_takes_the_same_order_and_says_what_it_cannot_tell() {
     assert_eq!(light.lock().unwrap().heard, ["Input.insertText"]);
     assert_eq!(page.act(&lease, &text).await.unwrap_err(), Error::Closed);
 
-    // Bringing an element into view already moves the page.
-    light.lock().unwrap().die_at = Some("DOM.scrollIntoViewIfNeeded");
+    // Bringing an element into view already moves the page, whatever fails next.
     let endpoint = format!("ws://{address}/session");
-    let again = Browser::connect(&endpoint).await.unwrap();
-    let again = again.page("T").await.unwrap();
-    let lease = again.hands().take("Mara").unwrap();
-    let lost = again.act(&lease, &click(city)).await.unwrap_err();
-    assert!(lost.may_have_acted(), "{lost:?}");
+    for (at, acted) in [
+        ("Page.getFrameTree", false),
+        ("DOM.scrollIntoViewIfNeeded", true),
+        ("DOM.getContentQuads", true),
+        ("Page.getLayoutMetrics", true),
+    ] {
+        light.lock().unwrap().die_at = Some(at);
+        let again = Browser::connect(&endpoint).await.unwrap();
+        let again = again.page("T").await.unwrap();
+        let lease = again.hands().take("Mara").unwrap();
+        let lost = again.act(&lease, &click(city)).await.unwrap_err();
+        assert_eq!(lost.may_have_acted(), acted, "{at}: {lost:?}");
+    }
 
     // It was only connected, so it is still there for another connection.
     light.lock().unwrap().die_at = None;
@@ -338,6 +345,63 @@ async fn a_form_is_filled_with_every_kind_of_input() {
             .unwrap_or(""),
         ""
     );
+}
+
+/// The attributes of a field stay as they were while a person fills it.
+#[tokio::test(flavor = "multi_thread")]
+async fn fields_tell_what_they_hold_without_an_accessibility_tree() {
+    let site = site::serve().await;
+    let profile = tempfile::tempdir().unwrap();
+    let Some(chromium) = chrome(Some(profile.path().into())).await else {
+        return;
+    };
+    let port = std::fs::read_to_string(profile.path().join("DevToolsActivePort")).unwrap();
+    let (port, path) = port.split_once('\n').unwrap();
+    let address = SocketAddr::from(([127, 0, 0, 1], port.parse().unwrap()));
+    let endpoint = light::without_tree(address, path.trim().into()).await;
+    let browser = Browser::connect(&endpoint).await.unwrap();
+    let page = browser.open().await.unwrap();
+    let lease = page.hands().take("Mara").unwrap();
+    let form = visit(&page, &lease, &format!("http://{site}/form")).await;
+    let missed = &form.completeness.missed;
+    assert!(missed.contains(&Missed::Unsupported {
+        part: "Accessibility.getFullAXTree".into()
+    }));
+    let holds = |look: &Look| {
+        let value = |role, name| find(look, role, name).value.clone().unwrap();
+        let chosen = |role, name| find(look, role, name).states.join(" ");
+        [
+            value("combobox", "Size"),
+            value("textbox", "Note"),
+            value("textbox", "Volume"),
+            chosen("checkbox", ""),
+            chosen("option", "Small"),
+            chosen("option", "Large"),
+        ]
+    };
+    assert_eq!(holds(&form), ["Small", "first", "4", "", "selected", ""]);
+    let choose = Act::Choose {
+        from: find(&form, "combobox", "Size").id.clone(),
+        option: "Large".into(),
+    };
+    for act in [
+        choose,
+        enter(find(&form, "textbox", "Note"), "second", true),
+        enter(find(&form, "textbox", "Volume"), "7", true),
+        enter(find(&form, "textbox", "Free"), "new", true),
+        click(find(&form, "checkbox", "")),
+    ] {
+        page.act(&lease, &act).await.unwrap();
+    }
+    let filled = look(&page).await;
+    assert_eq!(
+        holds(&filled),
+        ["Large", "second", "7", "checked", "", "selected"]
+    );
+    // What a text area began with is nowhere, and text that is edited in place is.
+    find(&filled, "StaticText", "new");
+    assert!(!filled.elements.iter().any(|e| e.name == "first"));
+    chromium.close().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -510,14 +574,16 @@ async fn nothing_changes_once_the_person_takes_over_during_an_act() {
         right: 0.0,
         down: 100.0,
     };
-    let acts: [(Make, &str); 5] = [
-        (&click, "Page.getFrameTree"),
-        (&scroll, "Page.getFrameTree"),
-        (&choose, "DOM.resolveNode"),
-        (&types, "DOM.resolveNode"),
-        (&click, "DOM.getContentQuads"),
+    // In the last two the page has already moved to bring the element into view.
+    let acts: [(Make, &str, bool); 6] = [
+        (&click, "Page.getFrameTree", false),
+        (&scroll, "Page.getFrameTree", false),
+        (&choose, "DOM.resolveNode", false),
+        (&types, "DOM.resolveNode", false),
+        (&click, "DOM.getContentQuads", true),
+        (&scroll, "DOM.getContentQuads", true),
     ];
-    for (act, at) in acts {
+    for (act, at, begun) in acts {
         let (address, light) = light::serve().await;
         let browser = Browser::connect(&format!("ws://{address}/session"))
             .await
@@ -535,7 +601,7 @@ async fn nothing_changes_once_the_person_takes_over_during_an_act() {
             page.act(&lease, &act).await.unwrap_err(),
             Error::Yielded {
                 why: Lost::Person,
-                begun: false
+                begun
             }
         );
         let heard = &light.lock().unwrap().heard;
@@ -571,8 +637,9 @@ async fn two_views_of_one_tab_take_turns() {
         .map(String::as_str)
         .filter(|command| matches!(*command, "DOM.resolveNode" | "Runtime.releaseObjectGroup"))
         .collect();
+    // The look at the end asks about the field as well.
     let turn = ["DOM.resolveNode", "Runtime.releaseObjectGroup"];
-    assert_eq!(marks, [turn, turn].concat());
+    assert_eq!(marks, [turn, turn, turn].concat());
 }
 
 /// A person signs in once. It holds after a restart and in another browser.

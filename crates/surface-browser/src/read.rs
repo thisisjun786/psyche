@@ -44,11 +44,14 @@ pub fn parse(id: &ElementId) -> Option<(&str, i64)> {
     Some((document, node.parse().ok()?))
 }
 
-/// Elements, and for each frame element its place among them and its node.
+/// Elements, and the place among them and the node of some.
 #[derive(Debug, Default)]
 pub struct Tree {
     pub elements: Vec<Element>,
+    /// Elements that hold a frame.
     pub frames: Vec<(usize, i64)>,
+    /// Fields whose value and choice the tags do not tell. Only the page knows them.
+    pub fields: Vec<(usize, i64)>,
 }
 
 impl Tree {
@@ -169,6 +172,7 @@ pub fn tagged(answer: &Value, document: &str) -> Tree {
             let pair = pairs.find(|pair| pair[0] == name)?;
             pair.get(1)?.as_str().map(str::to_owned)
         };
+        let mut words_told = false;
         let found = if tag == "#text" {
             (!told && !words.trim().is_empty()).then(|| ("StaticText".into(), words))
         } else {
@@ -177,28 +181,35 @@ pub fn tagged(answer: &Value, document: &str) -> Tree {
                 .map(|role| {
                     let given = ["aria-label", "alt", "placeholder", "title", "name"];
                     let own = given.iter().find_map(|name| attribute(name));
+                    let given_none = own.is_none();
                     let name = own.unwrap_or_else(|| match &*role {
                         "button" | "link" | "heading" | "option" | "cell" | "columnheader" => {
                             words_below(node)
                         }
                         _ => String::new(),
                     });
+                    // The words in a text area are what it began with.
+                    words_told = tag == "textarea" || given_none && !name.is_empty();
                     (role, name)
                 })
         };
         let (below, told) = match (found, node["backendNodeId"].as_i64()) {
             (Some((role, name)), Some(id)) => {
-                let told = !name.is_empty();
+                let told = told || words_told;
                 if role == "Iframe" {
                     tree.frames.push((tree.elements.len(), id));
+                }
+                let field = matches!(&*tag, "input" | "textarea" | "select" | "option");
+                if field {
+                    tree.fields.push((tree.elements.len(), id));
                 }
                 tree.elements.push(Element {
                     id: ElementId(format!("{document}:{id}")),
                     depth,
                     role,
                     name,
-                    value: attribute("value"),
-                    states: ["disabled", "checked", "selected", "required", "readonly"]
+                    value: attribute("value").filter(|_| !field),
+                    states: ["disabled", "required", "readonly"]
                         .iter()
                         .filter(|state| attribute(state).is_some())
                         .map(|state| (*state).into())
@@ -371,7 +382,9 @@ mod tests {
                 "textbox City "
             ]
         );
-        assert_eq!(tree.elements[2].value.as_deref(), Some("Busan"));
+        // The attribute is only what the field began with.
+        assert_eq!(tree.elements[2].value, None);
+        assert_eq!(tree.fields, [(2, 4)]);
     }
 
     #[test]

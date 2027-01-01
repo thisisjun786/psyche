@@ -12,7 +12,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
 };
-use tokio_tungstenite::{accept_async, tungstenite::Message};
+use tokio_tungstenite::{accept_async, client_async, tungstenite::Message};
 
 #[derive(Default)]
 pub struct State {
@@ -98,6 +98,36 @@ async fn answer(mut stream: TcpStream, address: SocketAddr, state: Light) {
     }
 }
 
+/// Stands before a real browser and hides its accessibility tree.
+pub async fn without_tree(browser: SocketAddr, path: String) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let endpoint = format!("ws://{browser}{path}");
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut caller = accept_async(stream).await.unwrap();
+        let stream = TcpStream::connect(browser).await.unwrap();
+        let (mut browser, _) = client_async(endpoint, stream).await.unwrap();
+        loop {
+            tokio::select! {
+                Some(Ok(message)) = caller.next() => {
+                    let command: Value = serde_json::from_slice(&message.clone().into_data()).unwrap_or_default();
+                    if command["method"] == "Accessibility.getFullAXTree" {
+                        let reply = json!({"id": command["id"], "sessionId": command["sessionId"],
+                            "error": {"code": -32601, "message": "no such method"}});
+                        caller.send(Message::text(reply.to_string())).await.unwrap();
+                    } else {
+                        browser.send(message).await.unwrap();
+                    }
+                }
+                Some(Ok(message)) = browser.next() => caller.send(message).await.unwrap(),
+                else => return,
+            }
+        }
+    });
+    format!("ws://{address}/")
+}
+
 impl State {
     fn reply(&mut self, method: &str, params: &Value) -> Option<Value> {
         let value = |value: Value| Some(json!({"result": {"value": value}}));
@@ -133,10 +163,11 @@ impl State {
                 let text = |text: &str| json!([{"nodeName": "#text", "nodeValue": text}]);
                 Some(json!({"root": {"nodeName": "#document", "children": [
                     {"nodeName": "H1", "backendNodeId": 4, "children": text("Order")},
-                    {"nodeName": "INPUT", "backendNodeId": 5, "attributes": ["placeholder", "City", "value", self.city]},
+                    {"nodeName": "INPUT", "backendNodeId": 5, "attributes": ["placeholder", "City", "value", "Seoul"]},
                     {"nodeName": "BUTTON", "backendNodeId": 6, "children": text("Send")},
                 ]}}))
             }
+            "DOM.scrollIntoViewIfNeeded" => Some(json!({})),
             "DOM.getContentQuads" => {
                 let top = params["backendNodeId"].as_i64()? * 20;
                 let low = top + 20;
@@ -152,6 +183,10 @@ impl State {
             "Runtime.releaseObjectGroup" => {
                 self.handles = 0;
                 Some(json!({}))
+            }
+            // A look asks about fields and an act about one.
+            "Runtime.callFunctionOn" if params["arguments"][0]["objectId"] == 5 => {
+                value(json!([{"value": self.city, "state": null}]))
             }
             "Runtime.callFunctionOn" => {
                 self.all = params["arguments"][0]["value"] == true;

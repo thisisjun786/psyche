@@ -17,14 +17,18 @@ import Testing
         try Input(person, since: person.count).may()
     }
 
-    @Test func aStopFromTheOtherSideEndsTheActUnderWay() throws {
-        let person = Person { _ in }
-        person.noticed()
-        let input = Input(person, since: person.count)
-        try input.may()
-        // Right after other news too.
-        person.tookOver()
-        #expect(throws: Fail.yielded(begun: true)) { try input.may() }
+    @Test func aStopEndsOneActAndNoOther() throws {
+        let (person, stops) = (Person { _ in }, Stops())
+        func input(_ act: UInt64) -> Input { Input(person, since: person.count) { stops.has(act) } }
+        let (first, second) = (input(1), input(2))
+        try first.may()
+        stops.stop(1)
+        #expect(throws: Fail.yielded(begun: true)) { try first.may() }
+        try second.may()
+        // A stop that comes too late leaves nothing behind.
+        stops.ended(1)
+        stops.stop(1)
+        #expect(!stops.has(1))
     }
 
     @Test func aDialogThatWasOpenBeforeProvesNothing() {

@@ -47,7 +47,7 @@ private struct Vault: CredentialSource {
     }
 
     @Test func aStopIsHeardAtOnce() async throws {
-        let answers = try await ask([#"{"id":1,"ask":"stop"}"#])
+        let answers = try await ask([#"{"id":1,"ask":"stop","of":7}"#])
         #expect(answers[1]?["ok"] as? Bool == true)
     }
 

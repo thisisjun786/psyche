@@ -12,7 +12,7 @@ use std::{
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
     sync::{mpsc, oneshot},
-    time::timeout,
+    time::{Instant, timeout},
 };
 
 /// The words both sides know. `wireVersion` in `Wire.swift` is the other half.
@@ -128,16 +128,40 @@ pub struct Link {
     state: Shared,
 }
 
-/// Forgets an answer that nobody waits for any longer.
+/// A request that left. Dropped without an answer, it is forgotten here, and
+/// an act stops in the app as well.
 struct Waiting {
     id: u64,
+    act: bool,
+    answer: oneshot::Receiver<Answer>,
+    out: mpsc::UnboundedSender<String>,
     state: Shared,
+}
+
+impl Waiting {
+    /// Tell the app to send nothing more of this act.
+    fn stop(&self) {
+        let mut state = lock(&self.state);
+        state.last += 1;
+        let line = json!({"id": state.last, "ask": "stop", "of": self.id});
+        // An app that is gone sends nothing more either.
+        self.out.send(format!("{line}\n")).ok();
+    }
 }
 
 impl Drop for Waiting {
     fn drop(&mut self) {
-        lock(&self.state).pending.remove(&self.id);
+        let unanswered = lock(&self.state).pending.remove(&self.id).is_some();
+        if unanswered && self.act {
+            self.stop();
+        }
     }
+}
+
+fn read<T: DeserializeOwned>(answer: Result<Answer, oneshot::error::RecvError>) -> Result<T, Fail> {
+    let answer = answer.map_err(|_| Fail::Lost)??;
+    serde_json::from_value(answer)
+        .map_err(|error| Fail::Garbled(format!("the app answered in other words: {error}")))
 }
 
 impl Link {
@@ -166,14 +190,30 @@ impl Link {
         lock(&self.state).person
     }
 
-    /// Says that the person took over, which this side heard elsewhere. The app
-    /// stops the act under way, and that act brings the answer.
-    pub fn stop(&self) {
+    fn send(&self, ask: &str, params: Value, act: bool) -> Result<Waiting, Fail> {
+        let (sender, answer) = oneshot::channel();
         let mut state = lock(&self.state);
+        if state.closed {
+            return Err(Fail::Closed);
+        }
         state.last += 1;
-        let line = json!({"id": state.last, "ask": "stop"});
-        // An app that is gone sends nothing more either.
-        self.out.send(format!("{line}\n")).ok();
+        let id = state.last;
+        let mut request = match params {
+            Value::Object(params) => params,
+            _ => Map::new(),
+        };
+        request.insert("id".into(), id.into());
+        request.insert("ask".into(), ask.into());
+        let line = format!("{}\n", Value::Object(request));
+        self.out.send(line).map_err(|_| Fail::Closed)?;
+        state.pending.insert(id, sender);
+        Ok(Waiting {
+            id,
+            act,
+            answer,
+            out: self.out.clone(),
+            state: self.state.clone(),
+        })
     }
 
     pub async fn ask<T: DeserializeOwned>(
@@ -182,33 +222,36 @@ impl Link {
         params: Value,
         limit: Duration,
     ) -> Result<T, Fail> {
-        let (answer, receiver) = oneshot::channel();
-        let waiting = {
-            let mut state = lock(&self.state);
-            if state.closed {
-                return Err(Fail::Closed);
+        let mut waiting = self.send(ask, params, false)?;
+        let answer = timeout(limit, &mut waiting.answer).await;
+        read(answer.map_err(|_| Fail::Late)?)
+    }
+
+    /// Ask for input. It stops in the app when `ended` turns true, when `limit`
+    /// is over and when nobody waits for it any longer.
+    pub async fn act<T: DeserializeOwned>(
+        &self,
+        ask: &str,
+        params: Value,
+        limit: Duration,
+        ended: impl Fn() -> bool,
+    ) -> Result<T, Fail> {
+        let end = Instant::now() + limit;
+        let mut waiting = self.send(ask, params, true)?;
+        let mut stopped = false;
+        loop {
+            let look = Duration::from_millis(20).min(limit);
+            if let Ok(answer) = timeout(look, &mut waiting.answer).await {
+                return read(answer);
             }
-            state.last += 1;
-            let id = state.last;
-            let mut request = match params {
-                Value::Object(params) => params,
-                _ => Map::new(),
-            };
-            request.insert("id".into(), id.into());
-            request.insert("ask".into(), ask.into());
-            let line = format!("{}\n", Value::Object(request));
-            self.out.send(line).map_err(|_| Fail::Closed)?;
-            state.pending.insert(id, answer);
-            Waiting {
-                id,
-                state: self.state.clone(),
+            if Instant::now() >= end {
+                return Err(Fail::Late);
             }
-        };
-        let answer = timeout(limit, receiver).await;
-        drop(waiting);
-        let answer = answer.map_err(|_| Fail::Late)?.map_err(|_| Fail::Lost)??;
-        serde_json::from_value(answer)
-            .map_err(|error| Fail::Garbled(format!("the app answered in other words: {error}")))
+            if !stopped && ended() {
+                stopped = true;
+                waiting.stop();
+            }
+        }
     }
 
     /// The first question. Everything else depends on its answer.
@@ -263,4 +306,27 @@ async fn listen(from: impl AsyncRead + Unpin, state: Shared, hands: Hands) {
     let mut state = lock(&state);
     state.closed = true;
     state.pending.clear();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_act_past_its_limit_stops_in_the_app() {
+        let (ours, app) = tokio::io::duplex(1 << 12);
+        let (from, to) = tokio::io::split(ours);
+        let link = Link::new(from, to, Hands::default());
+        let limit = Duration::from_millis(60);
+        let late = link.act::<Value>("act", json!({}), limit, || false).await;
+        assert!(matches!(late, Err(Fail::Late)));
+        let mut lines = BufReader::new(app).lines();
+        let mut next = async || {
+            let line = lines.next_line().await.unwrap().unwrap();
+            serde_json::from_str::<Value>(&line).unwrap()
+        };
+        let act = next().await;
+        let stop = next().await;
+        assert_eq!((&stop["ask"], &stop["of"]), (&json!("stop"), &act["id"]));
+    }
 }

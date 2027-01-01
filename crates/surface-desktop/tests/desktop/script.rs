@@ -24,6 +24,8 @@ pub struct Form {
     pub unread: Vec<String>,
     /// Work on the next act until the other side stops it.
     pub slow: bool,
+    /// The acts that were stopped.
+    pub stops: Vec<Value>,
     /// Take the next act and never answer it.
     pub silent: bool,
 }
@@ -77,12 +79,11 @@ pub fn start(version: u64) -> (App, DuplexStream) {
                 continue;
             }
             if request["ask"] == "stop" {
-                form.person += 1;
-                say.send(json!({"event": "person", "count": form.person}))
-                    .unwrap();
-                let error = json!({"kind": "yielded", "begun": true});
-                say.send(json!({"id": under_way.take(), "error": error}))
-                    .unwrap();
+                form.stops.push(request["of"].clone());
+                if let Some(act) = under_way.take_if(|act| *act == request["of"]) {
+                    let error = json!({"kind": "yielded", "begun": true});
+                    say.send(json!({"id": act, "error": error})).unwrap();
+                }
             }
             match form.answer(&request, version) {
                 Some(Ok(ok)) => say.send(json!({"id": id, "ok": ok})).unwrap(),

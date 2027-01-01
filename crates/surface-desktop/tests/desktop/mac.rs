@@ -182,6 +182,13 @@ async fn pointer_and_keys(mac: &Mac) {
     for text in ["Free", ""] {
         assert!(screen.act(&lease, &enter(receipt, text)).await.is_err());
     }
+    // The cursor is still there, so no name is needed.
+    let all = Act::Type {
+        text: "Free".into(),
+        into: None,
+        replace: true,
+    };
+    assert!(screen.act(&lease, &all).await.is_err());
     assert!(look(&screen).await.text.contains("Paid"));
 
     // A secret of the same length looks the same, and is taken all the same.

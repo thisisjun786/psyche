@@ -193,6 +193,23 @@ async fn a_product_that_sees_the_person_stops_the_act_under_way() {
 }
 
 #[tokio::test]
+async fn an_act_that_nobody_waits_for_stops_in_the_app() {
+    let (app, desktop) = script::open().await;
+    let screen = desktop.window(WindowId(1));
+    let city = find(&look(&screen).await, "textbox", "City").clone();
+    let lease = desktop.hands().take("Mara").unwrap();
+    app.form.lock().await.slow = true;
+    let typing = enter(&city, "a long text");
+    let short = Duration::from_millis(60);
+    let given_up = tokio::time::timeout(short, screen.act(&lease, &typing)).await;
+    assert!(given_up.is_err());
+    // This question comes after the stop.
+    look(&screen).await;
+    assert_eq!(app.form.lock().await.stops.len(), 1);
+    assert_eq!(lease.check(desktop.hands()), Ok(()), "no person took over");
+}
+
+#[tokio::test]
 async fn an_app_that_goes_away_leaves_the_act_open_and_the_rest_closed() {
     let (app, desktop) = script::open().await;
     let screen = desktop.window(WindowId(1));

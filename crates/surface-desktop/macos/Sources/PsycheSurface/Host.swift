@@ -11,6 +11,7 @@ public final class Host: Sendable {
     private let line: Line
     private let desktop: Desktop
     private let person: Person
+    private let stops = Stops()
     private let credentials: (any CredentialSource)?
 
     public init(
@@ -22,7 +23,7 @@ public final class Host: Sendable {
         self.line = line
         self.credentials = credentials
         person = Person { line.send(PersonNews(count: $0)) }
-        desktop = Desktop(outbox: outbox, person: person)
+        desktop = Desktop(outbox: outbox, person: person, stops: stops)
     }
 
     /// Answers until the other side closes the connection. The main run loop
@@ -48,7 +49,7 @@ public final class Host: Sendable {
             }
             if request.ask == .stop {
                 // It must not wait for the act that it stops.
-                person.tookOver()
+                if let act = request.of { stops.stop(act) }
                 line.send(Success(id: request.id, ok: true))
             } else if request.ask == .credential {
                 Task { [line, credentials] in

@@ -7,7 +7,7 @@ let wireVersion = 1
 struct Request: Decodable {
     enum Ask: String, Decodable {
         case hello, windows, look, act, focus, credential
-        /// The person took over, and the asking side heard it first.
+        /// Nothing more of an act may leave.
         case stop
     }
     var id: UInt64
@@ -19,6 +19,8 @@ struct Request: Decodable {
     /// The last news of the person that the asking side has heard.
     var person: UInt64?
     var place: String?
+    /// The act to stop, by the number of its request.
+    var of: UInt64?
 }
 
 /// Only to answer a request that could not be read.

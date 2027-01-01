@@ -11,19 +11,23 @@ actor Desktop {
 
     private let outbox: Outbox
     let person: Person
+    private let stops: Stops
     var names = Names()
     /// Apps that were asked to show what they otherwise hide from Accessibility.
     private var opened: Set<pid_t> = []
 
-    init(outbox: Outbox, person: Person) {
+    init(outbox: Outbox, person: Person, stops: Stops) {
         self.outbox = outbox
         self.person = person
+        self.stops = stops
         // An app that hangs holds up one question for this long. It counts for this whole process.
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 3)
     }
 
     func answer(_ request: Request) async throws -> any Encodable & Sendable {
         person.watch()
+        defer { stops.ended(request.id) }
+        let input = Input(person, since: request.person ?? person.count) { [stops] in stops.has(request.id) }
         switch request.ask {
         case .hello:
             return Hello()
@@ -33,10 +37,10 @@ actor Desktop {
             return try await look(at: request.window, picture: request.picture == true)
         case .act:
             guard let act = request.act else { throw Fail.refused("no act was named") }
-            return try await operate(act, in: request.window, since: request.person ?? person.count)
+            return try await operate(act, in: request.window, input)
         case .focus:
             guard let window = request.window else { throw Fail.refused("no window was named") }
-            try await bringForward(try open(window), Input(person, since: request.person ?? person.count))
+            try await bringForward(try open(window), input)
             return ActDone()
         case .credential, .stop:
             throw Fail.unsupported("this request here")

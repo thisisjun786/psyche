@@ -7,7 +7,7 @@ use crate::{
 use psys_outlets::BoxFuture;
 use psys_surface::{Act, Done, Error, Hands, Lease, Look, Missed, Picture, Surface, Until, Want};
 use serde_json::{Value, json};
-use std::{pin::pin, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 use tokio::time::sleep;
 
 /// One window, or the whole desktop.
@@ -43,26 +43,13 @@ impl Screen {
     /// after that, and hears it from here if it could not notice.
     async fn input(&self, lease: &Lease, ask: &str, mut params: Value) -> Result<Done, Error> {
         params["window"] = json!(self.window);
-        let heard = self.link.person();
-        params["person"] = heard.into();
+        params["person"] = self.link.person().into();
         lease
             .check(&self.hands)
             .map_err(|why| Error::Yielded { why, begun: false })?;
-        let mut act = pin!(self.link.ask(ask, params, PATIENCE));
-        let mut stopped = false;
-        loop {
-            let done = tokio::time::timeout(Duration::from_millis(20), &mut act).await;
-            if let Ok(done) = done {
-                return done.map_err(Fail::of_acting);
-            }
-            // The app stops by itself when the news came from there.
-            if !stopped && lease.taken_over() {
-                stopped = true;
-                if self.link.person() == heard {
-                    self.link.stop();
-                }
-            }
-        }
+        let ended = || lease.taken_over();
+        let done = self.link.act(ask, params, PATIENCE, ended).await;
+        done.map_err(Fail::of_acting)
     }
 
     async fn raw(&self, picture: bool) -> Result<Raw, Error> {

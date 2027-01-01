@@ -2,20 +2,41 @@
 import AppKit
 import ApplicationServices
 
-/// The way out for every input. It stops as soon as the person takes over.
+/// The acts that may send nothing more, by the numbers of their requests.
+final class Stops: @unchecked Sendable {
+    private let lock = NSLock()
+    private var acts: Set<UInt64> = []
+    private var last: UInt64 = 0
+
+    /// An act that has ended needs no stop any more.
+    func stop(_ act: UInt64) { lock.withLock { if act > last { acts.insert(act) } } }
+    func has(_ act: UInt64) -> Bool { lock.withLock { acts.contains(act) } }
+
+    /// Requests run in the order of their numbers.
+    func ended(_ act: UInt64) {
+        lock.withLock {
+            last = max(last, act)
+            acts.remove(act)
+        }
+    }
+}
+
+/// The way out for every input. It stops as soon as the person takes over, or
+/// when the asking side wants no more of it.
 final class Input {
     private let person: Person
     private let since: UInt64
+    private let stopped: () -> Bool
     /// Whether anything has left.
     private(set) var begun = false
 
-    init(_ person: Person, since: UInt64) {
-        (self.person, self.since) = (person, since)
+    init(_ person: Person, since: UInt64, stopped: @escaping () -> Bool = { false }) {
+        (self.person, self.since, self.stopped) = (person, since, stopped)
     }
 
     /// Asked right before each input.
     func may() throws(Fail) {
-        guard person.count == since else { throw .yielded(begun: begun) }
+        guard person.count == since, !stopped() else { throw .yielded(begun: begun) }
         begun = true
     }
 
@@ -60,10 +81,9 @@ final class Input {
 }
 
 extension Desktop {
-    func operate(_ act: Act, in number: Int?, since: UInt64) async throws -> ActDone {
+    func operate(_ act: Act, in number: Int?, _ input: Input) async throws -> ActDone {
         let window = try number.map { number throws(Fail) in try open(number) }
         if window == nil, !AXIsProcessTrusted() { throw notAllowed }
-        let input = Input(person, since: since)
         let scope = Scope(number: number ?? 0, window: window)
         let before = openDialog(scope)
         do {
@@ -366,7 +386,8 @@ extension Desktop {
         } else {
             try await typeKeys(text, pid, in: into, input)
         }
-        if into != nil { try await arrived(text, in: field, since: before, replace: replace) }
+        // Without a name only a replacement tells what the field has to show.
+        if into != nil || replace { try await arrived(text, in: field, since: before, replace: replace) }
     }
 
     /// Waits until the field shows that it took the text, where it shows anything.

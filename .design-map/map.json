@@ -5397,7 +5397,7 @@
         718
       ],
       "proof": {
-        "commit": "0834062e6b6267dc3fdebf3981212c9126646e66",
+        "commit": "f0ab501d9d9d7cc7cc18107209bdab83b325fb92",
         "checked_at": "2027-01-01",
         "evidence": "12 studio tests and one second-core test with the shared clock and delivery ledger passed. Five deliberate breaks, one for each done_when line, each failed a test."
       }

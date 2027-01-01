@@ -706,7 +706,21 @@ pub(crate) async fn overdue(
         }
         // A damaged one is never collected, and the list of sessions says so.
         let last = match sessions.trace(&key) {
-            Ok(trace) => trace.items.last().map(|item| item.at),
+            Ok(trace) => {
+                // The note of finished journals can be gone. What was collected
+                // tells by itself whether any step came after it.
+                let session = Session {
+                    seat: &place.seat,
+                    key: &key,
+                    items: &trace.items,
+                    inherited: trace.inherited,
+                    parent: None,
+                    source: &|item, part| trace.source(item, part),
+                };
+                let after = reached.map(|last| last.position);
+                let more = session.pages(after, 1).next().is_some();
+                trace.items.last().map(|item| item.at).filter(|_| more)
+            }
             Err(StoreError::Damaged { .. } | StoreError::Newer { .. }) => None,
             Err(cause) => return nothing(unread(&cause)),
         };

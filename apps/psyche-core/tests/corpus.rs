@@ -171,13 +171,20 @@ async fn a_conversation_is_collected_once_and_can_be_rated() {
         let doctor = doctor.arg("doctor").output().unwrap();
         let text = String::from_utf8(doctor.stdout).unwrap();
         assert!(!text.contains("collection"), "{text}");
+        // Everything of an old conversation is there, so it is not behind, also
+        // when the note of finished journals is gone.
+        fs::remove_file(home.join("sessions/corpus.finished")).unwrap();
+        let age = "UPDATE psyche_session.lines
+            SET body=regexp_replace(body,'\"at\":\\d+','\"at\":1000')";
+        db.batch_execute(age).await.unwrap();
+        let mut doctor = psyche(home, &gateway, &url);
+        let doctor = doctor.arg("doctor").output().unwrap();
+        let text = String::from_utf8(doctor.stdout).unwrap();
+        assert!(!text.contains("collection"), "{text}");
         // A conversation that was never collected is no secret of the store.
-        db.batch_execute(
-            "TRUNCATE psyche_corpus.steps, psyche_corpus.refs, psyche_corpus.signals;
-             UPDATE psyche_session.lines SET body=regexp_replace(body,'\"at\":\\d+','\"at\":1000')",
-        )
-        .await
-        .unwrap();
+        db.batch_execute("TRUNCATE psyche_corpus.steps, psyche_corpus.refs, psyche_corpus.signals")
+            .await
+            .unwrap();
         let mut doctor = psyche(home, &gateway, &url);
         let doctor = doctor.arg("doctor").output().unwrap();
         let text = String::from_utf8(doctor.stdout).unwrap();

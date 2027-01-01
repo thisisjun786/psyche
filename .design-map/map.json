@@ -2219,9 +2219,9 @@
         605
       ],
       "proof": {
-        "commit": "1ebd682479ed5984fdd832776ed2220a30317f14",
+        "commit": "2cc16c789b77e92dc133ccc9d8e82c9b3229b8e9",
         "checked_at": "2027-01-02",
-        "evidence": "Scripted live tests passed for splitting and fallback. All 17 early_summary tests passed, including a second deletion during a rebuild and resuming with a new model."
+        "evidence": "Scripted tests passed for splitting, the 1024-byte excerpt including labels, deletion during a rebuild with a full queue, and resumption with a different summary model."
       }
     },
     {

@@ -465,17 +465,16 @@ async fn a_failed_program_names_the_changes_it_made() {
 }
 
 #[tokio::test]
-async fn calls_over_a_limit_never_run() {
-    // 9 batches of 16 are 144 calls, and 128 of them run. A tool that changes
-    // something has no smaller limit of its own.
-    for tool in ["look", "stow"] {
-        let batch = [tool; MAX_BATCH];
-        let (scene, end) = Scene::run(Program::new(&[&batch[..]; 9], summary)).await;
-        assert_eq!(end.how, ChildHow::Done);
-        assert_eq!(scene.launched().len(), 128);
+async fn a_program_makes_as_many_calls_as_its_work_needs() {
+    // More calls than the 128 that were once the most, in more turns than that as well.
+    let batch = ["look"; MAX_BATCH];
+    for (batches, calls) in [(vec![&batch[..]; 9], 144), (vec![&["stow"][..]; 140], 140)] {
+        let (scene, end) = Scene::run(Program::new(&batches, summary)).await;
+        assert_eq!(end.how, ChildHow::Done, "{}", end.result);
+        assert_eq!(scene.launched().len(), calls);
         let seen = scene.program.seen();
-        assert!(seen[128].text.contains("limit"));
-        assert_eq!(seen[128].fault.as_ref().unwrap().code, "limit_reached");
+        assert_eq!(seen.len(), calls);
+        assert!(seen.iter().all(|reply| reply.ok));
     }
 }
 

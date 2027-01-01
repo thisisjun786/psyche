@@ -8,14 +8,12 @@ use super::*;
 use crate::children::script::CODE_TOOL;
 use psys_loop::Event as Input;
 use psys_outlets::script::{
-    Fault, MAX_BATCH, MAX_CALLS, RunningScript, ScriptCall, ScriptReply, ScriptStep, StoreChanges,
+    Fault, MAX_BATCH, RunningScript, ScriptCall, ScriptReply, ScriptStep, StoreChanges,
 };
 use psys_outlets::signature;
 use psys_types::{Answer, Block, Call, ChildGrant, Entry, How as Outcome, Item, Stop, structured};
 use std::collections::{BTreeMap, HashSet};
 
-/// Every batch is a turn of the session, and so is the end.
-pub(super) const TURNS: u64 = MAX_CALLS as u64 + 2;
 const RESTARTED: &str = "the session restarted while it ran, and a program cannot continue";
 
 /// Bytes of a list of tools, and of a signature, in what a program is told.
@@ -257,60 +255,17 @@ impl Settled<'_> {
     }
 }
 
-/// What the program may still ask for. A call beyond it never reaches the
-/// journal, and the program can go on with what it has.
-#[derive(Default)]
-struct Budget {
-    calls: usize,
-    refused: usize,
-}
-
-impl Budget {
-    fn take(&mut self, calls: &[ScriptCall]) -> Result<(), String> {
-        let calls = self.calls + calls.len();
-        if calls > MAX_CALLS {
-            return Err(format!("The limit of {MAX_CALLS} calls is reached."));
-        }
-        self.calls = calls;
-        Ok(())
-    }
-}
-
-/// The next step that the journal has to hold.
-async fn advance(
-    running: &mut dyn RunningScript,
-    mut replies: Vec<ScriptReply>,
-    mut budget: Budget,
-) -> ScriptStep {
-    loop {
-        let step = running.next(std::mem::take(&mut replies)).await;
-        let ScriptStep::Calls(calls) = &step else {
-            return step;
-        };
-        if calls.is_empty() || calls.len() > MAX_BATCH || budget.refused > MAX_CALLS {
-            return ScriptStep::Failed {
-                reason: "it kept making calls over its limit".into(),
+/// The next step that the journal has to hold. Programs may make as many calls as they
+/// like. The gate judges each, and a stop ends them all.
+async fn advance(running: &mut dyn RunningScript, replies: Vec<ScriptReply>) -> ScriptStep {
+    match running.next(replies).await {
+        ScriptStep::Calls(calls) if calls.is_empty() || calls.len() > MAX_BATCH => {
+            ScriptStep::Failed {
+                reason: format!("it has to ask for 1 to {MAX_BATCH} calls at a time"),
                 output: String::new(),
-            };
+            }
         }
-        let Err(limit) = budget.take(calls) else {
-            return step;
-        };
-        budget.refused += 1;
-        replies = calls
-            .iter()
-            .map(|_| ScriptReply {
-                ok: false,
-                text: format!("{limit} This call did not run."),
-                fault: Some(Fault {
-                    code: "limit_reached".into(),
-                    effect_started: Some(false),
-                    next_step: "Return what you have and go on in another program.".into(),
-                    ..Fault::default()
-                }),
-                ..ScriptReply::default()
-            })
-            .collect();
+        step => step,
     }
 }
 
@@ -435,10 +390,6 @@ impl Driver {
             .flatten()
             .map(|call| call.reply(&told))
             .collect();
-        let budget = Budget {
-            calls: batches.iter().flatten().count(),
-            ..Budget::default()
-        };
         let program = match (&self.program, &parts.scripts) {
             (Some(program), _) => Ok(program.clone()),
             (None, _) if !batches.is_empty() => Err(RESTARTED.to_owned()),
@@ -462,7 +413,7 @@ impl Driver {
                 match program {
                     Ok(program) => {
                         let mut program = program.running.lock().await;
-                        advance(&mut **program, replies, budget).await
+                        advance(&mut **program, replies).await
                     }
                     Err(reason) => failed(reason),
                 }

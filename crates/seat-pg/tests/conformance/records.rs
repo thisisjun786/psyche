@@ -632,15 +632,15 @@ async fn a_backup_brings_the_records_back_without_doing_anything_twice() {
     let now = At(u64::try_from(now).unwrap());
     assert!(clock.poll(now).await.unwrap().fires.is_empty());
     assert!(clock.next_wake().await.unwrap().unwrap() > now);
-    // A yes counts for what the person knew then. A no stays.
+    // Every answer stays as it was given.
     let relay = relay(&store);
     // An open question comes back open.
     let asked = relay.card(&question(2).card_id()).await.unwrap().unwrap();
     assert_eq!(asked.ending, None);
-    assert_eq!(relay.card(&question(3).card_id()).await.unwrap(), None);
+    let allowed = relay.card(&question(3).card_id()).await.unwrap().unwrap();
+    assert_eq!(allowed.ending, Some(Ending::Allowed));
     let denied = relay.card(&question(4).card_id()).await.unwrap().unwrap();
     assert_eq!(denied.ending, Some(Ending::Denied));
-    relay.ask(&question(3), NOW).await.unwrap();
     // The source is still withdrawn here, and the other store has its rows.
     let words = message("private words");
     let again = ledger.enqueue("direct-open", &words, NOW).await;

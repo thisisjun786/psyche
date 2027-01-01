@@ -13,8 +13,6 @@ pub const MAX_CODE: usize = 64 * 1024;
 /// Bytes of printed and returned text that reach the conversation. Small enough
 /// that a program returning raw files is cut before it fills the context.
 pub const MAX_OUTPUT: usize = 16 * 1024;
-/// Calls of one program, over all tools.
-pub const MAX_CALLS: usize = 128;
 /// Calls proposed together. Reads among them run at the same time.
 pub const MAX_BATCH: usize = 16;
 /// Bytes of one key a program keeps for a later one.

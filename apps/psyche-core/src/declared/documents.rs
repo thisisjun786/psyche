@@ -20,6 +20,7 @@ use std::{
 const KINDS: [&str; 10] = [
     "md", "markdown", "txt", "rst", "adoc", "org", "tex", "csv", "tsv", "html",
 ];
+const MARKDOWN: [&str; 2] = ["md", "markdown"];
 /// The longest beginning of a document that is read.
 const BYTES: u64 = 64 * 1024;
 /// More documents than these are not followed, the first ones by name are.
@@ -58,13 +59,33 @@ fn digest(parts: &[&str]) -> String {
 /// What a document says without how it is laid out, so that only other words make another
 /// version: no indents, line breaks, list marks, headings, emphasis or widths of table columns.
 /// The cells of a table stay apart, since a value in another column says something else.
-fn words(text: &str) -> String {
+/// Only Markdown has emphasis. In plain text and data `*` is what the person wrote.
+fn words(kind: &str, text: &str) -> String {
+    let text = text.trim_start_matches('\u{feff}');
+    if let Some(between) = [("csv", ','), ("tsv", '\t')]
+        .into_iter()
+        .find_map(|(is, between)| (is == kind).then_some(between))
+    {
+        let row = |line: &str| {
+            let cells: Vec<_> = line.split(between).map(str::trim).collect();
+            cells.join(&between.to_string())
+        };
+        let rows: Vec<_> = text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        return rows.into_iter().map(row).collect::<Vec<_>>().join("\n");
+    }
+    let markdown = MARKDOWN.contains(&kind);
     const MARKS: [char; 9] = [
         '-', '*', '+', '#', '>', '\u{2022}', '\u{2023}', '\u{25e6}', '\u{b7}',
     ];
-    let ruler = |line: &str| line.chars().all(|c| "-=:|+*_ \t".contains(c));
+    let ruler = |line: &str| {
+        let marks = if markdown { "-=:|+*_ \t" } else { "-=:|+ \t" };
+        line.chars().all(|c| marks.contains(c))
+    };
     let mut words = Vec::<String>::new();
-    for line in text.trim_start_matches('\u{feff}').lines() {
+    for line in text.lines() {
         let mut line = line.trim();
         if ruler(line) && !line.contains("||") && line.contains(['-', '=', '*', '_']) {
             continue;
@@ -86,12 +107,66 @@ fn words(text: &str) -> String {
             if at > 0 {
                 words.push("|".into());
             }
-            let plain = cell.replace(['*', '`'], "");
-            let plain = plain.split_whitespace().map(|word| word.trim_matches('_'));
-            words.extend(plain.filter(|word| !word.is_empty()).map(str::to_owned));
+            words.extend(cell.split_whitespace().map(str::to_owned));
         }
     }
-    words.join(" ").replace(", ", ",")
+    let words = words.join(" ").replace(", ", ",");
+    if markdown { unmarked(&words) } else { words }
+}
+
+/// The text without the marks of emphasis and code around words. A mark counts only as one of a
+/// pair, so the signs of `2*3*4`, `snake_case` and a lone `*` stay.
+fn unmarked(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut runs = Vec::<(usize, usize)>::new();
+    for (at, c) in chars.iter().enumerate() {
+        match runs.last_mut() {
+            Some((from, to)) if *to == at && chars[*from] == *c => *to += 1,
+            _ if "*_`".contains(*c) => runs.push((at, at + 1)),
+            _ => {}
+        }
+    }
+    let before = |at: usize| at.checked_sub(1).map(|at| chars[at]);
+    let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    let space = |c: Option<char>| c.is_none_or(char::is_whitespace);
+    let opens = |&(from, to): &(usize, usize)| {
+        let (mark, was) = (chars[from], before(from));
+        let apart = match mark {
+            '_' => !word(was),
+            _ => !was.is_some_and(|c| c.is_ascii_alphanumeric()),
+        };
+        apart && was != Some('\\') && (mark == '`' || !space(chars.get(to).copied()))
+    };
+    let closes = |&(from, to): &(usize, usize)| {
+        let (mark, was) = (chars[from], before(from));
+        mark == '`'
+            || !space(was) && was != Some('\\') && (mark != '_' || !word(chars.get(to).copied()))
+    };
+    // From the end, so that every mark knows the next one that may close it.
+    let mut next = BTreeMap::<(char, usize), usize>::new();
+    let mut closing = vec![None; runs.len()];
+    for (at, run) in runs.iter().enumerate().rev() {
+        let kind = (chars[run.0], run.1 - run.0);
+        closing[at] = next.get(&kind).copied();
+        if closes(run) {
+            next.insert(kind, at);
+        }
+    }
+    let mut gone = vec![false; chars.len()];
+    for (at, run) in runs.iter().enumerate() {
+        if let Some(end) = closing[at].filter(|_| !gone[run.0] && opens(run)) {
+            for (from, to) in [*run, runs[end]] {
+                gone[from..to].fill(true);
+            }
+        }
+    }
+    let left = chars.iter().zip(gone).filter(|(_, gone)| !gone);
+    left.map(|(c, _)| c).collect()
+}
+
+fn kind(name: &str) -> String {
+    let kind = Path::new(name).extension().unwrap_or_default();
+    kind.to_string_lossy().to_lowercase()
 }
 
 /// The project that a place on a board belongs to, which is where its memories may be used.
@@ -121,8 +196,8 @@ impl Place {
         digest(&[&self.name, name])
     }
 
-    fn version(text: &str) -> String {
-        digest(&[&words(text)])
+    fn version(name: &str, text: &str) -> String {
+        digest(&[&words(&kind(name), text)])
     }
 
     /// The text as it may be kept, without what the person excluded.
@@ -163,14 +238,10 @@ impl Place {
     /// Names, sizes and times of the documents that may be named.
     fn list(&self, now: At) -> Option<folder::Files> {
         let may = |name: &str| self.exclusions.receipt(name.into()).as_deref() == Some(name);
-        let kind = |name: &str| {
-            let kind = Path::new(name).extension()?.to_str()?.to_lowercase();
-            Some(KINDS.contains(&&*kind))
-        };
         let settled =
             |time: u128| time <= self.since || u128::from(now.0).saturating_sub(time) >= SETTLED_MS;
         let files = folder::list(&self.root)?.into_iter();
-        let files = files.filter(|(name, _)| kind(name) == Some(true) && may(name));
+        let files = files.filter(|(name, _)| KINDS.contains(&&*kind(name)) && may(name));
         let files = files.take(MOST);
         Some(files.filter(|(_, (_, time))| settled(*time)).collect())
     }
@@ -226,7 +297,7 @@ impl Materials for Documents {
                 let old = known.remove(&name).filter(|(was, _)| *was == is);
                 let (is, version) = old.unwrap_or_else(|| {
                     let text = at.text(&name);
-                    (is, text.map(|text| Place::version(&text)))
+                    (is, text.map(|text| Place::version(&name, &text)))
                 });
                 if let Some(version) = &version {
                     versions.insert(at.id(&name), version.clone());
@@ -249,7 +320,7 @@ impl Materials for Documents {
             let (name, ((_, time), _)) = known.iter().find(|(name, _)| at.id(name) == id)?;
             let text = at
                 .text(name)
-                .filter(|text| Place::version(text) == version)?;
+                .filter(|text| Place::version(name, text) == version)?;
             let title = Path::new(name).file_stem()?.to_string_lossy().into_owned();
             Some(Original {
                 address: name.clone(),
@@ -338,7 +409,7 @@ mod tests {
             "Ferry\n=====\n\n* Leaves on\n  Monday  \n* Costs 5 euro,dogs half\n\n\n|  Day  | Berth |\n|:-----:|------:|\n|  Mon  |     4 |\n|  Tue  |       |\n",
             "## Ferry\n1. Leaves on **Monday**\n2. Costs `5` euro, _dogs_ half\n***\nDay | Berth\n--- | ---\n| Mon | 4 |\n| Tue | |\n",
         ] {
-            assert_eq!(words(other), words(plain), "{other}");
+            assert_eq!(words("md", other), words("md", plain), "{other}");
         }
         for (one, other) in [
             ("Leaves on Monday", "Leaves on Tuesday"),
@@ -350,7 +421,28 @@ mod tests {
             ("Keep it", "~~Keep it~~"),
             ("a,1\nb,2", "a,2\nb,1"),
         ] {
-            assert_ne!(words(one), words(other), "{one}");
+            for kind in ["md", "txt"] {
+                assert_ne!(words(kind, one), words(kind, other), "{one}");
+            }
+        }
+        for (kind, one, other, same) in [
+            ("md", "Dose: 2*3 mg", "Dose: 23 mg", false),
+            ("md", "2*3*4", "234", false),
+            ("md", "2 * 3", "2 3", false),
+            ("md", "a_b_c", "abc", false),
+            ("md", "5 \\*a\\*", "5 a", false),
+            ("md", "**월요일**에 (*곧*) `x*y`", "월요일에 (곧) x*y", true),
+            ("md", "**Very _big_\ndog**, ok", "Very big dog, ok", true),
+            ("txt", "Stars: **", "Stars: ***", false),
+            ("txt", "Hotel\n***", "Hotel\n****", false),
+            ("txt", "*a*", "a", false),
+            ("csv", "rate,2*3", "rate,23", false),
+            ("csv", "a,1\nb,2", "a,1,b,2", false),
+            ("csv", "a,1\r\nb, 2\r\n", "a,1\nb,2", true),
+            ("csv", "- ,1", ",1", false),
+            ("tsv", "a\t\t3", "a\t3\t", false),
+        ] {
+            assert_eq!(words(kind, one) == words(kind, other), same, "{one}");
         }
     }
 

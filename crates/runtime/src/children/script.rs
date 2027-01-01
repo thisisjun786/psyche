@@ -2,7 +2,7 @@
 //! The `run_code` tool. A script runs in a child session of its own, where the
 //! program takes the place of a model. Its calls meet the same judgment,
 //! journal and stop as any other call, and only its end reaches the parent.
-use psys_outlets::script::{MAX_CALLS, MAX_CODE, MAX_OUTPUT};
+use psys_outlets::script::{MAX_CODE, MAX_OUTPUT};
 use psys_types::{CALL_TOOL, Json, Tool, structured::FIND_TOOL};
 use serde::Deserialize;
 
@@ -41,7 +41,7 @@ Example:
 const paths = ["a.json", "b.json"];
 const files = await Promise.all(paths.map(path => tools.call("read", {{path}})));
 return files.map((r, i) => [paths[i], r.ok ? JSON.parse(r.text).port : r.error]).filter(row => row[1] !== 80);
-You see only what it returns or logs, up to {} KiB. For a later program, `store.set(key, json)`, `get`, `keys` and `delete` keep small values if this one succeeds. They can be gone, so be ready to make them again. Limit: {MAX_CALLS} calls. No files, network, modules, timers or approval."#,
+You see only what it returns or logs, up to {} KiB. For a later program, `store.set(key, json)`, `get`, `keys` and `delete` keep small values if this one succeeds. They can be gone, so be ready to make them again. No files, network, modules, timers or approval."#,
         MAX_OUTPUT / 1024,
     );
     if external {

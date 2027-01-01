@@ -382,8 +382,7 @@ stay in that journal. The parent gets what the program printed and returned.
 - `Parts::program_tools` and `program_hands` add tools for programs alone. A
   delegated child never gets them. The gate judges them with
   `Rules::may_program`.
-- It can make 128 calls. A call over the limit is refused and the program goes
-  on.
+- It can make any number of calls. Only its own computing time is limited.
 - If the outcome of a change is unknown, the result names that call even when the
   program hides it, and the call to `run_code` counts as unknown.
 - A tool behind `call_tool` counts under its own name. `Parts::classify_call` can

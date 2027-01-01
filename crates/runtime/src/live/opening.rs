@@ -252,10 +252,10 @@ impl Driver {
             session.record_batch(batch).await?;
         }
         let bounds = psys_loop::Limits {
-            // A program proposes calls in turns, but no model answers them. Its
-            // own limit on calls applies instead.
+            // A program proposes calls in turns, but no model answers them, so a
+            // limit on answers says nothing about it.
             turns: match app.script {
-                Some(_) => super::script::TURNS,
+                Some(_) => u64::MAX,
                 None => limits.turns,
             },
             retries: limits.retries,

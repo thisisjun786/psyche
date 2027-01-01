@@ -2,7 +2,7 @@
 //! The harbour runs work of several steps on the shared step machine and keeps
 //! the ledger in its own seat. The process dies for real in the third step.
 use psys_harness::{
-    Book, BookError, Ending, Envelope, Halt, Input, Method, Plan, Reports, Route, Slot, State,
+    Ask, Book, BookError, Ending, Envelope, Halt, Input, Method, Plan, Reports, Route, Slot, State,
     Step, Target,
 };
 use psys_outlets::commit::Commit;
@@ -31,11 +31,14 @@ fn voyage(outward: bool) -> Plan {
             .done_when("The boats answered the warning (receipt)")
             .outward();
     }
+    let mut envelope = Envelope::new(
+        Route::method(Method::Change, Some(Target::Record)),
+        "Keep the boats off the sandbank",
+    );
+    envelope.scope = vec!["berths/north".into()];
+    envelope.stop = vec!["the tide turns".into()];
     Plan {
-        envelope: Envelope::new(
-            Route::method(Method::Change, Some(Target::Record)),
-            "Keep the boats off the sandbank",
-        ),
+        envelope,
         cards: vec![],
         steps: vec![
             Step::new("measure", "Measure the depth").gives(Slot::form("depths", &["berth", "cm"])),
@@ -118,6 +121,19 @@ async fn work_goes_on_from_the_step_that_a_killed_process_was_in() {
         .await
         .unwrap();
     assert_eq!(book.ledger().state("warn"), Some(State::Running));
+    // Only the goal's own envelope is on file, and the next worker hears it.
+    let read = Book::open(seat(dir.path()), owner(), "sandbank")
+        .await
+        .unwrap();
+    assert_eq!(read.ledger().plan().envelope, voyage(false).envelope);
+    let mut again = read.ledger().clone();
+    again.recover().unwrap();
+    let assignment = again.start("warn", now(dir.path())).unwrap();
+    let ask = Ask::new(Route::method(Method::Change, None));
+    let piece = again.slice(&assignment, ask).unwrap().envelope;
+    assert_eq!(piece.goal, "Keep the boats off the sandbank");
+    assert_eq!(piece.stop, ["the tide turns"]);
+    assert_eq!(piece.scope, ["berths/north"]);
     book.change(NOW, |ledger| ledger.recover()).await.unwrap();
     sail(dir.path(), &mut book, None).await;
     let ran = fs::read_to_string(dir.path().join("ran")).unwrap();

@@ -1,8 +1,10 @@
-# Larnax
+# Themis
+
+Themis was called Larnax until [Brand v1.2](../../docs/decisions/0013-twelve-modules-three-axes-four-layers.md#the-names). Code and stored records keep `larnax`.
 
 > [Psyche modules](../../docs/development/modules.md)
 
-See the [Larnax guide](LIBRARY-GUIDE.md) ([한국어](LIBRARY-GUIDE.ko.md)) to decide what to add, combine, or test.
+See the [Themis guide](LIBRARY-GUIDE.md) ([한국어](LIBRARY-GUIDE.ko.md)) to decide what to add, combine, or test.
 
 ## Standalone library
 
@@ -76,7 +78,9 @@ cargo run -p psys-method --bin psyche-design-map -- check
 cargo run -p psys-method --bin psyche-design-map -- brief <id> --agent
 ```
 
-The format and output follow the [`design-map`](https://github.com/thisisjun786/design-map) toolkit at `2a935767973ed2a197b73e2ef9b2da1b78d09f30`. [`tests/design_map/`](tests/design_map/) holds a map from an unrelated product with that toolkit's recorded output and refusals. Two points are stricter: a `proof` is checked in full on every card that has one, and briefs and summaries come only from a map that passes. [CI](../../docs/development/ci.md#design-map) uses the native binary and local workflows. The web viewer and project hub remain optional toolkit features.
+Each `done_when` line says how it is proved. A mechanism line ends in `(test)` or `(file)`, and at least one ends in `(test)`. A pillar line may also end in `(check)`.
+
+The format and output follow the [`t3-daedalus`](https://github.com/thisisjun786/t3-daedalus) toolkit at `t3-daedalus@242f7bd9357c47bd04815b42732d51c8a53b08a0` (v0.2.2). [`tests/design_map/`](tests/design_map/) holds a map from an unrelated product with that toolkit's recorded output and refusals. Two points are stricter: a `proof` is checked in full on every card that has one, and briefs and summaries come only from a map that passes. [CI](../../docs/development/ci.md#design-map) uses the native binary and local workflows. The web viewer and project hub remain optional toolkit features.
 
 ## Inherited host assets
 

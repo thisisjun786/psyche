@@ -23,7 +23,7 @@ The four server restart tests in `crates/seat-pg/tests/server.rs` need the priva
 
 The archive runs on macOS and ARM64 Linux only when [its workflow](../../.github/workflows/archive.yml) does: every week, and for a pull request that changes how it is built. No release publishes it yet.
 
-## Larnax
+## Themis
 
 The workspace runs the method library, `crates/method/tests/layers.rs` and `crates/method/tests/shipped.rs`. No test here parses every field of a kit manifest or scenario ([#353](https://github.com/thisisjun786/psyche/issues/353)).
 
@@ -31,7 +31,7 @@ The workspace runs the method library, `crates/method/tests/layers.rs` and `crat
 
 The offline model test in `crates/embed/tests/offline.rs` and the ignored test in `apps/psyche-core/tests/recall_models.rs` require both default models in `PSYCHE_EMBED_CACHE`. CI does not download them.
 
-## RIYA
+## Rhea
 
 Two ignored tests write one entry to the login keychain of a Mac and remove it. CI has no macOS job. Linux runs the same conversation test with a script in place of `secret-tool`, not against a real Secret Service. On a Mac with an unlocked login keychain, run:
 

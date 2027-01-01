@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-# RIYA
+# Rhea
 
-RIYA is Psyche’s built-in model gateway.
+Rhea, called RIYA until [Brand v1.2](../docs/decisions/0013-twelve-modules-three-axes-four-layers.md#the-names), is Psyche’s built-in model gateway.
+Settings, key references and addresses keep the old name.
 It runs inside [`psys-model`](../crates/model/README.md) at the model Outlet used by Icarus.
-The core selects a model, endpoint and account. RIYA sends one request
+The core selects a model, endpoint and account. Rhea sends one request
 to that endpoint with the selected account's key. It never follows redirects,
 selects an alternative or retries on its own. Only the core decides whether
 to try again or stop.
@@ -29,7 +30,7 @@ export RIYA_ACCOUNT=research
 psyche run --model deepseek-flash-latest --effort high "Say hello."
 ```
 
-RIYA uses the entry named by `RIYA_ACCOUNT` when `ICARUS_API_KEY` is unset.
+Rhea uses the entry named by `RIYA_ACCOUNT` when `ICARUS_API_KEY` is unset.
 A set value always wins, and nothing replaces it if it fails.
 
 A Gemini API key works through Google's OpenAI-compatible endpoint:
@@ -42,12 +43,12 @@ export ICARUS_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
 export RIYA_ACCOUNT=gemini
 ```
 
-RIYA sends `--effort` as `reasoning_effort` and returns the thought signature of each
+Rhea sends `--effort` as `reasoning_effort` and returns the thought signature of each
 tool call, which Gemini requires. This route is tested against a local server, not yet
 against Google. A Google subscription uses `PSYCHE_GATEWAY=antigravity-subscription`
 instead.
 
-| `ICARUS_API_KEY` | Where RIYA finds the key |
+| `ICARUS_API_KEY` | Where Rhea finds the key |
 | --- | --- |
 | unset | The keychain entry `psyche/RIYA_ACCOUNT` |
 | `RIYA_KEYCHAIN:SERVICE/ACCOUNT` | That keychain entry. The service defaults to `psyche` |
@@ -81,7 +82,7 @@ approve commands that can expose the key. The core does not redact shell output.
 Use HTTPS except for a loopback test server. The journal keeps the Responses
 format. For each attempt the [transport](../crates/model/src/live/transport.rs)
 converts that request to Chat Completions, including tools and structured
-answers. RIYA keeps
+answers. Rhea keeps
 provider reasoning in opaque blocks for replay with the same endpoint,
 account and model. It never displays those blocks as answer text. Unsupported
 history, such as encrypted Responses reasoning, fails before dispatch.
@@ -90,7 +91,7 @@ in the response stops the call.
 
 For any other endpoint compatible with OpenAI Responses or Anthropic Messages,
 set `PSYCHE_GATEWAY=external` (the default), its `ICARUS_BASE_URL` and its own
-`ICARUS_API_KEY`. This mode rejects RIYA key references. A failed request leaves the
+`ICARUS_API_KEY`. This mode rejects Rhea key references. A failed request leaves the
 selected mode unchanged.
 
 `PSYCHE_GATEWAY=omp-pass` and `PSYCHE_GATEWAY=coralbricks` select one of two optional services by
@@ -399,7 +400,7 @@ The worker never sends hub traffic through a proxy from its environment. The
 
 ## Register a model
 
-A host can register each model once. RIYA then tries its options with short
+A host can register each model once. Rhea then tries its options with short
 requests and refuses every option that did not really work, before sending. A
 newer client or another endpoint marks the result as stale and warns, while
 calls continue. It tries again only on request. See
@@ -408,7 +409,7 @@ The `psyche` command does not register models yet.
 
 A product reads its accounts and registered models through
 [one adapter](../crates/model/README.md#show-accounts-and-models). It also offers
-a connection check and a new probe. RIYA knows no jobs for models, so the product
+a connection check and a new probe. Rhea knows no jobs for models, so the product
 picks them and decides whether to show any settings. `psyche accounts` uses the
 same adapter.
 

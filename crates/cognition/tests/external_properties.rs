@@ -137,6 +137,44 @@ fn standing(rows: &[Record]) -> Vec<(String, String, i64)> {
         .collect()
 }
 
+/// The words that stand although a version of a later time no longer has them.
+fn revived(edits: &[Edit], turns: &[bool]) -> Vec<String> {
+    let seat = seat();
+    let originals = Originals::new(Arc::new(seat.clone()));
+    let versions = versions(1, edits);
+    for version in mixed(versions.clone(), turns) {
+        assert!(promote(&originals, &version));
+    }
+    let mut revived = vec![];
+    for (text, space, from) in standing(&seat.rows(NAME, &owner())) {
+        for version in versions.iter().flatten().filter(|v| v.at.0 as i64 > from) {
+            let replaced = version.facts.iter().filter_map(|f| f.replaces.as_ref());
+            if replaced.chain(&version.ended).any(|gone| *gone == text) {
+                let at = version.at;
+                revived.push(format!("{text:?} of {space} at {from} was over at {at:?}"));
+            }
+        }
+    }
+    revived
+}
+
+/// The slower space saw the words end, and then come back. Before it told of their return, the
+/// faster one saw them end again, when none of them stood any more.
+#[test]
+fn words_that_end_while_none_of_them_stands_stay_over() {
+    let has = |words: &[usize]| words.iter().copied().collect::<BTreeSet<_>>();
+    // The last version has nothing in their place, or other words.
+    for last in [(has(&[]), false), (has(&[1]), true)] {
+        let edits = [
+            (has(&[0]), [true, true], false),
+            (has(&[]), [false, true], false),
+            (has(&[0]), [false, true], false),
+            (last.0, [true, false], last.1),
+        ];
+        assert_eq!(revived(&edits, &[false, false]), Vec::<String>::new());
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
 
@@ -147,19 +185,8 @@ proptest! {
         edits in edits(),
         turns in vec(any::<bool>(), 0..14),
     ) {
-        let seat = seat();
-        let originals = Originals::new(Arc::new(seat.clone()));
-        let versions = versions(1, &edits);
-        for version in mixed(versions.clone(), &turns) {
-            prop_assert!(promote(&originals, &version));
-        }
-        for (text, space, from) in standing(&seat.rows(NAME, &owner())) {
-            for version in versions.iter().flatten().filter(|v| v.at.0 as i64 > from) {
-                let replaced = version.facts.iter().filter_map(|f| f.replaces.as_ref());
-                let over = replaced.chain(&version.ended).any(|gone| *gone == text);
-                prop_assert!(!over, "{text:?} of {space} at {from} was over at {:?}", version.at);
-            }
-        }
+        let revived = revived(&edits, &turns);
+        prop_assert!(revived.is_empty(), "{revived:?}");
     }
 
     /// A process that lives long knows what came one by one. One that starts anew reads it all.

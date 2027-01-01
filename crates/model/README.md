@@ -6,7 +6,7 @@ a durable budget and answers judgments. [psys-outlets](../outlets/README.md)
 holds the parts that need no provider: journal replay, encoding and usage.
 Icarus uses only those and never this crate. `Gateway` implements the [model Outlet](../outlets/src/model.rs).
 Set `PSYCHE_GATEWAY=RIYA` to send Responses requests through
-[RIYA](../../model-gateway/README.md) to a Chat Completions provider.
+[Rhea](../../model-gateway/README.md) to a Chat Completions provider.
 The default `external` mode sends Messages or Responses to a separate gateway.
 
 A host can also choose a connection itself with `Gateway::open_connection`.
@@ -279,10 +279,10 @@ adapter.connect("example", registration, Arc::new(gateway))?;
 ## Gateway security
 
 Use HTTPS for a gateway on another computer. External mode allows HTTP and sends
-both the API key and the entire request unencrypted. RIYA accepts HTTP only on
+both the API key and the entire request unencrypted. Rhea accepts HTTP only on
 loopback and takes an absolute `RIYA_FILE:` or a `RIYA_KEYCHAIN:` reference in
 `ICARUS_API_KEY`. Without one it reads the keychain entry for `RIYA_ACCOUNT`.
-RIYA alone sends the provider key. A host reads a keychain key through
+Rhea alone sends the provider key. A host reads a keychain key through
 `keychain::Entry` before it opens a session, only to redact it from error texts.
 Loopback addresses and `localhost` bypass proxies. Other hosts follow system proxy settings, including
 `NO_PROXY`. The client never follows redirects.
@@ -319,8 +319,8 @@ behind its `requests` feature.
    Set `ICARUS_BASE_URL` (with or without a final `/v1`) and `ICARUS_API_KEY`.
    In external mode the Messages encoder puts affinity in request metadata.
    For Responses the transport carries affinity in headers.
-   For RIYA, set `RIYA_ACCOUNT` to the public label for the selected key.
-   RIYA keeps affinity local and authenticates with the provider key.
+   For Rhea, set `RIYA_ACCOUNT` to the public label for the selected key.
+   Rhea keeps affinity local and authenticates with the provider key.
 3. Use `replay::previous(items, run, request_number).cloned()` with
    `Gateway::with_previous` before `Model::wire`. Pass `None` on reset.
    The Messages encoder verifies the prior receipt against the unmarked

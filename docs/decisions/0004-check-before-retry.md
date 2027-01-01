@@ -1,6 +1,6 @@
 # 0004. An unknown outcome is checked before it is repeated
 
-**Accepted** · [Decision index](README.md)
+**Accepted** · Covers external acts such as payments and sent messages, and never local tests or builds ([0010](0010-protect-the-act-not-the-tool.md)) · [Decision index](README.md)
 
 ## The choice
 

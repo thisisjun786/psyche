@@ -41,7 +41,7 @@ looks up its quote, and `grounded` says whether it was found. Open
 disagreements stay in `disputes`.
 
 What a space concludes is a proposal. Running tools belongs to Icarus, fixed
-procedures to Larnax, times to the core's scheduler, and goals, permission and
+procedures to Themis, times to the core's scheduler, and goals, permission and
 the final word to the core. `Advice::of` reads nothing from a fictional space.
 
 `space::alone` asks one model with all of the evidence, so that a core can

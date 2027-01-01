@@ -207,6 +207,27 @@ impl State {
         later.then_some(*from)
     }
 
+    /// The claims that are over because this version no longer has these words. If none of them
+    /// stands, the last one is named again, unless a later moment is known already. Otherwise a
+    /// slower space could tell of a moment in between and the words would hold again.
+    fn over(&self, version: &Version, text: &str, before: u64) -> Vec<u64> {
+        let said = self.said(&version.root.id, text).iter().copied();
+        let said: Vec<_> = said.filter(|seq| *seq < before).collect();
+        let (newer, mut old): (Vec<_>, Vec<_>) =
+            (said.iter().copied()).partition(|seq| self.newer(*seq, version).is_some());
+        let last = old.last().copied();
+        old.retain(|seq| !self.replaced.contains_key(seq));
+        if !old.is_empty() || !newer.is_empty() {
+            return old;
+        }
+        let verdicts = said.iter().filter_map(|seq| self.replaced.get(seq));
+        let mut later = verdicts
+            .flat_map(BTreeMap::values)
+            .filter_map(|verdict| self.seen.get(&number(&verdict.later.id)?));
+        let known = later.any(|(_, since)| *since >= moment(version.at));
+        last.filter(|_| !known).into_iter().collect()
+    }
+
     /// What a faster space already saw in the place of these words. This slower one then tells
     /// history and not what holds now.
     fn overtaken(&self, version: &Version, own: u64, texts: &[&str]) -> Option<Verdict> {
@@ -487,10 +508,8 @@ impl Originals {
             });
         }
         for quote in &version.ended {
-            let old: Vec<_> = (state.standing(&version.root.id, quote))
-                .filter(|old| state.newer(*old, version).is_none())
-                .map(record)
-                .collect();
+            let old = state.over(version, quote, u64::MAX);
+            let old: Vec<_> = old.into_iter().map(record).collect();
             if old.is_empty() {
                 continue;
             }
@@ -536,9 +555,10 @@ impl Originals {
                         ..verdict
                     })?;
                 }
-                let old = texts.into_iter();
-                let old = old.flat_map(|text| state.standing(&version.root.id, text));
-                let old = old.filter(|old| old < seq && state.newer(*old, version).is_none());
+                let same = state.standing(&version.root.id, &claim.text);
+                let same = same.filter(|old| old < seq && state.newer(*old, version).is_none());
+                let old = old.map(|old| state.over(version, old, *seq));
+                let old = old.into_iter().flatten().chain(same);
                 earlier.extend(old.map(|old| (record(old), Why::Changed)));
             } else {
                 let old = claim.derived_from.iter().cloned();

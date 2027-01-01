@@ -1,6 +1,6 @@
 # Service reviews
 
-> [Larnax](../README.md)
+> [Themis](../README.md)
 
 Keep one record for each proposed action on an outside service. These reviews document inherited host integrations. A record holds what [Evidence for each service](../README.md#evidence-for-each-service) asks for. A review grants no access. The host decides what runs within the limits of the [manifest](../kits/README.md#the-manifest).
 

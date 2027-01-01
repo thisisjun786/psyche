@@ -110,17 +110,17 @@ OPTIONS for chat, run and rpc:
   --name NAME                  Set the session name
   --instructions TEXT          Replace the default instructions
   --append-instructions TEXT   Append instructions in order (repeatable)
-  --skill NAME                 Request a Larnax skill by name (repeatable)
+  --skill NAME                 Request a Themis skill by name (repeatable)
   --mode default|plan          Set the session mode between turns (plan is read-only)
   --unconfined                 Run approved shell commands without the sandbox and
                                let file tools use any path. Approves nothing itself
 
-PIERIA is the host: Psyche Core fills its Core Slot and Icarus runs sessions. A Plug
+PIERIA is the kernel: Psyche Core fills its Core Slot and Icarus runs sessions. A Plug
 adds behavior at a named Outlet.
 MOIRAI is the agent engines: Lachesis supplies instructions, Atropos recalls
 memories and Clotho simulates daily life.
-GAIA is the foundation engines: Mnemosyne handles storage, Larnax selects methods
-and RIYA is the built-in model gateway.
+GAIA is the foundation engines: Mnemosyne handles storage, Themis selects methods
+and Rhea is the built-in model gateway.
 
 Optional engines for chat and run:
   --engines NAME[,NAME...]     Select from lachesis, atropos and clotho

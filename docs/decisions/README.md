@@ -2,27 +2,28 @@
 
 [Documentation map](../README.md)
 
-This folder holds only constitutional boundary decisions (safety, balance between safety and ordinary use, withdrawal, core/product ownership, contract versioning, licensing). Feature specs and implementation criteria live in `.design-map/map.json`, crate READMEs, and issues. Product-specific LINA records live in LINA's repository.
+This folder holds only constitutional boundary decisions (safety, balance between safety and ordinary use, keeping and deleting records, core/product ownership, contract versioning, licensing). Feature specs and implementation criteria live in `.design-map/map.json`, crate READMEs, and issues. Product-specific LINA records live in LINA's repository.
 
 | Record | Decision | Status |
 | --- | --- | --- |
-| [0001](0001-forget-originals-keep-later-understanding.md) | Forgetting removes the original and its direct copies, and does not rewind what followed | Accepted |
+| [0001](0001-forget-originals-keep-later-understanding.md) | Originals are kept, and the model tidies up with plain deletion tools | Accepted, rewritten 2027-01-01. Today's code is stricter |
 | [0002](0002-approve-the-exact-act.md) | Approval covers one exact act, and preparation needs none | Accepted |
 | [0003](0003-core-proves-completion.md) | A result is done when the core has checked its evidence | Accepted |
 | [0004](0004-check-before-retry.md) | An unknown outcome is checked before it is repeated | Accepted |
-| [0005](0005-psyche-proposes-core-commits.md) | Psyche proposes, the core commits, and foundation engines keep what lasts | Accepted, partly built. Ownership of feelings and World superseded by 0012 |
-| [0006](0006-lina-is-built-on-psyche.md) | Psyche sets the rules of a core and brings one, and LINA is a product built on them | Accepted, partly built. Licence superseded by 0009, several computers by 0011, shared rooms amended by 0012 |
-| [0007](0007-release-number-names-the-contract.md) | A release number says which contract it keeps, and counts releases | Accepted, not built |
+| [0005](0005-psyche-proposes-core-commits.md) | Psyche proposes, the core commits, and foundation engines keep what lasts | Accepted, partly built. Ownership of feelings and World superseded by 0012, the list of engines by 0013 |
+| [0006](0006-lina-is-built-on-psyche.md) | Psyche sets the rules of a core and brings one, and LINA is a product built on them | Accepted, partly built. Licence superseded by 0009, several computers by 0011, shared rooms amended by 0012, steps of a goal by 0013 |
+| [0007](0007-release-number-names-the-contract.md) | A release number says which contract it keeps, and counts releases | Accepted, not built. `packs:` added as an example by 0013 |
 | [0008](0008-licence-boundary.md) | The core slot is MIT and Psyche Core is source-available | Superseded by 0009 |
 | [0009](0009-agpl-dual-license-and-cla.md) | All of Psyche is AGPL-3.0-only with a commercial licence, and contributors sign a CLA | Accepted |
 | [0010](0010-protect-the-act-not-the-tool.md) | Protect the one harmful act, and leave the tool and ordinary work alone | Accepted, partly built |
-| [0011](0011-one-hub-many-workers.md) | Psyche runs on several servers through one hub and outbound workers | Accepted, partly built |
-| [0012](0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md) | Atropos knows, Lachesis acts, Clotho is the living field, and one ledger keeps all three. Names of Brand v1.1 | Final and locked, partly built |
+| [0011](0011-one-hub-many-workers.md) | Psyche runs on several servers through one hub and outbound workers | Accepted, partly built. Owners named by 0013 |
+| [0012](0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md) | Atropos knows, Lachesis acts, Clotho is the living field, and one ledger keeps all three. Names of Brand v1.1 | Final and locked, partly built. Axes and module names superseded by 0013 |
+| [0013](0013-twelve-modules-three-axes-four-layers.md) | One kernel, two engines and twelve modules, and each module is replaced by itself. Names of Brand v1.2 | Accepted, partly built |
 
 ## Reading the safety records
 
-Record 0010 closes the safety floor at three items, turns automatic masking off by default and gives ordinary use equal weight. Records 0001–0005 define the quiet engineering floor every agent takes for granted. They are not the product's identity, selling point, or frontline prompt stance. The core enforces these boundaries underneath, so engine design, prompts, and product framing center on capable, natural agency and never turn guardrails or refusal into the agent's character.
+Record 0010 closes the safety floor at three items, turns automatic masking off by default, gives ordinary use equal weight and rejects constraints that the owner did not ask for. Record 0001 keeps originals without an expiry date. Records 0002–0005 define the quiet engineering floor every agent takes for granted. They are not the product's identity, selling point, or frontline prompt stance. The core enforces these boundaries underneath, so engine design, prompts, and product framing center on capable, natural agency and never turn guardrails or refusal into the agent's character.
 
 ## Adding a record
 
-Add a record only for durable boundary choices (safety, balance between safety and ordinary use, withdrawal, core/product ownership, contract versioning, licensing) that would be costly to reverse later. Keep feature specs and implementation criteria in `.design-map/map.json`, crate READMEs, and issues.
+Add a record only for durable boundary choices (safety, balance between safety and ordinary use, keeping and deleting records, core/product ownership, contract versioning, licensing) that would be costly to reverse later. Keep feature specs and implementation criteria in `.design-map/map.json`, crate READMEs, and issues.

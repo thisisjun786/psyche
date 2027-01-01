@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Hub and workers
 
-`psys-fleet` lets a product use several computers. One **hub** decides who holds
+`psys-fleet` is the core of **Phoebe**, the module that joins computers. It lets a product use several of them. One **hub** decides who holds
 which job. Each **worker** opens the connection to the hub, takes one job at a
 time per slot and hands back results ([0011](../../docs/decisions/0011-one-hub-many-workers.md)).
 The crate depends on no other Psyche package, and any core can use it.

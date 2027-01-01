@@ -264,28 +264,33 @@ def channel_misuses(path: str, text: str) -> list[tuple[int, str]]:
 
 
 MODULES = "docs/development/modules.md"
-TERMS = ("Icarus", "Pieria", "Moirai", "Cradle", "Mnemosyne", "Larnax", "RIYA", "Core Slot", "Outlet", "Plug")
-# Brand v1.1 (docs/decisions/0012). TERMS keeps the names the code still uses.
+TERMS = ("Icarus", "Pieria", "Moirai", "Cradle", "Mnemosyne", "Themis", "Rhea", "Core Slot", "Outlet", "Plug")
+# Brand v1.2 (docs/decisions/0013). TERMS keeps the group names and the one that stored records still use.
 BRAND = ("Gaia", "Clotho", "Lachesis", "Atropos")
+# The modules that v1.2 added, and the line that counts all of them.
+SYSTEM = ("Daedalus", "Theia", "Phoebe", "Tethys", "1 Kernel · 2 Engines · 12 Modules")
 GUIDES = {
-    "README.md": TERMS + BRAND,
-    MODULES: TERMS + BRAND,
-    # The help names the engines as v1.1 does and keeps the old names only as typed values.
+    "README.md": TERMS + BRAND + SYSTEM,
+    MODULES: TERMS + BRAND + SYSTEM,
+    # The help names the modules as v1.2 does and keeps the old names only as typed values.
     "apps/psyche-core/src/cli.rs": tuple(t for t in TERMS if t not in ("Pieria", "Moirai", "Cradle")) + BRAND[1:],
     "apps/psyche-core/README.md": TERMS + BRAND[1:],
-    "model-gateway/README.md": ("RIYA",),
-    "crates/model/README.md": ("RIYA", "Outlet"),
+    "model-gateway/README.md": ("Rhea",),
+    "crates/model/README.md": ("Rhea", "Outlet"),
     "crates/runtime/README.md": ("Icarus",),
     "crates/behavior/README.md": ("Lachesis", "Pieria", "Outlet", "Plug"),
     "crates/cognition/README.md": ("Atropos", "Moirai"),
     "crates/world/README.md": ("Clotho",),
     "crates/storage/README.md": ("Mnemosyne",),
-    "crates/method/README.md": ("Larnax",),
-    "crates/mock-gateway/README.md": ("RIYA",),
+    "crates/method/README.md": ("Themis",),
+    "crates/mock-gateway/README.md": ("Rhea",),
+    "crates/surface/README.md": ("Theia",),
+    "crates/fleet/README.md": ("Phoebe",),
+    "crates/backend/README.md": ("Tethys",),
     "crates/contract/README.md": ("Core Slot",),
     "crates/outlets/README.md": ("Core Slot", "Outlet", "Plug"),
 }
-# `/riya/v1/` is the address of the hub's model relay.
+# Rhea was RIYA. The address `/riya/v1/` of the hub's model relay, the setting RIYA and map IDs keep the old name.
 RETIRED = re.compile(r"\b(?:agent-engine|behavior-engine|cognition-engine|world-engine|storage-engine|method-engine|toolbox|riya(?!/v1/))\b", re.I)
 
 
@@ -298,7 +303,7 @@ def package_errors(root: Path, text: str) -> list[str]:
     """Check the module map against Cargo, engine ownership and the project licence."""
     workspace = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]
     engines = json.loads((root / ".design-map/map.json").read_text(encoding="utf-8"))["engines"]
-    labels = {"core-slot": "Core Slot", "psyche-core": "Psyche Core", "riya": "RIYA",
+    labels = {"core-slot": "Core Slot", "psyche-core": "Psyche Core", "riya": "Rhea", "larnax": "Themis",
               "cradle": "Clotho", "pieria": "Lachesis", "moirai": "Atropos"}
     expected = Counter()
     errors = []
@@ -374,7 +379,7 @@ def check(root: Path) -> list[str]:
                 if not re.search(rf"\b{term}\b", text):
                     errors.append(f"{path}: missing official term {term}")
             for match in RETIRED.finditer(text):
-                # `psyche-system` exports RIYA as a module, and Rust writes modules in lower case.
+                # `psyche-system` exports Rhea as the module `riya`, and Rust writes modules in lower case.
                 if match[0] != "RIYA" and text[max(match.start() - 1, 0):match.end() + 1] != "`riya`":
                     errors.append(f"{path}: use the official engine name in place of {match[0]!r}")
         if path == MODULES:

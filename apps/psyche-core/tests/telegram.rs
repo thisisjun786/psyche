@@ -110,6 +110,8 @@ struct Shared {
     next: AtomicI64,
     /// Whether one message was already sent back with 429.
     refused: AtomicBool,
+    /// Drop one reply after reading and recording the entire request.
+    cut_next: Mutex<Option<&'static str>>,
     /// What happens to the next reports. Without an entry they arrive.
     fates: Mutex<Vec<Fate>>,
     /// The content behind each file ID.
@@ -239,6 +241,15 @@ impl Shared {
         let kept = call.clone();
         self.seen.lock().unwrap().calls.push((method.into(), kept));
         self.changed.notify_all();
+        if self
+            .cut_next
+            .lock()
+            .unwrap()
+            .take_if(|next| *next == method)
+            .is_some()
+        {
+            return (CUT, Value::Null);
+        }
         assert!(text.encode_utf16().count() <= 4096 || styled);
         if styled && text.contains("unparsable") {
             let refused = json!({"ok": false, "error_code": 400,
@@ -937,4 +948,111 @@ fn a_session_of_another_folder_resumes_from_a_relative_home() {
     telegram.text(after, "deep/other");
     psyche.stop();
     assert!(!root.path().join("deep/home").exists());
+}
+
+#[test]
+fn a_lost_reply_never_repeats_a_message_and_survives_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let telegram = Telegram::new();
+    let model = model(|request| {
+        if last(request).contains("what did you say") {
+            assert!(request["input"].to_string().contains("three apricots"));
+            says("still in the session")
+        } else {
+            says("three apricots")
+        }
+    });
+    for (input, expected) in [
+        ("count", "three apricots"),
+        ("/help", "Send a message to start"),
+    ] {
+        let after = telegram.calls().len();
+        let psyche = Psyche::start(root.path(), &telegram, &model);
+        *telegram.shared.cut_next.lock().unwrap() = Some("sendMessage");
+        telegram.write(OWNER, &private(), input);
+        let (after, _) = telegram.text(after, expected);
+        // A later message in the same outbox waits for any retry.
+        if input == "count" {
+            telegram.write(OWNER, &private(), "/status");
+            telegram.text(after, "Session:");
+        }
+        psyche.stop();
+        let copies = telegram
+            .calls()
+            .iter()
+            .filter(|(method, call)| {
+                method == "sendMessage"
+                    && call["text"].as_str().is_some_and(|s| s.contains(expected))
+            })
+            .count();
+        assert_eq!(copies, 1);
+        assert_eq!(
+            telegram
+                .all_text()
+                .matches("could not confirm delivery")
+                .count(),
+            1
+        );
+    }
+    let after = telegram.calls().len();
+    let psyche = Psyche::start(root.path(), &telegram, &model);
+    telegram.write(OWNER, &private(), "what did you say");
+    telegram.text(after, "still in the session");
+    psyche.stop();
+    assert_eq!(
+        telegram
+            .all_text()
+            .matches("could not confirm delivery")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn a_crash_after_saving_the_batch_delivers_41_to_43_once() {
+    const CHILD: &str = "PSYCHE_TEST_SAVE_TELEGRAM_BATCH";
+    if let Some(folder) = std::env::var_os(CHILD) {
+        let mut state = psys_channel_telegram::state::State::open(Path::new(&folder)).unwrap();
+        state.serve(12345);
+        let batch = [(41, "/help"), (42, "/stop"), (43, "/sethome")].map(|(id, text)| {
+            json!({"update_id": id, "message": {"chat": private()["chat"], "from": {"id": OWNER}, "text": text}})
+        });
+        state.received(batch.to_vec()).unwrap();
+        // Exit before dispatch, without unwinding the gateway or releasing its lock by hand.
+        std::process::exit(0);
+    }
+    let root = tempfile::tempdir().unwrap();
+    let telegram = Telegram::new();
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "a_crash_after_saving_the_batch_delivers_41_to_43_once",
+        ])
+        .env(CHILD, root.path().join("home/telegram"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let model = model(|_| panic!("commands need no model"));
+    for _ in 0..2 {
+        let after = telegram.calls().len();
+        let psyche = Psyche::start(root.path(), &telegram, &model);
+        telegram.write(OWNER, &private(), "/status");
+        telegram.text(after, "Session:");
+        psyche.stop();
+        let replies: Vec<_> = telegram
+            .calls()
+            .into_iter()
+            .filter(|(method, _)| method == "sendMessage")
+            .map(|(_, call)| call["text"].as_str().unwrap().to_owned())
+            .filter(|text| !text.starts_with("Session:"))
+            .collect();
+        assert_eq!(replies.len(), 3, "{replies:?}");
+        for (reply, expected) in replies.iter().zip([
+            "Send a message to start",
+            "Nothing is running",
+            "This is now the home chat",
+        ]) {
+            assert!(reply.contains(expected), "{reply}");
+        }
+    }
 }

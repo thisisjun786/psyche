@@ -13,6 +13,8 @@ categories = ["artificial-intelligence", "database"]
 publish = true
 
 [dependencies]
+base64 = "0.23.1"
+futures-util = "0.3.31"
 psys-types.workspace = true
 psys-outlets = { workspace = true, features = ["projections", "rows"] }
 psys-storage.workspace = true

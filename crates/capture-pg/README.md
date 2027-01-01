@@ -20,9 +20,9 @@ and one person, and every agent of that person reads the same originals.
   its own. Add a span, an app or a site to search many years quickly.
 - **Long text** is compressed by PostgreSQL itself (TOAST).
 - **Deleting** removes the rows. One row holds all there is of an original, so a plain
-  `DELETE FROM psyche_capture.originals` does the same. The bytes of its files stay in
-  the large-file store, because something else can name them too, and later backups
-  leave them out.
+  `DELETE FROM psyche_capture.originals` does the same. Later
+  backups leave its files out, and one that nothing else names is removed from the
+  large-file store [after a week](../storage/README.md#large-files).
 
 A backup holds the tables as soon as they have a row, and a restore brings them back
 with their files.

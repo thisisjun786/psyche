@@ -1,7 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use super::{Forge, Locked, Scratch, View, clone, diff, git, history::oid, name, path, publish};
+use super::{
+    Forge, Locked, Scratch, View, clone, diff, git,
+    history::oid,
+    large::{Large, Staged},
+    name, path,
+    pointer::Pointer,
+    publish,
+};
 use crate::recovery::{Error, Result};
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+};
+use tokio::io::AsyncWriteExt as _;
 use tokio_postgres::Client;
 use uuid::Uuid;
 
@@ -60,6 +72,16 @@ impl Worktree {
         self.tmp.0.join("work")
     }
 
+    fn staged(&self) -> Staged {
+        Staged(self.tmp.0.join("large"))
+    }
+
+    /// Git gets a pointer for a file of this size.
+    fn large(&self, size: u64) -> bool {
+        let large = self.forge.large.as_ref();
+        large.is_some_and(|large| size > large.threshold.bytes())
+    }
+
     fn check(&self, guard: &Locked) -> Result<()> {
         if guard.blocked != self.blocked {
             return Err(Error::Ledger);
@@ -99,6 +121,11 @@ impl Worktree {
         }
         for row in roots {
             guard.bind(seat, row.try_get(0)?, bytes)?;
+            if self.large(bytes.len() as u64) {
+                // The history holds only this, and it goes the same way.
+                let pointer = Pointer::own(&crate::recovery::digest(bytes), bytes.len() as u64);
+                guard.bind(seat, row.try_get(0)?, pointer.text().as_bytes())?;
+            }
         }
         self.save(file_name, bytes, &guard)
     }
@@ -108,28 +135,121 @@ impl Worktree {
         if guard.blocked.contains(bytes) {
             return Err(Error::Ledger);
         }
-        let work = self.work();
-        let dest = work.join(file_name);
+        if self.large(bytes.len() as u64) {
+            return self.point(file_name, bytes, guard);
+        }
+        self.place(file_name, bytes)
+    }
+
+    fn place(&self, file_name: &str, bytes: &[u8]) -> Result<()> {
+        let dest = self.work().join(file_name);
         fs::create_dir_all(dest.parent().unwrap())?;
         fs::write(dest, bytes)?;
         Ok(())
     }
 
-    pub fn read(&self, file_name: &str) -> Result<Vec<u8>> {
+    /// Write independent content from a file of any size, without holding it in
+    /// memory.
+    pub fn write_file(&self, file_name: &str, source: &Path) -> Result<()> {
+        let source = fs::File::open(source)?;
+        let guard = self.lock()?;
         file(file_name)?;
-        let _guard = self.lock()?;
-        Ok(fs::read(self.work().join(file_name))?)
+        if !self.large(source.metadata()?.len()) {
+            let mut bytes = Vec::new();
+            (&source).read_to_end(&mut bytes)?;
+            return self.save(file_name, &bytes, &guard);
+        }
+        self.point(file_name, source, &guard)
     }
 
-    pub fn show(&self, commit: &str, file_name: &str) -> Result<Vec<u8>> {
+    /// Keep the bytes beside the worktree and put a pointer in their place. Both
+    /// the whole content and its pointer can have been withdrawn.
+    fn point(&self, file_name: &str, bytes: impl Read, guard: &Locked) -> Result<()> {
+        let staged = self.staged();
+        let pointer = staged.add(bytes)?;
+        let (sha256, size) = pointer.stored().ok_or_else(super::invalid)?;
+        let kept = staged.0.join(sha256.to_string());
+        let mut start = Vec::new();
+        fs::File::open(&kept)?.take(64).read_to_end(&mut start)?;
+        let text = pointer.text();
+        if guard.blocked.is(&start, size, sha256) || guard.blocked.contains(text.as_bytes()) {
+            fs::remove_file(kept)?;
+            return Err(Error::Ledger);
+        }
+        self.place(file_name, text.as_bytes())
+    }
+
+    /// The content of a file, also of one that Git only points to.
+    pub async fn read(&self, file_name: &str) -> Result<Vec<u8>> {
+        file(file_name)?;
+        let bytes = {
+            let _guard = self.lock()?;
+            fs::read(self.work().join(file_name))?
+        };
+        self.follow(bytes).await
+    }
+
+    /// As [`Self::read`], into a file and piece by piece.
+    pub async fn read_into(&self, file_name: &str, out: &mut tokio::fs::File) -> Result<()> {
+        file(file_name)?;
+        // A long copy must not keep a withdrawal waiting for the ledger.
+        drop(self.lock()?);
+        let source = self.work().join(file_name);
+        if fs::metadata(&source)?.len() <= super::pointer::LONGEST
+            && let Some((large, pointer)) = self.pointer(&fs::read(&source)?)
+        {
+            return self.fetch(large, &pointer, out).await;
+        }
+        tokio::io::copy(&mut tokio::fs::File::open(source).await?, out).await?;
+        out.flush().await?;
+        Ok(())
+    }
+
+    pub async fn show(&self, commit: &str, file_name: &str) -> Result<Vec<u8>> {
         file(file_name)?;
         oid(commit.as_bytes())?;
-        let _guard = self.lock()?;
-        git(
-            &self.work(),
-            &["show", &format!("{commit}:{file_name}")],
-            b"",
-        )
+        let bytes = {
+            let _guard = self.lock()?;
+            git(
+                &self.work(),
+                &["show", &format!("{commit}:{file_name}")],
+                b"",
+            )?
+        };
+        self.follow(bytes).await
+    }
+
+    fn pointer(&self, bytes: &[u8]) -> Option<(&Large, Pointer)> {
+        let pointer = Pointer::parse(bytes).filter(|pointer| pointer.stored().is_some())?;
+        Some((self.forge.large.as_ref()?, pointer))
+    }
+
+    /// The bytes behind a pointer, or the same bytes if they are none.
+    async fn follow(&self, bytes: Vec<u8>) -> Result<Vec<u8>> {
+        let Some((large, pointer)) = self.pointer(&bytes) else {
+            return Ok(bytes);
+        };
+        let path = self.tmp.0.join(format!("read-{}", Uuid::new_v4()));
+        let mut file = tokio::fs::File::create_new(&path).await?;
+        let found = self.fetch(large, &pointer, &mut file).await;
+        let bytes = found.and_then(|()| Ok(fs::read(&path)?));
+        fs::remove_file(path)?;
+        bytes
+    }
+
+    /// What this worktree wrote has not reached the store before a push.
+    async fn fetch(
+        &self,
+        large: &Large,
+        pointer: &Pointer,
+        out: &mut tokio::fs::File,
+    ) -> Result<()> {
+        let Some(staged) = self.staged().open(pointer)? else {
+            return large.read(pointer, out).await;
+        };
+        tokio::io::copy(&mut tokio::fs::File::from_std(staged), out).await?;
+        out.flush().await?;
+        Ok(())
     }
 
     pub fn diff(&self, base: &str, head: &str) -> Result<String> {
@@ -216,11 +336,20 @@ impl Worktree {
             ],
             b"",
         )?;
+        if let Some(large) = &self.forge.large {
+            // A long upload must not keep a transaction open.
+            large.bring(&dest, &self.staged()).await?;
+        }
         let tx = db.transaction().await?;
+        let lock = "SELECT FROM psyche_forge.repositories WHERE name=$1 FOR UPDATE";
+        tx.execute(lock, &[&self.repo]).await?;
+        self.forge.hold(&self.repo, &dest).await?;
         publish(&tx, old, next, &dest, rewritten).await?;
         #[cfg(unix)]
         self.forge.note(&tx, &self.repo, old).await?;
         tx.commit().await?;
+        // The push is out. A row too many only keeps an object for longer.
+        let _ = self.forge.settle(db, &self.repo).await;
         Ok(())
     }
 }

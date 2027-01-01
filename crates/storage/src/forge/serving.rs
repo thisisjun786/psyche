@@ -42,7 +42,7 @@ pub type Admit =
 /// A fetch names the commits it wants and has. Git's own server stops here too.
 const FETCH: usize = 10 * 1024 * 1024;
 /// A single file through the plain routes. Git takes larger ones.
-const FILE: usize = 100 * 1024 * 1024;
+const FILE: usize = super::files::MOST as usize;
 /// The orders of a push come before its pack, and there is one.
 const ORDERS: usize = 16 * 1024;
 /// A push of which nothing more comes for this long is given up.

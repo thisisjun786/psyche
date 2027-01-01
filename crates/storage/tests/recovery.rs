@@ -900,6 +900,8 @@ mod forge;
 #[cfg(unix)]
 #[path = "recovery/git_server.rs"]
 mod git_server;
+#[path = "recovery/large_files.rs"]
+mod large_files;
 #[path = "recovery/search.rs"]
 mod search;
 

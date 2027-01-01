@@ -338,6 +338,12 @@ There are four more repositories from the start: `desk` for files you share with
 leave behind, `inbox` for what has no place yet and `research` for long documents. Each version of a research
 document keeps its number and commit, so a memory can name the exact one it came from.
 
+**What research says is remembered.** While a conversation with the `atropos` engine is open, each new version of a document in a
+`research` repository is read in the background with the model that draws memories, and its statements can be recalled
+in every project. A memory names its source, such as `git:research/ferry.md/2@COMMIT`, and `psyche git source` prints
+that exact text. Documents are only ever read: correcting a memory changes nothing in Git, nor does `psyche git unlearn`, which
+forgets what came from one version or, with `--all`, from the document for good.
+
 **An agent** gets the `forge` tool once there are repositories. It opens issues, makes a working folder, pushes a
 branch and takes it through review and merge. In a folder where edits ask nothing, this asks nothing
 either. It cannot change the main branch of a program without a pull request.
@@ -1822,6 +1828,28 @@ wording can escape this check. Only a `forgotten` receipt confirms a removal.
 
 Core records the message numbers of unfinished removals in
 `withdrawals-*.json` beside the sessions. Keep that file with the folder.
+
+#### Where attached files are stored
+
+Without PostgreSQL, attached files stay in the folder of their owner beside the
+conversations. With it, new ones go to one large-file store, and the same file is
+stored once. Files from before remain readable where they are.
+
+The store is the folder `files` in the `data` folder of `PSYCHE_RECOVERY`, or next
+to the sessions folder without that setting. To use an S3-compatible bucket, set:
+
+| Variable | Value |
+| --- | --- |
+| `PSYCHE_LARGE_FILES` | The http(s) address of the bucket, such as `https://storage.example.com/files` |
+| `PSYCHE_LARGE_FILES_KEY_ID`, `PSYCHE_LARGE_FILES_SECRET` | The credentials. Both are required |
+| `PSYCHE_LARGE_FILES_REGION` | `us-east-1` unless set |
+
+Set the same values for conversations and for backup commands. A change of the
+store does not move existing files. To move them, make a backup, set the variables
+and restore it. The restore uploads what the bucket does not have.
+
+Psyche removes a file that nothing has used for seven days, after a backup or,
+without backups, when a conversation opens.
 
 ## Recover a PostgreSQL installation
 

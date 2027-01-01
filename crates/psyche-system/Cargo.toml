@@ -17,6 +17,8 @@ publish = true
 # products that name it under `packs:`.
 pack-coding = ["dep:psys-pack-coding"]
 pack-general = ["dep:psys-pack-general"]
+# Theia for browser pages. It brings a client for the DevTools protocol.
+surface-browser = ["dep:psys-surface-browser"]
 
 [dependencies]
 psys-backend.workspace = true
@@ -42,6 +44,8 @@ psys-permission.workspace = true
 psys-runtime.workspace = true
 psys-session-journal.workspace = true
 psys-storage.workspace = true
+psys-surface.workspace = true
+psys-surface-browser = { workspace = true, optional = true }
 psys-types.workspace = true
 psys-world.workspace = true
 

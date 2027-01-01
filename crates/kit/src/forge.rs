@@ -11,7 +11,7 @@ use std::sync::Arc;
 pub const TOOL: &str = "forge";
 
 /// What changes nothing.
-pub const LOOKS: [&str; 11] = [
+pub const LOOKS: [&str; 12] = [
     "repositories",
     "branches",
     "log",
@@ -23,6 +23,7 @@ pub const LOOKS: [&str; 11] = [
     "pull",
     "diff",
     "versions",
+    "source",
 ];
 /// What changes a repository, an issue or a pull request.
 pub const ACTS: [&str; 15] = [
@@ -68,7 +69,7 @@ pub fn tool() -> Tool {
         schema: Json(
             json!({"type":"object","additionalProperties":false,"required":["do"],"properties":{
                 "do":{"type":"string","enum":names},
-                "repo":text("The repository, for everything but repositories and versions."),
+                "repo":text("The repository, for everything but repositories, versions and source."),
                 "kind":{"type":"string","enum":["code","desk","runs","inbox","research"],"description":"For create."},
                 "number":{"type":"integer","description":"Of the issue or pull request."},
                 "title":text("For open_issue and open_pull."),
@@ -92,6 +93,7 @@ pub fn tool() -> Tool {
                 "state":{"type":"string","enum":["open","closed","merged"]},
                 "card":text("A card of the design map, for open_issue."),
                 "after":{"type":"integer","description":"The last version number you know."},
+                "source":text("For source: the git: name that a memory gives as its source. Opens that exact version of the document."),
                 "limit":{"type":"integer"}
             }})
             .to_string(),

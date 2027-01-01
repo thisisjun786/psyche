@@ -19,6 +19,7 @@ EXPECTED_MODULES = frozenset({
     "assembly-kit",
     "fleet",
     "fleet-postgres",
+    "surface",
     "git-sync",
     "harness",
     "second-core",

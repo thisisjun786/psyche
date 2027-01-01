@@ -174,7 +174,7 @@ mod tests {
         let full = json!({"repo":"app","kind":"code","number":1,"title":"t","body":"b","text":"x",
             "branch":"b","base":"main","closes":[1],"commit":"c","name":"tests","passed":true,
             "detail":"d","approve":true,"note":"n","checks":["tests"],"path":"p","expected":"v",
-            "message":"m","at":"main","folder":"f","state":"open","card":"c","after":1,"limit":2});
+            "message":"m","at":"main","folder":"f","state":"open","card":"c","after":1,"limit":2,"source":"s"});
         let schema: Value = serde_json::from_str(&tool().schema.0).unwrap();
         for name in full.as_object().unwrap().keys() {
             assert!(schema["properties"][name].is_object(), "{name}");

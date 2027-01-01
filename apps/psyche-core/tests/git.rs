@@ -7,6 +7,7 @@ mod rpc;
 #[expect(dead_code)]
 mod support;
 
+use psys_mock_gateway::{MockGateway, Reply, Request};
 use psys_types::Format;
 use rpc::Rpc;
 use serde_json::{Value, json};
@@ -479,11 +480,8 @@ fn a_backup_holds_the_repositories_that_were_there_before_it() {
     let versions = here.ask(json!({"do":"versions"}));
     let revisions = versions.as_array().unwrap();
     assert_eq!(revisions.len(), 2, "{versions}");
-    assert_eq!(revisions[0]["source"]["id"], "git:research/tides.md");
-    assert_ne!(
-        revisions[0]["source"]["revision"],
-        revisions[1]["source"]["revision"]
-    );
+    assert_eq!(revisions[0]["document"], "git:research/tides.md");
+    assert_ne!(revisions[0]["source"], revisions[1]["source"]);
     assert_eq!(revisions[0]["version"]["commit"], first["commit"]);
 
     for folder in ["sets", "state", "ledger"] {
@@ -526,6 +524,238 @@ fn a_backup_holds_the_repositories_that_were_there_before_it() {
     let text = here.git(&["show", "research", "tides.md"]);
     assert_eq!(text, "Ebb and flow");
     assert_eq!(here.ask(json!({"do":"versions"})), versions);
+}
+
+const MONDAY: &str = "The ferry to Lemnos leaves on Monday.";
+const TUESDAY: &str = "The ferry to Lemnos leaves on Tuesday.";
+const FRIDAY: &str = "The ferry to Lemnos leaves on Friday.";
+
+/// Every request to the model by the name of its shape, and `chat` for the conversation.
+type Seen = Arc<Mutex<Vec<(String, Value)>>>;
+
+/// A model that points at each sentence about a ferry when it reads a document, and that saves
+/// a correction when `correct` names the memory. It never says what a document says.
+fn reader(correct: Arc<Mutex<Option<Value>>>) -> (MockGateway, Seen) {
+    let seen = Seen::default();
+    let log = seen.clone();
+    let gateway = MockGateway::answering(move |request: &Request| {
+        let body = &request.body;
+        let name = body["text"]["format"]["name"].as_str().unwrap_or("chat");
+        let call = (name == "chat").then(|| correct.lock().unwrap().take());
+        let text = match name {
+            "moirai_document" => {
+                let input = body["input"].as_array().unwrap().last().unwrap();
+                let input = input["content"][0]["text"].as_str().unwrap();
+                let input: Value = serde_json::from_str(input).unwrap();
+                let text = input["text"].as_str().unwrap();
+                let old = &input["gone_from_it"][0]["number"];
+                let sentences = text.split_inclusive('.').map(str::trim);
+                let facts = sentences.filter(|one| one.contains("ferry"));
+                let fact = |quote| json!({"quote":quote,"replaces":old});
+                json!({"facts":facts.map(fact).collect::<Vec<_>>()}).to_string()
+            }
+            "chat" => "Good.".into(),
+            _ => "{}".into(),
+        };
+        log.lock().unwrap().push((name.into(), body.clone()));
+        let item = match call.flatten() {
+            Some(args) => json!({"type":"function_call","call_id":"call","name":"correct",
+                "arguments":args.to_string()}),
+            None => json!({"type":"message","role":"assistant",
+                "content":[{"type":"output_text","text":text}]}),
+        };
+        let event = json!({"type":"response.completed","response":{"output":[item]}});
+        Reply::Raw(format!("data: {event}\n\n"))
+    });
+    (gateway, seen)
+}
+
+/// A claim in the memory: the record, its words and the sources that it names.
+type Learned = (i64, String, Vec<String>);
+
+impl Computer {
+    /// What the memory holds in the database. This only looks.
+    fn learned(&self) -> Vec<Learned> {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let (_, url) = &self.settings[0];
+            let (client, driver) = tokio_postgres::connect(url, NoTls).await.unwrap();
+            tokio::spawn(driver);
+            // A record outlives its withdrawal, and then has no words.
+            let sql = "SELECT seq, body, parents FROM psyche_seat.records
+                WHERE kind='mind_claim' AND body<>'' ORDER BY seq";
+            let rows = client.query(sql, &[]).await.unwrap();
+            let claim = |row: &tokio_postgres::Row| {
+                let body: Value = serde_json::from_str(row.get(1)).unwrap();
+                (
+                    row.get(0),
+                    body["text"].as_str().unwrap().into(),
+                    row.get(2),
+                )
+            };
+            rows.iter().map(claim).collect()
+        })
+    }
+
+    fn until_learned(&self, words: &str) -> Learned {
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            let found = self
+                .learned()
+                .into_iter()
+                .find(|(_, text, _)| text == words);
+            if let Some(found) = found {
+                return found;
+            }
+            assert!(Instant::now() < end, "waited for {words}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn talk(&self, gateway: &MockGateway, session: &str) -> Rpc {
+        let mut command = self.command(&["rpc", "--session", session, "--model", "fixture"]);
+        command
+            .env("PSYCHE_ENGINES", "moirai")
+            .env("PSYCHE_FORMAT", "openai-responses")
+            .env("ICARUS_BASE_URL", gateway.base_url())
+            .env("ICARUS_API_KEY", "fixture-only");
+        let rpc = Rpc::spawn(&mut command);
+        let end = Instant::now() + Duration::from_secs(30);
+        while rpc.next_event(end)["type"] != "ready" {}
+        rpc
+    }
+
+    /// Say one thing in a conversation of its own, and return what the model was sent for it.
+    fn asks(&self, gateway: &MockGateway, seen: &Seen, session: &str, text: &str) -> String {
+        let mut rpc = self.talk(gateway, session);
+        rpc.send(json!({"type":"prompt","id":1,"text":text}));
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            let event = rpc.next_event(end);
+            assert_ne!(event["type"], "error", "{event}");
+            if event["type"] == "done" {
+                break;
+            }
+        }
+        rpc.finish(0);
+        let seen = seen.lock().unwrap();
+        let chat = seen.iter().rfind(|(name, _)| name == "chat");
+        chat.unwrap().1["input"].to_string()
+    }
+
+    /// Everything Git and its list of versions say about the document.
+    fn kept(&self) -> [Value; 3] {
+        [
+            json!({"do":"log","repo":"research"}),
+            json!({"do":"read","repo":"research","path":"ferry.md"}),
+            json!({"do":"versions"}),
+        ]
+        .map(|ask| self.ask(ask))
+    }
+}
+
+#[test]
+#[ignore = "requires a disposable local PostgreSQL with database creation rights and Git"]
+fn what_is_learned_from_research_opens_the_exact_version_it_came_from() {
+    let here = Computer::new("research");
+    let write = |text: &str, expected: Option<&Value>| {
+        here.ask(
+            json!({"do":"write","repo":"research","path":"ferry.md","text":text,
+            "expected":expected}),
+        )
+    };
+    let report = |day: &str| format!("Ferries of the north.\n\n{day} Ropes are cheap.\n");
+    let first = write(&report(MONDAY), None);
+    let correct = Arc::new(Mutex::new(None));
+    let (gateway, seen) = reader(correct.clone());
+    drop(support::binary());
+
+    // Opening a conversation is enough for what is there already. A version that comes while it
+    // is open and silent rings by itself.
+    let rpc = here.talk(&gateway, "reading");
+    let old = here.until_learned(MONDAY);
+    let second = write(&report(TUESDAY), Some(&first["version"]));
+    let new = here.until_learned(TUESDAY);
+    // A conversation opens with the newest memories. These push the day out, so that the
+    // question has to find it.
+    let sizes = (1..=8).map(|n| format!("Pier {n} holds a ferry of {n} tons."));
+    let sizes = sizes.collect::<Vec<_>>();
+    here.ask(json!({"do":"write","repo":"research","path":"piers.md","text":sizes.join(" ")}));
+    here.until_learned(&sizes[7]);
+    rpc.finish(0);
+    let read = |seen: &Seen| {
+        let seen = seen.lock().unwrap();
+        seen.iter()
+            .filter(|(name, _)| name == "moirai_document")
+            .count()
+    };
+    assert_eq!(read(&seen), 3);
+
+    // Each memory names the version that it was made from, and that opens it.
+    let source = |(_, _, from): &Learned| {
+        let named = from.iter().find(|id| id.contains('@'));
+        named.unwrap_or_else(|| panic!("{from:?}")).clone()
+    };
+    for (memory, made, day) in [(&old, &first, MONDAY), (&new, &second, TUESDAY)] {
+        let commit = made["commit"].as_str().unwrap();
+        let source = source(memory);
+        assert!(source.starts_with("git:research/ferry.md/"), "{source}");
+        assert!(source.ends_with(commit), "{source}");
+        assert_eq!(here.git(&["source", &source]), report(day).trim_end());
+        let at = here.git(&["show", "research", "ferry.md", "--at", commit]);
+        assert_eq!(at, report(day).trim_end());
+    }
+
+    // Another conversation finds the new day, and the old one when it asks about the past. Both
+    // name the version that says so.
+    let question = "When does the ferry to Lemnos leave?";
+    let heard = here.asks(&gateway, &seen, "asking", question);
+    assert!(
+        heard.contains(TUESDAY) && heard.contains(&source(&new)),
+        "{heard}"
+    );
+    assert!(!heard.contains(MONDAY), "{heard}");
+    let past = "On which day did the ferry to Lemnos leave before that changed?";
+    let heard = here.asks(&gateway, &seen, "history", past);
+    for part in [MONDAY, TUESDAY, &source(&old), &source(&new)] {
+        assert!(heard.contains(part), "{part} is not in {heard}");
+    }
+    assert!(
+        !heard.contains("Ropes are cheap"),
+        "the text stays in Git: {heard}"
+    );
+
+    // A correction changes the memory alone.
+    let kept = here.kept();
+    let (record, _, _) = &new;
+    *correct.lock().unwrap() = Some(json!({"quote":FRIDAY,"old":{"record":record,
+        "message":source(&new),"start":0,"end":TUESDAY.len()}}));
+    here.asks(&gateway, &seen, "correcting", &format!("No. {FRIDAY}"));
+    assert!(correct.lock().unwrap().is_none());
+    assert_eq!(here.kept(), kept);
+    let heard = here.asks(&gateway, &seen, "corrected", question);
+    assert!(heard.contains(FRIDAY), "{heard}");
+
+    // So does forgetting, of one version or of all.
+    here.git(&["unlearn", &source(&old)]);
+    let words = || here.learned().into_iter().map(|(_, text, _)| text);
+    assert!(words().all(|text| text != MONDAY), "{:?}", here.learned());
+    here.git(&["unlearn", &source(&new), "--all"]);
+    assert!(words().all(|text| text != TUESDAY), "{:?}", here.learned());
+    assert_eq!(here.kept(), kept);
+    assert_eq!(
+        here.git(&["source", &source(&old)]),
+        report(MONDAY).trim_end()
+    );
+
+    // It is not learned again, and the document can still be written.
+    write(&report(MONDAY), Some(&second["version"]));
+    let heard = here.asks(&gateway, &seen, "later", question);
+    assert!(
+        !heard.contains(MONDAY) && !heard.contains(TUESDAY),
+        "{heard}"
+    );
+    assert_eq!(read(&seen), 3);
 }
 
 /// A local stand-in that answers as GitHub documents, for one pull request.

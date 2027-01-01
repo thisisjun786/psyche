@@ -21,6 +21,13 @@ memory. Treat it as a restore and use only one copy. Keep the database and
 the folder together in backups. A crash between creating the database
 entry and publishing the marker can leave an unused empty journal.
 
+## Originals of conversations
+
+`files::Originals` connects `Sessions::with_library` to the
+[large-file store](../storage/README.md#large-files). It keeps one holder per owner and
+session folder. An owner never reads the files of another, and a folder lets go
+only of its own.
+
 ## Withdrawal
 
 Migration 003 clears `records.body` for each already fallen record. On each

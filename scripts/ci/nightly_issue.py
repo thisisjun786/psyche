@@ -53,7 +53,7 @@ def report(api: Api, repo: str, run_id: int) -> str:
     run = api(f"repos/{repo}/actions/runs/{run_id}")
     if run["event"] != "schedule":
         return "not a nightly run"
-    if run["conclusion"] not in ("failure", "success"):
+    if run["conclusion"] not in ("failure", "timed_out", "success"):
         return "no failure or recovery"
     if run["conclusion"] == "success":
         issue = _open_issue(api, repo, *titles(run["name"], run["head_branch"]))

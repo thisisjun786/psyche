@@ -216,21 +216,25 @@ def test_misnumbered_migration_in_release_interval_fails_against_previous_tag(re
 def test_checkout_migrations_survive_a_release(repo: Path):
     # A shallow checkout may have no prior release tag. Tag the real SQL in isolation.
     _git(repo, "rm", "-q", f"{DIR}/0001_init.sql")
-    migrations = sorted((REPO / DIR).glob("*.sql"))
-    assert migrations
-    (repo / DIR).mkdir(parents=True, exist_ok=True)
-    for migration in migrations:
-        shutil.copyfile(migration, repo / DIR / migration.name)
-    _git(repo, "add", DIR)
+    product = REPO / "crates/storage/migrations"
+    original = sorted((REPO / DIR).glob("*.sql"))
+    schemas = sorted(product.glob("*/*.sql"))
+    assert original and schemas
+    for migration in original + schemas:
+        target = repo / migration.relative_to(REPO)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(migration, target)
+    _git(repo, "add", "crates/storage")
     _commit(repo, {}, "release checkout migrations")
     _git(repo, "tag", "v0.1.0")
     _commit(repo, {}, "release candidate")
     proc = _run(repo)
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert f"all {len(migrations)} migration(s) from v0.1.0 are unchanged" in proc.stdout
-    _commit(repo, {f"{DIR}/{migrations[-1].name}": "-- replaced\n"})
+    assert f"all {len(original) + len(schemas)} migration(s) from v0.1.0 are unchanged" in proc.stdout
+    changed_paths = [str(path.relative_to(REPO)) for path in (original[-1], schemas[-1])]
+    _commit(repo, {path: "-- replaced\n" for path in changed_paths})
     changed = _run(repo)
-    assert changed.returncode == 1 and migrations[-1].name in changed.stdout
+    assert changed.returncode == 1 and all(path in changed.stdout for path in changed_paths)
 
 
 @pytest.mark.parametrize("legacy_dir", ["services/store/migrations", "storage/postgres/migrations", "storage-engine/postgres/migrations"])

@@ -53,7 +53,7 @@ class Repo:
     ({}, True), ({"run_attempt": 2}, True), ({"conclusion": "success"}, True),
     ({"path": ".github/workflows/ci.yml"}, False), ({"event": "push"}, False),
     ({"event": "workflow_dispatch"}, False), ({"head_branch": "dev"}, False),
-    ({"conclusion": "cancelled"}, False), ({"conclusion": "skipped"}, False),
+    ({"conclusion": "timed_out"}, True), ({"conclusion": "cancelled"}, False), ({"conclusion": "skipped"}, False),
 ])
 def test_report_follows_the_scheduled_loop_explorer(changes, reports):
     workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
@@ -66,6 +66,15 @@ def test_report_follows_the_scheduled_loop_explorer(changes, reports):
            "conclusion": "failure", "run_attempt": 1, **changes}
     ctx = {"github": {"event": {"workflow_run": run, "repository": {"default_branch": "main"}}}}
     assert condition(workflow["jobs"]["report"]["if"], ctx) is reports
+
+
+@pytest.mark.parametrize("conclusion", ["timed_out", "failure"])
+def test_a_timed_out_exploration_names_the_cancelled_job(conclusion):
+    repo = Repo()
+    repo.run(1, conclusion, workflow="Nightly loop explorer")
+    repo.runs[1]["jobs"] = [{"name": "explore", "conclusion": "cancelled"}]
+    assert report(repo, "o/r", 1) == "opened #500"
+    assert "Failed: `explore`" in repo.issues[0]["body"]
 
 
 def test_cancelled_exploration_leaves_the_open_issue_alone():

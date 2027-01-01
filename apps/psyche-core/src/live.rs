@@ -1479,6 +1479,7 @@ impl Backend for App {
                 (room, work)
             })
         });
+        let standing = Arc::new(std::sync::OnceLock::new());
         let worker = psys_kit::actions::wrap(
             worker,
             db.clone(),
@@ -1486,6 +1487,7 @@ impl Backend for App {
             Arc::new(crate::memory::Memory {
                 seat: seat.clone(),
                 enabled: moirai,
+                rules: standing.clone(),
             }),
         );
         let worker = psys_kit::look_back::wrap(worker, db.clone(), key.clone());
@@ -1593,6 +1595,10 @@ impl Backend for App {
             })
             .transpose()?;
         let adaptation = engine.as_ref().and_then(|engine| engine.habits.clone());
+        if let Some(rules) = &adaptation {
+            // Nothing else fills it.
+            let _ = standing.set(rules.clone());
+        }
         let contacts = match engine.as_ref().and_then(|engine| engine.room.clone()) {
             Some(room) => Some(Arc::new(crate::pieria::contacts::Contacts {
                 room,

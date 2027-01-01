@@ -22,6 +22,16 @@ pub struct Spoken {
 /// The promises in one answer, made at `now`. `offset` is the person's minutes
 /// east of UTC. Without it only "in ten minutes" is clear.
 pub fn spoken(answer: &str, now: At, offset: Option<i32>) -> Vec<Spoken> {
+    timed(answer, now, offset, |low| english(low) || korean(low))
+}
+
+/// Other statements with one clear time. Whether they promise anything is for a
+/// judge: "5분 뒤에 다시 볼게요" does, and "the train leaves at 3pm" does not.
+pub(crate) fn unclear(answer: &str, now: At, offset: Option<i32>) -> Vec<Spoken> {
+    timed(answer, now, offset, |low| !(english(low) || korean(low)))
+}
+
+fn timed(answer: &str, now: At, offset: Option<i32>, wanted: impl Fn(&str) -> bool) -> Vec<Spoken> {
     let mut found: Vec<Spoken> = vec![];
     let mut code = false;
     for line in answer.lines() {
@@ -40,7 +50,7 @@ pub fn spoken(answer: &str, now: At, offset: Option<i32>) -> Vec<Spoken> {
             if asks
                 || sentence.chars().count() > LONGEST
                 || low.contains(['"', '\u{201c}', '\u{300c}', '`'])
-                || !(english(&low) || korean(&low))
+                || !wanted(&low)
             {
                 continue;
             }
@@ -114,7 +124,8 @@ fn promised(low: &str) -> &str {
 }
 
 /// Whether the person calls off what was promised, and whether they name it.
-/// "Cancel that" alone means whatever the agent has just said.
+/// "Cancel that" alone means whatever the agent has just said. Other wordings
+/// are for the judge in [`crate::contacts::Room::after_turn`].
 pub fn cancels(words: &str) -> Option<bool> {
     const BARE: [&str; 8] = [
         "cancel that",
@@ -168,7 +179,7 @@ pub fn cancels(words: &str) -> Option<bool> {
             .collect();
         // "그냥" before "그", which it starts with.
         let mut packed = packed.as_str();
-        while let Some(rest) = ["아니", "아까", "그냥", "그"]
+        while let Some(rest) = ["아니", "아까", "그냥", "그", "아", "됐어"]
             .iter()
             .find_map(|lead| packed.strip_prefix(lead))
         {
@@ -301,9 +312,9 @@ fn korean(low: &str) -> bool {
         "말해",
         "말씀",
         "보내",
-        "확인해",
+        "확인",
         "공유",
-        "정리해",
+        "정리",
         "메시지",
         "리마인드",
         "알림",
@@ -1165,6 +1176,8 @@ mod tests {
             ("I'll send you the summary on Friday at 10:00 am", 70 * 60),
             ("I'll remind you at 9 am.", 21 * 60),
             ("20분 뒤에 알려줄게.", 20),
+            ("5분 뒤에 확인하겠습니다", 5),
+            ("5분 뒤에 확인할게요.", 5),
             ("한 시간 뒤에 다시 물어볼게요", 60),
             ("1시간 반 뒤에 알려드릴게요.", 90),
             ("1시간 30분 뒤에 알려드릴게요.", 90),

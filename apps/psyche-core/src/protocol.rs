@@ -648,6 +648,15 @@ pub struct PieriaView {
     /// Rules that wait for the person's decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposed: Option<u64>,
+    /// Messages that the engine has read since this process opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub messages: Option<u64>,
+    /// Standing corrections it took from what the person said, without a command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noticed: Option<u64>,
+    /// Messages that no judge has read yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub correction: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

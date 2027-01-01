@@ -350,6 +350,20 @@ impl Conversation for Talk {
 
 type Answer = dyn Fn(&JudgmentQuestion) -> JudgmentOutcome + Send + Sync;
 
+/// In a question whether a message ends a standing rule.
+pub const ENDS: &str = "Does their new message end it";
+/// In a question how far a sentence reaches, answered with one of three.
+pub const REACHES: &str = "What does this sentence ask about the agent's own";
+/// In a question whether a reply agrees, answered with one of three.
+pub const AGREES: &str = "whether to keep";
+
+/// A sure pick of one of three options.
+pub fn pick(option: usize) -> Judgment {
+    let mut probabilities = vec![0.02; 3];
+    probabilities[option] = 0.96;
+    Judgment::Choice { probabilities }
+}
+
 /// Answers each question from a script and keeps every prompt.
 #[derive(Clone)]
 pub struct Script {
@@ -372,9 +386,11 @@ impl Script {
         Self::new(|_| Err(FallbackReason::Unconfigured))
     }
 
-    /// The same view of everything: 1.0 agrees, 0.0 does not.
+    /// The same view of everything: 1.0 agrees, 0.0 does not. Only a standing
+    /// rule never ends, or each message would end them all.
     pub fn always(yes: f32) -> Self {
         Self::new(move |q| {
+            let yes = if q.prompt.contains(ENDS) { 0.0 } else { yes };
             Ok(match &q.primitive {
                 Primitive::Choice { .. } => Judgment::Choice {
                     probabilities: vec![yes, 1.0 - yes],
@@ -384,8 +400,50 @@ impl Script {
         })
     }
 
+    /// A judge that understands these sentences: which ask for something that
+    /// lasts, which correct the agent, and which message ends which rule.
+    pub fn reading(
+        later: &'static [&str],
+        here: &'static [&str],
+        ends: &'static [(&str, &str)],
+    ) -> Self {
+        let quoted = |prompt: &str, label: &str, text: &str| {
+            prompt.contains(&format!("{label}: {:?}", text.to_owned()))
+        };
+        Self::new(move |q| {
+            let said = |text: &&&str| quoted(&q.prompt, "Sentence", text);
+            Ok(if q.prompt.contains(REACHES) {
+                let reach = match () {
+                    () if later.iter().any(|text| said(&text)) => 0,
+                    () if here.iter().any(|text| said(&text)) => 1,
+                    () => 2,
+                };
+                pick(reach)
+            } else if q.prompt.contains(ENDS) {
+                let ended = ends.iter().any(|(rule, message)| {
+                    quoted(&q.prompt, "person", rule) && quoted(&q.prompt, "New message", message)
+                });
+                Judgment::Noul {
+                    yes: f32::from(u8::from(ended)),
+                }
+            } else {
+                Judgment::Noul { yes: 0.0 }
+            })
+        })
+    }
+
+    pub fn answer(&self, question: &JudgmentQuestion) -> JudgmentOutcome {
+        (self.answer)(question)
+    }
+
     pub fn calls(&self) -> usize {
         self.asked.lock().unwrap().len()
+    }
+
+    /// How many questions held these words.
+    pub fn asked(&self, part: &str) -> usize {
+        let asked = self.asked.lock().unwrap();
+        asked.iter().filter(|prompt| prompt.contains(part)).count()
     }
 }
 

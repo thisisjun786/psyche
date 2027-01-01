@@ -78,6 +78,8 @@ pub enum Job {
     Heard(String, When),
     /// A message sent while nothing ran. It may open a door without a slash.
     Fresh(String),
+    /// A message whose answer someone wants to hear.
+    Aloud(String),
     Line(String),
     /// A message with files. They are deleted with the folder once Core has them.
     Files {
@@ -108,7 +110,7 @@ impl Job {
     /// Whether it gives the model work, unlike a setting or a list.
     fn works(&self) -> bool {
         let door = match self {
-            Self::Say(..) | Self::Heard(..) | Self::Files { .. } => return true,
+            Self::Say(..) | Self::Heard(..) | Self::Aloud(_) | Self::Files { .. } => return true,
             Self::Wait { works, .. } => return *works,
             Self::Refresh => return false,
             Self::Fresh(text) => match lines::slashless(text, 1) {
@@ -145,6 +147,21 @@ struct Step {
     outcome: Option<Outcome>,
 }
 
+/// A message that Core took, with its run.
+struct Wish {
+    run: String,
+    message: String,
+}
+
+impl Wish {
+    /// Whether an answer of `run` is the one to this message. `before` names the
+    /// message that the run read only after that answer.
+    fn answered_by(&self, run: &str, before: Option<&str>) -> bool {
+        let number = |message: &str| message.parse::<u64>().ok();
+        self.run == run && before.is_none_or(|before| number(before) > number(&self.message))
+    }
+}
+
 /// What belongs to one process of the core. A new generation starts empty.
 #[derive(Default)]
 struct Live {
@@ -160,8 +177,8 @@ struct Live {
     /// The latest words of the model beside its tools.
     partial: String,
     retrying: Option<String>,
-    /// Someone asked to hear the next answer, whatever the chat is set to.
-    aloud: bool,
+    /// The message whose answer is said aloud, whatever the chat is set to.
+    aloud: Option<Wish>,
 }
 
 pub struct Worker {
@@ -347,8 +364,10 @@ impl Worker {
     }
 
     /// An answer of the model, aloud if someone wants that.
-    fn answer(&self, text: String) {
-        let aloud = self.live.aloud || self.gateway.state().aloud(self.scope);
+    fn answer(&mut self, run: &str, before: Option<&str>, text: String) {
+        let wished = |wish: &mut Wish| wish.answered_by(run, before);
+        let wished = self.live.aloud.take_if(wished).is_some();
+        let aloud = wished || self.gateway.state().aloud(self.scope);
         self.post(if aloud {
             Out::Speak(text)
         } else {
@@ -475,13 +494,14 @@ impl Worker {
             let request = match (&job, &run) {
                 (Job::Refresh, _) => Ok(Request::Status { id }),
                 (Job::Fresh(text), None) if let Some(door) = lines::slashless(text, id) => Ok(door),
-                (Job::Say(text, _) | Job::Heard(text, _) | Job::Fresh(text), None) => {
-                    Ok(Request::Prompt {
-                        id,
-                        text: text.clone(),
-                        files: Vec::new(),
-                    })
-                }
+                (
+                    Job::Say(text, _) | Job::Heard(text, _) | Job::Fresh(text) | Job::Aloud(text),
+                    None,
+                ) => Ok(Request::Prompt {
+                    id,
+                    text: text.clone(),
+                    files: Vec::new(),
+                }),
                 (
                     Job::Files {
                         text, files, when, ..
@@ -510,7 +530,7 @@ impl Worker {
                     text: text.clone(),
                     files: Vec::new(),
                 }),
-                (Job::Fresh(text), Some(run)) => Ok(Request::Words {
+                (Job::Fresh(text) | Job::Aloud(text), Some(run)) => Ok(Request::Words {
                     id,
                     run: run.clone(),
                     when: When::Interrupt,
@@ -611,11 +631,11 @@ impl Worker {
             }
             Voice::Once(text) => {
                 if speaks {
-                    self.live.aloud = true;
+                    self.queue(Job::Aloud(text));
                 } else {
                     self.note(SILENT);
+                    self.words(text);
                 }
-                self.words(text);
             }
             Voice::Unknown => self.note("Use /voice text, /voice audio or /voice MESSAGE."),
         }
@@ -906,7 +926,7 @@ impl Worker {
             self.live.steps.clear();
             self.live.partial.clear();
             self.live.retrying = None;
-            self.live.aloud = false;
+            self.live.aloud.take_if(|wish| wish.run == run);
             self.post(Out::Typing(false));
             self.post(Out::Progress(None));
         }
@@ -953,9 +973,16 @@ impl Worker {
                     self.begin(run);
                 }
             }
-            Event::Accepted { run, .. } => {
+            Event::Accepted { run, message, .. } => {
                 if let Some(Asked {
-                    job: job @ (Job::Say(..) | Job::Fresh(_) | Job::Files { .. }),
+                    job: Job::Aloud(_), ..
+                }) = &sent
+                {
+                    let run = run.clone();
+                    self.live.aloud = Some(Wish { run, message });
+                }
+                if let Some(Asked {
+                    job: job @ (Job::Say(..) | Job::Fresh(_) | Job::Aloud(_) | Job::Files { .. }),
                     run: Some(earlier),
                     ..
                 }) = sent
@@ -1090,12 +1117,12 @@ impl Worker {
                     },
                 );
             }
-            Event::Answered { text, .. } => self.answer(text),
+            Event::Answered { run, before, text } => self.answer(&run, Some(&before), text),
             Event::Done { run, answer, .. } => {
                 if answer.trim().is_empty() {
                     self.say("Finished without a text answer.");
                 } else {
-                    self.answer(answer);
+                    self.answer(&run, None, answer);
                 }
                 self.finish(&run, "Closed");
             }
@@ -1182,7 +1209,7 @@ impl Worker {
         // The run ended or began while the message was on its way.
         if run.is_none()
             && let Some(Asked {
-                job: job @ (Job::Say(..) | Job::Fresh(_) | Job::Files { .. }),
+                job: job @ (Job::Say(..) | Job::Fresh(_) | Job::Aloud(_) | Job::Files { .. }),
                 run: meant,
                 ..
             }) = sent
@@ -1194,7 +1221,6 @@ impl Worker {
         if let Some(run) = run {
             self.finish(&run, "Closed");
         } else {
-            self.live.aloud = self.live.run.is_some() && self.live.aloud;
             self.typing();
         }
     }
@@ -1270,6 +1296,21 @@ mod tests {
         for job in [Job::Refresh, fresh("fw"), line("/fw"), line("/skill tdd")] {
             assert!(!job.works());
         }
+    }
+
+    #[test]
+    fn only_the_answer_to_its_own_message_is_wished_aloud() {
+        let wish = Wish {
+            run: "2".into(),
+            message: "10".into(),
+        };
+        // An earlier run ends, or this one answered an earlier message.
+        assert!(!wish.answered_by("1", None));
+        assert!(!wish.answered_by("2", Some("9")));
+        assert!(!wish.answered_by("2", Some("10")));
+        // The answer came before a later message, or at the end.
+        assert!(wish.answered_by("2", Some("11")));
+        assert!(wish.answered_by("2", None));
     }
 
     #[test]

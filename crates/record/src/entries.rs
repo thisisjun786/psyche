@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Typed entries share the session sequence with starts and launch receipts.
-use crate::{Session, Store, StoreError, codec};
+use crate::{Session, Store, StoreError, codec, erase::Copies};
 use psys_types::events::Event;
 use psys_types::*;
 use serde_json::json;
@@ -392,6 +392,9 @@ impl<S: Store> Session<S> {
         let mut added = Vec::new();
         let mut batch = Vec::new();
         let mut lines = Vec::new();
+        // The filter that later items of this batch meet. The session takes it
+        // over with the batch, so a refused message lifts no withdrawal.
+        let mut restated = None;
         let offset = (self.offset_at)(at).filter(|n| (-1440..=1440).contains(n));
         for event in events {
             if let Entry::Withdrawn { source } = &event
@@ -399,7 +402,13 @@ impl<S: Store> Session<S> {
             {
                 added.push(source.clone());
             }
-            if let Err(error) = self.prepare(at, offset, event, &mut batch, &mut lines, mode) {
+            if let Err(error) = self.prepare(
+                (at, offset),
+                event,
+                (&mut batch, &mut lines),
+                &mut restated,
+                mode,
+            ) {
                 if let Some(state) = saved {
                     self.checked = state;
                 } else if simple {
@@ -425,6 +434,9 @@ impl<S: Store> Session<S> {
             lines.push(Json(json!({"settled_tail":number}).to_string()));
         }
         self.append_batch(lines).await?;
+        if let Some(copies) = restated {
+            self.erased.restate(copies);
+        }
         self.items.extend_from_slice(&batch);
         Ok(batch)
     }
@@ -443,11 +455,10 @@ pub(super) fn now() -> Result<At, StoreError> {
 impl<S: Store> Session<S> {
     fn prepare(
         &mut self,
-        at: At,
-        offset: Option<i32>,
+        (at, offset): (At, Option<i32>),
         mut event: Entry,
-        batch: &mut Vec<Item>,
-        lines: &mut Vec<Json>,
+        (batch, lines): (&mut Vec<Item>, &mut Vec<Json>),
+        restated: &mut Option<Copies>,
         mode: Append,
     ) -> Result<(), StoreError> {
         let recovering = matches!(mode, Append::Settle(_));
@@ -498,12 +509,16 @@ impl<S: Store> Session<S> {
         crate::text::prepare(&mut event).ok_or(StoreError::Damaged {
             seq: base + batch.len() as u64,
         })?;
-        if let Entry::Words(message) = &event {
-            // The person stated the code again. It is theirs to use.
-            self.erased.restate(&message.text);
+        let own = self.erased.copies();
+        if let Entry::Words(message) = &event
+            && let Some(next) = restated.as_ref().unwrap_or(&own).after(&message.text)
+        {
+            *restated = Some(next);
         }
-        for filter in self.filters() {
-            filter.scrub(&mut event);
+        restated.as_ref().unwrap_or(&own).scrub(&mut event);
+        drop(own);
+        if let Some(parent) = &self.parent_filter {
+            parent.copies().scrub(&mut event);
         }
         let lost = |from: &[SourceRef]| {
             from.iter()
@@ -644,3 +659,6 @@ impl<S: Store> Session<S> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod properties;

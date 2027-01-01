@@ -18,7 +18,7 @@ impl Plan {
         agents: Vec<AgentId>,
         aim: &str,
         next: Option<Next>,
-        origin: Option<(Seq, Ms)>,
+        origin: Option<(&Entry<'_>, Ms)>,
         set: Ms,
     ) -> Self {
         Self {
@@ -31,8 +31,8 @@ impl Plan {
             kept: vec![],
             unanswered: None,
             ended: None,
-            trail: origin.iter().map(|o| o.0).collect(),
-            changed: 0,
+            trail: origin.iter().map(|o| o.0.seq).collect(),
+            changed: origin.map_or(0, |o| o.0.now),
             worded: origin.map(|o| o.1),
             set,
         }
@@ -78,10 +78,11 @@ impl Plan {
         )
     }
 
-    fn touch(&mut self, seq: Seq) {
-        if self.trail.last() != Some(&seq) {
-            self.trail.push(seq);
+    fn touch(&mut self, entry: &Entry<'_>) {
+        if self.trail.last() != Some(&entry.seq) {
+            self.trail.push(entry.seq);
         }
+        self.changed = entry.now;
     }
 
     fn end(&mut self, state: PlanState, why: &str) {
@@ -109,12 +110,12 @@ fn settle(
     id: PlanId,
     agents: &[AgentId],
     offer: &Offer,
-    (seq, close): (Seq, &Close),
+    (entry, close): (&Entry<'_>, &Close),
     accepted: bool,
 ) {
     let Some(basis) = &offer.basis else { return };
     if offer.plan.is_none() {
-        let origin = Some((seq, close.at));
+        let origin = Some((entry, close.at));
         let mut plan = Plan::open(agents.to_vec(), &offer.aim, None, origin, close.until);
         plan.by = Some(basis.by.clone());
         if !accepted {
@@ -138,7 +139,7 @@ fn settle(
     } else {
         plan.end(PlanState::Dropped, "It no longer stands between them.");
     }
-    plan.touch(seq);
+    plan.touch(entry);
 }
 
 pub(super) fn start(life: &mut Life, setting: &Setting) {
@@ -170,13 +171,7 @@ fn moves(life: &mut Life, entry: &Entry<'_>, agent: &str, at: Ms, changes: &[Pla
             PlanMove::New { aim, next } => {
                 life.plans.insert(
                     format!("{}#{new}", entry.key),
-                    Plan::open(
-                        vec![agent.into()],
-                        aim,
-                        next.clone(),
-                        Some((entry.seq, at)),
-                        at,
-                    ),
+                    Plan::open(vec![agent.into()], aim, next.clone(), Some((entry, at)), at),
                 );
                 new += 1;
                 continue;
@@ -210,21 +205,21 @@ fn moves(life: &mut Life, entry: &Entry<'_>, agent: &str, at: Ms, changes: &[Pla
             PlanMove::Drop { why, .. } => plan.end(PlanState::Dropped, why),
             PlanMove::New { .. } | PlanMove::Done { .. } => continue,
         }
-        plan.touch(entry.seq);
+        plan.touch(entry);
     }
 }
 
-fn overdue(life: &mut Life, agent: &str, at: Ms, seq: Seq) {
+fn overdue(life: &mut Life, agent: &str, at: Ms, entry: &Entry<'_>) {
     for plan in life.plans.values_mut() {
         if plan.active_for(agent) && plan.next.as_ref().is_some_and(|n| n.at < at) {
             plan.next = None;
             plan.unanswered.get_or_insert(0);
-            plan.touch(seq);
+            plan.touch(entry);
         }
     }
 }
 
-fn judge(life: &mut Life, setting: &Setting, tick: &Tick, seq: Seq) {
+fn judge(life: &mut Life, setting: &Setting, tick: &Tick, entry: &Entry<'_>) {
     let day =
         |at: Ms| (i128::from(at / 60_000) + i128::from(setting.utc_offset_min)).div_euclid(1440);
     // A missed meeting outweighs a successful trip by the other participant.
@@ -238,7 +233,7 @@ fn judge(life: &mut Life, setting: &Setting, tick: &Tick, seq: Seq) {
         if !plan.active_for(&verdict.agent) || plan.state != PlanState::Open {
             continue;
         }
-        plan.touch(seq);
+        plan.touch(entry);
         if plan
             .next
             .as_ref()
@@ -254,7 +249,7 @@ fn judge(life: &mut Life, setting: &Setting, tick: &Tick, seq: Seq) {
             plan.next = None;
             plan.unanswered = (!kept).then_some(0);
             if kept {
-                plan.kept.push(seq);
+                plan.kept.push(entry.seq);
             }
         }
     }
@@ -263,11 +258,11 @@ fn judge(life: &mut Life, setting: &Setting, tick: &Tick, seq: Seq) {
 pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>, terms: &meet::Terms) {
     match entry.body {
         Body::Sleep(sleep) => {
-            overdue(life, &sleep.agent, sleep.at, entry.seq);
+            overdue(life, &sleep.agent, sleep.at, entry);
             sprout(life, setting);
         }
         Body::Wake(wake) => {
-            overdue(life, &wake.agent, wake.at, entry.seq);
+            overdue(life, &wake.agent, wake.at, entry);
             moves(life, entry, &wake.agent, wake.at, &wake.plans);
             for plan in life.plans.values_mut() {
                 if plan.agents.first() != Some(&wake.agent) || plan.trail.last() == Some(&entry.seq)
@@ -279,7 +274,7 @@ pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>, terms
                     plan.unanswered = Some(wakes);
                     // Another day without an answer is no event. Giving up is.
                     if wakes >= setting.rules.lapse_days {
-                        plan.touch(entry.seq);
+                        plan.touch(entry);
                         plan.end(PlanState::Failed, "A missed step went unanswered.");
                     }
                 }
@@ -300,13 +295,13 @@ pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>, terms
             if agents.len() == 2 {
                 for (n, offer) in &terms.proposed {
                     let id = format!("{}#open{n}", entry.key);
-                    settle(life, id, &agents, offer, (entry.seq, close), false);
+                    settle(life, id, &agents, offer, (entry, close), false);
                 }
                 for (n, offer) in &terms.standing {
                     if offer.basis.is_some() {
                         let new = || format!("{}#{n}", entry.key);
                         let id = offer.plan.clone().unwrap_or_else(new);
-                        settle(life, id, &agents, offer, (entry.seq, close), true);
+                        settle(life, id, &agents, offer, (entry, close), true);
                         continue;
                     }
                     if let Some(id) = &offer.plan {
@@ -321,7 +316,7 @@ pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>, terms
                                 plan.set = close.until;
                                 plan.unanswered = None;
                             }
-                            plan.touch(entry.seq);
+                            plan.touch(entry);
                         }
                         continue;
                     }
@@ -331,14 +326,14 @@ pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>, terms
                             agents.clone(),
                             &offer.aim,
                             offer.next.clone(),
-                            Some((entry.seq, close.at)),
+                            Some((entry, close.at)),
                             close.until,
                         ),
                     );
                 }
             }
         }
-        Body::Tick(tick) => judge(life, setting, tick, entry.seq),
+        Body::Tick(tick) => judge(life, setting, tick, entry),
         Body::Gap(gap) => {
             for plan in life.plans.values_mut() {
                 if plan
@@ -348,7 +343,7 @@ pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>, terms
                 {
                     plan.next = None;
                     plan.state = PlanState::Held;
-                    plan.touch(entry.seq);
+                    plan.touch(entry);
                 }
             }
             sprout(life, setting);

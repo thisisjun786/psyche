@@ -7,11 +7,12 @@ mod evidence;
 pub use answers::{Advice, Dispute, Point};
 pub use evidence::{Evidence, Matter};
 
-use super::{Missed, Protocol, Reality, Space, Stream, Withdrawal, ask};
+use super::{Missed, Protocol, Reality, Space, Withdrawal, ask};
 use crate::{
     draw::memory,
     life::ledger::AgentId,
     schedule::valid_id,
+    stream::{Fold, Seen, Stream},
     voices::{Ended, Minds, Scene, Voice, Voices, Voicing},
 };
 use psys_outlets::{
@@ -22,7 +23,7 @@ use psys_outlets::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, PoisonError},
 };
 
@@ -80,6 +81,9 @@ const OVER: [&str; 5] = [
     "space_gave_up",
 ];
 
+/// Of these, the ends of a scene that had begun.
+const ENDED: [&str; 3] = ["space_advice", "space_revisions", "space_gave_up"];
+
 /// The step last chosen, with everything needed to read its answer.
 struct Chosen {
     step: Step,
@@ -89,22 +93,51 @@ struct Chosen {
 }
 
 /// What stands of one matter so far.
-struct Progress<'a> {
-    records: Vec<(&'a Record, Value)>,
+#[derive(Clone, Default)]
+struct Progress {
+    /// Emptied once it is over. Nobody reads them again.
+    records: Vec<(Record, Value)>,
+    over: bool,
 }
 
-impl Progress<'_> {
+impl Progress {
     fn of(&self, kind: &str) -> impl Iterator<Item = &Value> {
-        let kind = kind.to_owned();
         self.records
             .iter()
             .filter(move |(record, _)| record.proposal.kind == kind)
             .map(|(_, body)| body)
     }
-    fn over(&self) -> bool {
-        self.records
-            .iter()
-            .any(|(record, _)| OVER.contains(&record.proposal.kind.as_str()))
+    fn begun(&self) -> bool {
+        !self.records.is_empty()
+    }
+}
+
+/// What a room has done so far, matter by matter.
+#[derive(Clone)]
+struct Log {
+    space: Space,
+    matters: BTreeMap<String, Progress>,
+    /// The last scene that ended: its matter, its record and what came of it.
+    ended: Option<(String, SourceRef, Option<String>)>,
+}
+
+impl Fold for Log {
+    fn add(&mut self, record: Record) -> Result<(), WorkerError> {
+        let body = super::body(&self.space, &record)?;
+        let id = record.key.0.split('/').next().unwrap_or_default();
+        let kind = record.proposal.kind.as_str();
+        if ENDED.contains(&kind) {
+            let what = body["answer"].as_str().map(str::to_owned);
+            self.ended = Some((id.into(), source(&record), what));
+        }
+        let progress = self.matters.entry(id.into()).or_default();
+        progress.over |= OVER.contains(&kind);
+        if progress.over {
+            progress.records = Vec::new();
+        } else {
+            progress.records.push((record, body));
+        }
+        Ok(())
     }
 }
 
@@ -114,8 +147,8 @@ pub struct Room {
     owner: Owner,
     members: Vec<AgentId>,
     seat: Arc<dyn Commit>,
+    stream: Stream<Log>,
     profile: CallProfile,
-    call: CallKind,
     agenda: Arc<dyn Agenda>,
     voices: Voicing,
     chosen: Mutex<Option<Chosen>>,
@@ -140,14 +173,19 @@ impl Room {
         if members.len() < 2 || names.len() != members.len() {
             return refuse("expected two or more members with names of their own");
         }
+        let nothing = Log {
+            space: space.clone(),
+            matters: BTreeMap::new(),
+            ended: None,
+        };
         Ok(Self {
             name: space.engine(),
+            stream: Stream::new(space.engine(), owner.clone(), nothing),
             space,
             owner,
             members,
             seat,
             profile,
-            call: CallKind::World,
             agenda,
             voices: Voicing::default(),
             chosen: Mutex::new(None),
@@ -158,13 +196,6 @@ impl Room {
     #[must_use]
     pub fn with_voices(mut self, voices: Arc<dyn Voices>) -> Self {
         self.voices = Voicing::from(voices);
-        self
-    }
-
-    /// Lets the host route the requests as another kind of call.
-    #[must_use]
-    pub fn with_call(mut self, call: CallKind) -> Self {
-        self.call = call;
         self
     }
 
@@ -182,7 +213,7 @@ impl Room {
     }
 
     /// The next stage of a matter that is not over.
-    fn stage(&self, progress: &Progress<'_>) -> Stage {
+    fn stage(&self, progress: &Progress) -> Stage {
         let has = |kind| progress.of(kind).next().is_some();
         match self.space.protocol() {
             Protocol::Turns { limit } => {
@@ -203,36 +234,24 @@ impl Room {
         }
     }
 
-    /// The last scene that ended, for whoever keeps the voices.
-    fn ended(&self, stream: &Stream) -> Result<Option<Ended>, WorkerError> {
-        let result = |r: &&Record| ["space_advice", "space_revisions"].contains(&&*r.proposal.kind);
-        let Some(record) = stream.records.iter().rev().find(result) else {
-            return Ok(None);
-        };
-        let body = body(record)?;
-        let matter = body["matter"].as_str().unwrap_or_default();
-        Ok(Some(Ended {
-            scene: self.scene(matter),
-            record: source(record),
-            what: body["answer"].as_str().map(str::to_owned),
-            spoke: vec![],
-        }))
-    }
-
-    async fn standing(&self, sources: &[SourceRef]) -> Result<bool, WorkerError> {
-        let fallen = self.seat.fallen(sources).await;
-        Ok(fallen.map_err(|e| WorkerError(e.0))?.is_empty())
+    /// Which of these no longer stand.
+    async fn fallen(&self, sources: Vec<SourceRef>) -> Result<BTreeSet<SourceRef>, WorkerError> {
+        if sources.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let fallen = self.seat.fallen(&sources).await;
+        Ok(fallen.map_err(|e| WorkerError(e.0))?.into_iter().collect())
     }
 
     async fn choose(&self, now: At) -> Result<Option<Todo>, WorkerError> {
-        let stream = Stream::read(self.seat.as_ref(), &self.name, &self.owner).await?;
-        let mut bodies = Vec::new();
-        for record in &stream.records {
-            let body = body(record)?;
-            same_reality(&self.space, &body)?;
-            bodies.push((record, body));
-        }
-        if let Some(ended) = self.ended(&stream)? {
+        let seen = self.stream.read(self.seat.as_ref()).await?;
+        if let Some((matter, record, what)) = &seen.state.ended {
+            let ended = Ended {
+                scene: self.scene(matter),
+                record: record.clone(),
+                what: what.clone(),
+                spoke: vec![],
+            };
             self.voices.end(&ended).await?;
         }
         let mut matters = self.agenda.matters(now).await?;
@@ -240,28 +259,26 @@ impl Room {
         matters.retain(|matter| matter.at <= now);
         matters.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
 
+        let untouched = Progress::default();
         let mut open = Vec::new();
         for matter in matters {
-            let records = bodies
-                .iter()
-                .filter(|(record, _)| record.key.0.split('/').next() == Some(&matter.id))
-                .cloned()
-                .collect();
-            let progress = Progress { records };
-            let stage = self.stage(&progress);
+            let progress = seen.state.matters.get(&matter.id).unwrap_or(&untouched);
+            if progress.over {
+                continue;
+            }
+            let stage = self.stage(progress);
             // A finished step whose record is gone was withdrawn, and the matter with it. The
             // core can bring it again under another name.
             let key = format!("{}/{}", matter.id, stage.key());
-            if progress.over() || stream.finished.contains(&key) {
-                continue;
-            }
-            let question: Vec<_> = matter.source.iter().cloned().collect();
-            if self.standing(&question).await? {
+            if !seen.finished.contains(&key) {
                 open.push((matter, progress, stage, key));
             }
         }
+        let questions = open.iter().filter_map(|(m, ..)| m.source.clone());
+        let gone = self.fallen(questions.collect()).await?;
+        open.retain(|(m, ..)| m.source.as_ref().is_none_or(|s| !gone.contains(s)));
         // What was begun is finished first.
-        open.sort_by_key(|(_, progress, ..)| progress.records.is_empty());
+        open.sort_by_key(|(_, progress, ..)| !progress.begun());
         let newest = open.iter().map(|(m, ..)| (m.at, m.id.clone())).max();
         if let Some((mut matter, progress, stage, key)) = open.into_iter().next() {
             let late = |after_ms: u64| now.0.saturating_sub(matter.at.0) > after_ms;
@@ -272,56 +289,52 @@ impl Room {
                 }
                 Missed::Skip { after_ms } => late(after_ms),
             };
-            let fresh = progress.records.is_empty();
+            let fresh = !progress.begun();
             if fresh && missed {
                 let body = json!({"due":matter.at.0});
-                return Ok(Some(self.note(&stream, &matter, "missed", body, now)));
+                return Ok(Some(self.note(&seen, &matter, "missed", body, now)));
             }
-            let mut kept = Vec::new();
-            for item in matter.evidence {
-                if self.standing(std::slice::from_ref(&item.source)).await? {
-                    kept.push(item);
-                }
-            }
-            matter.evidence = kept;
+            let evidence = matter.evidence.iter().map(|item| item.source.clone());
+            let gone = self.fallen(evidence.collect()).await?;
+            matter.evidence.retain(|item| !gone.contains(&item.source));
             // Several opinions on the same evidence are one opinion.
             if fresh && stage == Stage::Opinions && matter.alike(&self.members) {
                 let body = json!({"why":"every member has the same evidence"});
-                return Ok(Some(self.note(&stream, &matter, "declined", body, now)));
+                return Ok(Some(self.note(&seen, &matter, "declined", body, now)));
             }
-            if !stream.finished.contains("made") {
-                return Ok(Some(self.made(&stream, now)));
+            if !seen.finished.contains("made") {
+                return Ok(Some(self.made(&seen, now)));
             }
             return self
-                .prepare(&stream, matter, &progress, stage, key, now)
+                .prepare(&seen, matter, progress, stage, key, now)
                 .await
                 .map(Some);
         }
         Ok(None)
     }
 
-    fn step(&self, stream: &Stream, key: String, basis: Vec<SourceRef>) -> Step {
+    fn step(&self, seen: &Seen<Log>, key: String, basis: Vec<SourceRef>) -> Step {
         Step {
             engine: self.name.clone(),
             owner: self.owner.clone(),
             key: StepKey(key),
             basis,
-            seen: Some(stream.seen),
+            seen: Some(seen.last),
         }
     }
 
     /// The first record of a space. Its reality is settled from then on.
-    fn made(&self, stream: &Stream, now: At) -> Todo {
+    fn made(&self, seen: &Seen<Log>, now: At) -> Todo {
         let body = json!({"withdrawal":self.space.withdrawal()});
         let proposal = self.proposal("space_made", None, body, now, vec![]);
-        Todo::Ready(self.step(stream, "made".into(), vec![]), vec![proposal])
+        Todo::Ready(self.step(seen, "made".into(), vec![]), vec![proposal])
     }
 
-    fn note(&self, stream: &Stream, matter: &Matter, what: &str, body: Value, now: At) -> Todo {
+    fn note(&self, seen: &Seen<Log>, matter: &Matter, what: &str, body: Value, now: At) -> Todo {
         let kind = format!("space_{what}");
         let proposal = self.proposal(&kind, Some(&matter.id), body, now, vec![]);
         let key = format!("{}/{what}", matter.id);
-        Todo::Ready(self.step(stream, key, vec![]), vec![proposal])
+        Todo::Ready(self.step(seen, key, vec![]), vec![proposal])
     }
 
     fn proposal(
@@ -359,9 +372,9 @@ impl Room {
 
     async fn prepare(
         &self,
-        stream: &Stream,
+        seen: &Seen<Log>,
         matter: Matter,
-        progress: &Progress<'_>,
+        progress: &Progress,
         stage: Stage,
         key: String,
         now: At,
@@ -377,7 +390,7 @@ impl Room {
         basis.extend(Minds::sources(&voices));
         basis.sort();
         basis.dedup();
-        let step = self.step(stream, key, basis);
+        let step = self.step(seen, key, basis);
         *self.chosen.lock().unwrap_or_else(PoisonError::into_inner) = Some(Chosen {
             step: step.clone(),
             stage,
@@ -389,13 +402,19 @@ impl Room {
 
     fn send(&self, request: ask::Request<'_>) -> Private {
         let reality = self.space.reality();
-        ask::run(&self.owner, reality, &self.profile, self.call, request)
+        ask::run(
+            &self.owner,
+            reality,
+            &self.profile,
+            CallKind::World,
+            request,
+        )
     }
 
     fn requests<'a>(
         &self,
         matter: &Matter,
-        progress: &Progress<'_>,
+        progress: &Progress,
         stage: Stage,
         voice: &dyn Fn(&str) -> Option<&'a Voice>,
     ) -> Result<Runs, WorkerError> {
@@ -594,28 +613,6 @@ fn source(record: &Record) -> SourceRef {
     SourceRef {
         id: format!("record:{}", record.seq),
         revision: 1,
-    }
-}
-
-fn body(record: &Record) -> Result<Value, WorkerError> {
-    let broken = |why: &str| WorkerError(format!("record {}: {why}", record.seq));
-    let body: Value =
-        serde_json::from_str(&record.proposal.body.0).map_err(|_| broken("unreadable"))?;
-    if body["v"] != 1 {
-        return Err(broken("unknown version"));
-    }
-    Ok(body)
-}
-
-/// A space that was made as fiction is never read as real, nor the reverse.
-pub(super) fn same_reality(space: &Space, body: &Value) -> Result<(), WorkerError> {
-    let recorded = serde_json::from_value::<Reality>(body["reality"].clone()).ok();
-    if recorded == Some(space.reality()) {
-        Ok(())
-    } else {
-        Err(WorkerError(
-            "the reality of a space is settled when it is made".into(),
-        ))
     }
 }
 

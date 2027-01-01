@@ -87,6 +87,8 @@ fn receipt() -> Receipt {
         retry_after_ms: None,
     }
 }
+#[path = "support/cases.rs"]
+mod cases;
 #[path = "support/entries.rs"]
 mod entries;
 #[path = "support/free_text.rs"]
@@ -97,6 +99,8 @@ mod offset;
 mod purge;
 #[path = "support/quote.rs"]
 mod quote;
+#[path = "support/restate.rs"]
+mod restate;
 #[path = "support/review.rs"]
 mod review;
 #[path = "support/shown.rs"]

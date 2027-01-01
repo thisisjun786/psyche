@@ -768,6 +768,9 @@ pub enum Event {
         name: String,
         /// The start of its task, on one line.
         task: String,
+        /// Its model, if that is not the conversation's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
     },
     /// The worker began to use a tool, or returned to thinking without one.
     ChildActivity {

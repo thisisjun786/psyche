@@ -110,8 +110,13 @@ appended, so the earlier part of the request stays the same for the prompt
 cache. No child at work means no note.
 
 Set `parts.child_model` to resolve the `model` and `effort` hints of a
-`WorkerSpec` when the child opens. The child's recorded opening then keeps the
-choice across restarts. `Live::stop_child` stops one child and returns
+`WorkerSpec` once the delegation is approved. Return a reason to keep the
+parent's settings. The parent then reads that reason beside the result. To run a
+child on another connection, name it in `WorkerModel::connection` and open it in
+`parts.child_connection`. The parent's journal records the choice with the child,
+so restarts and continued children stay on it. If that connection is gone, a
+finished child is not continued and an open one fails. Its history never moves to
+another provider. An outage there ends the child and not the parent. `Live::stop_child` stops one child and returns
 `Status::Late` if it has already ended. `WorkerReceipt::read` collects the
 result, usage and executed tools of one child from its journal.
 

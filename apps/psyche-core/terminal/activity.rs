@@ -47,6 +47,8 @@ pub struct Worker {
     call: String,
     pub name: String,
     pub task: String,
+    /// Set if it is not the main agent's.
+    pub model: Option<String>,
     /// The end of its session's name, enough to tell two workers apart.
     pub id: Option<String>,
     /// It belongs to work that is over.
@@ -258,6 +260,7 @@ impl Worker {
             call,
             name,
             task,
+            model: None,
             id: None,
             earlier: false,
             tool: None,

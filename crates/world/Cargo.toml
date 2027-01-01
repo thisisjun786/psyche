@@ -13,7 +13,8 @@ categories = ["simulation", "artificial-intelligence"]
 publish = true
 
 [dependencies]
-psys-outlets.workspace = true
+# Spaces take their two words for reality and withdrawal from the canonical ledger.
+psys-outlets = { workspace = true, features = ["projections"] }
 serde = { version = "1", features = ["derive"] }
 # Inputs and schemas go out in the order they are written, so runs share their front.
 serde_json = { version = "1", features = ["preserve_order"] }

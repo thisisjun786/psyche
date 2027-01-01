@@ -69,6 +69,23 @@ pub struct ChildStarted {
     pub grant: ChildGrant,
     /// For the product alone. Psyche records it and hands it back when the child ends, and never reads it.
     pub carry: Option<crate::Json>,
+    /// Set if the call asked for a model or an effort. None keeps the parent's.
+    pub route: Option<ChildRoute>,
+}
+
+/// The model settings chosen for a child, recorded before it opens so that a
+/// restart or a later call never moves it to another model or connection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChildRoute {
+    pub format: crate::Format,
+    pub model: String,
+    pub effort: String,
+    pub thinking: Option<crate::Json>,
+    /// The host's name for a connection other than the parent's.
+    pub connection: Option<String>,
+    /// What the call asked for and did not get, and why. It is part of the
+    /// result that the parent reads.
+    pub fallback: Option<String>,
 }
 
 /// The first entry in the journal identified by `ChildStarted::child`.
@@ -413,6 +430,7 @@ mod tests {
             child: session("child"),
             grant: grant("/work/docs"),
             carry: None,
+            route: None,
         }
     }
 

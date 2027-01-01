@@ -23,10 +23,10 @@ pub use room::{Advice, Agenda, Dispute, Evidence, Matter, Point, Room};
 use crate::schedule::valid_id;
 use psys_outlets::{
     At, BoxFuture, Owner,
-    commit::{Commit, Proposal, Record, Step},
+    commit::{Proposal, Record, Step},
     run::{Asked, Looks, Private, Todo, Worker, WorkerError},
 };
-use std::collections::BTreeSet;
+use serde_json::{Value, json};
 
 /// How a space moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,8 +154,8 @@ impl Kernel {
     /// village.
     ///
     /// # Errors
-    /// Refuses two spaces that would share an id or a stream, and a village that calls itself
-    /// real.
+    /// Refuses two spaces that would share an id or a stream, a village that calls itself real
+    /// and a worker that was made for another space.
     pub fn attach(
         &mut self,
         space: Space,
@@ -163,8 +163,12 @@ impl Kernel {
         owner: Owner,
         worker: impl Worker + 'static,
     ) -> Result<(), WorkerError> {
-        if worker.name() == "world" && space.reality != Reality::Fiction {
-            return Err(WorkerError("a village is always fiction".into()));
+        if worker.name() == "world" {
+            if space.reality != Reality::Fiction {
+                return Err(WorkerError("a village is always fiction".into()));
+            }
+        } else if worker.name() != space.engine() {
+            return Err(WorkerError("the worker of another space".into()));
         }
         let taken = |(other, _): &(Attached, bool)| {
             other.space.id == space.id
@@ -233,49 +237,19 @@ impl Worker for Attached {
     }
 }
 
-/// One space's own stream.
-struct Stream {
-    /// What still stands, in order.
-    records: Vec<Record>,
-    /// Every finished step, also one whose record was withdrawn.
-    finished: BTreeSet<String>,
-    seen: u64,
-}
-
-impl Stream {
-    async fn read(seat: &dyn Commit, engine: &str, owner: &Owner) -> Result<Self, WorkerError> {
-        const PAGE: usize = 1024;
-        let unsure = |e: psys_outlets::commit::Unsure| WorkerError(e.0);
-        let mut stream = Self {
-            records: Vec::new(),
-            finished: BTreeSet::new(),
-            seen: 0,
-        };
-        loop {
-            let done = seat.done(engine, owner, stream.seen, PAGE).await;
-            let done = done.map_err(unsure)?;
-            let Some((last, _)) = done.last() else { break };
-            if *last <= stream.seen {
-                return Err(WorkerError("unordered space progress".into()));
-            }
-            stream.seen = *last;
-            stream
-                .finished
-                .extend(done.into_iter().map(|(_, key)| key.0));
-        }
-        let mut after = 0;
-        while after < stream.seen {
-            let page = seat.read(engine, owner, after, PAGE).await;
-            let page = page.map_err(unsure)?;
-            let Some(last) = page.last() else { break };
-            if last.seq <= after {
-                return Err(WorkerError("unordered space records".into()));
-            }
-            after = last.seq;
-            // One committed meanwhile belongs to the next look.
-            let seen = page.into_iter().filter(|r| r.seq <= stream.seen);
-            stream.records.extend(seen);
-        }
-        Ok(stream)
+/// The body of a space's record. A space that was made as fiction is never read as real, nor
+/// the reverse.
+fn body(space: &Space, record: &Record) -> Result<Value, WorkerError> {
+    let broken = |why: &str| WorkerError(format!("record {}: {why}", record.seq));
+    let body: Value =
+        serde_json::from_str(&record.proposal.body.0).map_err(|_| broken("unreadable"))?;
+    if body["v"] != 1 {
+        return Err(broken("unknown version"));
     }
+    if body["reality"] != json!(space.reality) {
+        return Err(WorkerError(
+            "the reality of a space is settled when it is made".into(),
+        ));
+    }
+    Ok(body)
 }

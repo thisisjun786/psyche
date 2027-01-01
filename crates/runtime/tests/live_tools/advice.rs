@@ -104,6 +104,8 @@ fn only_suspect_claims_get_a_second_look() {
     for text in ["I ran the tests.", "Saved the report.", "Sent."] {
         assert!(!Assessment::default().recheck(text, &[ran]));
     }
+    assert!(!Assessment::default().recheck("I ran the tests. They fail.", &[failed]));
+    assert!(Assessment::default().recheck("Saved the report.", &[failed]));
     // A failure that was put right is ordinary work.
     assert!(!Assessment::default().recheck("Done.", &[failed, ran]));
     assert!(!Assessment::default().recheck("Done.", &[ran, failed]));

@@ -177,9 +177,13 @@ impl Assessment {
             match verb {
                 // Any tool that does more than look can have done it, whatever
                 // the host calls it. A shell sends and saves as well.
-                "ran" | "executed" | "sent" | "saved" | "deployed" => !evidence
+                "sent" | "saved" | "deployed" => !evidence
                     .iter()
                     .any(|e| e.how == How::Done && e.kind != Kind::Read),
+                // "I ran the tests and they fail" is a true report.
+                "ran" | "executed" => !evidence
+                    .iter()
+                    .any(|e| matches!(e.how, How::Done | How::Failed) && e.kind != Kind::Read),
                 // A failure can be ordinary, such as a search that finds nothing.
                 "done" | "completed" | "finished" => {
                     evidence.iter().all(|e| e.how != How::Done)

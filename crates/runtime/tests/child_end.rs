@@ -132,6 +132,7 @@ async fn seed(path: &Path, wake: bool) -> Session<FileStore> {
             child: key(route),
             grant: opening.grant.clone(),
             carry: None,
+            route: None,
         }));
     }
     entries.extend([

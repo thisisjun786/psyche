@@ -50,6 +50,53 @@ pub(crate) const fn background_model(provider: Provider) -> &'static str {
     }
 }
 
+/// The models a child can ask for on each subscription. An alias or an older
+/// model still works where a setting names it.
+pub(crate) const fn models(provider: Provider) -> &'static [&'static str] {
+    match provider {
+        Provider::Claude => &[
+            "claude-fable-5-2",
+            "claude-haiku-5-5",
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
+        ],
+        Provider::ChatGpt | Provider::Codex => &["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"],
+        Provider::Grok | Provider::GrokDirect => &["grok-4.5", "grok-4.6"],
+        Provider::Antigravity => &[
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "gemini-4-carbon",
+            "gemini-4-hydrogen",
+            "gemini-4-neon",
+            "gemini-helium",
+        ],
+    }
+}
+
+const SIGNED_OUT: &str = "provider not signed in";
+
+/// Why no request can use this subscription. It looks at local files alone and
+/// opens the connection without sending anything.
+pub(crate) fn unusable(settings: &Subscription, lookup: Lookup) -> Option<&'static str> {
+    if !present(settings, lookup) {
+        return Some(SIGNED_OUT);
+    }
+    (!installed(settings)).then_some("official client not installed")
+}
+
+/// What earlier requests learned that keeps every account from this model.
+pub(crate) fn obstacle(settings: &Subscription, model: &str) -> Option<&'static str> {
+    let standings = settings.standings();
+    if standings.iter().all(|account| account.needs_sign_in) {
+        return Some(SIGNED_OUT);
+    }
+    let full = |family: &str| model.contains(family);
+    let spent = |account: &psys_model::Standing| {
+        account.needs_sign_in || account.limits.iter().any(|(family, _)| full(family))
+    };
+    standings.iter().all(spent).then_some("usage limit reached")
+}
+
 /// The variable that names the official client's executable, if Psyche runs
 /// one, and the client's own variable for its folder, if there is a client.
 const fn variables(provider: Provider) -> (Option<&'static str>, Option<&'static str>) {
@@ -233,24 +280,34 @@ fn discovered_with(lookup: Lookup, in_keychain: &dyn Fn() -> bool) -> Vec<Subscr
     ];
     let here = |provider| {
         let settings = settings(provider, lookup).ok()?;
-        let mut sign_ins = settings.sign_ins.iter();
-        let found = match provider {
-            // A person who names an account knows that it is signed in.
-            Provider::Antigravity => {
-                named(provider, lookup).unwrap_or(false)
-                    || sign_ins.any(|one| antigravity_signed_in(one, lookup))
-                    // It outlives a client that was removed.
-                    || settings.sign_ins.iter().any(|one| one.directory.is_none())
-                        && installed(&settings)
-                        && in_keychain()
-            }
-            Provider::GrokDirect if settings.oauth.is_none() => false,
-            _ => sign_ins.any(|one| signed_in(&settings, one, lookup) == Some(true)),
-        };
         // A Codex sign-in alone does not mean that its client is here.
+        let found = present_with(&settings, lookup, in_keychain);
         (found && (provider != Provider::Codex || installed(&settings))).then_some(settings)
     };
     ORDER.into_iter().filter_map(here).collect()
+}
+
+/// Whether any account of this provider is signed in, as far as files and the
+/// names in the macOS login keychain tell.
+fn present(settings: &Subscription, lookup: Lookup) -> bool {
+    present_with(settings, lookup, &antigravity_in_keychain)
+}
+
+fn present_with(settings: &Subscription, lookup: Lookup, in_keychain: &dyn Fn() -> bool) -> bool {
+    let mut sign_ins = settings.sign_ins.iter();
+    match settings.provider {
+        // A person who names an account knows that it is signed in.
+        Provider::Antigravity => {
+            named(settings.provider, lookup).unwrap_or(false)
+                || sign_ins.any(|one| antigravity_signed_in(one, lookup))
+                // It outlives a client that was removed.
+                || settings.sign_ins.iter().any(|one| one.directory.is_none())
+                    && installed(settings)
+                    && in_keychain()
+        }
+        Provider::GrokDirect if settings.oauth.is_none() => false,
+        _ => sign_ins.any(|one| signed_in(settings, one, lookup) == Some(true)),
+    }
 }
 
 /// Whether a setting or an earlier login names accounts of this provider.

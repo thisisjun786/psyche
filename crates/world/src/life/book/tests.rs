@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use crate::life::support::*;
+use crate::{life::support::*, stream::Stream};
 use psys_outlets::{At, BoxFuture, Owner, commit::*, seat_test::block};
 use std::{
     collections::BTreeMap,
@@ -192,8 +192,19 @@ pub(in crate::life) fn history() -> Pages {
     }
 }
 
-fn book() -> Book {
-    Book::new(Arc::new(setting()))
+/// A village's stream, as the life and the last finished step it shows.
+struct Reader(Stream<Book>);
+impl Reader {
+    async fn read(&mut self, seat: &dyn Commit) -> Result<(Life, Seq), WorkerError> {
+        let seen = self.0.read(seat).await?;
+        Ok((seen.state.life.clone(), seen.last))
+    }
+}
+
+fn book() -> Reader {
+    let setting = Arc::new(setting());
+    let owner = setting.owner.clone();
+    Reader(Stream::new("world".into(), owner, Book::new(setting)))
 }
 
 #[test]

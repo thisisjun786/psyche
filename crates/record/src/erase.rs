@@ -108,6 +108,41 @@ fn withdrawals(lines: &[Json]) -> usize {
         .count()
 }
 
+/// Where `text` repeats any of `originals` as whole words, as disjoint spans in
+/// order. A short message like "east" is not a copy inside "northeast".
+pub fn quotes<'a>(text: &str, originals: impl IntoIterator<Item = &'a str>) -> Vec<(usize, usize)> {
+    let mut edges = None;
+    let mut spans = Vec::new();
+    for original in originals {
+        token::overlapping(text, original, |start, end| {
+            if edges
+                .get_or_insert_with(|| token::Edges::new(text))
+                .allow(start, end)
+            {
+                spans.push((start, end));
+            }
+        });
+    }
+    merge(spans)
+}
+
+/// Put the placeholder in place of each span. They are disjoint and in order.
+pub fn cover(text: &mut String, spans: &[(usize, usize)]) {
+    if spans.is_empty() {
+        return;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut end = 0;
+    for &(start, next) in spans {
+        out.push_str(&text[end..start]);
+        out.push_str(WITHDRAWN);
+        end = next;
+    }
+    out.push_str(&text[end..]);
+    *text = out;
+}
+
+/// Join spans that share text, so no part of either stays between them.
 fn merge(mut spans: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
     spans.sort_unstable();
     let mut merged: Vec<(usize, usize)> = Vec::new();
@@ -232,6 +267,20 @@ impl Copies {
         stated
     }
 
+    /// What still applies once the person has said `text`. The words are theirs
+    /// to use again. `None` if they name nothing that was withdrawn.
+    pub(super) fn after(&self, text: &str) -> Option<Self> {
+        if self.is_empty() {
+            return None;
+        }
+        let mut next = self.clone();
+        next.keep_codes_in(text);
+        for token in self.stated(text) {
+            next.tokens.remove(token);
+        }
+        (next != *self).then_some(next)
+    }
+
     fn is_empty(&self) -> bool {
         self.tokens.is_empty() && self.codes.is_empty()
     }
@@ -246,7 +295,7 @@ impl Copies {
 
     // A quoted sentence can be shorter than the arrival containing it.
     // Match fragments in replies and tools, never in independent evidence.
-    fn remember_message(&mut self, text: &str) {
+    pub(super) fn remember_message(&mut self, text: &str) {
         self.remember(text);
         self.codes.extend(codes(text).map(str::to_owned));
         for sentence in text.split(['.', '!', '?', '\n']) {
@@ -279,23 +328,20 @@ impl Copies {
         // A reply can change the case. ASCII folding keeps byte offsets.
         let lower = text.to_ascii_lowercase();
         for code in self.codes.iter().filter(|code| code.len() >= least) {
-            spans.extend(
-                lower
-                    .match_indices(&code.to_ascii_lowercase())
-                    .filter_map(|(at, _)| {
-                        let end = at + code.len();
-                        let inside = text[..at].ends_with(|c: char| c.is_ascii_alphanumeric())
-                            || text[end..].starts_with(|c: char| c.is_ascii_alphanumeric());
-                        (!inside).then_some((at, end))
-                    }),
-            );
+            token::overlapping(&lower, &code.to_ascii_lowercase(), |at, end| {
+                let inside = text[..at].ends_with(|c: char| c.is_ascii_alphanumeric())
+                    || text[end..].starts_with(|c: char| c.is_ascii_alphanumeric());
+                if !inside {
+                    spans.push((at, end));
+                }
+            });
         }
         merge(spans)
     }
 
     pub(super) fn redact_reply(&self, text: &mut String) -> bool {
         let spans = self.reply_spans(text);
-        self.replace(text, &spans);
+        cover(text, &spans);
         !spans.is_empty()
     }
 
@@ -317,11 +363,8 @@ impl Copies {
 
     fn redact(&self, text: &mut String) -> bool {
         let spans = self.spans(text);
-        if spans.is_empty() {
-            return false;
-        }
-        self.replace(text, &spans);
-        true
+        cover(text, &spans);
+        !spans.is_empty()
     }
 
     // Host recovery stores a few control records in the legacy note slot.
@@ -366,25 +409,13 @@ impl Copies {
                 let spans = self.result_spans(output);
                 if !spans.is_empty() {
                     let mut text = output.to_owned();
-                    self.replace(&mut text, &spans);
+                    cover(&mut text, &spans);
                     *note = format!("{kind}{id} {how}{text}");
                 }
                 return;
             }
         }
         self.redact(note);
-    }
-
-    fn replace(&self, text: &mut String, spans: &[(usize, usize)]) {
-        let mut out = String::new();
-        let mut end = 0;
-        for &(start, next) in spans {
-            out.push_str(&text[end..start]);
-            out.push_str(WITHDRAWN);
-            end = next;
-        }
-        out.push_str(&text[end..]);
-        *text = out;
     }
 
     // Translate both ends of a recorded result view. A boundary inside a
@@ -525,7 +556,7 @@ impl Copies {
                         }
                         Block::Result { text: t, .. } => {
                             let spans = self.result_spans(t);
-                            self.replace(t, &spans);
+                            cover(t, &spans);
                         }
                         Block::Call { tool, args, .. } => {
                             self.arguments(tool, &mut args.0);
@@ -547,6 +578,10 @@ impl Copies {
                 if c.carry.as_ref().is_some_and(|v| self.copied_json(&v.0)) {
                     c.carry = None;
                 }
+                // It repeats what the call asked for.
+                if let Some(note) = c.route.as_mut().and_then(|r| r.fallback.as_mut()) {
+                    self.redact(note);
+                }
             }
             Entry::ChildSettled(c) => {
                 self.redact_reply(&mut c.result);
@@ -562,7 +597,7 @@ impl Copies {
                     for range in std::iter::once(&mut *view).chain(gaps.iter_mut()) {
                         Self::remap(range, &spans);
                     }
-                    self.replace(text, &spans);
+                    cover(text, &spans);
                     // A gap inside a removed span is empty now.
                     output::fit_gaps(text, view, gaps);
                 }
@@ -609,16 +644,18 @@ impl WithdrawalFilter {
         Ok(Self(Arc::new(RwLock::new(Copies::read(lines)?))))
     }
 
-    pub(super) fn restate(&self, text: &str) {
-        let mut copies = self.0.write().expect("withdrawal filter");
-        copies.keep_codes_in(text);
-        let stated: BTreeSet<Token> = copies.stated(text).into_iter().cloned().collect();
-        copies.tokens.retain(|token| !stated.contains(token));
+    pub(super) fn copies(&self) -> RwLockReadGuard<'_, Copies> {
+        self.0.read().expect("withdrawal filter")
+    }
+
+    /// Take over what the person restated, once that message is in the journal.
+    pub(super) fn restate(&self, copies: Copies) {
+        *self.0.write().expect("withdrawal filter") = copies;
     }
 
     /// A late stream must compare its complete reply before publishing it.
     pub fn requires_buffering(&self) -> bool {
-        !self.0.read().expect("withdrawal filter").is_empty()
+        !self.copies().is_empty()
     }
 }
 
@@ -634,7 +671,7 @@ impl<S: Store> Session<S> {
     pub(super) fn filters(&self) -> impl Iterator<Item = RwLockReadGuard<'_, Copies>> {
         std::iter::once(&self.erased)
             .chain(self.parent_filter.iter())
-            .map(|f| f.0.read().expect("withdrawal filter"))
+            .map(WithdrawalFilter::copies)
     }
 
     /// Apply the same comparison to the host's transient history as to journal writes.
@@ -716,6 +753,8 @@ impl<S: Store> Session<S> {
     }
 }
 
+#[cfg(test)]
+mod properties;
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -116,3 +116,51 @@ fn withdrawing_an_earlier_letter_cannot_backdate_another_receipt() {
     assert_eq!(life.known["reed"].len(), 1);
     assert_eq!(life.known["reed"][0].learned, arrived);
 }
+
+#[test]
+fn no_letter_is_ever_learned_before_it_came() {
+    let mut late = 0;
+    for case in 0..1000 {
+        let mut dice = crate::support::Dice::new(case);
+        let owner = setting().owner;
+        let mut seat = Pages::default();
+        let mut mail = vec![];
+        let mut now = setting().begin + dice.below(6 * HOUR);
+        // When the world stood at each letter, as the test has it.
+        let mut came = std::collections::BTreeMap::new();
+        for n in 0..1 + dice.below(6) {
+            now += dice.below(3 * HOUR);
+            let sent = now - dice.below(5 * HOUR).min(now - setting().begin);
+            mail.push(letter(&format!("letter {n}"), sent));
+            for _ in 0..4 {
+                // A clone of these pages stays as it was.
+                let living = open(&seat, &mail);
+                let before = block(living.life()).unwrap();
+                let next = block(living.next(&owner, At(now))).unwrap();
+                let Some(Todo::Ready(step, proposals)) = next else {
+                    break;
+                };
+                seat.append(step, proposals);
+                let living = open(&seat, &mail);
+                let after = block(living.life()).unwrap();
+                assert!(after.now >= before.now, "case {case}: time ran back");
+                for known in after.known.get("reed").into_iter().flatten() {
+                    came.entry(known.what.clone()).or_insert(before.now);
+                }
+            }
+        }
+        let life = block(open(&seat, &mail).life()).unwrap();
+        for known in life.known.get("reed").into_iter().flatten() {
+            let Some(&stood) = came.get(&known.what) else {
+                continue;
+            };
+            assert_eq!(
+                known.learned,
+                known.occurred.max(stood),
+                "case {case}: {known:?}"
+            );
+            late += usize::from(known.learned > known.occurred);
+        }
+    }
+    assert!(late > 100, "{late}");
+}

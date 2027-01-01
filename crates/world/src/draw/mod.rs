@@ -9,7 +9,8 @@ pub(crate) mod tests;
 use crate::{
     Activity, Due, Memories, Phase, Schedule, Slot,
     context::{Brought, Keepsakes},
-    schedule,
+    schedule::{self, Past},
+    stream::Stream,
     voices::{Voice, Voices, Voicing},
 };
 use draft::{Beat, Entry, Exchange, parse};
@@ -20,6 +21,7 @@ use std::sync::{Arc, Mutex};
 pub struct World {
     schedule: Schedule,
     seat: Arc<dyn Commit>,
+    stream: Stream<Past>,
     profile: CallProfile,
     meetings: Option<CallProfile>,
     memories: Keepsakes,
@@ -43,6 +45,7 @@ fn ready(step: Step, at: At, kind: &str, body: Value) -> Todo {
 impl World {
     pub fn new(schedule: Schedule, seat: Arc<dyn Commit>, model: String) -> Self {
         Self {
+            stream: Stream::new("world".into(), schedule.owner.clone(), Past::default()),
             schedule,
             seat,
             profile: CallProfile::new(model, "low"),
@@ -103,11 +106,10 @@ impl World {
         Ok(Value::Array(notes))
     }
 
-    async fn prepare(&self, due: Due<'_>) -> Result<Todo, WorkerError> {
+    async fn prepare(&self, due: Due<'_>, records: &[Record]) -> Result<Todo, WorkerError> {
         let Due {
             mut step,
             slot,
-            records,
             gap,
         } = due;
         if let Some((agent, end)) = gap {
@@ -119,7 +121,7 @@ impl World {
             ));
         }
         let item = &self.schedule.activities[slot.activity];
-        let (mut input, basis) = request::input(slot, item, &records, self.seat.as_ref()).await?;
+        let (mut input, basis) = request::input(slot, item, records, self.seat.as_ref()).await?;
         let required = match item {
             Activity::Journal(day) => &day.basis,
             Activity::Meet(_) => &basis,
@@ -143,7 +145,7 @@ impl World {
         if let Activity::Meet(m) = item
             && slot.phase == Phase::Open
         {
-            let kind = if m.possible() && !self.schedule.occupied(m, &records) {
+            let kind = if m.possible() && !self.schedule.occupied(m, records) {
                 "world_open"
             } else {
                 "world_absent"
@@ -186,12 +188,14 @@ impl Worker for World {
             if owner != &self.schedule.owner {
                 return Err(WorkerError("wrong world owner".into()));
             }
-            let (due, ended) = self.schedule.due(self.seat.as_ref(), now).await?;
-            if let Some(ended) = &ended {
-                self.voices.end(ended).await?;
+            let seen = self.stream.read(self.seat.as_ref()).await?;
+            let records = &seen.state.records;
+            let due = self.schedule.due(&seen, now)?;
+            if let Some(ended) = Schedule::last_ended(records)? {
+                self.voices.end(&ended).await?;
             }
             match due {
-                Some(due) => self.prepare(due).await.map(Some),
+                Some(due) => self.prepare(due, records).await.map(Some),
                 None => Ok(None),
             }
         })

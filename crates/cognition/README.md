@@ -49,6 +49,13 @@ Each recall note names the contributing memory records and their sources.
 An exhausted immediate write settles as `give_up` and returns an error.
 Keep failure receipts so `done` can distinguish them from withdrawn memories.
 
+`Engine::with_pause` reads several short runs of one conversation in one extraction
+of up to about 16K tokens. While the conversation is open, its last runs wait
+until it has been quiet for the given time, until they fill a request or
+until a later run shows that a summary replaced them. `Worker::wake_at` names
+the time. Until then recall finds their words as they were said. Each memory still rests
+on its own line and run, so forgetting one turn leaves the others alone.
+
 For a background correction, verification commits a `selection` containing
 the old ranges and approved draft positions without the words. If the new
 line is withdrawn before verification commits, the draft ceases to stand.

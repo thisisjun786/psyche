@@ -818,6 +818,82 @@ mod compacted {
         assert_eq!(batches[0], [FIRST, &tutorial]);
         assert_eq!(batches[1], [SECOND]);
     }
+
+    #[tokio::test]
+    async fn ten_short_turns_of_an_open_journal_wait_and_are_read_once_after_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(Sessions::at(dir.path()));
+        let key = SessionKey {
+            owner: Owner::new("psyche", "Nia", "core").unwrap(),
+            name: "pantry".into(),
+        };
+        let owner = &key.owner;
+        let gate = psys_permission::Gate::new(Box::new(Refuse));
+        let store = sessions.create(&key).unwrap();
+        let mut journal = Session::open(key.clone(), RunId(1), &gate, store)
+            .await
+            .unwrap();
+        journal.record(opening(&key)).await.unwrap();
+        let mut lines = vec![];
+        for n in 1..=10 {
+            journal.enter_run(&key, RunId(n), &gate).unwrap();
+            let turn = vec![
+                Entry::Words(Message {
+                    id: MessageId(n),
+                    delivery: Delivery::Immediate,
+                    text: format!("Shelf {n} holds {n} jars."),
+                    files: vec![],
+                }),
+                Entry::Placed(MessageId(n)),
+                Entry::Ended {
+                    why: "done".into(),
+                    answer: None,
+                },
+            ];
+            let items = journal.record_batch(turn).await.unwrap();
+            lines.push(journal.line_source(&items[0], 0));
+        }
+        let ended = sessions.ended(owner).await.unwrap();
+        assert_eq!(ended.len(), 10);
+        let last = ended[9].1;
+
+        let seat = Arc::new(FileSeat::open(dir.path().join("engines.json")).unwrap());
+        seat.start(NAME).await.unwrap();
+        let engine = || {
+            let talks = sessions.clone();
+            let view = Arc::new(MemoryView::default());
+            Engine::new(seat.clone(), sessions.clone(), view, "offline".into()).with_pause(
+                1000,
+                move |owner, session| {
+                    let (owner, name) = (owner.clone(), session.to_owned());
+                    talks.held(&SessionKey { owner, name }).unwrap()
+                },
+            )
+        };
+        let waiting = engine();
+        assert!(waiting.next(owner, last).await.unwrap().is_none());
+        let wake = waiting.wake_at(owner, last).await.unwrap();
+        assert_eq!(wake, Some(At(last.0 + 1000)));
+        drop(waiting);
+
+        // The conversation is closed, so the next process does not wait.
+        drop(journal);
+        let reopened = engine();
+        let batches = extract(&reopened, &seat, owner).await;
+        assert_eq!(batches.len(), 1, "expected one extraction");
+        assert_eq!(batches[0].len(), 10);
+        let claims = || async {
+            let rows = seat.read(NAME, owner, 0, usize::MAX).await.unwrap();
+            let claims = rows.into_iter().filter(|r| r.proposal.kind == kind::CLAIM);
+            claims
+                .map(|r| r.proposal.made_from[0].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(claims().await, lines);
+        seat.withdraw(&lines[0].id).unwrap();
+        assert!(extract(&engine(), &seat, owner).await.is_empty());
+        assert_eq!(claims().await, lines[1..]);
+    }
 }
 
 /// Answer whatever a run asks until it exits. Its conversation goes on once `ready`.

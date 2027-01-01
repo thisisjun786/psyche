@@ -4,7 +4,7 @@ use crate::mind::ports::{Item, Scope};
 use psys_outlets::commit::RecordReader;
 use psys_outlets::past::{GroupedStretch, LineGroup};
 
-fn talk(n: u64, lines: Vec<(By, String)>) -> Stretch {
+pub(super) fn talk(n: u64, lines: Vec<(By, String)>) -> Stretch {
     let source = |id| SourceRef { id, revision: 1 };
     Stretch {
         source: source(format!("talk-{n}")),
@@ -32,7 +32,7 @@ fn worker(seat: &Arc<Seat>, talks: &[Stretch]) -> Engine {
     )
 }
 
-fn publish(engine: &Engine, seat: &Seat, step: Step, run: &Private, items: Value) {
+pub(super) fn publish(engine: &Engine, seat: &Seat, step: Step, run: &Private, items: Value) {
     let answer = Json(json!({"claims":items}).to_string());
     let proposals = engine
         .read(
@@ -567,7 +567,7 @@ fn every_kind_of_request_carries_only_its_own_settings() {
 }
 
 /// Turns of one conversation, each with the compaction before it.
-struct Turns(Vec<(Stretch, u64)>);
+pub(super) struct Turns(pub Vec<(Stretch, u64)>);
 
 impl Past for Turns {
     fn ended<'a>(&'a self, _: &'a Owner) -> BoxFuture<'a, Result<Vec<(SourceRef, At)>, Unsure>> {

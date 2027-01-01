@@ -68,6 +68,8 @@ pub(crate) struct Watch {
     pub rules: Option<Arc<psys_behavior::habits::Habits>>,
     pub contacts: Option<Arc<crate::pieria::contacts::Contacts>>,
     pub turns: Turns,
+    /// Counts the turns that memory leaves for a later request.
+    pub memory: Option<psys_cognition::mind::engine::Engine>,
     pub last: Last,
 }
 
@@ -92,7 +94,11 @@ impl Watch {
                 reason,
                 model: model.clone(),
                 done: now.steps,
-                pending: self.turns.waiting(now.caught_up),
+                pending: {
+                    let left = (self.memory.as_ref()).and_then(|mind| mind.waiting(&self.owner));
+                    let seen = left.map(|left| left.seen).or(now.caught_up);
+                    left.map_or(0, |left| left.runs as u64) + self.turns.waiting(seen)
+                },
                 latest: latest(&mine, MOIRAI),
             })
         });

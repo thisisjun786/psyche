@@ -123,7 +123,8 @@ pub(super) fn chosen(path: &Path) -> Option<PathBuf> {
 const MAX_LINE: u64 = 64 * 1024 * 1024;
 
 /// A client in its own process group. Drop kills and reaps the whole group
-/// before removing the private folder it was working in.
+/// before removing the private folder it was working in, unless another client
+/// goes on there.
 pub(super) struct Process {
     /// Present until drop.
     child: Option<Child>,
@@ -137,7 +138,7 @@ impl Process {
     /// `watch` sees every line as it arrives, even while nobody reads.
     pub fn spawn(
         command: Command,
-        scratch: TempDir,
+        scratch: impl Into<Arc<TempDir>>,
         watch: impl Fn(&str) + Send + 'static,
     ) -> io::Result<Self> {
         // Provider diagnostics can name the account. Keep none of them.
@@ -148,9 +149,10 @@ impl Process {
     pub fn spawn_noting(
         mut command: Command,
         notes: Stdio,
-        scratch: TempDir,
+        scratch: impl Into<Arc<TempDir>>,
         watch: impl Fn(&str) + Send + 'static,
     ) -> io::Result<Self> {
+        let scratch = scratch.into();
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
@@ -172,7 +174,7 @@ impl Process {
             grace: Duration::ZERO,
             input: Some(input),
             lines,
-            scratch: Arc::new(scratch),
+            scratch,
         };
         let (Some(mut stdin), Some(stdout)) = (stdin, stdout) else {
             return Err(io::ErrorKind::BrokenPipe.into());
@@ -237,6 +239,12 @@ impl Process {
     /// `None` once the client has ended or sent something that is not text.
     pub async fn line(&mut self) -> Option<String> {
         self.lines.recv().await
+    }
+
+    /// Wait until the client has closed its output, which it does at its end.
+    /// What it still says is dropped.
+    pub async fn ended(&mut self) {
+        while self.line().await.is_some() {}
     }
 
     /// A line that has already arrived.

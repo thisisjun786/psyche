@@ -36,6 +36,10 @@ struct Core {
 
 impl Core {
     fn open(root: &Path, gateway: &Gateway, engines: &str) -> Self {
+        Self::session("view", root, gateway, engines)
+    }
+
+    fn session(name: &str, root: &Path, gateway: &Gateway, engines: &str) -> Self {
         let mut child = support::binary()
             .current_dir(root)
             .env("PSYCHE_HOME", root.join("home"))
@@ -46,7 +50,7 @@ impl Core {
             .env("PSYCHE_CONTEXT_WINDOW", "20000")
             .env("ICARUS_BASE_URL", gateway.base_url())
             .env("ICARUS_API_KEY", "fixture-only")
-            .args(["rpc", "--session", "view", "--model", "fixture"])
+            .args(["rpc", "--session", name, "--model", "fixture"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -441,7 +445,12 @@ fn progress_reaches_the_screen_while_the_run_goes_on() {
 #[test]
 fn debug_reports_the_engines_that_run_here_and_keeps_an_open_question() {
     let root = tempfile::tempdir().unwrap();
-    let gateway = Gateway::new(vec![reply(&[text("Noted")]), reply(&[text("Noted")])]);
+    let gateway = Gateway::new((0..3).map(|_| reply(&[text("Noted")])).collect());
+    // Memory reads a conversation that is over at once, and an open one later.
+    let mut earlier = Core::session("earlier", root.path(), &gateway, "none");
+    earlier.send(&json!({"type":"prompt","id":1,"text":"My shelf is oak"}));
+    earlier.until(|event| event["type"] == "done");
+    earlier.close();
     let mut core = Core::open(root.path(), &gateway, "moirai,pieria");
     let seen = core.ask(&json!({"type":"debug","id":1}));
     assert_eq!(seen["moirai"]["pending"], 0);

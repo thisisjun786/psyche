@@ -62,7 +62,7 @@ pub fn coverage(tx: &Transaction<'_>, step: &Step, proposals: &[Proposal], end: 
     if step.key.0.starts_with("form/") {
         let body = &proposals
             .iter()
-            .find(|p| p.kind == kind::LEFT_OUT)
+            .rfind(|p| p.kind == kind::LEFT_OUT)
             .context("missing form coverage")?
             .body
             .0;

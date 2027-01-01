@@ -339,6 +339,7 @@ impl Forge {
     }
 
     /// Note what a program found about one commit. A later run replaces it.
+    /// Like every fact a merge looks at, it waits for a merge that has begun.
     #[expect(
         clippy::too_many_arguments,
         reason = "each one is a separate fact about the result"
@@ -362,7 +363,8 @@ impl Forge {
         let commit = exact(&area, commit)?;
         db.execute(
             "INSERT INTO psyche_forge.checks(repository,commit,name,passed,detail,reporter)
-             VALUES ($1,$2,$3,$4,$5,$6)
+             SELECT name,$2,$3,$4,$5,$6 FROM psyche_forge.repositories
+                 WHERE name=$1 FOR KEY SHARE
              ON CONFLICT (repository,commit,name) DO UPDATE SET passed=excluded.passed,
                  detail=excluded.detail, reporter=excluded.reporter, made=now()",
             &[&repo, &commit, &name, &passed, &detail, &caller.name],
@@ -371,7 +373,8 @@ impl Forge {
         Ok(())
     }
 
-    /// Drop a result that is being found again, so that no merge counts on it.
+    /// Drop a result that is being found again. A merge that has begun lands
+    /// first. Once this returns, no other counts on the result.
     pub async fn drop_check(
         &self,
         db: &Client,
@@ -379,7 +382,8 @@ impl Forge {
         commit: &str,
         name: &str,
     ) -> Result<()> {
-        let sql = "DELETE FROM psyche_forge.checks WHERE repository=$1 AND commit=$2 AND name=$3";
+        let sql = "DELETE FROM psyche_forge.checks WHERE commit=$2 AND name=$3 AND repository=
+            (SELECT name FROM psyche_forge.repositories WHERE name=$1 FOR KEY SHARE)";
         db.execute(sql, &[&repo, &commit, &name]).await?;
         Ok(())
     }
@@ -409,7 +413,8 @@ impl Forge {
         }
         db.execute(
             "INSERT INTO psyche_forge.verdicts(repository,number,commit,reviewer,approved,note)
-             VALUES ($1,$2,$3,$4,$5,$6)
+             SELECT name,$2,$3,$4,$5,$6 FROM psyche_forge.repositories
+                 WHERE name=$1 FOR KEY SHARE
              ON CONFLICT (repository,number,commit,reviewer) DO UPDATE SET
                  approved=excluded.approved, note=excluded.note, made=now()",
             &[&repo, &number, &commit, &caller.name, &approved, &note],

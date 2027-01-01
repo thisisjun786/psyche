@@ -255,6 +255,11 @@ fn a_server_that_is_still_stopping_is_replaced_not_reused() {
     f.server.start().unwrap();
     let pid = f.pid();
     signal("-INT", pid);
+    // Until the server has heard the signal, its own file calls it ready.
+    let heard = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while f.server.ready().unwrap() && std::time::Instant::now() < heard {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     let lease = f.server.lease().unwrap();
     assert!(f.server.ready().unwrap());
     assert_ne!(f.pid(), pid);

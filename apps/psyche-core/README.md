@@ -816,6 +816,7 @@ when thinking is unset. Explicit `off` and `minimal` are rejected before
 sending. Choose `default` to leave the effort to the provider. The official
 Antigravity and Grok clients take only thinking levels, so extraction uses
 `low` there too, and an explicit `off` or token budget is rejected at the start.
+So is a level that a client does not offer: `minimal` on Claude, `minimal` or `max` on Antigravity.
 
 An extra `background` entry applies to every kind except `chat`. Each empty
 field takes the value from `background`, then the default above. Without the

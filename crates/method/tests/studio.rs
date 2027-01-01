@@ -609,3 +609,58 @@ fn a_saved_studio_opens_as_it_was_and_an_empty_one_stays_empty() {
         Refused::Name("on Friday".into())
     );
 }
+
+/// An agreement only takes questions away: for every act, tool and rule of the
+/// product, and for every agreement that a person can give or take back.
+#[test]
+fn no_agreement_ever_adds_a_question() {
+    let names: [&[&str]; 4] = [
+        &[],
+        &["me@desk.example"],
+        &["else@far.example"],
+        &["me@desk.example", "else@far.example"],
+    ];
+    let sources: [&[&str]; 3] = [&[], &["digest"], &["inbox"]];
+    let effects = [Effect::Reads, Effect::Writes, Effect::Sends, Effect::Acts];
+    let terms = to(&["me@desk.example"]);
+    let mut seen = BTreeSet::new();
+    for (effect, asks) in effects.iter().flat_map(|e| [(*e, false), (*e, true)]) {
+        let mut rules = desk();
+        for tool in rules.tools.values_mut() {
+            *tool = Tool { effect, asks };
+        }
+        let mut plain = Studio::default();
+        turn_on(&mut plain, friday());
+        let mut agreed = plain.clone();
+        agreed.agree("friday-mail", "send", &terms).unwrap();
+        let run = plain.begin("friday-mail", &desk()).unwrap();
+        for tool in ["mail.read", "file.save", "mail.send", "bank.pay"] {
+            for step in ["send", "digest", "inbox"] {
+                for (to, from) in names.iter().flat_map(|to| sources.map(|from| (*to, from))) {
+                    let act = Act {
+                        step,
+                        tool,
+                        to,
+                        text: "Two clients wrote.",
+                        from,
+                    };
+                    let before = plain.clear(&run, act, &rules).unwrap();
+                    let after = agreed.clear(&run, act, &rules).unwrap();
+                    let question = |clearance| matches!(clearance, Clearance::NeedsApproval(_));
+                    assert_eq!(question(before), asks, "{act:?}");
+                    assert!(question(before) || after == before, "{act:?}: {after:?}");
+                    // Only the delivery itself, to those and with that content.
+                    let same = effect == Effect::Sends && step == "send" && tool == "mail.send";
+                    let fits = same && to == ["me@desk.example"] && from == ["digest"];
+                    assert_eq!(
+                        after == Clearance::Agreed,
+                        asks && fits,
+                        "{act:?}: {after:?}"
+                    );
+                    seen.insert(format!("{after:?}"));
+                }
+            }
+        }
+    }
+    assert_eq!(seen.len(), 5, "{seen:?}");
+}

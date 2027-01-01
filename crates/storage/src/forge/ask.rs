@@ -19,7 +19,8 @@ pub enum Ask {
         repo: String,
         kind: Kind,
     },
-    /// The names of the checks that a merge needs, such as `tests`.
+    /// The names of the checks that a merge needs, such as `tests`. `approval` asks
+    /// for a reviewer.
     Require {
         repo: String,
         checks: Vec<String>,

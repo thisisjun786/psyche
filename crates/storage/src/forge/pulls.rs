@@ -14,6 +14,8 @@ use tokio_postgres::{Client, GenericClient};
 
 type Result<T> = std::result::Result<T, ForgeError>;
 
+/// In the list of required checks, the decision of a reviewer.
+const APPROVAL: &str = "approval";
 /// A longer file is data and no test that somebody wrote.
 const LONGEST: usize = 2 * 1024 * 1024;
 
@@ -352,7 +354,7 @@ impl Forge {
         detail: &str,
     ) -> Result<()> {
         caller.may_see(repo)?;
-        if name.trim().is_empty() || ["pushed", "changes", "merges"].contains(&name) {
+        if name.trim().is_empty() || ["pushed", "changes", "merges", APPROVAL].contains(&name) {
             let why = format!("{name:?} cannot be the name of a reported check");
             return Err(ForgeError::Invalid(why));
         }
@@ -427,8 +429,6 @@ impl Forge {
         commit: &str,
     ) -> Result<Landed> {
         caller.may_decide(repo)?;
-        // Withdrawn words leave first, so that no merge brings them on.
-        self.area(db, repo).await?;
         let tx = db.transaction().await?;
         let (area, next) = self.change(&tx, repo).await?;
         let commit = exact(&area, commit)?;
@@ -509,7 +509,7 @@ fn blockers(pull: &Pull, required: &[String]) -> Vec<String> {
         found.push(format!("{} failed: {}", check.name, check.detail));
     }
     for name in required {
-        if !pull.checks.iter().any(|check| check.name == *name) {
+        if name != APPROVAL && !pull.checks.iter().any(|check| check.name == *name) {
             found.push(format!("{name} has not run on this commit"));
         }
     }
@@ -517,7 +517,8 @@ fn blockers(pull: &Pull, required: &[String]) -> Vec<String> {
     for verdict in now.iter().filter(|v| !v.approved) {
         found.push(format!("{} asked for changes", verdict.reviewer));
     }
-    if !now.iter().any(|v| v.approved) {
+    // Passed checks are enough, unless the owner of the repository asks for more.
+    if required.iter().any(|name| name == APPROVAL) && !now.iter().any(|v| v.approved) {
         found.push("nobody has approved this commit".into());
     }
     found

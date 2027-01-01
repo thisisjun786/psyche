@@ -172,8 +172,8 @@ async fn refs(
         .then(|| protocol(&headers))
         .flatten();
     let listed = async {
-        let mut db = app.service.connect().await?;
-        let area = app.service.forge.area(&mut db, &repo).await?;
+        let db = app.service.connect().await?;
+        let area = app.service.forge.area(&db, &repo).await?;
         let mut ask = command(&area.dir);
         if let Some(protocol) = protocol {
             ask.env("GIT_PROTOCOL", protocol);
@@ -216,8 +216,8 @@ async fn send(
     protocol: Option<&str>,
     request: Bytes,
 ) -> Result<Response, ForgeError> {
-    let mut db = app.service.connect().await?;
-    let area = app.service.forge.area(&mut db, repo).await?;
+    let db = app.service.connect().await?;
+    let area = app.service.forge.area(&db, repo).await?;
     let mut ask = command(&area.dir);
     if let Some(protocol) = protocol {
         ask.env("GIT_PROTOCOL", protocol);
@@ -368,7 +368,6 @@ async fn take(app: &App, caller: &Caller, repo: &str, body: Body) -> Result<Vec<
     let Some(order) = order else {
         return Ok(Vec::new());
     };
-    forge.area(&mut db, repo).await?;
     let tx = db.transaction().await?;
     let (area, next) = forge.change(&tx, repo).await?;
     let mut receive = command(&next.dir);

@@ -1,10 +1,12 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
-, complete AS MATERIALIZED (
+, terms AS MATERIALIZED (
+    -- Every entry is stored with its words as written and without particles.
+    SELECT DISTINCT psyche_atropos.stem(word) AS term
+    FROM unnest(tsvector_to_array(to_tsvector('simple',$8))) word
+), complete AS MATERIALIZED (
     SELECT seq,ref,1::real AS score FROM visible
-    WHERE words @@ plainto_tsquery('simple',$8)
+    WHERE words @@ (SELECT string_agg(quote_literal(term),' & ')::tsquery FROM terms)
     ORDER BY seq,ref LIMIT $7
-), terms AS (
-    SELECT unnest(tsvector_to_array(to_tsvector('simple',$8))) AS term
 ), matches AS (
     SELECT seq,ref,term,1/sqrt(count(*) OVER(PARTITION BY term)) AS weight
     FROM terms JOIN visible ON words @@ quote_literal(term)::tsquery

@@ -2523,7 +2523,7 @@ another person's or agent's words never arrive.
 Atropos finds memories by words, links and time. Two local models add search
 by meaning and rerank the best matches. They run on the CPU and send nothing
 anywhere. With a key, [OpenGateway](#opengateway) takes the place of the
-embedding model, which then stands in while the service is away. Download the local ones once, about 133 MB:
+embedding model, which then stands in while the service is away. Download the local ones once, about 236 MB:
 
 ```sh
 psyche models fetch
@@ -2537,7 +2537,7 @@ without it and Psyche says so on stderr when a session opens.
 | --- | --- | --- |
 | `PSYCHE_EMBED_CACHE` | `PSYCHE_HOME/models` | Folder of the downloaded files |
 | `PSYCHE_EMBED_MODEL` | `exp-models/dragonkue-KoEn-E5-Tiny` | Search by meaning |
-| `PSYCHE_JUDGE_MODEL` | `cross-encoder/ms-marco-MiniLM-L6-v2` | Reranks the 32 best matches |
+| `PSYCHE_JUDGE_MODEL` | `hindsight-ai/hs-rerank-1` | Reranks the 32 best matches |
 
 Set a model to `off` to go without it and without the message, or to another
 ID from the [model list](../../crates/embed/README.md#published-figures). An
@@ -2545,13 +2545,16 @@ unknown ID exits 3. Run `psyche models fetch` again after a change. The typed
 judgment route takes the place of the local reranker when it is configured. An
 [OMP Pass](#omp-pass) runs beside it instead.
 
-The default embedding model reads Korean and English. The default reranker reads
-English only. When the question or a candidate memory has other letters, such as
-Hangul, it is not asked and the order found by words and meaning stays.
+The default embedding model reads Korean and English, and the default reranker
+reads every script. It is weaker when the question and the memory are in
+different languages. Long memories can take more time than recall has, and then
+the order found by words and meaning stays.
 
 An older installation keeps searching with
-`sentence-transformers/all-MiniLM-L6-v2` until you run `psyche models fetch`, and
-says so when a session opens. After that the index is built again from the
+`sentence-transformers/all-MiniLM-L6-v2` and reranking with
+`cross-encoder/ms-marco-MiniLM-L6-v2` until you run `psyche models fetch`, and
+says so when a session opens. That reranker reads English only and is not asked
+about anything else. After the fetch the index is built again from the
 conversations and memories, which themselves do not change.
 
 With the file seat, the index is built in memory each time a session opens.

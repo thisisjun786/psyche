@@ -17,7 +17,11 @@ pub const DEFAULT_EMBED: &str = "exp-models/dragonkue-KoEn-E5-Tiny";
 /// The default of earlier releases. A host can go on with its files until the
 /// new ones are fetched. Vectors of the two are never compared.
 pub const PREVIOUS_EMBED: &str = "sentence-transformers/all-MiniLM-L6-v2";
-pub const DEFAULT_JUDGE: &str = "cross-encoder/ms-marco-MiniLM-L6-v2";
+/// It reads every script, so Korean memories are ordered as well.
+pub const DEFAULT_JUDGE: &str = "hindsight-ai/hs-rerank-1";
+/// The default of earlier releases, which reads English only. A host can go on
+/// with its files until the new ones are fetched.
+pub const PREVIOUS_JUDGE: &str = "cross-encoder/ms-marco-MiniLM-L6-v2";
 
 pub struct LocalEmbed(Arc<Engine>);
 pub struct LocalJudge(Arc<Engine>);

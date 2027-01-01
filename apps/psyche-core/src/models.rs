@@ -6,7 +6,9 @@ use psys_cognition::mind::{
     engine::Engine as Mind,
     ports::{Embed, Judge, PortError, RankJudge, Use},
 };
-use psys_embed::{DEFAULT_EMBED, DEFAULT_JUDGE, Error, LocalEmbed, LocalJudge, PREVIOUS_EMBED};
+use psys_embed::{
+    DEFAULT_EMBED, DEFAULT_JUDGE, Error, LocalEmbed, LocalJudge, PREVIOUS_EMBED, PREVIOUS_JUDGE,
+};
 use psys_outlets::{BoxFuture, Cancel, Ranked, Rerank};
 use std::{
     env,
@@ -227,10 +229,15 @@ impl RecallModels {
             self.embed = Some(Arc::new(local));
         }
         if let (None, Source::Local(id)) = (&self.judge, &settings.judge) {
-            self.judge = opened(JUDGE, settings, &mut failed, |cache| {
+            let open = |cache: &Path, id: &str| {
                 let model = Shortlist(LocalJudge::open(cache, id)?);
-                Ok(Arc::new(RankJudge(Arc::new(model))) as _)
-            })?;
+                Ok::<_, Error>(Arc::new(RankJudge(Arc::new(model))) as Arc<dyn Judge>)
+            };
+            self.judge = opened(JUDGE, settings, &mut failed, |cache| open(cache, id))?;
+            // The earlier default still orders what is all in English.
+            if let (None, Some(cache), DEFAULT_JUDGE) = (&self.judge, &settings.cache, &**id) {
+                self.judge = open(cache, PREVIOUS_JUDGE).ok();
+            }
         }
         if failed.is_empty() {
             return Ok(None);
@@ -423,6 +430,40 @@ mod tests {
         assert_eq!(open(dir.path(), &[(EMBED, "off")]), (None, None));
         let (name, notice) = open(&all, &[]);
         assert_eq!((name.as_deref(), notice), (Some(DEFAULT_EMBED), None));
+    }
+
+    /// The weights of the default reranker.
+    const WEIGHTS: &str = "c866580692c6bf274b11ca622db4329f4cbfd6f08f96af964badc31d748ef243";
+
+    #[test]
+    #[ignore = "requires the fetched default reranker and the previous one in PSYCHE_EMBED_CACHE"]
+    fn the_previous_reranker_serves_english_until_the_new_one_is_fetched() {
+        let all = PathBuf::from(env::var_os(CACHE).unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        for file in std::fs::read_dir(&all).unwrap().map(Result::unwrap) {
+            if file.file_name() != WEIGHTS {
+                std::fs::copy(file.path(), dir.path().join(file.file_name())).unwrap();
+            }
+        }
+        let korean = [Passage {
+            text: "열쇠는 서랍에 있다.".into(),
+            support: Support::Itself,
+        }];
+        let values = |folder: &Path| {
+            let folder = (CACHE, folder.to_str().unwrap());
+            settings(&[folder, (EMBED, "off")])
+        };
+        for (folder, name, told) in [
+            (dir.path(), PREVIOUS_JUDGE, true),
+            (&all, DEFAULT_JUDGE, false),
+        ] {
+            let mut models = RecallModels::default();
+            let notice = models.fill(&values(folder)).ok().unwrap();
+            assert_eq!(notice.is_some(), told);
+            let judge = models.judge.unwrap();
+            assert_eq!(judge.name(), Some(name));
+            assert_eq!(judge.reads("열쇠는 어디 있어?", &korean), !told);
+        }
     }
 
     #[test]

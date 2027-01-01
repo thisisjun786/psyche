@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Exercise the layer check against Cargo's own description of small workspaces."""
 
+import copy
+import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -8,6 +11,8 @@ from pathlib import Path
 import pytest
 
 from scripts.ci import check_icarus_layers
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def package(folder: str) -> str:
@@ -47,7 +52,18 @@ def workspace(tmp_path: Path) -> Path:
         "masking": "",
     }.items():
         crate(root / "crates" / name, package(name), deps)
+    (root / "contracts").mkdir()
+    shutil.copy(ROOT / check_icarus_layers.GRAPH, root / check_icarus_layers.GRAPH)
     return root
+
+
+def allow(root: Path, owner: str, target: str) -> None:
+    path = root / check_icarus_layers.GRAPH
+    graph = json.loads(path.read_text(encoding="utf-8"))
+    for module in graph["modules"].values():
+        if owner in module["crates"]:
+            module["crates"][owner]["uses"].append(target)
+    path.write_text(json.dumps(graph), encoding="utf-8")
 
 
 def add(root: Path, name: str, declaration: str) -> None:
@@ -236,22 +252,28 @@ def test_core_can_bind_a_recovery_ledger_without_an_engine_importing_the_app(wor
 
 
 def test_every_workspace_crate_is_listed_exactly_once() -> None:
-    root = Path(check_icarus_layers.__file__).resolve().parents[2]
-    members = {package["name"] for package in check_icarus_layers.packages(root)}
-    assert members == set(check_icarus_layers.ALLOWED)
-    assert check_icarus_layers.check_repo(root) == []
+    members = sorted(package["name"] for package in check_icarus_layers.packages(ROOT))
+    graph = json.loads((ROOT / check_icarus_layers.GRAPH).read_text(encoding="utf-8"))
+    assert members == sorted(name for module in graph["modules"].values() for name in module["crates"])
+    assert check_icarus_layers.check_repo(ROOT) == []
+
+
+def test_a_listed_crate_names_its_own_folder(workspace: Path) -> None:
+    crate(workspace / "crates/elsewhere", "psys-world")
+    assert check_icarus_layers.check_repo(workspace) == [
+        "psys-world: write its folder crates/elsewhere in contracts/module-graph.json."]
 
 
 def test_an_unlisted_crate_fails_even_without_dependencies(workspace: Path) -> None:
     crate(workspace / "crates/newcomer", "psys-newcomer")
     errors = check_icarus_layers.check_repo(workspace)
     assert len(errors) == 1
-    assert "psys-newcomer: list this crate in ALLOWED" in errors[0]
+    assert "psys-newcomer: list this crate in contracts/module-graph.json" in errors[0]
 
 
 SEPARATE = ["behavior", "cognition", "world", "model", "embed", "storage", "method", "runtime", "harness"]
 # The modules that came later. Each meets one peer of every other module below.
-LATER = ["capture", "surface", "channel", "ingest", "fleet", "git-sync", "corpus", "pack-coding", "tools"]
+LATER = ["capture", "surface", "channel", "ingest", "fleet", "git-sync", "corpus", "tools"]
 
 
 @pytest.mark.parametrize("owner,peer", [
@@ -268,56 +290,61 @@ def test_engines_and_the_runtime_never_depend_on_one_another(workspace: Path, ow
     assert any(f"{package(owner)} -> {package(peer)} as other (dev)" in error for error in errors)
 
 
-def test_the_list_itself_cannot_join_two_engines(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    allowed = check_icarus_layers.ALLOWED
-    monkeypatch.setitem(allowed, "psys-runtime", allowed["psys-runtime"] | {"psys-model"})
+def test_the_list_itself_cannot_join_two_engines(workspace: Path) -> None:
+    allow(workspace, "psys-runtime", "psys-model")
     errors = check_icarus_layers.check_repo(workspace)
-    assert errors == ["psys-runtime -> psys-model: remove this edge from ALLOWED. "
+    assert errors == ["psys-runtime -> psys-model: remove this edge from contracts/module-graph.json. "
                       "Only an application may join the two."]
 
 
-LAYERS = check_icarus_layers.SEPARATE
+LISTS = json.loads((ROOT / check_icarus_layers.GRAPH).read_text(encoding="utf-8"))
+RULES = LISTS["invariants"]
+LAYERS = {name: module for module, crates in RULES["separate_modules"].items() for name in crates}
 
 
-@pytest.mark.parametrize("where", ["ALLOWED", "DEV_ONLY"])
-def test_no_exception_can_join_any_two_modules(monkeypatch: pytest.MonkeyPatch, where: str) -> None:
-    edges = getattr(check_icarus_layers, where)
-    assert check_icarus_layers.check_list() == []
+def judged(*edges: tuple[str, str], where: str = "uses") -> list[str]:
+    """What the check says of the real list with these edges added."""
+    graph = copy.deepcopy(LISTS)
+    listed = check_icarus_layers.listed_crates(graph)
+    for owner, peer in edges:
+        listed[owner].setdefault(where, []).append(peer)
+    return check_icarus_layers.check_list(graph)
+
+
+@pytest.mark.parametrize("where", ["uses", "tests_use"])
+def test_no_exception_can_join_any_two_modules(where: str) -> None:
+    assert judged() == []
     for owner, module in LAYERS.items():
         for peer, other in LAYERS.items():
-            if module == other or (module, peer) in check_icarus_layers.SHARED:
-                continue
-            with monkeypatch.context() as patch:
-                patch.setitem(edges, owner, edges.get(owner, set()) | {peer})
-                errors = check_icarus_layers.check_list()
-            assert any(error.startswith(f"{owner} -> {peer}: remove this edge") for error in errors), (owner, peer)
+            if module != other and module not in RULES["shared_crates"].get(peer, ()):
+                errors = judged((owner, peer), where=where)
+                assert any(error.startswith(f"{owner} -> {peer}: remove this edge") for error in errors), (owner, peer)
 
 
 def test_all_twelve_modules_are_held_apart() -> None:
     named = {"Icarus", "Daedalus", "Clotho", "Lachesis", "Atropos", "Mnemosyne", "Themis", "Rhea",
              "Theia", "Phoebe", "Tethys"}
     # The twelfth is the Core Slot, whose contracts everyone uses.
-    assert named <= set(check_icarus_layers.MODULES) and check_icarus_layers.CORE_SLOT
-    placed = {*LAYERS, *check_icarus_layers.ADAPTERS, *check_icarus_layers.CORE_SLOT, *check_icarus_layers.APPLICATIONS}
-    assert placed == set(check_icarus_layers.ALLOWED)
+    assert named <= set(RULES["separate_modules"]) and RULES["core_slot"]
+    placed = [*LAYERS, *RULES["adapters"], *RULES["core_slot"], *RULES["applications"]]
+    assert sorted(placed) == sorted(check_icarus_layers.listed_crates(LISTS))
 
 
-def test_a_listed_crate_without_a_place_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(check_icarus_layers.ALLOWED, "psys-newcomer", set())
-    error, = check_icarus_layers.check_list()
+def test_a_listed_crate_without_a_place_fails() -> None:
+    graph = copy.deepcopy(LISTS)
+    graph["modules"]["core"]["crates"]["psys-newcomer"] = {"path": "crates/newcomer", "uses": []}
+    error, = check_icarus_layers.check_list(graph)
     assert error.startswith("psys-newcomer: give this crate one place")
 
 
-@pytest.mark.parametrize("where", ["ALLOWED", "DEV_ONLY"])
+@pytest.mark.parametrize("where", ["uses", "tests_use"])
 @pytest.mark.parametrize("owner,peer", [
     ("psys-permission", "psys-runtime"), ("psys-permission", "psys-session-journal"), ("psys-permission", "psys-kit"),
     ("psys-runtime", "psys-kit"), ("psys-tools", "psys-kit"), ("psys-loop", "psys-kit"),
     ("psys-outlets", "psys-permission"), ("psys-types", "psys-runtime"), ("psys-contract", "psys-kit"),
 ])
-def test_the_kernel_is_used_one_way(monkeypatch: pytest.MonkeyPatch, where: str, owner: str, peer: str) -> None:
-    edges = getattr(check_icarus_layers, where)
-    monkeypatch.setitem(edges, owner, edges.get(owner, set()) | {peer})
-    assert any(f"{owner} -> {peer}" in error and "one way" in error for error in check_icarus_layers.check_list())
+def test_the_kernel_is_used_one_way(where: str, owner: str, peer: str) -> None:
+    assert any(f"{owner} -> {peer}" in error and "one way" in error for error in judged((owner, peer), where=where))
 
 
 @pytest.mark.parametrize("owner,peer", [("permission", "runtime"), ("runtime", "kit"), ("permission", "kit")])
@@ -329,13 +356,12 @@ def test_a_manifest_cannot_turn_the_kernel_around(workspace: Path, owner: str, p
     assert any(f"{package(owner)} -> {package(peer)} (dev)" in error for error in errors)
 
 
-def test_an_adapter_joins_only_its_own_module_to_storage(monkeypatch: pytest.MonkeyPatch) -> None:
-    allowed = check_icarus_layers.ALLOWED
-    monkeypatch.setitem(allowed, "psys-recall-pg", allowed["psys-recall-pg"] | {"psys-fleet"})
-    monkeypatch.setitem(allowed, "psys-capture", allowed["psys-capture"] | {"psys-capture-pg"})
-    assert check_icarus_layers.check_list() == [
-        "psys-capture -> psys-capture-pg: remove this edge from ALLOWED. A module knows no adapter and no application.",
-        "psys-recall-pg -> psys-fleet: remove this edge from ALLOWED. An adapter joins one module to storage."]
+def test_an_adapter_joins_only_its_own_module_to_storage() -> None:
+    assert judged(("psys-recall-pg", "psys-fleet"), ("psys-capture", "psys-capture-pg")) == [
+        "psys-capture -> psys-capture-pg: remove this edge from contracts/module-graph.json. "
+        "A module knows no adapter and no application.",
+        "psys-recall-pg -> psys-fleet: remove this edge from contracts/module-graph.json. "
+        "An adapter joins one module to storage."]
 
 
 @pytest.mark.parametrize("owner,peer", [("kit", "tools"), ("backend", "channel")])
@@ -407,13 +433,10 @@ def test_no_engine_or_runtime_depends_on_the_kit(assembly: Path, owner: str) -> 
 
 
 @pytest.mark.parametrize("owner", ["psys-kit", "psys-second-core"])
-def test_the_list_itself_cannot_give_the_kit_an_engine(
-    workspace: Path, monkeypatch: pytest.MonkeyPatch, owner: str,
-) -> None:
-    allowed = check_icarus_layers.ALLOWED
-    monkeypatch.setitem(allowed, owner, allowed[owner] | {"psys-world"})
+def test_the_list_itself_cannot_give_the_kit_an_engine(workspace: Path, owner: str) -> None:
+    allow(workspace, owner, "psys-world")
     assert check_icarus_layers.check_repo(workspace) == [
-        f"{owner} -> psys-world: remove this edge from ALLOWED. A product brings its own engines."]
+        f"{owner} -> psys-world: remove this edge from contracts/module-graph.json. A product brings its own engines."]
 
 
 @pytest.mark.parametrize("name", ["masking", "contract", "storage", "mock-gateway"])

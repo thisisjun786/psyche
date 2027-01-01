@@ -131,12 +131,13 @@ def _tap_failures(log: str) -> list[tuple[str, str]]:
     return failures
 
 
-# Only these ci.yml steps compile or run Rust tests. The log covers the whole job.
+# These ci.yml steps emit identifiable Rust failures. The log covers the whole job.
 _RUST_STEPS = {
     "rust-workspace": {
         "Lint workspace": "clippy",
         "Test workspace": "nextest",
         "Test workspace doctests": "doctest",
+        "Run a second core without Psyche Core on disk": "test",
     },
     "rust-umbrella": {
         "Lint the parts without their options": "clippy",
@@ -156,11 +157,22 @@ _RUST_STEPS = {
     },
     "postgres-seat-run": {
         "Check PostgreSQL migrations and seat contracts": "test",
+        "Commit the hub's ledger with the product's own records": "test",
+        "Keep, fork, delete and restore conversations in PostgreSQL": "test",
+        "Keep a conversation and the directory of people without any view": "test",
+        "Keep, find, delete and restore the originals of captures": "test",
+        "Lead a memory back to all three stores of originals, also after a restore": "test",
         "Rehearse storage recovery and local Git restoration": "test",
+        "Restore journals, exclusions and operator approvals": "test",
+        "Take issues to their merge with the built-in Git server alone": "test",
+        "Live through a year of memories, their archive and withdrawals": "test",
         "Kill and recover PostgreSQL clients": "test",
         "Check local engine storage selection": "test",
+        "Fill the views of Lachesis and Clotho from a real conversation": "test",
         "Verify live withdrawal and recovery of a pre-withdrawal snapshot": "test",
+        "Collect for training, export and survive a store that hangs": "test",
         "Check sparse pages, withdrawal plans and competing writers": "test",
+        "Keep, restore and separate the messages that were read in": "test",
         "Check the recall index, its upgrades and owner isolation": "test",
         "Preserve conversation order after withdrawal and restart": "test",
         "Withdraw either original on both seats with the PostgreSQL index": "test",

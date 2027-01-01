@@ -32,14 +32,15 @@ def test_the_manifest_keeps_the_rules(package: dict) -> None:
 def test_every_module_outside_the_base_can_be_left_out(package: dict) -> None:
     features = package["features"]
     chosen = check_umbrella.assemblies(features)
+    graph = json.loads((ROOT / check_icarus_layers.GRAPH).read_text(encoding="utf-8"))
+    modules = graph["invariants"]["separate_modules"]
     assert check_umbrella.linked(features, chosen["nothing"]) == check_umbrella.BASE
     for module in check_umbrella.MODULES:
         left = check_umbrella.linked(features, chosen[f"all but {module}"])
-        gone = check_icarus_layers.MODULES[module]
-        assert not left & gone, module
+        assert not left & set(modules[module]), module
         # Every other module is still there.
         for other in check_umbrella.MODULES.keys() - {module}:
-            assert left & check_icarus_layers.MODULES[other], (module, other)
+            assert left & set(modules[other]), (module, other)
 
 
 @pytest.mark.parametrize("change,error", [

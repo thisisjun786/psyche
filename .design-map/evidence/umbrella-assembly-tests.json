@@ -2,7 +2,7 @@
   "ref": "umbrella-assembly-tests",
   "kind": "Repository tests",
   "date": "2027-01-02",
-  "finding": "Edges: check_icarus_layers.py and its tests try every pair of modules, in ALLOWED and in DEV_ONLY, and each reversed step of the kernel. Assemblies: check_umbrella.py compares cargo tree with the features and builds the system without each of ten modules, each resolved alone. Names: names.rs of psyche-system. Smallest core: bare.rs of psyche-system and product.rs of second-core without features.",
+  "finding": "Edges: check_icarus_layers.py and its tests try every pair of modules, in uses and in tests_use, and each reversed step of the kernel. Assemblies: check_umbrella.py compares cargo tree with the features and builds the system without each of ten modules, each resolved alone. Names: names.rs of psyche-system. Smallest core: bare.rs of psyche-system and product.rs of second-core without features.",
   "takeaway": "A core links only what it names, and leaving one module out changes no other.",
   "limit": "The model was scripted. The ten assemblies are type-checked, and only the smallest and the full one run their tests. The Core Slot and Icarus cannot be left out."
 }

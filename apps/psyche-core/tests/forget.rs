@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#[path = "support/postgres.rs"]
+mod postgres;
 mod support;
 
 use psys_session_journal::Sessions;
@@ -699,44 +701,7 @@ fn an_unreachable_store_is_explained_without_inventing_a_queued_removal() {
 #[ignore = "requires an isolated local PostgreSQL test database"]
 fn reconnecting_the_store_finishes_and_verifies_a_pending_removal() {
     use std::io::{BufRead, BufReader};
-    use std::net::{Shutdown, TcpListener, TcpStream};
-    use std::sync::{Arc, Mutex};
-    let var = |name| std::env::var(name).expect(name);
-    let upstream: u16 = var("PGPORT").parse().unwrap();
-    // The route is the only way to the server. Closing it is an outage.
-    let route = TcpListener::bind("127.0.0.1:0").unwrap();
-    let setting = format!(
-        "host=127.0.0.1 port={} user={} dbname={}",
-        route.local_addr().unwrap().port(),
-        var("PGUSER"),
-        var("PGDATABASE"),
-    );
-    let up = Arc::new(Mutex::new((true, Vec::<TcpStream>::new())));
-    let state = up.clone();
-    std::thread::spawn(move || {
-        for client in route.incoming().map_while(Result::ok) {
-            let mut state = state.lock().unwrap();
-            if !state.0 {
-                continue;
-            }
-            let server = TcpStream::connect(("127.0.0.1", upstream)).unwrap();
-            for (from, to) in [(&client, &server), (&server, &client)] {
-                let (mut from, mut to) = (from.try_clone().unwrap(), to.try_clone().unwrap());
-                std::thread::spawn(move || {
-                    let _ = std::io::copy(&mut from, &mut to);
-                    let _ = to.shutdown(Shutdown::Both);
-                });
-            }
-            state.1.push(client);
-        }
-    });
-    let switch = |on: bool| {
-        let mut state = up.lock().unwrap();
-        state.0 = on;
-        for stream in state.1.drain(..).filter(|_| !on) {
-            let _ = stream.shutdown(Shutdown::Both);
-        }
-    };
+    let (setting, switch) = postgres::route();
     let chat = Chat::new();
     let command = |mode: &str| {
         let mut cmd = chat.command(mode);

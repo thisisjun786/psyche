@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#[path = "support/postgres.rs"]
+mod postgres;
 mod support;
 
 use psys_types::{Entry, Format, Item, Owner, SessionKey};
@@ -459,31 +461,7 @@ fn a_session_name_that_contains_a_key_value_opens_and_continues() {
 #[test]
 #[ignore = "requires an isolated local TCP PostgreSQL test database"]
 fn postgres_loss_mid_request_blocks_the_proposed_action_and_any_reply() {
-    use std::net::{Shutdown, TcpListener, TcpStream};
-    // Give only this session a one-connection route. Closing the two
-    // sockets cuts off both the active connection and all reconnects.
-    let tunnel = TcpListener::bind("127.0.0.1:0").unwrap();
-    let setting = format!(
-        "host=127.0.0.1 port={} user={} dbname={}",
-        tunnel.local_addr().unwrap().port(),
-        std::env::var("PGUSER").unwrap(),
-        std::env::var("PGDATABASE").unwrap(),
-    );
-    let (send, close) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let (mut client, _) = tunnel.accept().unwrap();
-        drop(tunnel);
-        let port = std::env::var("PGPORT").unwrap().parse::<u16>().unwrap();
-        let mut server = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        send.send(client.try_clone().unwrap()).unwrap();
-        let mut upstream = server.try_clone().unwrap();
-        let mut downstream = client.try_clone().unwrap();
-        std::thread::spawn(move || {
-            let _ = std::io::copy(&mut client, &mut upstream);
-            let _ = upstream.shutdown(Shutdown::Both);
-        });
-        let _ = std::io::copy(&mut server, &mut downstream);
-    });
+    let (setting, switch) = postgres::route();
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");
     let work = root.path().join("work");
@@ -493,7 +471,7 @@ fn postgres_loss_mid_request_blocks_the_proposed_action_and_any_reply() {
         "arguments":json!({"command":"touch released"}).to_string()
     }));
     let gateway = Gateway::observed(vec![call], move |_| {
-        close.recv().unwrap().shutdown(Shutdown::Both).unwrap();
+        switch(false);
         true
     });
     let output = support::binary()
@@ -509,8 +487,9 @@ fn postgres_loss_mid_request_blocks_the_proposed_action_and_any_reply() {
         .unwrap();
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("Mnemosyne"));
     assert_eq!(gateway.requests().len(), 1);
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("session storage did not answer"), "{error}");
     assert!(!work.join("released").exists());
     assert!(!home.join("sessions/engines.json").exists());
 }

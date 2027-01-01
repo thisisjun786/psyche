@@ -41,6 +41,15 @@ pattern!(
 );
 pattern!(ADR, r"^[0-9]{4}$");
 pattern!(URL, r"^(?i-u:https?)://\S+$");
+pattern!(NO_COMMIT, r"^0+$");
+// A count directly before "failed" is a result. "4 failed stores recovered" is not.
+pattern!(
+    FAILED,
+    r"(?i)\b[1-9][0-9,]* (?:tests? )?failed(?:\s*[.,;:|)]|\s+(?:in|of|and)\b|\s*$)|\btest result: FAILED"
+);
+pattern!(NONE_PASSED, r"(?i)\b0 (?:tests? )?passed\b");
+pattern!(SOME_PASSED, r"(?i)\b[1-9][0-9,]* (?:tests? )?passed\b");
+pattern!(SNAKE_NAME, r"(?-u:\b)[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?-u:\b)");
 pattern!(HANGUL_OR_BREAK, r"[\r\n\p{Script=Hangul}]");
 
 /// True for text with a line break or Hangul.
@@ -108,6 +117,8 @@ fn inside(path: &str) -> Option<String> {
 
 struct Check<'a> {
     checkout: &'a dyn Checkout,
+    /// The repository of the checkout, as the map names it.
+    repo: Option<&'a Value>,
     errors: Vec<String>,
 }
 
@@ -486,7 +497,8 @@ impl Check<'_> {
         }
     }
 
-    fn proof(&mut self, v: Option<&Value>, verified: bool, label: &str) {
+    /// `here` is true for a card whose code is in this checkout.
+    fn proof(&mut self, v: Option<&Value>, verified: bool, here: bool, label: &str) {
         let Some(proof) = v.and_then(Value::as_object) else {
             if verified || v.is_some() {
                 self.fail(format!(
@@ -501,10 +513,16 @@ impl Check<'_> {
             &["commit", "checked_at", "evidence"],
             &format!("{label}.proof"),
         );
-        if !is(&COMMIT, proof.get("commit")) {
-            self.fail(format!(
+        match proof.get("commit").and_then(Value::as_str) {
+            Some(sha) if COMMIT.is_match(sha) => {
+                if NO_COMMIT.is_match(sha) || (here && self.checkout.has_commit(sha) == Some(false))
+                {
+                    self.fail(format!("{label}.proof.commit: no such commit ({sha})"));
+                }
+            }
+            _ => self.fail(format!(
                 "{label}.proof.commit: must be a 7..40 char hex commit SHA"
-            ));
+            )),
         }
         self.date(
             proof.get("checked_at"),
@@ -515,6 +533,34 @@ impl Check<'_> {
             200,
             &format!("{label}.proof.evidence"),
         );
+        let result = proof.get("evidence").and_then(Value::as_str);
+        if result.is_some_and(|text| {
+            FAILED.is_match(text) || (NONE_PASSED.is_match(text) && !SOME_PASSED.is_match(text))
+        }) {
+            self.fail(format!("{label}.proof.evidence: reports a failed check"));
+        }
+    }
+
+    /// A name that ends a `(test)` line is the test itself. Any other name in
+    /// the line must at least appear in the code.
+    fn named_tests(&mut self, v: Option<&Value>, label: &str) {
+        for line in array(v).into_iter().flatten().filter_map(Value::as_str) {
+            let Some(claim) = line.strip_suffix("(test)") else {
+                continue;
+            };
+            let claim = claim.trim_end_matches([' ', '`', '(', ')', '.']);
+            for name in SNAKE_NAME.find_iter(claim) {
+                let (kind, before) = match name.end() == claim.len() {
+                    true => ("test", "(fn|def|func|fun|function)[[:space:]]+"),
+                    false => ("name", ""),
+                };
+                let name = name.as_str();
+                let pattern = format!("(^|[^A-Za-z0-9_]){before}{name}([^A-Za-z0-9_]|$)");
+                if self.checkout.has_code(&pattern) == Some(false) {
+                    self.fail(format!("{label}: no {kind} \"{name}\" in the code: {line}"));
+                }
+            }
+        }
     }
 
     fn item(
@@ -622,6 +668,14 @@ impl Check<'_> {
                 "{}: must be an array of positive integers",
                 field("issues")
             ));
+        } else if !filled(item.get("issues"))
+            && one_of(&["verified", "in_progress"], item.get("status"))
+        {
+            self.fail(format!(
+                "{}: {} status requires at least one issue",
+                field("issues"),
+                shown(item.get("status"))
+            ));
         }
         if let Some(lines) = item.get("decision_lines") {
             self.decision_lines(lines, gap, &field("decision_lines"));
@@ -636,7 +690,11 @@ impl Check<'_> {
                 "{label}: pillar requires at least 1 ADR or 1 evidence file"
             ));
         }
-        self.proof(item.get("proof"), verified, label);
+        let here = item.get("target_repo") == self.repo;
+        if verified && here {
+            self.named_tests(item.get("done_when"), &field("done_when"));
+        }
+        self.proof(item.get("proof"), verified, here, label);
     }
 
     fn done_when(
@@ -813,6 +871,7 @@ pub(super) fn run(
 ) -> Result<usize, Error> {
     let mut check = Check {
         checkout,
+        repo: map.pointer("/project/repo"),
         errors: Vec::new(),
     };
     let Some(map) = map.as_object() else {

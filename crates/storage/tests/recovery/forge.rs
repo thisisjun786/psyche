@@ -433,3 +433,23 @@ async fn forgetting_a_source_keeps_old_addresses_and_a_deletion_takes_one_file()
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_git_server_from_before_an_update_is_not_left_out_of_a_backup() {
+    databases(|mut db, target, dir| async move {
+        let (forge, log, files, _) = setup(&mut db, &target, &dir).await;
+        let plan = plan().with_forge(&forge);
+        db.batch_execute("DROP TABLE psyche_forge.versions")
+            .await
+            .unwrap();
+        let set = dir.0.join("set");
+        let found = plan.capture(&mut db, &files, &set, &log).await.unwrap_err();
+        let why = "psyche_forge is at an earlier version";
+        assert!(found.to_string().contains(why), "{found}");
+        // Opening it brings the table.
+        Forge::prepare(&db).await.unwrap();
+        plan.capture(&mut db, &files, &set, &log).await.unwrap();
+        assert!(set.join("psyche_forge.areas.copy").exists());
+    })
+    .await;
+}

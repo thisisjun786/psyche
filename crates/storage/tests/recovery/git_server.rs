@@ -704,3 +704,101 @@ async fn replaced_folders_stay_for_a_day() {
     })
     .await;
 }
+
+/// A merge looks at the checks, the verdicts and what the owner requires, and
+/// then takes a while to land. Whoever takes one of them back meanwhile either
+/// comes after the merge, and sees that, or stops it.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_merge_lands_on_a_fact_that_was_taken_back_before_it() {
+    databases(|db, _, dir| async move {
+        let at = Served::new(&db, &dir, None).await;
+        let owner = Caller::owner("jo");
+        let create = json!({"do": "create", "repo": "app", "kind": "code"});
+        at.done(&owner, create).await;
+        let all = at.pass("jo", None, None).await;
+        let here = at.clone(&all, "app", "here").await;
+        let start = here.commit(&[("a", "start\n")], "start").await;
+        here.run(&["push", "-q", "origin", "main"]).await;
+        let passed = json!({"do": "check", "repo": "app",
+            "commit": start, "name": "tests", "passed": true});
+        at.done(&owner, passed).await;
+        let require = |checks: Value| json!({"do": "require", "repo": "app", "checks": checks});
+
+        // The plain case first: with the row in hand of a merge, nobody goes past it.
+        let mut holder = at.service.connect().await.unwrap();
+        let tx = holder.transaction().await.unwrap();
+        let lock = "SELECT FROM psyche_forge.repositories WHERE name='app' FOR UPDATE";
+        tx.query_one(lock, &[]).await.unwrap();
+        let second = at.service.connect().await.unwrap();
+        let forge = &at.service.forge;
+        let drop = forge.drop_check(&second, "app", &start, "tests");
+        tokio::pin!(drop);
+        let wait = Duration::from_millis(200);
+        assert!(tokio::time::timeout(wait, &mut drop).await.is_err());
+        tx.commit().await.unwrap();
+        drop.await.unwrap();
+
+        let (mut landed, mut stopped) = (0, 0);
+        // How long the merge and the other one wait, in milliseconds.
+        let starts = [(0, 300), (0, 40), (0, 20), (0, 0), (20, 0), (300, 0)];
+        for round in 0..24 {
+            let (first, second) = starts[round / 4];
+            at.done(&owner, require(json!(["tests"]))).await;
+            here.run(&["pull", "-q"]).await;
+            let branch = format!("b{round}");
+            here.run(&["switch", "-qc", &branch]).await;
+            let file = format!("f{round}");
+            let head = here.commit(&[(file.as_str(), "new\n")], "more").await;
+            here.run(&["push", "-q", "-u", "origin", &branch]).await;
+            here.run(&["switch", "-q", "main"]).await;
+            let open = json!({"do": "open_pull", "repo": "app", "branch": branch, "title": "t", "body": ""});
+            let number = at.done(&owner, open).await["number"].as_i64().unwrap();
+            let check = |passed: bool| {
+                json!({"do": "check", "repo": "app",
+                "commit": head, "name": "tests", "passed": passed})
+            };
+            at.done(&owner, check(true)).await;
+
+            let merge = async {
+                tokio::time::sleep(Duration::from_millis(first)).await;
+                let ask = json!({"do": "merge", "repo": "app", "number": number, "commit": head});
+                at.ask(&owner, ask).await
+            };
+            let back = async {
+                tokio::time::sleep(Duration::from_millis(second)).await;
+                match round % 4 {
+                    0 => {
+                        let db = at.service.connect().await.unwrap();
+                        let gone = at.service.forge.drop_check(&db, "app", &head, "tests");
+                        gone.await.unwrap();
+                    }
+                    1 => let_go(at.done(&owner, check(false)).await),
+                    2 => let_go(
+                        at.done(
+                            &owner,
+                            json!({"do": "review", "repo": "app", "number": number,
+                            "commit": head, "approve": false}),
+                        )
+                        .await,
+                    ),
+                    _ => let_go(at.done(&owner, require(json!(["tests", "more"]))).await),
+                }
+                let sql = "SELECT merge_commit IS NOT NULL FROM psyche_forge.pulls WHERE number=$1";
+                let row = db.query_one(sql, &[&number]).await.unwrap();
+                row.get::<_, bool>(0)
+            };
+            let (merged, seen) = tokio::join!(merge, back);
+            assert_eq!(merged.is_ok(), seen, "round {round}: {merged:?}");
+            match merged {
+                Ok(_) => landed += 1,
+                Err(ForgeError::Conflict(_)) => stopped += 1,
+                Err(error) => panic!("{error}"),
+            }
+        }
+        println!("landed {landed}, stopped {stopped}");
+        assert!(landed > 0 && stopped > 0, "landed {landed}, stopped {stopped}");
+    })
+    .await;
+}
+
+fn let_go(_: Value) {}

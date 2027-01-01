@@ -1031,7 +1031,7 @@ mod tests {
                 .select("conversation", name)
                 .unwrap();
             format!(
-                "Larnax skill {name} (Official, {})\n{}",
+                "Themis skill {name} (Official, {})\n{}",
                 base16ct::lower::encode_string(&skill.hash()),
                 skill.body()
             )

@@ -200,6 +200,7 @@ fn a_call_that_led_nowhere_is_not_counted_as_a_summary_or_an_answer() {
             cost_usd: None,
             http_status: None,
             retry_after_ms: None,
+            route: None,
         }))
     };
     let answer = |end| Entry::Answer {

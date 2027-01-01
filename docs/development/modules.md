@@ -46,9 +46,9 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | Layer | Packages | May use |
 | --- | --- | --- |
 | Contracts | `psys-types`, `psys-outlets` | Only a lower contract |
-| Modules of Moirai and Gaia | `psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`, `psys-embed`, `psys-storage`, `psys-method`, `psys-capture` | Contracts, never another of these modules or the runtime |
+| Modules of Moirai and Gaia | `psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`, `psys-embed`, `psys-storage`, `psys-method`, `psys-capture`, `psys-corpus` | Contracts, never another of these modules or the runtime |
 | Packs | `psys-pack-coding`, `psys-pack-general` | `psys-method` only, and never another pack |
-| Runtime and adapters | `psys-runtime` with its helper crates, `psys-ledger-pg`, `psys-session-journal-pg`, `psys-recall-pg`, `psys-capture-pg` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage. `psys-ledger-pg` also keeps the rows of `psys-backend`, which it knows only by the contract `outlets::rows`. `psys-session-journal-pg` implements the port of `psys-session-journal` |
+| Runtime and adapters | `psys-runtime` with its helper crates, `psys-ledger-pg`, `psys-session-journal-pg`, `psys-recall-pg`, `psys-capture-pg`, `psys-corpus-pg` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage. `psys-ledger-pg` also keeps the rows of `psys-backend`, which it knows only by the contract `outlets::rows`. `psys-session-journal-pg` implements the port of `psys-session-journal` |
 | Harness | `psys-harness` | Contracts, never the runtime or a module of Moirai or Gaia |
 | Several computers | `psys-fleet`, `psys-fleet-pg` | `psys-fleet` uses no other Psyche package. Its PostgreSQL ledger uses only it and storage |
 | Reading in | `psys-connector-runner`, `psys-ingest`, `psys-ingest-pg` | `psys-ingest` uses the runner, and its adapter uses it and storage |
@@ -144,6 +144,8 @@ Code that only the runtime uses is a module of `psys-runtime`. Two small package
 | `psys-session-journal-pg` | [`crates/session-journal-pg/`](../../crates/session-journal-pg/README.md) | Mnemosyne | AGPL-3.0-only | PostgreSQL store of the conversations, `psyche_session` |
 | `psys-capture` | [`crates/capture/`](../../crates/capture/README.md) | Theia | AGPL-3.0-only | Originals of what was on a screen or heard by a device, the time they cover and the contract of their store |
 | `psys-capture-pg` | [`crates/capture-pg/`](../../crates/capture-pg/README.md) | Mnemosyne, Theia | AGPL-3.0-only | PostgreSQL store for those originals |
+| `psys-corpus` | [`crates/corpus/`](../../crates/corpus/README.md) | Mnemosyne | AGPL-3.0-only | Collects what agents did and how people took it, to teach models later |
+| `psys-corpus-pg` | [`crates/corpus-pg/`](../../crates/corpus-pg/README.md) | Mnemosyne | AGPL-3.0-only | PostgreSQL store of that collection, with exports and deletion for the owner |
 | `psys-channel` | [`crates/channel/`](../../crates/channel/README.md) | Tethys | AGPL-3.0-only | The contract for the messengers and mail an agent talks through. It needs no permission and no ledger |
 | `psys-channel-telegram` | [`crates/channel-telegram/`](../../crates/channel-telegram/README.md) | Tethys | AGPL-3.0-only | Telegram's Bot API, formatting, addressing and gateway state. Sessions, approvals and promises stay in Psyche Core |
 | `psys-channel-mail` | [`crates/channel-mail/`](../../crates/channel-mail/README.md) | Tethys | AGPL-3.0-only | Sends mail over SMTP and looks into the Sent folder before anything is sent again |

@@ -204,7 +204,7 @@ impl FailoverJudge {
         let model = leg.gateway.model_path();
         let key = answers::key(model, questions);
         if let Some(answers) = self.known.get(&key, questions) {
-            *spent = Some(nothing(model));
+            *spent = Some(nothing(&leg.gateway));
             return Ok(Some(answers));
         }
         let Standing { rest, exempt } = &leg.standing;
@@ -350,12 +350,13 @@ fn suits_jev((kind, data): (&str, &str)) -> bool {
 }
 
 /// The cost of an answer that was already here.
-fn nothing(model: &str) -> JudgmentUsage {
+fn nothing(gateway: &JudgmentGateway) -> JudgmentUsage {
     JudgmentUsage {
         tokens: Usage {
             input: Some(0),
             output: Some(0),
-            model: Some(model.into()),
+            model: Some(gateway.model_path().into()),
+            route: Some(gateway.route().into()),
             ..Usage::default()
         },
         cost_micros: Some(0),
@@ -398,6 +399,11 @@ fn add(total: &mut Option<JudgmentUsage>, part: Option<JudgmentUsage>, free: boo
 impl JudgmentProvider for FailoverJudge {
     fn model_path(&self) -> &str {
         &self.path
+    }
+
+    /// Of the one that is asked last. An answer names the one that gave it.
+    fn route(&self) -> &str {
+        self.usual.route()
     }
 
     /// Whatever one leg leaves has to fit in one send of the usual judge.

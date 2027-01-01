@@ -58,6 +58,7 @@ These three only group modules. The module is the unit that is replaced, owns re
 | Git sync with GitHub or another host, and merging there | `crates/git-sync/` |
 | Database migrations, PG seat store and large files (Mnemosyne) | `crates/storage/`, `crates/seat-pg/` |
 | Conversations in PostgreSQL (`psyche_session`, Mnemosyne) | `crates/session-journal-pg/` |
+| What is collected to teach models later (Mnemosyne) | `crates/corpus/`, `crates/corpus-pg/` |
 | Choosing and pinning methods, request sorting (Themis) | `crates/method/` |
 | Skills, work kits and scenarios of the official packs | `crates/packs/psys-pack-coding/`, `crates/packs/psys-pack-general/` |
 | Shared schemas, masking and mock gateway | `contracts/`, `crates/masking/`, `crates/mock-gateway/` |
@@ -77,7 +78,7 @@ During local iteration, stay fast with crate-scoped builds instead of rebuilding
 - Type-check a single crate: `cargo check -p <crate>`
 - Run unit tests for one crate: `cargo nextest run -p <crate>` (or `cargo test -p <crate>`)
 - Cache compilations locally when installed: `RUSTC_WRAPPER=sccache`
-- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 43 workspace crates and doctests.
+- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 45 workspace crates and doctests.
 
 See [current gaps](docs/development/not-running-yet.md) for builds and checks that do not run yet.
 

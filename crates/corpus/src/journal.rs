@@ -1,0 +1,454 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The steps of a session, from its journal. The words stay in the journal. A
+//! step has their address and short facts about them.
+use crate::Batch;
+use psys_outlets::corpus::{
+    Address, Called, Episode, EpisodeKind, Lineage, Module, Observation, Origin, Original, Outcome,
+    Reaction, Reference, Signal, Step, StepKind, Target,
+};
+use psys_types::{
+    Block, ChildHow, Delivery, Entry, FileRef, How, Item, Json, QuestionId, QuestionWhy, Receipt,
+    Reset, RunId, SessionKey, SourceRef, Stop,
+};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+
+/// The episode of a session and the stream of its steps, which have one name.
+/// `seat` is the ledger of the folder that the journal is in, because another
+/// folder can have a session of the same name.
+#[must_use]
+pub fn episode_id(seat: &str, key: &SessionKey) -> String {
+    let owner = &key.owner;
+    let parts = json!([
+        seat,
+        owner.product(),
+        owner.person(),
+        owner.agent(),
+        key.name
+    ]);
+    format!("session/{parts}")
+}
+
+/// The session that a source such as `line/{session}/{seq}/{part}` belongs to.
+#[must_use]
+pub fn session_of(seat: &str, source: &str) -> Option<String> {
+    let rest = source.strip_prefix("line/")?;
+    let (rest, _part) = rest.rsplit_once('/')?;
+    let (identity, _seq) = rest.rsplit_once('/')?;
+    let identity: Value = serde_json::from_str(identity).ok()?;
+    let part = |name: &str| identity.get(name)?.as_str().map(str::to_owned);
+    let parts = [
+        seat.to_owned(),
+        part("product")?,
+        part("person")?,
+        part("agent")?,
+        part("name")?,
+    ];
+    Some(format!("session/{}", json!(parts)))
+}
+
+/// What a source of this name points to. Names are unique within one ledger, so
+/// the address begins with that of `seat`.
+pub(crate) fn original(source: &SourceRef, seat: &str) -> Target {
+    let store = match source.id.split(['/', ':']).next() {
+        Some("line" | "run") => Original::Session,
+        Some("record") => Original::Record,
+        Some("capture" | "screen") => Original::Capture,
+        _ => Original::Ingest,
+    };
+    let id = format!("{seat}/{}", source.id);
+    let revision = source.revision;
+    Target::Original(store, SourceRef { id, revision })
+}
+
+fn refer(role: &'static str, target: Target) -> Reference {
+    Reference {
+        role: role.into(),
+        target,
+    }
+}
+
+/// The episode of a session, from the line that opened it. A delegated task has
+/// the same root as the conversation it came from, whose lineage is `parent`.
+#[must_use]
+pub fn episode(
+    seat: &str,
+    key: &SessionKey,
+    items: &[Item],
+    parent: Option<&Lineage>,
+) -> Option<Episode> {
+    let id = episode_id(seat, key);
+    let first = items.first()?;
+    let delegated = matches!(&first.event, Entry::Opened(o) if o.parent.is_some());
+    let lineage = match parent {
+        Some(parent) => {
+            let origin = match parent.origin {
+                Origin::Person => Origin::Agent,
+                other => other,
+            };
+            Lineage {
+                origin,
+                ..parent.clone()
+            }
+        }
+        None if delegated => Lineage::top(&id, Origin::Agent),
+        None => Lineage::top(&id, Origin::Person),
+    };
+    Some(Episode {
+        owner: key.owner.clone(),
+        module: Module::Icarus,
+        kind: if delegated {
+            EpisodeKind::Delegation
+        } else {
+            EpisodeKind::Conversation
+        },
+        lineage,
+        at: first.at,
+        id,
+    })
+}
+
+/// The steps of a session, page by page.
+pub struct Pages<'a> {
+    session: &'a Session<'a>,
+    rest: std::slice::Iter<'a, Item>,
+    after: u64,
+    limit: usize,
+    /// The tool of each call so far.
+    tools: HashMap<String, String>,
+    /// Where each question so far was asked, by its run and id.
+    questions: HashMap<(RunId, QuestionId), Address>,
+}
+
+impl Iterator for Pages<'_> {
+    type Item = Batch;
+
+    fn next(&mut self) -> Option<Batch> {
+        let session = self.session;
+        let episode = session.episode()?;
+        let mut signals = Vec::new();
+        let mut steps = Vec::new();
+        while steps.len() < self.limit {
+            let Some(item) = self.rest.next() else {
+                break;
+            };
+            match &item.event {
+                Entry::Answer { answer, .. } => {
+                    for block in &answer.blocks {
+                        if let Block::Call { id, tool, .. } = block {
+                            self.tools.insert(id.clone(), tool.clone());
+                        }
+                    }
+                }
+                Entry::Question { id, .. } => {
+                    self.questions
+                        .insert((item.run, *id), session.address(item));
+                }
+                _ => {}
+            }
+            if item.seq <= self.after {
+                continue;
+            }
+            if let Entry::QuestionClosed { id, yes } = &item.event {
+                let reaction = if *yes {
+                    Reaction::Accepted
+                } else {
+                    Reaction::Rejected
+                };
+                signals.push(Signal {
+                    id: format!("{}#{}", episode.id, item.seq),
+                    revision: item.revision,
+                    episode: episode.id.clone(),
+                    step: self.questions.get(&(item.run, *id)).cloned(),
+                    reaction,
+                    at: item.at,
+                });
+            }
+            steps.extend(session.step(item, &self.tools));
+        }
+        if steps.is_empty() {
+            return None;
+        }
+        Some(Batch {
+            observations: vec![Observation { episode, steps }],
+            signals,
+        })
+    }
+}
+
+/// A session as its journal tells it.
+pub struct Session<'a> {
+    /// The ledger of its folder.
+    pub seat: &'a str,
+    pub key: &'a SessionKey,
+    pub items: &'a [Item],
+    /// Lines up to here were copied from another conversation by a fork. They
+    /// are steps of that one.
+    pub inherited: u64,
+    /// The lineage of the conversation that gave this task, if it is one.
+    pub parent: Option<&'a Lineage>,
+    /// The address of a part of an item, as the rest of Psyche names it.
+    pub source: &'a (dyn Fn(&Item, usize) -> SourceRef + Sync),
+}
+
+impl Session<'_> {
+    /// The episode of this session.
+    #[must_use]
+    pub fn episode(&self) -> Option<Episode> {
+        episode(self.seat, self.key, self.items, self.parent)
+    }
+
+    /// What came after line `after`, in pages of about `limit` steps. All pages
+    /// together walk the journal once.
+    #[must_use]
+    pub fn pages(&self, after: Option<u64>, limit: usize) -> Pages<'_> {
+        Pages {
+            session: self,
+            rest: self.items.iter(),
+            after: after.unwrap_or(0).max(self.inherited),
+            limit,
+            tools: HashMap::new(),
+            questions: HashMap::new(),
+        }
+    }
+
+    fn address(&self, item: &Item) -> Address {
+        Address {
+            stream: episode_id(self.seat, self.key),
+            position: item.seq,
+            revision: item.revision,
+        }
+    }
+
+    fn step(&self, item: &Item, tools: &HashMap<String, String>) -> Option<Step> {
+        let here = |role, part| refer(role, original(&(self.source)(item, part), self.seat));
+        let from = |sources: &[SourceRef]| -> Vec<Reference> {
+            let made = sources.iter().map(|source| original(source, self.seat));
+            made.map(|target| refer("made_from", target)).collect()
+        };
+        let mut call = None;
+        let (kind, outcome, body, refs) = match &item.event {
+            Entry::Opened(opening) => {
+                let tools: Vec<_> = opening.tools.iter().map(|tool| &tool.name).collect();
+                let body = json!({
+                    "stage": "opened", "model": opening.model, "effort": opening.effort,
+                    "format": opening.format.name(), "lane": opening.lane.0,
+                    "max_output": opening.max_output, "tools": tools,
+                });
+                let refs = vec![here("instructions", 0)];
+                (StepKind::Stage, Outcome::Done, body, refs)
+            }
+            Entry::Words(message) => {
+                let delivery = match message.delivery {
+                    Delivery::Immediate => "immediate",
+                    Delivery::Boundary => "boundary",
+                    Delivery::FollowUp => "follow_up",
+                };
+                let body = json!({"chars": message.text.chars().count(), "delivery": delivery});
+                let mut refs = vec![here("words", 0)];
+                refs.extend(files(&message.files));
+                (StepKind::Words, Outcome::Done, body, refs)
+            }
+            Entry::Note(plug, note) => {
+                let body = json!({
+                    "stage": "note", "plug": plug, "chars": note.text.chars().count(),
+                });
+                let mut refs = vec![here("note", 0)];
+                refs.extend(from(&note.from));
+                (StepKind::Stage, Outcome::Done, body, refs)
+            }
+            Entry::Answer {
+                request,
+                attempt,
+                answer,
+            } => {
+                let mut refs = Vec::new();
+                let mut calls = Vec::new();
+                for (part, block) in answer.blocks.iter().enumerate() {
+                    match block {
+                        Block::Text(_) => refs.push(here("answer", part)),
+                        Block::Call { tool, .. } => {
+                            calls.push(tool);
+                            refs.push(here("call", part));
+                        }
+                        _ => {}
+                    }
+                }
+                let outcome = match answer.end {
+                    Some(Stop::CutOff) => Outcome::Cut,
+                    Some(Stop::Refused) => Outcome::Blocked,
+                    Some(Stop::Done | Stop::Calls) => Outcome::Done,
+                    None => Outcome::Unknown,
+                };
+                let body = json!({
+                    "request": request, "attempt": attempt, "calls": calls,
+                    "stop": answer.native_stop,
+                });
+                (StepKind::Answer, outcome, body, refs)
+            }
+            Entry::Used(receipt) => {
+                let (made, outcome, body) = model(receipt);
+                call = Some(made);
+                (StepKind::Model, outcome, body, Vec::new())
+            }
+            Entry::ToolResult {
+                id,
+                text,
+                how,
+                from: lines,
+                files: named,
+                ..
+            }
+            | Entry::LateTool {
+                id,
+                text,
+                how,
+                from: lines,
+                files: named,
+                ..
+            } => {
+                let body = json!({
+                    "tool": tools.get(id), "call": id, "chars": text.chars().count(),
+                    "late": matches!(item.event, Entry::LateTool { .. }),
+                });
+                let mut refs = vec![here("result", 0)];
+                refs.extend(from(lines));
+                refs.extend(files(named));
+                (StepKind::Tool, tool(*how), body, refs)
+            }
+            Entry::Question { why, call, .. } => {
+                let why = match why {
+                    QuestionWhy::Permission => "permission",
+                    QuestionWhy::Unknown => "unknown_outcome",
+                };
+                let body = json!({"stage": "question", "why": why, "tool": call.tool});
+                (StepKind::Stage, Outcome::Done, body, vec![here("call", 0)])
+            }
+            Entry::QuestionClosed { yes, .. } => {
+                let body = json!({"stage": "question_closed", "yes": yes});
+                let outcome = if *yes {
+                    Outcome::Done
+                } else {
+                    Outcome::Dismissed
+                };
+                (StepKind::Stage, outcome, body, Vec::new())
+            }
+            Entry::Shortened(shortened) => {
+                let body = json!({
+                    "through": shortened.cut, "reason": shortened.reason,
+                    "chars": shortened.summary.chars().count(),
+                });
+                let mut refs = vec![here("summary", 0)];
+                refs.extend(from(&shortened.from));
+                (StepKind::Compaction, Outcome::Done, body, refs)
+            }
+            Entry::PlugFailed { plug, outlet, why } => {
+                let body = json!({"stage": "plug", "plug": plug, "outlet": outlet, "why": why});
+                (StepKind::Stage, Outcome::Failed, body, Vec::new())
+            }
+            Entry::ModelChanged {
+                model,
+                effort,
+                reason,
+                ..
+            } => {
+                let body = json!({
+                    "stage": "model_changed", "model": model, "effort": effort, "reason": reason,
+                });
+                (StepKind::Stage, Outcome::Done, body, Vec::new())
+            }
+            Entry::ChildStarted(child) => {
+                let body =
+                    json!({"stage": "delegated", "episode": episode_id(self.seat, &child.child)});
+                (StepKind::Stage, Outcome::Done, body, Vec::new())
+            }
+            Entry::ChildSettled(child) => {
+                let outcome = match child.how {
+                    ChildHow::Done => Outcome::Done,
+                    ChildHow::Failed => Outcome::Failed,
+                    ChildHow::Blocked => Outcome::Blocked,
+                    ChildHow::Cut => Outcome::Cut,
+                    ChildHow::Unknown => Outcome::Unknown,
+                };
+                let body = json!({
+                    "tool": tools.get(&child.call_id), "call": child.call_id,
+                    "chars": child.result.chars().count(),
+                });
+                (StepKind::Tool, outcome, body, vec![here("result", 0)])
+            }
+            Entry::Retrying { after_ms, reason } => {
+                let body = json!({"after_ms": after_ms, "reason": reason});
+                (StepKind::Retry, Outcome::Failed, body, Vec::new())
+            }
+            Entry::Ended { why, .. } => {
+                let body = json!({"stage": "ended", "why": why});
+                (StepKind::Stage, Outcome::Done, body, Vec::new())
+            }
+            // Bookkeeping of the run. What it is about has a step of its own.
+            Entry::Loop(_)
+            | Entry::Placed(_)
+            | Entry::Pending { .. }
+            | Entry::Withdrawn { .. }
+            | Entry::RebuildProgress { .. } => return None,
+        };
+        Some(Step {
+            address: self.address(item),
+            module: Module::Icarus,
+            kind,
+            turn: Some(item.run.0),
+            call,
+            outcome,
+            body: Json(body.to_string()),
+            refs,
+            at: item.at,
+        })
+    }
+}
+
+fn files(named: &[FileRef]) -> impl Iterator<Item = Reference> {
+    named.iter().map(|file| {
+        let source = SourceRef {
+            id: file.sha256.clone(),
+            revision: 0,
+        };
+        refer("file", Target::Original(Original::File, source))
+    })
+}
+
+fn tool(how: How) -> Outcome {
+    match how {
+        How::Done => Outcome::Done,
+        How::Failed => Outcome::Failed,
+        How::Blocked => Outcome::Blocked,
+        How::Cut => Outcome::Cut,
+        How::Unknown => Outcome::Unknown,
+    }
+}
+
+/// Which connection and model answered, how it went and what it took.
+pub(crate) fn model(receipt: &Receipt) -> (Called, Outcome, Value) {
+    let name = receipt.actual_model.as_deref().unwrap_or(&receipt.model);
+    let called = Called::new(receipt.route.as_deref(), Some(name));
+    let failed = receipt.rejected || receipt.http_status.is_some();
+    let outcome = if failed {
+        Outcome::Failed
+    } else if receipt.first_piece_ms.is_none() {
+        Outcome::Unknown
+    } else {
+        Outcome::Done
+    };
+    let reset = receipt.reset.map(|reset| match reset {
+        Reset::Shortened => "shortened",
+        Reset::ModelChanged => "model_changed",
+        Reset::Withdrawn => "withdrawn",
+    });
+    let body = json!({
+        "request": receipt.request, "attempt": receipt.attempt, "asked_model": receipt.model,
+        "format": receipt.format.name(), "account": receipt.account,
+        "sent_ms": receipt.sent_ms, "first_piece_ms": receipt.first_piece_ms,
+        "ended_ms": receipt.ended_ms, "input": receipt.plain, "cache_read": receipt.read,
+        "cache_write": receipt.written, "output": receipt.output, "cost_usd": receipt.cost_usd,
+        "http_status": receipt.http_status, "reset": reset,
+    });
+    (called, outcome, body)
+}

@@ -3,7 +3,7 @@
 mod file;
 mod judgment;
 mod recorded;
-pub use file::{FileReceipts, Report};
+pub use file::{FileReceipts, Mark, Report};
 pub use judgment::JudgmentReceipt;
 use psys_outlets::{
     Owner,

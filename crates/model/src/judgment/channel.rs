@@ -42,6 +42,7 @@ pub struct ModelJudge {
     open: Box<dyn Fn() -> Arc<dyn Model> + Send + Sync>,
     profile: CallProfile,
     max_output: u32,
+    route: Option<String>,
 }
 
 impl ModelJudge {
@@ -61,7 +62,15 @@ impl ModelJudge {
             open: Box::new(open),
             profile,
             max_output,
+            route: None,
         }
+    }
+
+    /// The host's name for the connection that these judgments go over.
+    #[must_use]
+    pub fn named(mut self, route: &str) -> Self {
+        self.route = Some(route.into());
+        self
     }
 
     fn request(&self, questions: &[JudgmentQuestion]) -> Option<Request> {
@@ -346,6 +355,10 @@ fn read(primitive: &Primitive, answer: &Value) -> Option<Judgment> {
 impl JudgmentProvider for ModelJudge {
     fn model_path(&self) -> &str {
         &self.profile.model
+    }
+
+    fn route(&self) -> &str {
+        self.route.as_deref().unwrap_or(&self.profile.model)
     }
 
     fn batch_cap(&self) -> NonZeroUsize {

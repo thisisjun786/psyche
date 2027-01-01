@@ -35,6 +35,9 @@ def run(repo: Path, files: dict[str, str]) -> tuple[int, str]:
         ("crates/storage/migrations/clotho/002.sql", "CREATE VIEW v AS SELECT 1 FROM psyche_atropos.docs"),
         ("crates/storage/migrations/seat/008.sql", "SELECT 1 FROM psyche_atropos.docs"),
         ("apps/psyche-core/src/live.rs", 'const Q: &str = "SELECT 1 FROM psyche_atropos.docs, psyche_clotho.entries";'),
+        ("apps/psyche-core/src/live.rs", 'const Q: &str = "SELECT body FROM psyche_corpus.steps";'),
+        ("crates/corpus/src/a.rs", 'const Q: &str = "SELECT body FROM psyche_corpus.steps";'),
+        ("crates/seat-pg/src/a.sql", 'SELECT 1 FROM "PSYCHE_CORPUS".steps'),
         ("crates/kit/src/a.sql", "SELECT 1 FROM psyche_atropos.docs, psyche_clotho.entries"),
     ],
 )
@@ -48,6 +51,9 @@ def test_own_schema_comments_and_tests_pass(tmp_path: Path) -> None:
     code, out = run(tmp_path, {
         "crates/recall-pg/src/a.sql": "-- not psyche_clotho\n/* nor psyche_lachesis */ SELECT 1 FROM psyche_atropos.docs",
         "crates/storage/migrations/recall/013.sql": "ALTER SCHEMA psyche_recall RENAME TO psyche_atropos",
+        "apps/psyche-core/src/corpus.rs": 'const SETTING: &str = "PSYCHE_CORPUS";',
+        "crates/corpus-pg/src/a.rs": 'const Q: &str = "SELECT body FROM psyche_corpus.steps";',
+        "crates/storage/src/recovery/a.rs": 'const Q: &str = "SELECT body FROM psyche_corpus.steps";',
         "crates/behavior/src/a.rs": '// psyche_atropos\n#[cfg(test)]\nmod tests {\n const Q: &str = "psyche_atropos.docs";\n}\n',
         "crates/recall-pg/tests/a.rs": 'const Q: &str = "psyche_lachesis.entries";',
         "apps/psyche-core/src/live.rs": 'const A: &str = "psyche_atropos.docs"; const B: &str = "psyche_clotho.entries";',

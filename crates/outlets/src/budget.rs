@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What background work asks of a shared spending limit. The host owns the
-//! ledger. A caller only admits a send and settles it.
+//! What background work asks before a send and says after it. The host counts.
+//! Psyche's own count refuses nothing because of its size. A product that wants
+//! a limit brings an [`Allowance`] that has one.
 pub use psys_types::BudgetStop as Deferred;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -25,11 +26,9 @@ pub enum Completion {
     Interrupted,
 }
 
-/// A ledger shared by every sender of one session.
+/// A count shared by every sender of one session.
 pub trait Allowance: Send + Sync {
-    /// Keep part of each window for judgments. Repeating this changes nothing.
-    fn reserve_judgments(&self);
-    /// Record the admission before anything is sent.
+    /// Asked before anything is sent.
     fn admit(self: Arc<Self>, task: Task) -> Result<Box<dyn Settle>, Deferred>;
 }
 

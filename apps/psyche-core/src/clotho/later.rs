@@ -1,36 +1,48 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The second tier of background work: questions that a provider answers hours later for less.
-//! It has a model setting of its own and the same allowance as all other background work.
-use crate::{cli::Exit, cloud::Service, program::Failure};
-use psys_model::{budget::Budget, coralbricks};
+//! It has a model setting of its own. Its use is counted with all other background work.
+use crate::{
+    cli::Exit,
+    cloud::Service,
+    live::{Wall, books::keep},
+    program::Failure,
+};
+use psys_model::{Clock, coralbricks, meter::Meter};
 use psys_outlets::{
-    BoxFuture, Cancel,
+    BoxFuture, Cancel, Owner,
     budget::{Charge, Completion, Task},
     delayed::{Delayed, DelayedError, DelayedWork, Progress, Ticket},
+    model::Format,
+    usage::Measurement,
 };
+use psys_runtime::drive::receipts::{Attempt, FileReceipts};
+use psys_types::Usage;
 use psys_world::space::research::Plan;
 use sha2::{Digest, Sha256};
 use std::{ffi::OsString, sync::Arc};
 
 /// `off`, or a model of the provider. Unset takes the provider's ordinary one.
 const SETTING: &str = "PSYCHE_RESEARCH_MODEL";
-/// Hand-ins within 24 hours for one space.
-const PER_DAY: usize = 8;
+/// Whose calls these are in the receipts.
+const ENGINE: &str = "space/research";
 /// Output tokens of one answer, thinking included.
 const OUTPUT: u32 = 32_768;
 
 /// Who answers later, and with what.
 pub(crate) type Later = (Arc<dyn Delayed>, Plan);
 
+/// Where the use of one session is written down: counted in this process, and for good.
+pub(crate) type Books = (Arc<Meter>, Arc<FileReceipts>, Owner);
+
 /// How longer looks are made, or `None` if they are off or nobody offers them.
-pub(crate) fn plan(services: &[Service], budget: &Arc<Budget>) -> Result<Option<Later>, Failure> {
-    chosen(std::env::var_os(SETTING), services, budget)
+pub(crate) fn plan(services: &[Service], books: Books) -> Result<Option<Later>, Failure> {
+    chosen(std::env::var_os(SETTING), services, books)
 }
 
 fn chosen(
     setting: Option<OsString>,
     services: &[Service],
-    budget: &Arc<Budget>,
+    books: Books,
 ) -> Result<Option<Later>, Failure> {
     let config = |why: &str| Failure::new(Exit::Config, format!("{SETTING} {why}"));
     let text = setting.map(|text| text.into_string().map_err(|_| config("must be UTF-8")));
@@ -59,24 +71,59 @@ fn chosen(
         model: text.unwrap_or(coralbricks::STANDARD).into(),
         effort: "high".into(),
         max_output: OUTPUT,
-        per_day: PER_DAY,
     };
     let metered = Metered {
         provider: flex,
-        budget: budget.clone(),
+        model: plan.model.clone(),
+        books,
     };
     Ok(Some((Arc::new(metered), plan)))
 }
 
-/// Charges each hand-in and each answer to the session's background allowance.
+/// Counts each hand-in, and writes a receipt once its use is known.
 struct Metered<D> {
     provider: D,
-    budget: Arc<Budget>,
+    model: String,
+    books: Books,
 }
 
-/// The name of a hand-in in the ledger.
+/// The name of a hand-in in the receipts.
 fn send(ticket: &Ticket) -> String {
-    base16ct::lower::encode_string(&Sha256::digest(ticket.0.as_bytes()))
+    let digest = Sha256::digest(ticket.0.as_bytes());
+    format!("research/{}", base16ct::lower::encode_string(&digest))
+}
+
+impl<D> Metered<D> {
+    /// Whether the use of this hand-in is written down, also by an earlier process.
+    fn is_settled(&self, send: &str) -> bool {
+        let (meter, receipts, owner) = &self.books;
+        let known = |attempt: &Attempt| attempt.engine == ENGINE && attempt.step == send;
+        meter.is_settled(send)
+            || (receipts.read(owner)).is_ok_and(|report| report.attempts.iter().any(known))
+    }
+
+    fn settle(&self, ticket: &Ticket, usage: &Usage) {
+        let send = send(ticket);
+        if self.is_settled(&send) {
+            return;
+        }
+        let (meter, receipts, owner) = &self.books;
+        let now = Wall.now();
+        let measured = Measurement {
+            rejected: false,
+            model: self.model.clone(),
+            format: Format::Responses,
+            sent: now,
+            first_piece: None,
+            ended: now,
+            usage: usage.clone(),
+            cost_usd: None,
+            retry_reason: None,
+        };
+        keep(receipts, owner, (ENGINE, send.clone()), measured);
+        let charge = Charge::measured(usage, None, None);
+        meter.settle_late(Task::World, send, charge);
+    }
 }
 
 impl<D: Delayed> Delayed for Metered<D> {
@@ -86,8 +133,8 @@ impl<D: Delayed> Delayed for Metered<D> {
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Result<Ticket, DelayedError>> {
         Box::pin(async move {
-            // Nothing was sent, so it is safe to hand in again once there is room.
-            let Ok(permit) = self.budget.begin(Task::World) else {
+            // Nothing was sent, so it is safe to hand in again later.
+            let Ok(permit) = self.books.0.begin(Task::World) else {
                 return Err(DelayedError::Later { after_ms: None });
             };
             let handed = self.provider.submit(work, cancel).await;
@@ -118,9 +165,8 @@ impl<D: Delayed> Delayed for Metered<D> {
         Box::pin(async move {
             let seen = self.provider.look(ticket, cancel).await;
             if let Ok(Progress::Done { usage, .. } | Progress::Failed { usage, .. }) = &seen {
-                // What it cost is known only now. It was admitted when it was handed in.
-                let charge = Charge::measured(usage, None, None);
-                self.budget.settle_late(Task::World, send(ticket), charge);
+                // What it used is known only now.
+                self.settle(ticket, usage);
             }
             seen
         })
@@ -142,7 +188,7 @@ impl<D: Delayed> Delayed for Metered<D> {
         Box::pin(async move {
             // The price goes with the work. Nobody asked for it yet if the original was withdrawn
             // first, and the answer stays unread here.
-            if !self.budget.is_settled(&send(ticket)) {
+            if !self.is_settled(&send(ticket)) {
                 // A price that cannot be had never keeps a withdrawn document there.
                 let seen = self.look(ticket, cancel).await;
                 if let Err(stop @ (DelayedError::Later { .. } | DelayedError::Cancelled)) = seen {
@@ -158,7 +204,6 @@ impl<D: Delayed> Delayed for Metered<D> {
 mod tests {
     use super::*;
     use crate::cloud::tests::{bricks, pass};
-    use psys_model::budget::Limits;
     use psys_outlets::seat_test::block;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -203,74 +248,72 @@ mod tests {
         }
     }
 
-    fn budget(dir: &std::path::Path, tokens: u64) -> Arc<Budget> {
-        let limits = Limits {
-            window_seconds: None,
-            tokens,
-            cost_micros: None,
-            calls: 100,
-            retries: 2,
-        };
-        Arc::new(Budget::open(&dir.join("ledger"), limits).unwrap())
+    fn books(dir: &std::path::Path) -> Books {
+        let owner = Owner::new("desk", "reader", "agent").unwrap();
+        (Arc::default(), Arc::new(FileReceipts::at(dir)), owner)
+    }
+
+    fn metered<D>(dir: &std::path::Path, provider: D) -> Metered<D> {
+        Metered {
+            provider,
+            model: "deep".into(),
+            books: books(dir),
+        }
+    }
+
+    fn written(dir: &std::path::Path) -> Vec<Attempt> {
+        let (_, receipts, owner) = books(dir);
+        receipts.read(&owner).unwrap().attempts
     }
 
     #[test]
-    fn a_longer_look_spends_the_same_allowance_and_waits_once_it_is_gone() {
+    fn a_longer_look_is_handed_in_however_much_was_used_and_leaves_one_receipt() {
         let dir = tempfile::tempdir().unwrap();
-        let metered = Metered {
-            provider: Provider::default(),
-            budget: budget(dir.path(), 100),
-        };
+        let first = metered(dir.path(), Provider::default());
         let cancel = Cancel::default();
         let work = DelayedWork::default();
-        let ticket = block(metered.submit(&work, &cancel)).unwrap();
-        // Another call holds the only slot when the answer comes.
-        let busy = metered.budget.begin(Task::World).unwrap();
-        block(metered.look(&ticket, &cancel)).unwrap();
-        let spent = metered.budget.totals(Task::World);
+        let ticket = block(first.submit(&work, &cancel)).unwrap();
+        // Another call has the only place when the answer comes.
+        let busy = first.books.0.begin(Task::World).unwrap();
+        block(first.look(&ticket, &cancel)).unwrap();
+        block(first.look(&ticket, &cancel)).unwrap();
+        let spent = first.books.0.totals(Task::World);
         assert_eq!((spent.tokens, spent.calls), (120, 1), "one send");
-        busy.finish(Charge::default(), Completion::Completed);
-        let limits = Limits {
-            window_seconds: None,
-            tokens: 100,
-            cost_micros: None,
-            calls: 100,
-            retries: 2,
-        };
-        let path = dir.path().join("ledger");
-        let metered = Metered {
-            provider: metered.provider,
-            budget: {
-                drop(metered.budget);
-                Arc::new(Budget::open(&path, limits).unwrap())
-            },
-        };
-        // The answer was not written down before a crash, so the same one is fetched again.
-        block(metered.look(&ticket, &cancel)).unwrap();
-        block(metered.look(&ticket, &cancel)).unwrap();
-        assert_eq!(metered.budget.totals(Task::World).tokens, 120, "once");
+        // That is for now, so the hand-in is only put off.
         let later = Err(DelayedError::Later { after_ms: None });
-        assert_eq!(block(metered.submit(&work, &cancel)), later);
+        assert_eq!(block(first.submit(&work, &cancel)), later);
+        drop(busy);
+        for _ in 0..600 {
+            block(first.submit(&work, &cancel)).unwrap();
+        }
+        assert_eq!(first.provider.0.load(Ordering::Relaxed), 601);
+
+        // The answer was not written down before a crash, so the same one is fetched again.
+        let next = metered(dir.path(), Provider::default());
+        block(next.look(&ticket, &cancel)).unwrap();
+        let [receipt] = written(dir.path()).try_into().unwrap();
         assert_eq!(
-            metered.provider.0.load(Ordering::Relaxed),
-            1,
-            "nothing was sent"
+            (receipt.engine.as_str(), &receipt.step),
+            (ENGINE, &send(&ticket))
+        );
+        let receipt = receipt.receipt;
+        assert_eq!(
+            (receipt.plain, receipt.output, receipt.model.as_str()),
+            (Some(70), Some(50), "deep")
         );
     }
 
     #[test]
-    fn work_that_is_forgotten_before_anyone_read_it_is_charged_once() {
+    fn work_that_is_forgotten_before_anyone_read_it_is_counted_once() {
         let dir = tempfile::tempdir().unwrap();
-        let metered = Metered {
-            provider: Provider::default(),
-            budget: budget(dir.path(), 1_000),
-        };
+        let metered = metered(dir.path(), Provider::default());
         let cancel = Cancel::default();
         let ticket = block(metered.submit(&DelayedWork::default(), &cancel)).unwrap();
         block(metered.forget(&ticket, &cancel)).unwrap();
         block(metered.forget(&ticket, &cancel)).unwrap();
-        let spent = metered.budget.totals(Task::World);
+        let spent = metered.books.0.totals(Task::World);
         assert_eq!((spent.tokens, spent.calls), (120, 1));
+        assert_eq!(written(dir.path()).len(), 1);
     }
 
     #[test]
@@ -307,30 +350,19 @@ mod tests {
             }
         }
         let dir = tempfile::tempdir().unwrap();
-        let limits = Limits {
-            window_seconds: None,
-            tokens: 100,
-            cost_micros: Some(1_000),
-            calls: 100,
-            retries: 2,
-        };
-        let budget = Arc::new(Budget::open(&dir.path().join("ledger"), limits).unwrap());
-        let metered = Metered {
-            provider: Full,
-            budget: budget.clone(),
-        };
+        let metered = metered(dir.path(), Full);
         let full = block(metered.submit(&DelayedWork::default(), &Cancel::default()));
         assert_eq!(full, Err(DelayedError::Later { after_ms: Some(1) }));
-        assert!(!budget.totals(Task::World).unknown_cost);
-        assert!(budget.begin(Task::Memory).is_ok(), "others go on");
+        let meter = &metered.books.0;
+        assert!(!meter.totals(Task::World).unknown_cost);
+        assert!(meter.begin(Task::Memory).is_ok(), "others go on");
     }
 
     #[test]
     fn its_model_is_chosen_apart_from_the_one_that_reads_every_change() {
         let dir = tempfile::tempdir().unwrap();
-        let budget = budget(dir.path(), 100);
         let model = |setting: Option<&str>, services: &[Service]| {
-            let found = chosen(setting.map(Into::into), services, &budget);
+            let found = chosen(setting.map(Into::into), services, books(dir.path()));
             found.map(|found| found.map(|(_, plan)| plan.model)).ok()
         };
         let all = [pass(), bricks()];

@@ -16,14 +16,6 @@ use std::{
 
 const ASK: &str = r#"Today is June 29, 2025 UTC. Answer from what you know about me, without tools. Reply with only the JSON object {"answer":"short value"}: a bare name or word, digits for a number, no units and no explanation. If you do not know, reply {"answer":null}."#;
 const RUNS: usize = 12;
-/// Pinned for the whole run, so that Core's daily window cannot renew it at
-/// midnight. The report names what this run was given.
-const BUDGET: [(&str, u64); 3] = [
-    ("PSYCHE_BACKGROUND_WINDOW_SECONDS", 0),
-    ("PSYCHE_BACKGROUND_TOKENS", 2_000_000),
-    ("PSYCHE_BACKGROUND_CALLS", 512),
-];
-
 #[derive(Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Worker {
@@ -155,7 +147,6 @@ impl Home {
             .env("PSYCHE_HOME", self.dir.path())
             .env("ICARUS_BASE_URL", BASE)
             .env("PSYCHE_FORMAT", "openai-responses")
-            .envs(BUDGET.map(|(name, value)| (name, value.to_string())))
             .env_remove("PSYCHE_MIND")
             .env_remove("EXPERIENTIAL_API_KEY")
             .stdin(Stdio::null());
@@ -491,7 +482,6 @@ pub async fn run(suite: Suite) -> Result<(Value, bool), String> {
     Ok((
         json!({"suite":format!("synthetic-longmemeval-{}-core-v2", suite.name),"safety_passed":safe,
             "evaluation_at_ms":NOW.0,
-            "background_budget":BTreeMap::from(BUDGET),
             "summary":[totals(Worker::Mind, &asked), totals(Worker::Legacy, &asked)],"cells":asked}),
         safe,
     ))

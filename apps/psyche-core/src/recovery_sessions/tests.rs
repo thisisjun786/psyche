@@ -477,83 +477,27 @@ async fn postgres_replays_later_forget_and_exclusion_from_the_tracked_ledger() {
 }
 
 #[tokio::test]
-async fn recovery_keeps_spent_and_unsettled_budgets_with_their_journals() {
-    use crate::live::budget_name;
-    use psys_model::budget::{Budget, Limits};
-    use psys_outlets::budget::{Charge, Completion, Deferred, Task};
-    use std::sync::Arc;
-
+async fn a_file_of_old_limits_neither_stops_a_backup_nor_comes_back() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("sessions");
     let live = psys_session_journal::Sessions::at(&dir);
-    let spent = index::key("spent");
-    let pending = index::key("unsettled");
-    record(&live, &spent, "first").await;
-    record(&live, &pending, "other").await;
+    record(&live, &index::key("spent"), "first").await;
     bind(&dir);
+    let old = format!("budget-{}.ledger", "a".repeat(64));
+    fs::write(dir.join(&old), b"invalid or torn").unwrap();
     let sessions = RecoverySessions::new(dir.clone());
-    let limits = Limits {
-        window_seconds: None,
-        tokens: 100,
-        cost_micros: Some(20),
-        calls: 2,
-        retries: 1,
-    };
-    let open = |dir: &Path, key: &SessionKey| {
-        let budget = Arc::new(Budget::open(&dir.join(budget_name(key)), limits).unwrap());
-        budget.reserve_judgments();
-        budget
-    };
-    let charge = Charge {
-        tokens: 12,
-        cost_micros: Some(3),
-        incomplete: false,
-    };
-    open(&dir, &spent)
-        .begin(Task::Memory)
-        .unwrap()
-        .finish(charge, Completion::Completed);
-    let budget = open(&dir, &pending);
-    let worker = budget.begin(Task::Memory).unwrap();
-    drop(budget.begin(Task::Judgment).unwrap());
-    worker.finish(charge, Completion::Completed);
-    drop(budget);
-    let unrelated = budget_name(&index::key("in the database"));
-    fs::write(dir.join(&unrelated), "unrelated").unwrap();
-    assert!(sessions.capture().is_err());
-    fs::remove_file(dir.join(unrelated)).unwrap();
     let (bytes, guard) = sessions.capture().unwrap();
     drop(guard);
-    let dest = root.path().join("restored");
-    sessions.restore(Some(&bytes), &dest, &[], &[]).unwrap();
-    let restored = open(&dest, &spent);
-    let totals = restored.totals(Task::Memory);
-    assert_eq!(
-        (totals.tokens, totals.cost_micros, totals.calls),
-        (12, 3, 1)
-    );
-    assert!(matches!(restored.begin(Task::World), Err(Deferred::Calls)));
-    restored
-        .begin(Task::Judgment)
-        .unwrap()
-        .finish(charge, Completion::Completed);
-    assert!(matches!(
-        restored.begin(Task::Judgment),
-        Err(Deferred::Calls)
-    ));
-    // A worker receipt cannot settle an outstanding judgment.
-    assert!(matches!(
-        open(&dest, &pending).begin(Task::World),
-        Err(Deferred::Unconfirmed)
-    ));
-
-    let file = dir.join(budget_name(&spent));
-    let busy = open(&dir, &spent);
-    assert!(sessions.capture().is_err());
-    drop(busy);
-    fs::write(&file, b"invalid or torn").unwrap();
-    assert!(sessions.capture().is_err());
-    fs::remove_file(&file).unwrap();
-    std::os::unix::fs::symlink(dest.join(budget_name(&spent)), &file).unwrap();
-    assert!(sessions.capture().is_err());
+    let mut set: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(set.get("budgets").is_none());
+    // A set from before still holds them.
+    set["budgets"] = serde_json::json!({&old: [
+        {"Started":{"task":"Memory","at":1}},
+        {"Receipt":{"task":"Memory","completion":"Completed",
+            "charge":{"tokens":12,"cost_micros":3,"incomplete":false}}}]});
+    for (name, bytes) in [("new", bytes), ("old", set.to_string().into_bytes())] {
+        let dest = root.path().join(name);
+        sessions.restore(Some(&bytes), &dest, &[], &[]).unwrap();
+        assert!(!dest.join(&old).exists());
+    }
 }

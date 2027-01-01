@@ -159,7 +159,7 @@ Ask the advisory room about real work. It proposes and decides nothing:
                                PSYCHE_ADVISORY=off switches the room off
   psyche advise forget MATTER [--sessions DIR]
                                Withdraw a question and all advice made from it
-  psyche advise pair FILE [--max-calls N]
+  psyche advise pair FILE
                                Compare the room with one model at the same cost.
                                Prints one JSON line per case and then the totals
 

@@ -10,7 +10,13 @@ use psys::{
 };
 use psys_mock_gateway::{MockGateway, Reply, Request};
 use psys_outlets::judgment::JudgmentScope;
-use psys_runtime::{drive::seat::FileSeat, judgment::JudgmentReceipt};
+use psys_runtime::{
+    drive::{
+        receipts::{Attempt, FileReceipts},
+        seat::FileSeat,
+    },
+    judgment::JudgmentReceipt,
+};
 use psys_session_journal::Sessions;
 use psys_types::{Entry, Owner, SessionKey};
 use serde_json::{Value, json};
@@ -238,6 +244,18 @@ fn remember(root: &Path, session: &str, fact: &str) {
     assert_eq!(requests, [false, true]);
 }
 
+/// How many judgments answered by `account` have a lasting receipt.
+fn kept(root: &Path, account: &str) -> usize {
+    let owner = Owner::new("psyche", "local", "core").unwrap();
+    let report = FileReceipts::at(root.join("sessions"))
+        .read(&owner)
+        .unwrap();
+    let judged = |one: &&Attempt| {
+        one.step.starts_with("judgment/") && one.receipt.account.as_deref() == Some(account)
+    };
+    report.attempts.iter().filter(judged).count()
+}
+
 #[test]
 fn full_recall_uses_the_route_and_an_observer_measures_it() {
     for observed in [false, true] {
@@ -261,6 +279,8 @@ fn full_recall_uses_the_route_and_an_observer_measures_it() {
         assert!(writer.requests()[0].to_string().contains(FACT));
         let receipts = if observed { judged.len() } else { 0 };
         assert_eq!(log.matches("RECEIPT true").count(), receipts, "{log}");
+        // What each send used stays written down, also if no host listens.
+        assert_eq!(kept(dir.path(), "judgment"), judged.len(), "{log}");
     }
 }
 
@@ -313,38 +333,6 @@ fn a_split_recall_stops_sending_once_its_source_is_withdrawn() {
         assert_eq!(quoting, if withdraw { 1 } else { 4 });
         assert_eq!(written[0].to_string().contains(FACT), !withdraw);
     }
-}
-
-#[test]
-fn exhausted_judgments_preserve_recall_order_and_the_writer_still_answers() {
-    const OTHER: &str = "Lengths in centimetres are rounded up";
-    let recall = |configured| {
-        let dir = folder();
-        told(dir.path());
-        remember(dir.path(), "other", OTHER);
-        let (writer, judge) = (Gateway::new(vec![answer()]), healthy(0));
-        let mut command = support::binary();
-        settings(&mut command, dir.path(), &writer.base_url(), &judge);
-        if configured {
-            command.env("PSYCHE_BACKGROUND_CALLS", "0");
-        } else {
-            command
-                .env_remove("PSYCHE_JUDGMENT_URL")
-                .env_remove("PSYCHE_JUDGMENT_MODEL");
-        }
-        let output = command
-            .env("PSYCHE_MIND", "on")
-            .args(run("moirai", "query", "Which centimetres lengths?"))
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{}", errors(&output));
-        assert!(judge.requests().is_empty());
-        let prompt = writer.requests()[0].to_string();
-        let mut order = [FACT, OTHER];
-        order.sort_by_key(|fact| prompt.find(fact).expect("missing recalled passage"));
-        order
-    };
-    assert_eq!(recall(true), recall(false));
 }
 
 #[test]
@@ -409,4 +397,5 @@ fn a_pass_orders_memories_and_nothing_it_does_ends_the_run() {
             });
         }
     });
+    assert!(kept(dir.path(), "stencil") > 0);
 }

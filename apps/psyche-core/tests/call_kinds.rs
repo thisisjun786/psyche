@@ -396,7 +396,7 @@ fn an_invalid_table_stops_the_start_before_a_session_or_request_exists() {
 }
 
 #[test]
-fn a_failed_or_paused_route_never_moves_to_another_provider() {
+fn a_failed_route_never_moves_to_another_provider() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let first = Provider::new(|_| responses("DONE"));
@@ -407,69 +407,74 @@ fn a_failed_or_paused_route_never_moves_to_another_provider() {
     });
     let table = json!({"extract":{"model":"tiny",
         "endpoint":second.endpoint("anthropic-messages")}});
-    let turn = |session: &str, engines: &str, calls: &str| {
+    let turn = |session: &str, engines: &str| {
         run(root, &first, &table, |c| {
-            c.env("PSYCHE_BACKGROUND_CALLS", calls)
-                .args(["--session", session, "--engines", engines])
+            c.args(["--session", session, "--engines", engines])
                 .args(["--wait-engines", "My orchard is in Bristol."]);
         })
     };
-    succeeded(&turn("seed", "none", "64"));
+    succeeded(&turn("seed", "none"));
     first.take();
-    // The shared background limit covers a separate connection too.
-    for (session, calls) in [("paused", "0"), ("failed", "64")] {
-        turn(session, "moirai", calls);
-        assert_eq!(second.take().is_empty(), calls == "0");
-        let chats = first.take();
-        assert!(!chats.is_empty());
-        for call in chats {
-            assert_eq!(call.body["model"], "fixture");
-            assert!(call.body["text"]["format"].is_null());
-        }
+    turn("failed", "moirai");
+    assert!(!second.take().is_empty());
+    let chats = first.take();
+    assert!(!chats.is_empty());
+    for call in chats {
+        assert_eq!(call.body["model"], "fixture");
+        assert!(call.body["text"]["format"].is_null());
     }
 }
 
-/// Extraction calls of a reopened session that already spent its allowance.
-fn after_spending(calls: u64, tokens: u64, days_ago: u64) -> usize {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let first = Provider::new(|_| responses("DONE"));
-    let second = Provider::new(|body| {
-        let input = body["messages"][1]["content"].as_str().unwrap();
-        chat(&body["model"], &claims(input))
-    });
-    let table = json!({"extract":{"model":"tiny","endpoint":second.endpoint("openai-chat")}});
-    let turn = |engines: &str, text: &str| {
-        succeeded(&run(root, &first, &table, |c| {
-            c.args(["--session", "long", "--engines", engines])
-                .args(["--wait-engines", text]);
-        }));
-    };
-    turn("none", "My orchard is in Bristol.");
-    let ledger = std::fs::read_dir(root.join("sessions"))
-        .unwrap()
-        .map(|file| file.unwrap().path())
-        .find(|path| path.extension().is_some_and(|e| e == "ledger"))
-        .unwrap();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let mut file = std::fs::File::options().append(true).open(ledger).unwrap();
-    for _ in 0..calls {
-        let started = json!({"Started":{"task":"Memory","at":now - days_ago * 86_400}});
-        let charge = json!({"tokens":tokens / calls,"cost_micros":null,"incomplete":false});
-        let receipt = json!({"Receipt":{"task":"Memory","charge":charge,"completion":"Completed"}});
-        write!(file, "{started}\n{receipt}\n").unwrap();
+/// The file in which an earlier version kept the background limits of this session.
+fn old_limits(key: &SessionKey) -> String {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    let owner = &key.owner;
+    for part in [owner.product(), owner.person(), owner.agent(), &key.name] {
+        digest.update((part.len() as u64).to_le_bytes());
+        digest.update(part.as_bytes());
     }
-    turn("moirai", "Hello");
-    second.take().len()
+    let name = base16ct::lower::encode_string(&digest.finalize());
+    format!("budget-{name}.ledger")
 }
 
 #[test]
-fn a_long_conversation_keeps_learning_and_the_daily_limit_renews() {
-    // The limits that once ended memory work for the whole conversation.
-    assert!(after_spending(64, 128_000, 0) > 0);
-    assert_eq!(after_spending(512, 512, 0), 0);
-    assert!(after_spending(512, 2_048_000, 1) > 0);
+fn old_limits_spent_or_torn_stop_neither_the_conversation_nor_its_memory() {
+    let spent = json!({"Started":{"task":"Memory","at":1}}).to_string() + "\n";
+    for old in [spent.as_str(), "{\"Started\":{\"task\":\"Mem"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let first = Provider::new(|_| responses("DONE"));
+        let second = Provider::new(|body| {
+            let input = body["messages"][1]["content"].as_str().unwrap();
+            chat(&body["model"], &claims(input))
+        });
+        let table = json!({"extract":{"model":"tiny","endpoint":second.endpoint("openai-chat")}});
+        let turn = |engines: &str, text: &str| {
+            succeeded(&run(root, &first, &table, |c| {
+                c.env("PSYCHE_BACKGROUND_CALLS", "0")
+                    .env("PSYCHE_BACKGROUND_TOKENS", "0")
+                    .env("PSYCHE_BACKGROUND_COST_MICROS", "0")
+                    .args(["--session", "long", "--engines", engines])
+                    .args(["--wait-engines", text]);
+            }));
+        };
+        turn("none", "My orchard is in Bristol.");
+        let sessions = root.join("sessions");
+        let none = |name: &str| !name.ends_with(".ledger");
+        let names = std::fs::read_dir(&sessions).unwrap();
+        let mut names = names.map(|file| file.unwrap().file_name().into_string().unwrap());
+        assert!(names.all(|name| none(&name)), "no file of limits is made");
+        let key = SessionKey {
+            owner: owner(),
+            name: "long".into(),
+        };
+        let file = sessions.join(old_limits(&key));
+        std::fs::write(&file, old).unwrap();
+        turn("moirai", "Hello");
+        assert!(!second.take().is_empty());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), old);
+        let attempts = FileReceipts::at(&sessions).read(&owner()).unwrap().attempts;
+        assert!(attempts.iter().any(|one| one.receipt.model == "tiny"));
+    }
 }

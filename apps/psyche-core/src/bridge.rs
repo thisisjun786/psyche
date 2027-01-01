@@ -7,7 +7,7 @@ use crate::program::{Connection, Failure};
 use crate::protocol::{self, Event, Outcome, Request, Role, Tally, VisibleMessage, WorkMode};
 use crate::session::Input;
 use psys_kit::forget::user_source;
-use psys_model::budget::{Budget, Totals};
+use psys_model::meter::{Meter, Totals};
 use psys_outlets::budget::Task;
 use psys_outlets::media::Attachment;
 use psys_outlets::thinking::EFFORTS;
@@ -51,7 +51,7 @@ type Durable = (
 
 /// Owns the live writer and its event reader for one CLI invocation.
 pub struct Bridge {
-    budget: Arc<Budget>,
+    meter: Arc<Meter>,
     forget: psys_kit::forget::Requests,
     /// Files of the command line that go with the first message of a chat.
     attachments: Mutex<Vec<Attachment>>,
@@ -89,7 +89,7 @@ pub(crate) struct Opened {
     pub first: bool,
     pub background: psys_kit::background::Background,
     pub pending_folder: Option<String>,
-    pub budget: Arc<Budget>,
+    pub meter: Arc<Meter>,
     pub exclusions: psys_kit::exclusions::Exclusions,
     /// The scope of an exclusion in the first message.
     pub notice: Option<String>,
@@ -432,7 +432,7 @@ impl Projection {
                 return Ok(None);
             }
             EventKind::SummaryDeferred(reason) => {
-                eprintln!("psyche: Summary deferred by background budget ({reason:?}).");
+                eprintln!("psyche: Summary put off ({reason:?}).");
                 return Ok(None);
             }
             EventKind::ModelUnavailable { reason, resumes } => {
@@ -540,11 +540,11 @@ impl Bridge {
         host: Arc<dyn psys_runtime::judgment::JudgmentHost>,
     ) -> psys_runtime::judgment::JudgmentRunner {
         psys_runtime::judgment::JudgmentRunner::new(Some(provider), host)
-            .with_budget(self.budget.clone())
+            .with_budget(self.meter.clone())
     }
 
     pub fn usage(&self, task: Task) -> Totals {
-        self.budget.totals(task)
+        self.meter.totals(task)
     }
 
     pub(crate) fn with_files(
@@ -578,7 +578,7 @@ impl Bridge {
             first,
             background,
             pending_folder,
-            budget,
+            meter,
             exclusions,
             notice,
             removal,
@@ -779,7 +779,7 @@ impl Bridge {
             }
         });
         Ok(Self {
-            budget,
+            meter,
             forget: Default::default(),
             attachments: Mutex::default(),
             requested: None,

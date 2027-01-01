@@ -268,13 +268,13 @@ fn a_comparison_gives_one_model_the_cost_of_the_room_and_leaves_nothing_behind()
     .unwrap();
     // The room costs 300 in three calls. One model gets there with the second.
     let gateway = gateway(|name| if name == "space_alone" { 150 } else { 100 });
-    let compare = |limit: &str| {
+    let compare = || {
         psyche(home, &gateway)
-            .args(["advise", "pair", "cases.json", "--max-calls", limit])
+            .args(["advise", "pair", "cases.json"])
             .output()
             .unwrap()
     };
-    let output = compare("10");
+    let output = compare();
     let [a, b, sum] = told(&output).try_into().unwrap();
     assert_eq!(
         (&a["comparable"], &sum["comparable"]),
@@ -308,22 +308,14 @@ fn a_comparison_gives_one_model_the_cost_of_the_room_and_leaves_nothing_behind()
     assert_eq!(own["evidence"].as_array().unwrap().len(), 2);
     assert!(!home.join("sessions").exists());
 
-    // Not one call more than allowed, also in the middle of a round.
-    for (limit, sent) in [("4", 14), ("1", 15)] {
-        let stopped = compare(limit);
-        assert!(!stopped.status.success());
-        let why = format!("limit of {limit} calls");
-        assert!(String::from_utf8_lossy(&stopped.stderr).contains(&why));
-        assert_eq!(gateway.requests().len(), sent);
-    }
     // The room would pay for a repeated case only once.
     fs::write(
         home.join("cases.json"),
         json!([case("a"), case("a")]).to_string(),
     )
     .unwrap();
-    assert!(String::from_utf8_lossy(&compare("10").stderr).contains("the same id"));
-    assert_eq!(gateway.requests().len(), 15);
+    assert!(String::from_utf8_lossy(&compare().stderr).contains("the same id"));
+    assert_eq!(gateway.requests().len(), 10);
 }
 
 #[test]

@@ -311,7 +311,6 @@ fn research(seat: &Seat, provider: &Arc<Slow>) -> Research {
         model: "deep".into(),
         effort: "high".into(),
         max_output: 100,
-        per_day: 100,
     };
     let seat = Arc::new(seat.clone());
     Research::new(lab(), owner(), seat, provider.clone(), plan)

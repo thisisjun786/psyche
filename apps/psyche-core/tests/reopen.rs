@@ -566,7 +566,7 @@ fn repeated_pieria_additions_resume_but_changed_additions_are_refused() {
 }
 
 #[test]
-fn changing_the_interactive_model_honors_the_recorded_route_even_at_zero_background_budget() {
+fn changing_the_interactive_model_honors_the_recorded_route() {
     use std::io::{BufRead, BufReader, Write};
     use std::process::Stdio;
     let f = Fixture::new(1);
@@ -575,7 +575,6 @@ fn changing_the_interactive_model_honors_the_recorded_route_even_at_zero_backgro
         .env("ICARUS_BASE_URL", f.gateway.base_url())
         .env("ICARUS_API_KEY", "local")
         .env("PSYCHE_FORMAT", Format::Responses.name())
-        .env("PSYCHE_BACKGROUND_TOKENS", "0")
         .env("PSYCHE_ENGINES", "none")
         .args(["rpc", "--model", "first", "--session", "changed"])
         .stdin(Stdio::piped())

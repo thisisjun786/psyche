@@ -2,7 +2,6 @@
 //! A child on a provider that is not the parent's, through the real program.
 use super::files::{KEY, answer, binary, call, catalog};
 use crate::support::Gateway;
-use psys_model::budget::Budget;
 use psys_types::Format;
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
@@ -57,7 +56,7 @@ fn events(output: &std::process::Output) -> Vec<Value> {
 }
 
 #[test]
-fn a_child_runs_and_goes_on_with_another_provider_on_the_same_budget() {
+fn a_child_runs_and_goes_on_with_another_provider() {
     let root = tempfile::tempdir().unwrap();
     let mine = Format::Responses;
     let parent = Gateway::routed(4, {
@@ -132,25 +131,6 @@ fn a_child_runs_and_goes_on_with_another_provider_on_the_same_budget() {
         .collect();
     assert_eq!(started.len(), 2);
     assert!(started.iter().all(|event| event["model"] == "far"));
-
-    // Both providers draw on the one ledger of the conversation.
-    let ledger = fs::read_dir(root.path().join("sessions"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .find(|path| path.extension().is_some_and(|e| e == "ledger"))
-        .unwrap();
-    let limits = psys_model::budget::Limits {
-        window_seconds: None,
-        tokens: u64::MAX,
-        cost_micros: None,
-        calls: u64::MAX,
-        retries: 0,
-    };
-    let budget = Budget::open(&ledger, limits).unwrap();
-    assert_eq!(
-        budget.totals(psys_outlets::budget::Task::Foreground).calls,
-        6
-    );
 }
 
 #[test]

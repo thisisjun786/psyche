@@ -18,10 +18,11 @@ pub(super) fn route(
     seat: Arc<dyn Commit>,
     witness: Option<Arc<Witness>>,
 ) -> Route {
+    let receipts = books::judgments(tiers.receipts.clone(), key.owner.clone());
     Route::new(
-        Arc::new(gateway),
+        Arc::new(gateway.reporting("judgment".into(), Arc::new(Wall), receipts)),
         key,
-        tiers.budget.clone(),
+        tiers.meter.clone(),
         observer,
         seat,
         (OUTAGE, crate::report()),
@@ -69,7 +70,8 @@ pub(super) fn judge(
     }
     let usual = tiers.judge(&owner, &opening.model, opening.max_output);
     let pass = crate::stencil::pass();
-    let pass = pass.and_then(|pass| pass.judge(usual.clone(), tiers.budget.clone()));
+    let receipts = books::judgments(tiers.receipts.clone(), owner.clone());
+    let pass = pass.and_then(|pass| pass.judge(usual.clone(), tiers.meter.clone(), receipts));
     let judge = Judge::Model {
         judge: match &pass {
             Some(pass) => pass.clone(),

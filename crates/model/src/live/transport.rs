@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{Clock, Recorder, SendGuard};
-use crate::budget::{Budget, Permit};
+use crate::meter::{Meter, Permit};
 use psys_types::{Format, Receipt, Request};
 use std::sync::Arc;
 use std::{collections::VecDeque, env, time::Duration};
@@ -167,7 +167,7 @@ pub(super) struct Http {
 
 #[derive(Clone)]
 pub struct Gateway {
-    budget: Option<(Arc<Budget>, Task, String)>,
+    meter: Option<(Arc<Meter>, Task, String)>,
     /// The records of the models this route may use. `None` checks nothing.
     pub(super) verified: Option<Arc<Vec<Arc<Record>>>>,
     /// A probe asks the provider even for what its documents rule out.
@@ -330,7 +330,7 @@ impl Gateway {
             Provider::ChatGpt => Carrier::Direct(Arc::new(subscription::direct(settings)?)),
         };
         Ok(Self {
-            budget: None,
+            meter: None,
             verified: None,
             trial: false,
             previous: None,
@@ -353,7 +353,7 @@ impl Gateway {
         emit: impl Fn(Measurement) + Send + Sync + 'static,
     ) -> Self {
         Self {
-            budget: None,
+            meter: None,
             verified: None,
             trial: false,
             previous: None,
@@ -378,9 +378,9 @@ impl Gateway {
 
     /// Pin the route supplied by the core. Rebinding an engine's journal
     /// observer must never remove admission checks or accounting.
-    pub fn metered(&self, budget: Arc<Budget>, task: Task, model: &str) -> Self {
+    pub fn metered(&self, meter: Arc<Meter>, task: Task, model: &str) -> Self {
         let mut route = self.clone();
-        route.budget = Some((budget, task, model.to_owned()));
+        route.meter = Some((meter, task, model.to_owned()));
         route
     }
 
@@ -501,7 +501,7 @@ impl Gateway {
         recorder: Recorder,
     ) -> Self {
         Self {
-            budget: None,
+            meter: None,
             verified: None,
             trial: false,
             previous: None,
@@ -625,7 +625,7 @@ impl Gateway {
         key.set_sensitive(true);
         let client = http(&parsed)?;
         Ok(Self {
-            budget: None,
+            meter: None,
             verified: None,
             trial: false,
             previous: None,
@@ -662,13 +662,13 @@ impl Gateway {
     }
 
     pub(super) fn admit(&self, cancel: &Cancel) -> Result<Option<Permit>, ModelError> {
-        let Some((budget, task, _)) = &self.budget else {
+        let Some((meter, task, _)) = &self.meter else {
             return Ok(None);
         };
         if cancel.is_cancelled() {
             return Err(ModelError::Cancelled);
         }
-        budget
+        meter
             .begin(*task)
             .map(Some)
             .map_err(ModelError::BudgetDeferred)
@@ -679,7 +679,7 @@ impl Gateway {
         wire: &Wire,
         cancel: &'a Cancel,
     ) -> Result<Box<dyn Answering + 'a>, ModelError> {
-        // Again before any connection, client or budget: these bytes may come
+        // Again before any connection, client or meter: these bytes may come
         // from another encoder.
         self.admits(wire)?;
         #[derive(serde::Deserialize)]
@@ -701,7 +701,7 @@ impl Gateway {
             return Err(invalid_wire());
         }
         // Foreground requests replay the core's latest durable model choice.
-        if let Some((_, task, expected)) = &self.budget
+        if let Some((_, task, expected)) = &self.meter
             && *task != Task::Foreground
             && expected != &model
         {

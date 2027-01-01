@@ -4,8 +4,8 @@
 //! moment loses at most the step that was out.
 use super::{
     JournalTalks, Wall,
-    steps::{Moved, Routed, Walk, routed, settle_abandoned, stopped},
-    tiers::{self, Tiers},
+    steps::{Moved, Routed, Walk, routed, stopped},
+    tiers::Tiers,
 };
 use crate::{
     cli::{self, Exit},
@@ -430,12 +430,7 @@ pub fn execute(
         &mut hidden,
     ))?;
     let key = index::session(&product.owner, "world");
-    let abandoned = settle_abandoned(&dir.join(tiers::budget_name(&key)))
-        .map_err(|_| Failure::new(Exit::Session, "cannot confirm the session model budget"))?;
-    if abandoned {
-        eprintln!("psyche: an earlier world command was killed during a model call. Going on.");
-    }
-    let tiers = Tiers::open(&dir, &key, plan, "world")?;
+    let tiers = Tiers::open(&dir, plan, "world")?;
     let wall = Wall.now();
     let at = request.at.map_or(wall, At);
     let shift = Shift::to(at, wall);

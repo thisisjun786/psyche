@@ -362,14 +362,10 @@ async fn a_box_that_only_the_service_finds_costs_no_other_answer() {
 #[derive(Default)]
 struct Purse {
     closed: bool,
-    reserved: Mutex<bool>,
     settled: Mutex<Vec<(Charge, Completion)>>,
 }
 struct Slot(Arc<Purse>);
 impl Allowance for Purse {
-    fn reserve_judgments(&self) {
-        *self.reserved.lock().unwrap() = true;
-    }
     fn admit(self: Arc<Self>, _: Task) -> Result<Box<dyn Settle>, Deferred> {
         if self.closed {
             return Err(Deferred::Calls);
@@ -547,7 +543,6 @@ async fn a_send_that_nobody_is_billed_for_leaves_the_budget_alone() {
             (false, Completion::Completed)
         );
     }
-    assert!(!*purse.reserved.lock().unwrap());
 }
 
 /// Every reply that can go wrong, in an order that a failure repeats.
@@ -607,7 +602,6 @@ impl Settle for Done {
     fn settle(self: Box<Self>, _: Charge, _: Completion) {}
 }
 impl Allowance for Few {
-    fn reserve_judgments(&self) {}
     fn admit(self: Arc<Self>, _: Task) -> Result<Box<dyn Settle>, Deferred> {
         let mut left = self.0.lock().unwrap();
         *left = left.checked_sub(1).ok_or(Deferred::Calls)?;

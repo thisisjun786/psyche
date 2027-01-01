@@ -3,10 +3,7 @@
 use super::{routes::Routes, spare::Backed, *};
 use crate::calls::{self, Endpoint, Plan, Route};
 use crate::windows::Windows;
-use psys_model::{
-    budget::{Budget, Limits},
-    judgment::ModelJudge,
-};
+use psys_model::{judgment::ModelJudge, meter::Meter};
 use psys_outlets::{budget::Task, usage::MeasuredModel};
 use psys_runtime::{
     SummaryModel,
@@ -14,11 +11,7 @@ use psys_runtime::{
     host::private::PrivateHost,
 };
 use psys_types::{CallProfile, Owner};
-use std::{
-    ffi::OsString,
-    num::NonZeroU64,
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
-};
+use std::{ffi::OsString, sync::atomic::AtomicBool};
 
 /// Kinds served by the memory engines' shared host.
 pub(super) const MEMORY: [CallKind; 4] = [
@@ -29,11 +22,12 @@ pub(super) const MEMORY: [CallKind; 4] = [
 ];
 
 pub(super) struct Tiers {
-    pub budget: Arc<Budget>,
+    pub meter: Arc<Meter>,
+    /// What every send of this session used, for good.
+    pub receipts: Arc<FileReceipts>,
     plan: Plan,
     connections: Connections,
     routes: Arc<Routes>,
-    receipts: Arc<FileReceipts>,
     /// Whether the owner heard that a service is away.
     told: Arc<AtomicBool>,
 }
@@ -108,105 +102,36 @@ impl Connections {
     }
 }
 
-/// One day of background work for one session. Extraction and comparison of a
-/// long conversation fit, and a loop that never settles still stops here.
-const WINDOW_SECONDS: u64 = 24 * 60 * 60;
-const WINDOW_TOKENS: u64 = 2_000_000;
-const WINDOW_CALLS: u64 = 512;
+/// How often a background task may fail in a row before it rests.
+const RETRIES: &str = "PSYCHE_BACKGROUND_RETRIES";
 
-fn limits(get: impl Fn(&str) -> Option<OsString>) -> Result<Limits, Failure> {
-    let set = |name| amount(name, get(name));
-    Ok(Limits {
-        // Zero keeps one allowance for the lifetime of the session.
-        window_seconds: NonZeroU64::new(
-            set("PSYCHE_BACKGROUND_WINDOW_SECONDS")?.unwrap_or(WINDOW_SECONDS),
-        ),
-        tokens: set("PSYCHE_BACKGROUND_TOKENS")?.unwrap_or(WINDOW_TOKENS),
-        cost_micros: set("PSYCHE_BACKGROUND_COST_MICROS")?,
-        calls: set("PSYCHE_BACKGROUND_CALLS")?.unwrap_or(WINDOW_CALLS),
-        retries: set("PSYCHE_BACKGROUND_RETRIES")?.unwrap_or(2),
+fn meter(retries: Option<OsString>) -> Result<Meter, Failure> {
+    let Some(retries) = retries else {
+        return Ok(Meter::default());
+    };
+    let count = retries.to_str().and_then(|n| n.parse().ok());
+    count.map(Meter::new).ok_or_else(|| {
+        let why = format!("{RETRIES} must be a nonnegative integer");
+        Failure::new(Exit::Config, why)
     })
 }
 
-fn capped(limits: Limits, calls: u64) -> Limits {
-    Limits {
-        window_seconds: None,
-        calls: calls.min(limits.calls),
-        ..limits
-    }
-}
-
-fn amount(name: &str, value: Option<OsString>) -> Result<Option<u64>, Failure> {
-    value
-        .map(|value| {
-            value.to_str().and_then(|n| n.parse().ok()).ok_or_else(|| {
-                Failure::new(
-                    Exit::Config,
-                    format!("{name} must be a nonnegative integer"),
-                )
-            })
-        })
-        .transpose()
-}
-
-pub(crate) fn budget_name(key: &SessionKey) -> String {
-    let mut digest = Sha256::new();
-    for part in [
-        key.owner.product(),
-        key.owner.person(),
-        key.owner.agent(),
-        &key.name,
-    ] {
-        digest.update((part.len() as u64).to_le_bytes());
-        digest.update(part.as_bytes());
-    }
-    let name = base16ct::lower::encode_string(&digest.finalize());
-    format!("budget-{name}.ledger")
-}
-
-/// A name no other judgment of this product has, in this process or another.
-fn question() -> String {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let next = NEXT.fetch_add(1, Ordering::Relaxed);
-    format!("judgment/{}-{}-{next}", Wall.now().0, std::process::id())
-}
-
 impl Tiers {
-    pub fn open(dir: &Path, key: &SessionKey, plan: Plan, affinity: &str) -> Result<Self, Failure> {
-        Self::open_up_to(dir, key, plan, affinity, None)
-    }
-
-    /// `calls` lowers the number of background sends, retries included, and holds for as long as
-    /// the ledger does. No new day renews it.
-    pub fn open_up_to(
-        dir: &Path,
-        key: &SessionKey,
-        plan: Plan,
-        affinity: &str,
-        calls: Option<u64>,
-    ) -> Result<Self, Failure> {
-        let connections = Connections::open(&plan, affinity)?;
-        let file = dir.join(budget_name(key));
-        let mut limits = limits(|name| std::env::var_os(name))?;
-        if let Some(calls) = calls {
-            limits = capped(limits, calls);
-        }
-        let budget = Budget::open(&file, limits)
-            .map_err(|_| Failure::new(Exit::Session, "cannot confirm the session model budget"))?;
+    pub fn open(dir: &Path, plan: Plan, affinity: &str) -> Result<Self, Failure> {
         Ok(Self {
-            budget: Arc::new(budget),
+            connections: Connections::open(&plan, affinity)?,
+            meter: Arc::new(meter(std::env::var_os(RETRIES))?),
             plan,
-            connections,
             routes: Arc::new(Routes::new(affinity)),
             receipts: Arc::new(FileReceipts::at(dir)),
             told: Arc::default(),
         })
     }
 
-    /// The same session on another connection. It keeps the budget and receipts.
+    /// The same session on another connection. It keeps the count and the receipts.
     pub fn beside(&self, plan: Plan, affinity: &str) -> Result<Self, Failure> {
         Ok(Self {
-            budget: self.budget.clone(),
+            meter: self.meter.clone(),
             connections: Connections::open(&plan, affinity)?,
             plan,
             routes: self.routes.clone(),
@@ -223,7 +148,7 @@ impl Tiers {
         Arc::new(move |parent, worker| tiers.routes.choose(&tiers.plan, parent, worker))
     }
 
-    /// The recorded connection of a worker, charged to this session's budget,
+    /// The recorded connection of a worker, counted for this session,
     /// with the context size of its model there.
     pub fn worker_connection(
         &self,
@@ -232,19 +157,19 @@ impl Tiers {
     ) -> Result<(Arc<Gateway>, Option<u64>), &'static str> {
         let (endpoint, gateway) = self.routes.connect(&self.plan, &self.connections, route)?;
         let window = windows.through(endpoint.as_ref()).of(&route.model);
-        let gateway = gateway.metered(self.budget.clone(), Task::Foreground, &route.model);
+        let gateway = gateway.metered(self.meter.clone(), Task::Foreground, &route.model);
         Ok((Arc::new(gateway), window))
     }
 
     pub fn foreground(&self, model: &str) -> Arc<Gateway> {
         let gateway = self.connections.get(&self.plan.chat);
-        Arc::new(gateway.metered(self.budget.clone(), Task::Foreground, model))
+        Arc::new(gateway.metered(self.meter.clone(), Task::Foreground, model))
     }
 
     fn metered(&self, task: Task, route: &Route) -> Arc<dyn MeasuredModel> {
         let open = |route: &Route| -> Arc<dyn MeasuredModel> {
             let gateway = self.connections.get(&route.endpoint);
-            Arc::new(gateway.metered(self.budget.clone(), task, &route.profile.model))
+            Arc::new(gateway.metered(self.meter.clone(), task, &route.profile.model))
         };
         match (&route.spare, &route.endpoint) {
             (Some(spare), Some(Endpoint::Service(service))) => Arc::new(Backed {
@@ -307,7 +232,7 @@ impl Tiers {
             let source = Source {
                 owner: owner.clone(),
                 engine: "pieria".into(),
-                step: question(),
+                step: books::step("judgment"),
             };
             let missing = |lost| {
                 crate::report()(&format!("missing {lost} usage receipts for a judgment"));
@@ -327,6 +252,23 @@ impl Tiers {
         Arc::new(ModelJudge::opening(open, route.profile, max_output).named(via))
     }
 
+    /// Short texts asked for outside any engine step. Each send leaves its
+    /// receipt under the name of Pieria, which alone asks for them.
+    pub fn beside_steps(&self, owner: &Owner) -> Arc<PrivateHost> {
+        let source = Source {
+            owner: owner.clone(),
+            engine: "pieria".into(),
+            step: books::step("notice"),
+        };
+        let missing = |lost| {
+            crate::report()(&format!("missing {lost} usage receipts for spoken news"));
+        };
+        let gateway = self.metered(Task::Memory, self.plan.route(CallKind::Reaction));
+        let receipts = self.receipts.clone();
+        let model = Recorded::new(gateway.as_ref(), source, receipts, Arc::new(missing));
+        Arc::new(PrivateHost::new(Arc::new(model), calls::MEMORY))
+    }
+
     pub fn memory(&self) -> Arc<PrivateHost> {
         self.host(Task::Memory, calls::MEMORY, &MEMORY)
     }
@@ -336,11 +278,11 @@ impl Tiers {
         self.host(Task::World, calls::WORLD, &kinds)
     }
 
-    /// Work deserves the model of the conversation, on its connection. The calls still count as
-    /// background work, so they have its allowance and end where it ends.
+    /// Work deserves the model of the conversation, on its connection. The calls are counted
+    /// as background work.
     pub fn advisory(&self, model: &str) -> Arc<PrivateHost> {
         let gateway = self.connections.get(&self.plan.chat);
-        let model = gateway.metered(self.budget.clone(), Task::World, model);
+        let model = gateway.metered(self.meter.clone(), Task::World, model);
         let host = PrivateHost::recording(Arc::new(model), calls::WORLD, self.receipts.clone());
         Arc::new(host)
     }
@@ -362,81 +304,17 @@ mod tests {
     use super::*;
     use psys_outlets::budget::{Charge, Completion, Deferred};
 
-    fn open(path: &Path, values: &[(&str, &str)]) -> Arc<Budget> {
-        let limits = limits(|name| {
-            let (_, value) = values.iter().find(|(key, _)| *key == name)?;
-            Some(value.into())
-        });
-        Arc::new(Budget::open(path, limits.ok().unwrap()).unwrap())
-    }
-
-    fn spend(budget: &Arc<Budget>, task: Task, tokens: u64) -> Result<(), Deferred> {
-        let charge = Charge {
-            tokens,
-            ..Charge::default()
+    #[test]
+    fn only_the_number_of_failures_in_a_row_can_be_set() {
+        let meter = Arc::new(meter(Some("0".into())).ok().unwrap());
+        let send = |end| {
+            let permit = meter.begin(Task::Memory)?;
+            permit.finish(Charge::default(), end);
+            Ok::<_, Deferred>(())
         };
-        budget.begin(task)?.finish(charge, Completion::Completed);
-        Ok(())
-    }
-
-    #[test]
-    fn a_call_limit_is_not_renewed_by_the_next_window() {
-        let dir = tempfile::tempdir().unwrap();
-        let short = limits(|name| (name == "PSYCHE_BACKGROUND_WINDOW_SECONDS").then(|| "1".into()));
-        let limits = capped(short.ok().unwrap(), 2);
-        let budget = Arc::new(Budget::open(&dir.path().join("ledger"), limits).unwrap());
-        for _ in 0..2 {
-            spend(&budget, Task::World, 5).unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(1_100));
-        }
-        let used = budget.totals(Task::World);
-        assert_eq!((used.calls, used.tokens), (2, 10));
-        assert_eq!(spend(&budget, Task::World, 5), Err(Deferred::Calls));
-    }
-
-    #[test]
-    fn memory_continues_past_the_old_limits_and_a_loop_still_stops() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("ledger");
-        // Reopening must neither reset nor shorten the allowance.
-        for _ in 0..2 {
-            let budget = open(&path, &[]);
-            for _ in 0..50 {
-                spend(&budget, Task::Memory, 2_000).unwrap();
-            }
-        }
-        let budget = open(&path, &[]);
-        let used = budget.totals(Task::Memory);
-        assert_eq!((used.calls, used.tokens), (100, 200_000));
-        // One large receipt reaches the token limit of this window.
-        spend(&budget, Task::Memory, WINDOW_TOKENS).unwrap();
-        assert_eq!(spend(&budget, Task::Memory, 1), Err(Deferred::Tokens));
-        assert_eq!(budget.window_seconds(), NonZeroU64::new(WINDOW_SECONDS));
-    }
-
-    #[test]
-    fn memory_leaves_half_of_the_window_to_a_judgment_route() {
-        let dir = tempfile::tempdir().unwrap();
-        let budget = open(&dir.path().join("ledger"), &[]);
-        budget.reserve_judgments();
-        spend(&budget, Task::Memory, WINDOW_TOKENS / 2).unwrap();
-        assert_eq!(spend(&budget, Task::Memory, 1), Err(Deferred::Tokens));
-        spend(&budget, Task::Judgment, 1).unwrap();
-    }
-
-    #[test]
-    fn the_call_limit_and_a_lifetime_allowance_can_be_set() {
-        let dir = tempfile::tempdir().unwrap();
-        let values = [
-            ("PSYCHE_BACKGROUND_WINDOW_SECONDS", "0"),
-            ("PSYCHE_BACKGROUND_CALLS", "2"),
-        ];
-        let budget = open(&dir.path().join("ledger"), &values);
-        assert_eq!(budget.window_seconds(), None);
-        for _ in 0..2 {
-            spend(&budget, Task::Memory, 0).unwrap();
-        }
-        assert_eq!(spend(&budget, Task::Memory, 0), Err(Deferred::Calls));
-        assert!(limits(|_| Some("many".into())).is_err());
+        send(Completion::Completed).unwrap();
+        send(Completion::Failed).unwrap();
+        assert_eq!(send(Completion::Completed), Err(Deferred::Retries));
+        assert!(super::meter(Some("many".into())).is_err());
     }
 }

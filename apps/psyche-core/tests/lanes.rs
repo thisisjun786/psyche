@@ -68,7 +68,6 @@ struct Purse {
 }
 struct Slot(Arc<Purse>);
 impl Allowance for Purse {
-    fn reserve_judgments(&self) {}
     fn admit(self: Arc<Self>, _: Task) -> Result<Box<dyn Settle>, Deferred> {
         if self.closed {
             return Err(Deferred::Calls);

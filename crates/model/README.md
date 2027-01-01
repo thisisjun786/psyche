@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # psys-model
 
-This crate sends model requests, collects streamed replies, meters them against
-a durable budget and answers judgments. [psys-outlets](../outlets/README.md)
+This crate sends model requests, collects streamed replies, counts the
+usage of each session and answers judgments. [psys-outlets](../outlets/README.md)
 holds the parts that need no provider: journal replay, encoding and usage.
 Icarus uses only those and never this crate. `Gateway` implements the [model Outlet](../outlets/src/model.rs).
 Set `PSYCHE_GATEWAY=RIYA` to send Responses requests through
@@ -612,9 +612,8 @@ withdrawn question goes to nobody else. One batch can take
 several sends, so give the budget to `FailoverJudge::metered` and to the usual
 judge (`JudgmentGateway::metered`, or the `Gateway` of a `ModelJudge`). Leave
 `JudgmentRunner::with_budget` unset, because it admits a batch only once.
-`FailoverJudge::metered` keeps no half of the budget for judgments. After a reply
-with `stencil-billed-to: exempt`, further sends leave the budget alone until a
-reply says otherwise. The pass pays, so a reply without a price adds tokens and
+After a reply with `stencil-billed-to: exempt`,
+further sends leave the budget alone until a reply says otherwise. The pass pays, so a reply without a price adds tokens and
 calls but no unknown cost.
 
 `FailoverJudge` keeps the last 256 answered batches of its `Cloud` in memory. It

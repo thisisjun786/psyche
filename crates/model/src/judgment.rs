@@ -193,7 +193,6 @@ impl JudgmentGateway {
     /// [`FailoverJudge`] and leave the runner's unset.
     #[must_use]
     pub fn metered(mut self, budget: Arc<dyn Allowance>) -> Self {
-        budget.reserve_judgments();
         self.budget = Some(budget);
         self
     }

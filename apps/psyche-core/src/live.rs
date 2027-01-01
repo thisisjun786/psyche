@@ -6,6 +6,7 @@ use crate::models::RecallModels;
 use crate::pieria::{Approvals, Product};
 use crate::program::{Backend, Failure, Folder, Start};
 use crate::{bridge::Bridge, config, hands, index, input, listing, session, subscription};
+pub(crate) mod books;
 mod current;
 #[cfg(any(test, feature = "evaluation-clock"))]
 mod evaluation;
@@ -39,7 +40,6 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::{Arc, OnceLock, mpsc::SyncSender};
 use std::time::{SystemTime, UNIX_EPOCH};
-pub(crate) use tiers::budget_name;
 
 // Policy comes from the trusted launcher, never model output or the work folder.
 // Bind exact, original journal revisions. A missing or retired witness grants nothing.
@@ -1305,7 +1305,7 @@ impl Backend for App {
             .finalize();
         let affinity = base16ct::lower::encode_string(&affinity);
         let windows = windows.through(routes.chat.as_ref());
-        let tiers = Arc::new(tiers::Tiers::open(dir, &key, routes, &affinity)?);
+        let tiers = Arc::new(tiers::Tiers::open(dir, routes, &affinity)?);
         let collection = corpus.map(crate::corpus::Collection::new);
         let witness = collection
             .as_ref()
@@ -1974,7 +1974,6 @@ impl Backend for App {
             crate::seat::engines(),
             crate::report(),
         );
-        background.window_seconds = tiers.budget.window_seconds();
         background.outlive_outage = outlive_outage;
         let watch = Arc::new(crate::debug::Watch {
             activities: background.activities(),
@@ -2141,7 +2140,14 @@ impl Backend for App {
         let told = Arc::new(tokio::sync::Notify::new());
         let later = match attached.watching.is_empty() {
             true => None,
-            false => crate::clotho::later::plan(crate::cloud::services(), &tiers.budget)?,
+            false => {
+                let books = (
+                    tiers.meter.clone(),
+                    tiers.receipts.clone(),
+                    key.owner.clone(),
+                );
+                crate::clotho::later::plan(crate::cloud::services(), books)?
+            }
         };
         for (space, owner, landed) in attached.watching {
             use psys_world::space::{board::Reader, research::Research};
@@ -2172,7 +2178,7 @@ impl Backend for App {
                 owner: key.owner.clone(),
                 person: product.introduction(),
                 profile: tiers.profile(CallKind::Reaction),
-                host: tiers.memory(),
+                host: tiers.beside_steps(&key.owner),
                 events: events.clone(),
                 told,
             };
@@ -2282,7 +2288,7 @@ impl Backend for App {
                 first: with_words,
                 background,
                 pending_folder: update,
-                budget: tiers.budget.clone(),
+                meter: tiers.meter.clone(),
                 exclusions,
                 notice,
                 removal,

@@ -3,24 +3,14 @@
 //! is committed on its own, so a stop at any moment loses at most the step that was out.
 use super::{Calls, Wall};
 use crate::{calls::Plan, cli::Exit, config, pieria::Product, program::Failure};
-use psys_model::{Clock, budget::Snapshot};
-use psys_outlets::{
-    budget::{Charge, Completion, Task},
-    run::Worker,
-};
+use psys_model::Clock;
+use psys_outlets::run::Worker;
 use psys_runtime::{
     drive::{Driver, DriverSeat, Outcome, Runner},
     host::private::PrivateHost,
 };
 use psys_types::{At, BudgetStop, CallProfile, Cancel, Committed, Owner, Refusal, Usage};
-use serde_json::json;
-use std::{
-    fs::File,
-    io::{self, BufReader, Write},
-    path::Path,
-    sync::Arc,
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 const MAX_FAILURES: u32 = 5;
 
@@ -43,6 +33,14 @@ pub(super) struct Walk {
     /// The end of the last claim that a try of this process left behind.
     leased: u64,
     counted: bool,
+}
+
+/// Why a send was held back before it left.
+pub(super) fn deferred(reason: BudgetStop) -> String {
+    match reason {
+        BudgetStop::Retries => "rests after repeated failures".into(),
+        reason => format!("is held back by the product's limit ({reason:?})"),
+    }
 }
 
 pub(super) fn stopped() -> Failure {
@@ -155,7 +153,7 @@ impl Walk {
                 Outcome::BudgetDeferred(reason) => {
                     return Err(Failure::new(
                         Exit::Failed,
-                        format!("{name} deferred by background budget ({reason:?})"),
+                        format!("{name} {}", deferred(reason)),
                     ));
                 }
                 Outcome::LocalPolicyBlock => {
@@ -188,45 +186,6 @@ impl Walk {
             self.rest(wait).await?;
         }
     }
-}
-
-/// Closes the call that a killed process left open in its budget. Otherwise every later
-/// command would be deferred for ever, because all of them share this one ledger. Whoever
-/// holds the lock knows that the sender is gone. Its answer was never recorded and the call did
-/// nothing else, so the step can be asked again once its claim runs out. What the call used is
-/// unknown and is recorded so. Any other damage stays for the budget itself to refuse.
-pub(super) fn settle_abandoned(ledger: &Path) -> io::Result<bool> {
-    let file = match File::options().read(true).append(true).open(ledger) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
-        file => file?,
-    };
-    // Going on without the lock could open what its holder leaves unsettled in the meantime.
-    file.try_lock()?;
-    let Ok(records) = Snapshot::read(BufReader::new(&file)) else {
-        return Ok(false);
-    };
-    let task = json!(Task::World);
-    let records = serde_json::to_value(&records)?;
-    let last = records
-        .as_array()
-        .into_iter()
-        .flatten()
-        .rfind(|r| r["Started"]["task"] == task || r["Receipt"]["task"] == task);
-    if last.is_none_or(|r| r["Started"].is_null()) {
-        return Ok(false);
-    }
-    let charge = Charge {
-        incomplete: true,
-        ..Charge::default()
-    };
-    let receipt = json!([{"Receipt":{"task":task,"charge":charge,
-        "completion":Completion::Interrupted}}]);
-    // One write, so that another kill leaves a whole line or none.
-    let mut line = vec![];
-    serde_json::from_value::<Snapshot>(receipt)?.write_to(&mut line)?;
-    (&file).write_all(&line)?;
-    file.sync_data()?;
-    Ok(true)
 }
 
 /// Where the calls of this product go.
@@ -268,61 +227,4 @@ pub(super) fn routed(product: &Product) -> Result<Routed, Failure> {
     hidden.extend(calls.hidden());
     config::mask_keychain(&mut hidden).map_err(|e| Failure::new(Exit::Config, e))?;
     Ok(Routed { plan, chat, hidden })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use psys_model::budget::{Budget, Limits};
-    use psys_outlets::budget::Deferred;
-
-    #[test]
-    fn only_a_world_call_whose_process_is_gone_is_settled() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("ledger");
-        let limits = Limits {
-            window_seconds: None,
-            tokens: 10,
-            cost_micros: None,
-            calls: 3,
-            retries: 0,
-        };
-        let open = || Arc::new(Budget::open(&path, limits).unwrap());
-        assert!(!settle_abandoned(&path).unwrap());
-        assert!(!path.exists());
-
-        let budget = open();
-        let sent = budget.begin(Task::World).unwrap();
-        assert!(settle_abandoned(&path).is_err(), "its process still runs");
-        drop((sent, budget));
-        let stuck = open();
-        assert_eq!(stuck.begin(Task::World).err(), Some(Deferred::Unconfirmed));
-        drop(stuck);
-
-        assert!(settle_abandoned(&path).unwrap());
-        assert!(!settle_abandoned(&path).unwrap(), "settled twice");
-        let budget = open();
-        let used = budget.totals(Task::World);
-        // The lost call still counts, and nobody claims to know what it cost.
-        assert_eq!(used.calls, 1);
-        assert!(used.incomplete && used.unknown_cost);
-        for _ in 0..2 {
-            let next = budget.begin(Task::World).unwrap();
-            next.finish(Charge::default(), Completion::Completed);
-        }
-        assert_eq!(budget.begin(Task::World).err(), Some(Deferred::Calls));
-        drop(budget);
-
-        // A torn or foreign line is not ours to explain.
-        for tail in [
-            "{\"Started\":{\"task\":\"Wor",
-            "{\"Started\":{\"task\":\"Memory\",\"at\":1}}\n",
-        ] {
-            let before = std::fs::read_to_string(&path).unwrap() + tail;
-            std::fs::write(&path, &before).unwrap();
-            assert!(!settle_abandoned(&path).unwrap());
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
-            std::fs::write(&path, before.strip_suffix(tail).unwrap()).unwrap();
-        }
-    }
 }

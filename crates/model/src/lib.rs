@@ -2,12 +2,12 @@
 //! Only a complete model response can supply executable calls.
 #![forbid(unsafe_code)]
 pub mod adapter;
-pub mod budget;
 pub mod capability;
 pub mod coralbricks;
 pub mod judgment;
 pub mod lanes;
 mod live;
+pub mod meter;
 pub mod relay;
 pub mod stencil;
 pub mod voice;

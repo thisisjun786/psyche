@@ -17,6 +17,13 @@ import Testing
         try Input(person, since: person.count).may()
     }
 
+    @Test func aDialogThatWasOpenBeforeProvesNothing() {
+        let (old, new) = (Node.app(1), Node.app(2))
+        #expect(!Desktop.opened(old, before: old))
+        #expect(Desktop.opened(new, before: old))
+        #expect(Desktop.opened(new, before: nil))
+    }
+
     @Test func aMovingPointerIsToldOnce() {
         let person = Person { _ in }
         for _ in 0..<100 { person.noticed() }

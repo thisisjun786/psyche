@@ -65,6 +65,7 @@ extension Desktop {
         if window == nil, !AXIsProcessTrusted() { throw notAllowed }
         let input = Input(person, since: since)
         let scope = Scope(number: number ?? 0, window: window)
+        let before = openDialog(scope)
         do {
             switch act {
             case .click(let at, let button, let count):
@@ -89,12 +90,15 @@ extension Desktop {
             }
         } catch Fail.unknown(let why) {
             // A button that opens a dialog often answers only once the dialog is closed.
-            guard let dialog = openDialog(scope) else { throw Fail.unknown(why) }
-            return ActDone(dialog: dialog)
+            // One that stood open before says nothing about this act.
+            guard let now = openDialog(scope), Self.opened(now.node, before: before?.node) else {
+                throw Fail.unknown(why)
+            }
+            return ActDone(dialog: now.told)
         } catch Fail.late {
             throw input.begun ? Fail.unknown("the app stopped answering") : Fail.late
         }
-        return ActDone(dialog: openDialog(scope))
+        return ActDone(dialog: openDialog(scope)?.told)
     }
 
     struct Scope {
@@ -108,9 +112,12 @@ extension Desktop {
         return try front()?.node("AXFocusedWindow")
     }
 
-    private func openDialog(_ scope: Scope) -> RawDialog? {
-        try? top(scope).flatMap { try dialog(over: $0) }?.told
+    private func openDialog(_ scope: Scope) -> (node: Node, told: RawDialog)? {
+        try? top(scope).flatMap { try dialog(over: $0) }
     }
+
+    /// Whether the dialog that is open now came up since `before`.
+    static func opened(_ now: Node, before: Node?) -> Bool { now != before }
 
     // MARK: Bringing forward
 
@@ -132,6 +139,10 @@ extension Desktop {
     /// also hears its own shortcuts.
     private func keyboard(_ scope: Scope, _ input: Input) async throws -> pid_t? {
         guard let window = scope.window else { return nil }
+        return try await keyboard(in: window, input)
+    }
+
+    private func keyboard(in window: Node, _ input: Input) async throws -> pid_t {
         let app = Node.app(window.pid)
         let focused = try app.node("AXFocusedWindow")
         let sheet = try dialog(over: window)?.node
@@ -272,20 +283,22 @@ extension Desktop {
         let app = scope.window.map { Node.app($0.pid) } ?? front()
         guard let field = try into ?? app?.node("AXFocusedUIElement") else {
             guard !replace else { throw Fail.refused("nothing has the focus") }
-            return try await typeKeys(text, scope, input)
+            return try await typeKeys(text, try await keyboard(scope, input), input)
         }
         if into != nil {
             if try field.get("AXEnabled") as? Bool == false { throw Fail.refused("the field is locked") }
             try await focus(field, input)
         }
         let length = try field.get("AXNumberOfCharacters") as? Int
+        var placed = false
         if let length, replace || into != nil {
             var range = CFRange(location: replace ? 0 : length, length: replace ? length : 0)
             if let value = AXValueCreate(.cfRange, &range) {
-                _ = try input.set("AXSelectedTextRange", value, on: field)
+                placed = try input.set("AXSelectedTextRange", value, on: field)
             }
         }
-        if length != nil, field.settable("AXSelectedText") {
+        // Without the selection the text would land beside what it should replace.
+        if length != nil, placed || !replace, field.settable("AXSelectedText") {
             let before = try contents(field)
             // The text goes in as it is, whatever keyboard the person has chosen.
             if try input.set("AXSelectedText", text as CFString, on: field) {
@@ -297,17 +310,42 @@ extension Desktop {
                 throw Fail.unknown("the field took the text and shows no change")
             }
         }
+        let pid = try await keyboard(for: into, scope, input)
         if replace {
-            if length == nil {
+            if !placed {
                 guard let all = await Keys.stroke("a", with: [.meta]) else { throw Fail.unsupported("type") }
-                try strike(all, try await keyboard(scope, input), input)
+                try strike(all, pid, input)
+                try await selected(length, in: field)
             }
             if text.isEmpty {
                 guard let delete = await Keys.stroke("Delete", with: []) else { throw Fail.unsupported("type") }
-                return try strike(delete, try await keyboard(scope, input), input)
+                return try strike(delete, pid, input)
             }
         }
-        try await typeKeys(text, scope, input)
+        try await typeKeys(text, pid, input)
+    }
+
+    /// The app that takes the keys meant for `field`, which has the cursor and
+    /// is in front. A named field never leaves the choice to the system.
+    private func keyboard(for field: Node?, _ scope: Scope, _ input: Input) async throws -> pid_t? {
+        guard let field else { return try await keyboard(scope, input) }
+        guard let window = try window(of: field) else { throw Fail.refused("the field is in no window") }
+        let pid = try await keyboard(in: window, input)
+        // Another field can get the cursor when a window comes forward.
+        try await focus(field, input)
+        return pid
+    }
+
+    /// Waits until all of the field is selected, where the field can tell.
+    private func selected(_ length: Int?, in field: Node) async throws {
+        guard let length, try field.range("AXSelectedTextRange") != nil else {
+            return try await Task.sleep(for: .milliseconds(50))
+        }
+        for _ in 0..<20 {
+            if try field.range("AXSelectedTextRange")?.length == length { return }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        throw Fail.refused("the field does not let its text be replaced")
     }
 
     private struct Contents: Equatable {
@@ -334,8 +372,7 @@ extension Desktop {
         throw Fail.refused("the field does not take the cursor")
     }
 
-    private func typeKeys(_ text: String, _ scope: Scope, _ input: Input) async throws {
-        let pid = try await keyboard(scope, input)
+    private func typeKeys(_ text: String, _ pid: pid_t?, _ input: Input) async throws {
         for piece in Keys.pieces(text) {
             let named = ["\n": "Enter", "\t": "Tab"][piece]
             let stroke =

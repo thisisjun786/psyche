@@ -65,6 +65,12 @@ struct Node: Hashable {
     func node(_ name: String) throws(Fail) -> Node? { Node(try get(name)) }
     func nodes(_ name: String) throws(Fail) -> [Node] { list(try get(name)) }
 
+    func range(_ name: String) throws(Fail) -> CFRange? {
+        guard let value = try get(name), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var range = CFRange()
+        return AXValueGetValue(unsafeDowncast(value, to: AXValue.self), .cfRange, &range) ? range : nil
+    }
+
     func count(_ name: String) -> Int {
         var count: CFIndex = 0
         return AXUIElementGetAttributeValueCount(ref, name as CFString, &count) == .success ? count : 0

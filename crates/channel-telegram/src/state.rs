@@ -206,7 +206,8 @@ impl State {
     }
 
     /// Claim immediately before handling, never while dispatching to a queue.
-    pub fn start(&mut self, id: i64) -> io::Result<bool> {
+    /// A stop and the removal of the jobs it cancels must be one write.
+    pub fn start(&mut self, id: i64, cancel: &[i64]) -> io::Result<bool> {
         let Some(item) = self.saved.inbox.get_mut(&id) else {
             return Ok(false);
         };
@@ -214,7 +215,12 @@ impl State {
             return Ok(false);
         }
         item.started = true;
+        let cancelled: Vec<_> = cancel
+            .iter()
+            .filter_map(|other| self.saved.inbox.remove_entry(other))
+            .collect();
         if let Err(error) = self.save() {
+            self.saved.inbox.extend(cancelled);
             if let Some(item) = self.saved.inbox.get_mut(&id) {
                 item.started = false;
             }
@@ -362,7 +368,7 @@ mod tests {
                 };
                 assert_eq!(state.received(batch()).unwrap().len(), 3);
                 for id in 41..41 + started {
-                    assert!(state.start(id).unwrap());
+                    assert!(state.start(id, &[]).unwrap());
                     if id < 41 + completed {
                         state.complete(id).unwrap();
                     }
@@ -382,13 +388,32 @@ mod tests {
                     .collect();
                 assert_eq!(ids, (41 + started..44).collect::<Vec<_>>());
                 for id in 41..41 + started {
-                    assert!(!state.start(id).unwrap());
+                    assert!(!state.start(id, &[]).unwrap());
                 }
                 assert_eq!(state.saved.inbox.len() as i64, 3 - completed);
                 state.serve(8);
                 assert!(state.waiting().is_empty());
             }
         }
+    }
+
+    #[test]
+    fn claiming_a_stop_also_cancels_queued_work_across_a_crash() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = State::open(root.path()).unwrap();
+        let batch = (41..=44)
+            .map(|id| serde_json::json!({"update_id":id}))
+            .collect();
+        state.received(batch).unwrap();
+        let path = state.path.clone();
+        state.path = root.path().join("missing/state.json");
+        assert!(state.start(43, &[41, 42]).is_err());
+        assert_eq!(state.waiting().len(), 4);
+        state.path = path;
+        assert!(state.start(43, &[41, 42]).unwrap());
+        drop(state);
+        let state = State::open(root.path()).unwrap();
+        assert_eq!(state.waiting(), [(44, serde_json::json!({"update_id":44}))]);
     }
 
     #[test]
@@ -404,7 +429,7 @@ mod tests {
         state.path = path;
         let pending = state.received(batch()).unwrap();
         state.path = root.path().join("missing/state.json");
-        assert!(state.start(41).is_err());
+        assert!(state.start(41, &[]).is_err());
         assert_eq!(state.waiting(), pending);
     }
 

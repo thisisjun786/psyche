@@ -196,6 +196,7 @@ struct Live {
 pub struct Worker {
     gateway: Arc<Gateway>,
     scope: Scope,
+    inbound: UnboundedReceiver<(Option<i64>, Inbound)>,
     out: UnboundedSender<Out>,
     lives: UnboundedSender<(u64, Life)>,
     generation: u64,
@@ -217,7 +218,7 @@ pub struct Worker {
 pub async fn run(
     gateway: Arc<Gateway>,
     scope: Scope,
-    mut inbound: UnboundedReceiver<(Option<i64>, Inbound)>,
+    inbound: UnboundedReceiver<(Option<i64>, Inbound)>,
 ) {
     let (out, queue) = unbounded_channel();
     let sender = tokio::spawn(outbox::run(gateway.clone(), scope, queue));
@@ -225,6 +226,7 @@ pub async fn run(
     let mut worker = Worker {
         gateway,
         scope,
+        inbound,
         out,
         lives,
         generation: 0,
@@ -241,7 +243,7 @@ pub async fn run(
     loop {
         let idle = worker.used + worker.gateway.idle;
         tokio::select! {
-            message = inbound.recv() => match message {
+            message = worker.inbound.recv() => match message {
                 Some((id, message)) => worker.hear(id, message).await,
                 None => break,
             },
@@ -264,7 +266,7 @@ pub async fn run(
             }
             () = tokio::time::sleep_until(idle), if worker.idle() => worker.leave(End::Idle, ""),
         }
-        worker.pump();
+        worker.pump().await;
     }
     if worker.live.run.is_some() {
         worker.say("The gateway stopped, and this work with it. Send a message once it is back.");
@@ -497,7 +499,7 @@ impl Worker {
     }
 
     /// Send the next job once Core has answered the last one.
-    fn pump(&mut self) {
+    async fn pump(&mut self) {
         if matches!(
             self.jobs.front().map(|(_, job)| job),
             None | Some(Job::Wait { .. })
@@ -512,8 +514,11 @@ impl Worker {
             let Some((update, job)) = self.jobs.pop_front_if(wait) else {
                 return;
             };
-            if !self.start(update) {
+            if !self.start(update, &[]).await {
                 continue;
+            }
+            if update.is_some() && matches!(job, Job::Aloud(_)) && !self.gateway.voice.speaks() {
+                self.note(SILENT);
             }
             let id = self.id();
             let run = self.live.run.clone();
@@ -592,16 +597,22 @@ impl Worker {
         }
     }
 
-    fn start(&self, update: Option<i64>) -> bool {
+    async fn start(&self, update: Option<i64>, cancel: &[i64]) -> bool {
         let Some(id) = update else { return true };
-        match self.gateway.state().start(id) {
-            Ok(started) => started,
-            Err(error) => {
-                self.gateway
+        loop {
+            let result = self.gateway.state().start(id, cancel);
+            match result {
+                Ok(started) => return started,
+                Err(error) => self
+                    .gateway
                     .bot
-                    .log(&format!("cannot start Telegram update {id}: {error}"));
-                false
+                    .log(&format!("cannot start Telegram update {id}: {error}")),
             }
+            // Keep this job in place until it is durable or the gateway closes.
+            if self.inbound.is_closed() {
+                return false;
+            }
+            tokio::time::sleep(super::FLUSH).await;
         }
     }
 
@@ -614,6 +625,11 @@ impl Worker {
         }
         // A prompt can wait behind a file, a report or another request. Claim
         // it only when pump can actually hand it to Core.
+        let cancel: Vec<_> = if matches!(message, Inbound::Text(Command::Stop | Command::New)) {
+            self.jobs.iter().filter_map(|(id, _)| *id).collect()
+        } else {
+            Vec::new()
+        };
         match message {
             Inbound::Text(Command::Say(text)) => return self.words(update, text),
             Inbound::Text(Command::Follow(text)) => {
@@ -622,8 +638,11 @@ impl Worker {
             Inbound::Text(Command::Line(line)) => {
                 return self.jobs.push_back((update, Job::Line(line)));
             }
-            Inbound::Text(Command::Voice(wish)) => return self.voice(update, wish),
-            _ if !self.start(update) => return,
+            Inbound::Text(Command::Voice(Voice::Once(text))) => {
+                return self.queue(update, Job::Aloud(text));
+            }
+            _ if !self.start(update, &cancel).await => return,
+            Inbound::Text(Command::Voice(wish)) => self.voice(wish),
             Inbound::File(sent) => return self.file(update, sent),
             Inbound::Sticker => self.note("Psyche does not read stickers."),
             Inbound::Hold(jobs) => self
@@ -661,17 +680,10 @@ impl Worker {
         );
     }
 
-    fn voice(&mut self, update: Option<i64>, wish: Voice) {
+    fn voice(&mut self, wish: Voice) {
         let speaks = self.gateway.voice.speaks();
         match wish {
-            Voice::Once(text) => {
-                if speaks {
-                    return self.queue(update, Job::Aloud(text));
-                }
-                self.note(SILENT);
-                return self.words(update, text);
-            }
-            _ if !self.start(update) => return,
+            Voice::Once(_) => unreachable!("queued with other prompts"),
             Voice::Show => {
                 let aloud = self.gateway.state().aloud(self.scope);
                 let mut text = String::from(match (aloud, speaks) {
@@ -703,9 +715,6 @@ impl Worker {
                 });
             }
             Voice::Unknown => self.note("Use /voice text, /voice audio or /voice MESSAGE."),
-        }
-        if let Some(id) = update {
-            self.gateway.complete(id);
         }
     }
 

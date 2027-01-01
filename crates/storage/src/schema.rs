@@ -2,6 +2,7 @@
 //! Psyche's own PostgreSQL schema. Every table starts here, and the crates that
 //! use the tables run these migrations. Products add theirs with [`crate::products`].
 use crate::pg::{holds, upgrade};
+use crate::recovery::Role;
 use tokio_postgres::Transaction;
 
 /// Records, sources, memories and the product registry, in order. Append only.
@@ -21,50 +22,189 @@ const SEAT: [&str; 8] = [
 /// own, because a product can use it without a seat.
 const FLEET: [&str; 1] = [include_str!("../migrations/fleet/001.sql")];
 
-/// The records of a product's clock, deliveries and approvals. Append only.
-pub(crate) const BACKEND: [&str; 2] = [
-    include_str!("../migrations/backend/001.sql"),
-    include_str!("../migrations/backend/002.sql"),
-];
+/// A schema that an installation has only if it uses it. Installing, backing up,
+/// restoring and refusing a later version all read this one declaration.
+pub(crate) struct Store {
+    pub(crate) schema: &'static str,
+    /// The migrations, in order. Append only.
+    steps: &'static [&'static str],
+    /// Held while the tables are installed, and by an upgrade that found none.
+    pub(crate) lock: &'static str,
+    /// What a backup holds, in foreign-key order. An archive keeps this order.
+    pub(crate) tables: &'static [&'static str],
+    /// What a target makes for itself, such as its versions and the grants to its
+    /// own logins. A backup knows these tables and leaves them out.
+    pub(crate) local: &'static [&'static str],
+    pub(crate) role: Option<Role>,
+    /// One of `tables` with files of the large store, and how to select the bucket,
+    /// SHA-256 and size of each. Without it a backup leaves those files out.
+    /// [`Role::Files`] says the same of a table that has these three columns.
+    pub(crate) large_files: Option<(&'static str, &'static str)>,
+    /// A newer version made the tables, or their history has a gap.
+    refused: fn() -> Error,
+}
 
-/// What is collected to teach models later. Append only. It names no table of
-/// another schema, so an installation without it is complete.
-pub(crate) const CORPUS: [&str; 1] = [include_str!("../migrations/corpus/001.sql")];
-/// Held while the tables of the corpus are installed, and by an upgrade that found none.
-pub(crate) const CORPUS_LOCK: &str = "SELECT pg_advisory_xact_lock(1886615909, 1668248176)";
+impl Store {
+    /// How many versions of the tables this program knows.
+    pub(crate) const fn versions(&self) -> usize {
+        self.steps.len()
+    }
 
-/// The conversations. Append only. They have a history of their own, because an
-/// installation keeps them here or as files.
-pub(crate) const SESSION: [&str; 1] = [include_str!("../migrations/session/001.sql")];
+    /// Bring the tables up to this version. Concurrent callers wait for each other.
+    /// Nothing changes until the caller commits.
+    pub(crate) async fn install(&self, tx: &Transaction<'_>) -> Result<(), Error> {
+        let schema = self.schema;
+        tx.batch_execute(self.lock).await?;
+        tx.batch_execute(&format!(
+            "CREATE SCHEMA IF NOT EXISTS {schema};
+             CREATE TABLE IF NOT EXISTS {schema}.migrations (version integer PRIMARY KEY)"
+        ))
+        .await?;
+        let current = upgrade(tx, schema, self.steps).await?;
+        current.then_some(()).ok_or_else(self.refused)
+    }
 
-/// Held while the tables of conversations are installed, and by an upgrade that found none.
-pub(crate) const SESSION_LOCK: &str = "SELECT pg_advisory_xact_lock(1886615909, 1936028526)";
+    /// Whether the tables are at this version, without changing anything.
+    async fn ready(&self, db: &tokio_postgres::Client) -> Result<bool, Error> {
+        // `to_regclass` refuses a login without rights on the schema. The catalog
+        // answers anyone, so the refusal comes from the table itself.
+        let exists = "SELECT EXISTS (SELECT FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname=$1 AND c.relname='migrations')";
+        let schema = self.schema;
+        if !db.query_one(exists, &[&schema]).await?.get::<_, bool>(0) {
+            return Ok(false);
+        }
+        let sql = format!("SELECT version FROM {schema}.migrations ORDER BY version");
+        let rows = db.query(&*sql, &[]).await?;
+        let done: Vec<i32> = rows.iter().map(|row| row.get(0)).collect();
+        let known: Vec<i32> = (1..).take(self.versions()).collect();
+        if !known.starts_with(&done) {
+            return Err((self.refused)());
+        }
+        Ok(done == known)
+    }
+}
 
-/// Who holds which large file. Append only.
-pub(crate) const FILES: [&str; 1] = [include_str!("../migrations/files/001.sql")];
+/// Declares each store and lists it in [`STORES`], so that none can be installed
+/// and missing from a backup. Table names are written without their schema.
+macro_rules! stores {
+    ($($(#[$doc:meta])* $name:ident {
+        schema: $schema:literal,
+        lock: $lock:literal,
+        steps: [$($step:literal),+ $(,)?],
+        tables: [$($table:literal),+ $(,)?],
+        local: [$($local:literal),* $(,)?],
+        role: $role:expr,
+        large_files: $large_files:expr,
+        refused: $refused:expr,
+    })+) => {
+        $($(#[$doc])*
+        pub(crate) const $name: Store = Store {
+            schema: $schema,
+            steps: &[$(include_str!(concat!("../migrations/", $step))),+],
+            lock: concat!("SELECT pg_advisory_xact_lock(1886615909, ", $lock, ")"),
+            tables: &[$(concat!($schema, ".", $table)),+],
+            local: &[concat!($schema, ".migrations"), $(concat!($schema, ".", $local)),*],
+            role: $role,
+            large_files: $large_files,
+            refused: || $refused,
+        };)+
 
-/// Held while those records are installed, and by an upgrade that found none.
-pub(crate) const FILES_LOCK: &str = "SELECT pg_advisory_xact_lock(1886615909, 1718185075)";
+        /// Every store. An archive holds the tables of [`optional`] in this order.
+        pub(crate) const STORES: &[&Store] = &[$(&$name),+];
+    };
+}
 
-/// Originals of what a device captured. Append only. An installation has them
-/// only if its owner turned capture on.
-pub(crate) const CAPTURE: [&str; 2] = [
-    include_str!("../migrations/capture/001.sql"),
-    include_str!("../migrations/capture/002.sql"),
-];
+stores! {
+    /// What is collected to teach models later. It names no table of another
+    /// schema, so an installation without it is complete.
+    CORPUS {
+        schema: "psyche_corpus",
+        lock: 1668248176,
+        steps: ["corpus/001.sql"],
+        tables: ["scopes", "blobs", "episodes", "steps", "refs", "signals", "datasets"],
+        local: [],
+        role: None,
+        large_files: None,
+        refused: Error::Corpus,
+    }
+    /// The conversations of an installation that keeps them here and not as files.
+    /// They come back as they were: nothing derived can rebuild them.
+    SESSION {
+        schema: "psyche_session",
+        lock: 1936028526,
+        steps: ["session/001.sql"],
+        tables: ["sessions", "lines"],
+        local: [],
+        role: None,
+        large_files: None,
+        refused: Error::Session,
+    }
+    /// Who holds which large file. Every installation that keeps any has it in its
+    /// plan without naming it.
+    FILES {
+        schema: "psyche_files",
+        lock: 1718185075,
+        steps: ["files/001.sql"],
+        tables: ["objects"],
+        local: [],
+        role: Some(Role::Files),
+        large_files: None,
+        refused: Error::Files,
+    }
+    /// What devices captured, and when. An installation has it only if its owner
+    /// turned capture on.
+    CAPTURE {
+        schema: "psyche_capture",
+        lock: 1667330164,
+        steps: ["capture/001.sql", "capture/002.sql"],
+        tables: ["originals", "coverage", "recorders"],
+        local: [],
+        role: None,
+        large_files: Some((
+            "psyche_capture.originals",
+            "SELECT DISTINCT 'files',f->>'sha256',(f->>'size')::bigint
+             FROM psyche_capture.originals,jsonb_array_elements(files) f",
+        )),
+        refused: Error::Capture,
+    }
+    /// The originals of messages that were read in. An installation can read
+    /// nothing in.
+    INGEST {
+        schema: "psyche_ingest",
+        lock: 1768842611,
+        steps: ["ingest/001.sql", "ingest/002.sql"],
+        tables: ["accounts", "rooms", "messages", "versions", "attachments"],
+        local: ["access"],
+        role: None,
+        large_files: Some((
+            "psyche_ingest.attachments",
+            "SELECT DISTINCT 'files',sha256,size FROM psyche_ingest.attachments
+             WHERE sha256 IS NOT NULL",
+        )),
+        refused: Error::Ingest,
+    }
+    /// The records of a product's clock, deliveries and approvals, then the sources
+    /// that they came from. Recovery handles these rows itself (see [`optional`]).
+    BACKEND {
+        schema: "psyche_backend",
+        lock: 1650549605,
+        steps: ["backend/001.sql", "backend/002.sql"],
+        tables: ["rows", "links"],
+        local: ["access", "restored"],
+        role: None,
+        large_files: None,
+        refused: Error::Backend,
+    }
+}
 
-/// Held while the tables of captures are installed, and by an upgrade that found none.
-pub(crate) const CAPTURE_LOCK: &str = "SELECT pg_advisory_xact_lock(1886615909, 1667330164)";
-
-/// The originals of messages that were read in. Append only. It has a history of its
-/// own, because an installation can read nothing in.
-pub(crate) const INGEST: [&str; 2] = [
-    include_str!("../migrations/ingest/001.sql"),
-    include_str!("../migrations/ingest/002.sql"),
-];
-
-/// Held while those tables are installed, and by an upgrade that found none.
-pub(crate) const INGEST_LOCK: &str = "SELECT pg_advisory_xact_lock(1886615909, 1768842611)";
+/// The stores that recovery treats alike. [`BACKEND`] keeps several stores apart
+/// in one table and stands earlier in an archive, so it has steps of its own.
+pub(crate) fn optional() -> impl Iterator<Item = &'static Store> {
+    let alike = |store: &&Store| store.schema != BACKEND.schema;
+    STORES.iter().copied().filter(alike)
+}
 
 /// Withdraw source `$2` of seat `$1` with everything made from it. The caller
 /// holds the seat row. Returns how many sources this call withdrew.
@@ -158,14 +298,7 @@ pub async fn install_fleet(tx: &Transaction<'_>) -> Result<(), Error> {
 /// Bring the records of the shared backend parts up to this version. Concurrent
 /// callers wait for each other. Nothing changes until the caller commits.
 pub async fn install_backend(tx: &Transaction<'_>) -> Result<(), Error> {
-    tx.batch_execute(
-        "SELECT pg_advisory_xact_lock(1886615909, 1650549605);
-         CREATE SCHEMA IF NOT EXISTS psyche_backend;
-         CREATE TABLE IF NOT EXISTS psyche_backend.migrations (version integer PRIMARY KEY)",
-    )
-    .await?;
-    let current = upgrade(tx, "psyche_backend", &BACKEND).await?;
-    current.then_some(()).ok_or(Error::Backend)
+    BACKEND.install(tx).await
 }
 
 /// Bring the tables of the conversations up to this version. Concurrent callers
@@ -174,27 +307,13 @@ pub async fn install_backend(tx: &Transaction<'_>) -> Result<(), Error> {
 /// # Errors
 /// Fails if a newer version made the tables or PostgreSQL refuses.
 pub async fn install_session(tx: &Transaction<'_>) -> Result<(), Error> {
-    tx.batch_execute(SESSION_LOCK).await?;
-    tx.batch_execute(
-        "CREATE SCHEMA IF NOT EXISTS psyche_session;
-         CREATE TABLE IF NOT EXISTS psyche_session.migrations (version integer PRIMARY KEY)",
-    )
-    .await?;
-    let current = upgrade(tx, "psyche_session", &SESSION).await?;
-    current.then_some(()).ok_or(Error::Session)
+    SESSION.install(tx).await
 }
 
 /// Bring the records of large files up to this version. Concurrent callers wait
 /// for each other. Nothing changes until the caller commits.
 pub async fn install_files(tx: &Transaction<'_>) -> Result<(), Error> {
-    tx.batch_execute(FILES_LOCK).await?;
-    tx.batch_execute(
-        "CREATE SCHEMA IF NOT EXISTS psyche_files;
-         CREATE TABLE IF NOT EXISTS psyche_files.migrations (version integer PRIMARY KEY)",
-    )
-    .await?;
-    let current = upgrade(tx, "psyche_files", &FILES).await?;
-    current.then_some(()).ok_or(Error::Files)
+    FILES.install(tx).await
 }
 
 /// Bring the originals of captures up to this version. Concurrent callers wait for
@@ -203,14 +322,7 @@ pub async fn install_files(tx: &Transaction<'_>) -> Result<(), Error> {
 /// # Errors
 /// Fails if a newer version made the tables or PostgreSQL refuses.
 pub async fn install_capture(tx: &Transaction<'_>) -> Result<(), Error> {
-    tx.batch_execute(CAPTURE_LOCK).await?;
-    tx.batch_execute(
-        "CREATE SCHEMA IF NOT EXISTS psyche_capture;
-         CREATE TABLE IF NOT EXISTS psyche_capture.migrations (version integer PRIMARY KEY)",
-    )
-    .await?;
-    let current = upgrade(tx, "psyche_capture", &CAPTURE).await?;
-    current.then_some(()).ok_or(Error::Capture)
+    CAPTURE.install(tx).await
 }
 
 /// Whether the backend tables are at this version, without changing anything. A
@@ -219,30 +331,7 @@ pub async fn install_capture(tx: &Transaction<'_>) -> Result<(), Error> {
 /// # Errors
 /// Fails if a newer version made the tables or this login may not read them.
 pub async fn backend_ready(db: &tokio_postgres::Client) -> Result<bool, Error> {
-    // `to_regclass` refuses a login without rights on the schema. The catalog
-    // answers anyone, so the refusal comes from the table itself.
-    ready(db, "psyche_backend", BACKEND.len())
-        .await?
-        .ok_or(Error::Backend)
-}
-
-/// `None` if the history of `schema` is newer than `steps` or has a gap.
-async fn ready(
-    db: &tokio_postgres::Client,
-    schema: &str,
-    steps: usize,
-) -> Result<Option<bool>, Error> {
-    let exists = "SELECT EXISTS (SELECT FROM pg_catalog.pg_class c
-        JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-        WHERE n.nspname=$1 AND c.relname='migrations')";
-    if !db.query_one(exists, &[&schema]).await?.get::<_, bool>(0) {
-        return Ok(Some(false));
-    }
-    let sql = format!("SELECT version FROM {schema}.migrations ORDER BY version");
-    let rows = db.query(&*sql, &[]).await?;
-    let done: Vec<i32> = rows.iter().map(|row| row.get(0)).collect();
-    let known: Vec<i32> = (1..).take(steps).collect();
-    Ok(known.starts_with(&done).then(|| done == known))
+    BACKEND.ready(db).await
 }
 
 /// Bring the originals of read messages up to this version. Concurrent callers
@@ -251,14 +340,7 @@ async fn ready(
 /// # Errors
 /// Fails if a newer version made the tables or PostgreSQL refuses.
 pub async fn install_ingest(tx: &Transaction<'_>) -> Result<(), Error> {
-    tx.batch_execute(INGEST_LOCK).await?;
-    tx.batch_execute(
-        "CREATE SCHEMA IF NOT EXISTS psyche_ingest;
-         CREATE TABLE IF NOT EXISTS psyche_ingest.migrations (version integer PRIMARY KEY)",
-    )
-    .await?;
-    let current = upgrade(tx, "psyche_ingest", &INGEST).await?;
-    current.then_some(()).ok_or(Error::Ingest)
+    INGEST.install(tx).await
 }
 
 /// Whether the ingest tables are at this version, without changing anything. A
@@ -267,9 +349,7 @@ pub async fn install_ingest(tx: &Transaction<'_>) -> Result<(), Error> {
 /// # Errors
 /// Fails if a newer version made the tables or this login may not read them.
 pub async fn ingest_ready(db: &tokio_postgres::Client) -> Result<bool, Error> {
-    ready(db, "psyche_ingest", INGEST.len())
-        .await?
-        .ok_or(Error::Ingest)
+    INGEST.ready(db).await
 }
 
 /// Let an existing login use the read messages of `holder`, beside those of anyone
@@ -331,14 +411,7 @@ pub async fn grant_backend(tx: &Transaction<'_>, store: &str, role: &str) -> Res
 /// # Errors
 /// [`Error::Corpus`] if a newer version made the tables.
 pub async fn install_corpus(tx: &Transaction<'_>) -> Result<(), Error> {
-    tx.batch_execute(CORPUS_LOCK).await?;
-    tx.batch_execute(
-        "CREATE SCHEMA IF NOT EXISTS psyche_corpus;
-         CREATE TABLE IF NOT EXISTS psyche_corpus.migrations (version integer PRIMARY KEY)",
-    )
-    .await?;
-    let current = upgrade(tx, "psyche_corpus", &CORPUS).await?;
-    current.then_some(()).ok_or(Error::Corpus)
+    CORPUS.install(tx).await
 }
 
 /// Let an existing login add to the corpus. It cannot read back what it or
@@ -622,4 +695,129 @@ pub async fn install_recall(tx: &Transaction<'_>, dims: i32) -> Result<Recall, E
         shadow_type,
         reorder,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+    /// The SQL files under `migrations/`, by folder and in the order of their numbers.
+    fn folders() -> BTreeMap<String, Vec<String>> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        let mut found = BTreeMap::new();
+        for folder in std::fs::read_dir(root).unwrap().map(Result::unwrap) {
+            if !folder.file_type().unwrap().is_dir() {
+                continue;
+            }
+            let files = std::fs::read_dir(folder.path()).unwrap();
+            let mut files: Vec<_> = files.map(|file| file.unwrap().path()).collect();
+            files.retain(|file| file.extension().is_some_and(|kind| kind == "sql"));
+            files.sort();
+            let texts = files
+                .iter()
+                .map(|file| std::fs::read_to_string(file).unwrap());
+            let name = folder.file_name().into_string().unwrap();
+            found.insert(name, texts.collect());
+        }
+        found
+    }
+
+    /// The tables that `steps` leave behind.
+    fn created(steps: &[&str]) -> BTreeSet<String> {
+        let mut tables = BTreeSet::new();
+        for line in steps.iter().flat_map(|sql| sql.lines()) {
+            let words: Vec<_> = line.split_whitespace().collect();
+            let lower = line.trim_start().to_ascii_lowercase();
+            assert!(
+                !lower.starts_with("drop table") && !lower.contains(" rename to "),
+                "teach this test about: {line}"
+            );
+            if lower.starts_with("create ") && lower.contains(" table ") {
+                let at = words
+                    .iter()
+                    .position(|word| word.eq_ignore_ascii_case("table"));
+                let name = words[at.unwrap() + 1].split('(').next().unwrap();
+                assert!(name.contains('.'), "name the schema: {line}");
+                tables.insert(name.to_owned());
+            }
+        }
+        tables
+    }
+
+    #[test]
+    fn every_migration_folder_is_installed_completely() {
+        let mut folders = folders();
+        // `install_recall` looks at what each step leaves behind instead.
+        assert!(folders.remove("recall").is_some());
+        let apart = [
+            ("seat", &SEAT[..]),
+            ("fleet", &FLEET),
+            ("lachesis", &LACHESIS),
+            ("clotho", &CLOTHO),
+        ];
+        let stores = STORES
+            .iter()
+            .map(|store| (store.schema.strip_prefix("psyche_").unwrap(), store.steps));
+        for (folder, steps) in stores.chain(apart) {
+            let files = folders.remove(folder);
+            assert!(files.is_some_and(|files| files == steps), "{folder}");
+        }
+        assert!(folders.is_empty(), "declare a store for {folders:?}");
+    }
+
+    #[test]
+    fn a_backup_knows_every_table_of_every_store() {
+        for store in STORES {
+            let migrations = format!("{}.migrations", store.schema);
+            let mut declared: BTreeSet<_> = store.tables.iter().map(|t| (*t).to_owned()).collect();
+            assert!(store.local.iter().all(|t| declared.insert((*t).to_owned())));
+            assert!(declared.remove(&migrations));
+            assert_eq!(declared, created(store.steps), "{}", store.schema);
+            if let Some((table, sql)) = store.large_files {
+                assert!(
+                    store.tables.contains(&table) && sql.contains(table),
+                    "{table}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_order_in_an_archive_and_the_locks_stay() {
+        let order: Vec<_> = optional().flat_map(|store| store.tables).copied().collect();
+        let archive = [
+            "psyche_corpus.scopes",
+            "psyche_corpus.blobs",
+            "psyche_corpus.episodes",
+            "psyche_corpus.steps",
+            "psyche_corpus.refs",
+            "psyche_corpus.signals",
+            "psyche_corpus.datasets",
+            "psyche_session.sessions",
+            "psyche_session.lines",
+            "psyche_files.objects",
+            "psyche_capture.originals",
+            "psyche_capture.coverage",
+            "psyche_capture.recorders",
+            "psyche_ingest.accounts",
+            "psyche_ingest.rooms",
+            "psyche_ingest.messages",
+            "psyche_ingest.versions",
+            "psyche_ingest.attachments",
+        ];
+        // A new store goes after these, before the one that recovery handles itself.
+        assert!(order.starts_with(&archive), "{order:?}");
+        assert_eq!(
+            BACKEND.tables,
+            ["psyche_backend.rows", "psyche_backend.links"]
+        );
+        assert!(BACKEND.local.contains(&crate::recovery::postgres::RESTORED));
+        let locks: HashSet<_> = STORES.iter().map(|store| store.lock).collect();
+        assert_eq!(locks.len(), STORES.len());
+        assert_eq!(
+            CORPUS.lock,
+            "SELECT pg_advisory_xact_lock(1886615909, 1668248176)"
+        );
+    }
 }

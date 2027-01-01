@@ -238,7 +238,8 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
    `psyche_ingest` and their files are in it too, once there is an account.
    In these schemas, in `psyche_files` and in `psyche_session` a backup knows every table by name and the newest version.
    A table or version that a later program added stops the backup with its name, instead of being left out.
-   Add a new table to `src/recovery/mod.rs` with its migration.
+   Add a new table to its store in `stores!` of `src/schema.rs`, with its migration. Installation and recovery
+   read that one declaration, and a unit test compares it with the files in `migrations/`.
    Install the complete plan with `plan.protect_copies(&mut db).await?`
    after product migration and again after restoring a fresh target, before
    admitting writers. It checks existing copies and installs triggers to

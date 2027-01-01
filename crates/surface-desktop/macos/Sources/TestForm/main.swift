@@ -26,6 +26,7 @@ final class Form: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableV
     let size = NSPopUpButton()
     let notes = NSTextView(frame: NSRect(x: 0, y: 0, width: 420, height: 60))
     let code = KeysOnly(frame: NSRect(x: 0, y: 0, width: 420, height: 30))
+    let receipt = KeysOnly(frame: NSRect(x: 0, y: 0, width: 420, height: 30))
     var changes = 0
 
     func applicationDidFinishLaunching(_: Notification) {
@@ -57,16 +58,21 @@ final class Form: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableV
         code.setAccessibilityLabel("Code")
         let board = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 30))
         board.documentView = code
+        receipt.setAccessibilityLabel("Receipt")
+        receipt.string = "Paid"
+        receipt.isEditable = false
+        let paid = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 30))
+        paid.documentView = receipt
         let table = NSTableView()
         table.addTableColumn(NSTableColumn(identifier: .init("item")))
         table.dataSource = self
         let rows = NSScrollView()
         rows.documentView = table
         let stack = NSStackView(views: [
-            status, typed, city, size, gift, send, locked, ask, block, another, account, secret, enter, paper, board, rows,
+            status, typed, city, size, gift, send, locked, ask, block, another, account, secret, enter, paper, board, paid, rows,
         ])
         stack.orientation = .vertical
-        for (view, height) in [(paper, 60.0), (board, 30.0), (rows, 90.0)] {
+        for (view, height) in [(paper, 60.0), (board, 30.0), (paid, 30.0), (rows, 90.0)] {
             view.heightAnchor.constraint(equalToConstant: height).isActive = true
             view.widthAnchor.constraint(equalToConstant: 420).isActive = true
         }

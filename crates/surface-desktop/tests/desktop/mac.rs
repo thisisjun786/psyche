@@ -177,6 +177,11 @@ async fn pointer_and_keys(mac: &Mac) {
         .unwrap();
     shows(&screen, "Sent , Small").await;
 
+    // A field that ignores the keys is not taken for a filled one.
+    let receipt = find(&first, "textbox", "Receipt");
+    assert!(screen.act(&lease, &enter(receipt, "Free")).await.is_err());
+    assert!(look(&screen).await.text.contains("Paid"));
+
     // A secret of the same length looks the same, and is taken all the same.
     let again = find(&first, "textbox", "Password");
     for text in ["first", "other"] {

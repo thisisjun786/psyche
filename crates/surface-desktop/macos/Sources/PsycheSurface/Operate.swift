@@ -347,18 +347,9 @@ extension Desktop {
         // Without the selection the text would land beside what it should replace.
         if length != nil, placed || !replace, field.settable("AXSelectedText") {
             let before = try contents(field)
-            let secret = try replace && field.text("AXSubrole") == "AXSecureTextField"
             // The text goes in as it is, whatever keyboard the person has chosen.
             if try input.set("AXSelectedText", text as CFString, on: field) {
-                if text.isEmpty || (replace && before.text == text) { return }
-                // A field can go away once it is full, such as one for a code. It had the text by then.
-                let taken = try await Self.settles { () throws(Fail) in
-                    let now = try contents(field)
-                    // A secret of the same length looks the same.
-                    return now != before || (secret && now.length == text.utf16.count)
-                }
-                guard taken else { throw Fail.unknown("the field took the text and shows no change") }
-                return
+                return try await arrived(text, in: field, since: before, replace: replace)
             }
         }
         let pid = try await keyboard(for: into, scope, input)
@@ -376,8 +367,19 @@ extension Desktop {
         }
         let before = try contents(field)
         try await typeKeys(text, pid, in: into, input)
-        guard into != nil, !text.isEmpty, before != Contents() else { return }
-        _ = try await Self.settles { () throws(Fail) in try contents(field) != before }
+        if into != nil { try await arrived(text, in: field, since: before, replace: replace) }
+    }
+
+    /// Waits until the field shows that it took the text, where it shows anything.
+    private func arrived(_ text: String, in field: Node, since before: Contents, replace: Bool) async throws {
+        if text.isEmpty || before == Contents(secret: before.secret) || (replace && before.text == text) { return }
+        // A field can go away once it is full, such as one for a code. It had the text by then.
+        let taken = try await Self.settles { () throws(Fail) in
+            let now = try contents(field)
+            // A secret of the same length looks the same.
+            return now != before || (replace && before.secret && now.length == text.utf16.count)
+        }
+        guard taken else { throw Fail.unknown("the field shows no sign of the text") }
     }
 
     /// The app that takes the keys meant for `field`, which has the cursor and
@@ -411,13 +413,15 @@ extension Desktop {
         /// Where the cursor is, or what is selected. All that some secrets show.
         var start: Int?
         var selected: Int?
+        var secret = false
     }
 
     private func contents(_ field: Node) throws(Fail) -> Contents {
         let cursor = try field.range("AXSelectedTextRange")
         return Contents(
             text: try field.text("AXValue"), length: try field.get("AXNumberOfCharacters") as? Int,
-            start: cursor?.location, selected: cursor?.length)
+            start: cursor?.location, selected: cursor?.length,
+            secret: try field.text("AXSubrole") == "AXSecureTextField")
     }
 
     /// Puts the cursor in a field and makes sure that it is there, so that no

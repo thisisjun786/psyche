@@ -208,11 +208,10 @@ pub fn execute(args: &[String]) -> Result<Exit, Failure> {
 
 /// Whose promises this gateway keeps. `None` if its conversations make none.
 fn promising() -> Result<Option<Owner>, Failure> {
-    let engines = config::engines(None).map_err(|cause| Failure::new(Exit::Config, cause))?;
-    let on = engines.iter().any(|name| name == "pieria")
-        && crate::pieria::Switches::from_env()?.contacts.is_some();
-    let owner = || crate::contexts::product().map(|product| product.owner);
-    on.then(owner).transpose()
+    let product = crate::contexts::product()?;
+    let engines = product.engines(None)?;
+    let on = engines.iter().any(|name| name == "pieria") && product.switches()?.contacts.is_some();
+    Ok(on.then_some(product.owner))
 }
 
 struct Signals([Signal; 2], Option<Signal>);

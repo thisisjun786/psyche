@@ -9,7 +9,7 @@
 //! ```
 use crate::{
     At, Owner,
-    canon::Feeling,
+    canon::{Band, Register, Shade},
     commit::Unsure,
     projection::{self, ProjectionStore},
 };
@@ -29,6 +29,9 @@ pub struct Parts {
 pub struct Rules {
     approved: BTreeMap<String, String>,
     preferences: BTreeMap<String, String>,
+    /// What the agent learned about itself, oldest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    insights: Vec<String>,
 }
 
 impl Rules {
@@ -42,23 +45,10 @@ impl Rules {
     pub fn preferences(&self) -> &BTreeMap<String, String> {
         &self.preferences
     }
-}
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Shade {
-    Low,
-    #[default]
-    Even,
-    High,
-}
-
-impl Shade {
-    fn of(level: i32) -> Self {
-        match level {
-            ..=-250 => Self::Low,
-            250.. => Self::High,
-            _ => Self::Even,
-        }
+    #[must_use]
+    pub fn insights(&self) -> &[String] {
+        &self.insights
     }
 }
 
@@ -69,9 +59,11 @@ pub struct Voice {
     pub name: Option<String>,
     pub personality: Option<String>,
     pub tone: Option<String>,
-    pub mood: Shade,
-    pub closeness: Shade,
+    /// The strongest shade that shows, and whether it is strong.
+    pub mood: Option<(Shade, bool)>,
+    pub closeness: Band,
     pub address: Option<String>,
+    pub register: Option<Register>,
 }
 
 /// All that a judgment about work sees.
@@ -161,20 +153,23 @@ pub async fn conduct(
                 "name" => voice.name = Some(text),
                 "personality" => voice.personality = Some(text),
                 "tone" => voice.tone = Some(text),
-                topic => {
-                    if let Some(topic) = topic.strip_prefix("preference/") {
-                        rules.preferences.insert(topic.into(), text);
-                    }
+                key if key.starts_with(projection::INSIGHT) => rules.insights.push(text),
+                // One without a topic keeps its whole key, apart from any topic.
+                key => {
+                    let topic = key.strip_prefix(projection::TOPIC).unwrap_or(key);
+                    rules.preferences.insert(topic.into(), text);
                 }
             }
         }
     }
     if parts.feelings {
-        let level = projection::level(store, streams.conversation, Feeling::Mood, now).await?;
-        voice.mood = Shade::of(level);
-        let level = projection::level(store, streams.relation, Feeling::Closeness, now).await?;
-        voice.closeness = Shade::of(level);
-        voice.address = projection::address(store, streams.relation).await?;
+        let mood = projection::mood(store, streams.conversation, now).await?;
+        voice.mood = mood.shade();
+        let closeness = projection::closeness(store, streams.relation, now).await?;
+        voice.closeness = closeness.band();
+        let address = projection::address(store, streams.relation).await?;
+        voice.address = address.name;
+        voice.register = address.register;
     }
     Ok((rules, voice))
 }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One checked product per invocation, including offline session operations.
-use crate::{cli::Exit, program::Failure};
+use crate::{cli::Exit, declared, program::Failure};
 use psys_behavior::{Behavior, Conduct, Definition, contacts::Policy};
+use psys_contract::core::{Behavior as Part, CoreDeclaration};
 use psys_contract::{
     AgentEntry, Conduct as Declared, Contract, Feature, Setting, WorkKit, Workflow,
 };
@@ -16,6 +17,7 @@ use std::{env, fs, path::Path};
 pub(crate) mod contacts;
 pub(crate) mod evidence;
 pub(crate) mod host;
+pub(crate) mod people;
 pub(crate) mod persona;
 pub(crate) mod questions;
 pub(crate) mod reports;
@@ -29,7 +31,7 @@ pub(crate) struct Switches {
     /// The launcher set it, on or off.
     chosen: bool,
     pub contacts: Option<Policy>,
-    /// The launcher set the contacts, on or off.
+    /// The launcher set the contacts, on or off. Otherwise a product can ask for them.
     limited: bool,
     /// Keep open decisions and ask about one that is due.
     pub decisions: bool,
@@ -143,6 +145,11 @@ impl Approvals {
 pub(crate) struct Product {
     pub owner: Owner,
     pub agent: AgentEntry,
+    /// Its way of speaking with its personality and first preferences.
+    voice: String,
+    /// What the product declares for the core that runs it.
+    core: Option<CoreDeclaration>,
+    /// The person lets fiction run, and the product has some.
     pub world: bool,
     pub feelings: bool,
     /// A new session may call its tools from a program.
@@ -154,11 +161,37 @@ pub(crate) struct Product {
     coding: bool,
     /// One of the presets in the binary.
     bundled: bool,
+    /// Where each agent of the product starts, by ID.
+    pub people: std::collections::BTreeMap<String, psys_behavior::people::Person>,
     name: String,
     rules: String,
     setting: Option<Setting>,
     /// External tool servers the product declares.
     pub mcp_servers: std::collections::BTreeMap<String, psys_contract::ToolServer>,
+}
+
+/// Where the agent starts, for the instructions that stay fixed. What it learns about itself
+/// later arrives beside the conversation and comes first.
+fn start(agent: &AgentEntry) -> String {
+    let mut parts = vec![agent.voice.trim().to_owned()];
+    let personality = agent.personality.trim();
+    if !personality.is_empty() {
+        parts.push(format!("Your personality at the start: {personality}"));
+    }
+    if !agent.preferences.is_empty() {
+        let own = agent.preferences.iter();
+        let own: Vec<_> = own
+            .map(|(topic, text)| format!("{topic}: {text}"))
+            .collect();
+        let own = own.join("; ");
+        parts.push(format!("Your preferences at the start: {own}"));
+    }
+    if parts.len() == 1 {
+        return agent.voice.clone();
+    }
+    parts.push("What you have become since then comes before this start.".into());
+    parts.retain(|part| !part.is_empty());
+    parts.join("\n")
 }
 
 const DELIVERY: &str = "Distinguish preparing a result from confirming its delivery.";
@@ -269,20 +302,18 @@ impl Product {
         let version = env!("CARGO_PKG_VERSION").parse().expect("Cargo version");
         let contract =
             Contract::for_startup(folder, &version).map_err(|error| config(&error.to_string()))?;
-        // Nothing here assembles these yet. Ignoring them would start another Core
-        // than the one declared.
-        if contract.core.is_some() {
-            return Err(config("Psyche Core does not run a `core` declaration yet"));
-        }
         for agent in &contract.agents {
-            if !agent.personality.is_empty() || !agent.preferences.is_empty() {
-                let id = &agent.id;
-                return Err(config(&format!(
-                    "Psyche Core does not use the personality or preferences of {id} yet"
-                )));
-            }
             check_names(agent, &contract.mcp_servers)?;
         }
+        let people = (contract.agents.iter())
+            .map(|agent| {
+                let person = psys_behavior::people::Person {
+                    initial: psys_kit::core::initial(agent.initial()),
+                    ..Default::default()
+                };
+                (agent.id.clone(), person)
+            })
+            .collect();
         let selected = env::var_os("PSYCHE_AGENT");
         let mut agent = contract
             .agents
@@ -299,14 +330,25 @@ impl Product {
         };
         let owner = Owner::new(product, "local", &agent.id)
             .ok_or_else(|| config("invalid product or agent identifier"))?;
-        let world = enabled("PSYCHE_WORLD")? && contract.features.contains(&Feature::World);
-        let feelings =
-            enabled("PSYCHE_FEELINGS")? && contract.features.contains(&Feature::Feelings);
+        let core = contract.core;
+        let on = |part| core.as_ref().map(|core| core.behavior.contains(&part));
+        // What the core declares wins over the features, and the person's switch over both.
+        let world_on = enabled("PSYCHE_WORLD")?;
+        let world = world_on
+            && match &core {
+                Some(_) => true,
+                None => contract.features.contains(&Feature::World),
+            };
+        let feelings = enabled("PSYCHE_FEELINGS")?
+            && on(Part::MoodAndCloseness)
+                .unwrap_or_else(|| contract.features.contains(&Feature::Feelings));
         let code_mode = psys_kit::code_mode::wanted(contract.features.contains(&Feature::CodeMode))
             .map_err(|cause| config(&cause))?;
         let product = Self {
             owner,
+            voice: start(&agent),
             agent,
+            core,
             world,
             feelings,
             code_mode,
@@ -314,6 +356,7 @@ impl Product {
             chosen,
             coding,
             bundled: packaged,
+            people,
             name: contract.name,
             rules: contract.texts.every_agent.unwrap_or_default(),
             setting: contract.world,
@@ -373,11 +416,85 @@ impl Product {
         Ok(psys_behavior::parts::Parts {
             rules_and_intervention: rules,
             self_preference_and_growth: match env::var_os("PSYCHE_GROWTH") {
-                None => self.feelings,
+                None => match &self.core {
+                    Some(core) => core.behavior.contains(&Part::SelfPreferenceAndGrowth),
+                    None => self.feelings,
+                },
                 Some(_) => enabled("PSYCHE_GROWTH")?,
             },
             mood_and_closeness: self.feelings,
         })
+    }
+
+    /// The declaration with the engines that the person named, if they named any. `None` keeps
+    /// the arrangement of this core.
+    pub fn declared(&self, named: Option<&str>) -> Result<Option<declared::Declared>, Failure> {
+        let Some(core) = &self.core else {
+            return Ok(None);
+        };
+        let chosen = match named.is_some() || env::var_os("PSYCHE_ENGINES").is_some() {
+            true => Some(crate::config::engines(named).map_err(config)?),
+            false => None,
+        };
+        declared::Declared::new(core, chosen.as_deref(), self.world).map(Some)
+    }
+
+    /// The engines of a run, by the names they run under.
+    pub fn engines(&self, named: Option<&str>) -> Result<Vec<String>, Failure> {
+        match self.declared(named)? {
+            Some(declared) => declared.engines(),
+            None => crate::config::engines(named).map_err(config),
+        }
+    }
+
+    /// Whether the village may run. Only a product that declares no core leaves that to
+    /// Clotho being among the engines.
+    pub fn village(&self, named: Option<&str>) -> Result<bool, Failure> {
+        Ok(match self.declared(named)? {
+            Some(declared) => declared.spaces()?.iter().any(|s| s.id == declared::VILLAGE),
+            None => self.world && self.engines(named)?.iter().any(|name| name == "clotho"),
+        })
+    }
+
+    /// The launcher's switches, with what the product declares where the launcher is silent.
+    pub fn switches(&self) -> Result<Switches, Failure> {
+        let mut switches = Switches::from_env()?;
+        let Some(core) = &self.core else {
+            return Ok(switches);
+        };
+        if !switches.chosen && !core.behavior.contains(&Part::RulesAndIntervention) {
+            switches.adaptation = None;
+        }
+        if env::var_os("PSYCHE_CONTACTS").is_none() {
+            // Promises belong to the same part as the rules.
+            let promises = core.behavior.contains(&Part::RulesAndIntervention);
+            switches.contacts = declared::contacts(&core.rhythm.check_ins)
+                .or_else(|| promises.then(Policy::promises_only));
+        }
+        Ok(switches)
+    }
+
+    /// The check-ins whose time comes by itself. None if the launcher's policy has no place
+    /// for them.
+    pub fn check_ins(&self) -> Vec<psys_contract::core::CheckIn> {
+        let core = self.core.as_ref();
+        let welcome = match env::var("PSYCHE_CONTACTS") {
+            Ok(raw) => serde_json::from_str::<serde_json::Value>(&raw)
+                .is_ok_and(|policy| policy["check_ins"] == true),
+            Err(_) => true,
+        };
+        let declared = core.filter(|_| welcome).map(|core| &core.rhythm.check_ins);
+        declared.cloned().unwrap_or_default()
+    }
+
+    /// How the agent is introduced where it writes one line outside the conversation.
+    pub fn introduction(&self) -> String {
+        format!("{}\n{}", self.agent.name, self.voice).trim().into()
+    }
+
+    /// Everyone that the product declares, in order.
+    pub fn members(&self) -> Vec<String> {
+        self.people.keys().cloned().collect()
     }
 
     /// Whether the agent shifts to a closer way of speaking by itself.
@@ -406,6 +523,16 @@ impl Product {
     /// Whether a single command is work rather than one more thing to say.
     pub fn works(&self, goal: bool) -> bool {
         goal && self.conduct(true) == Conduct::Work
+    }
+
+    /// What is running, before anyone reads the person's words.
+    pub fn context(&self, goal: bool) -> psys_behavior::space::Context {
+        use psys_behavior::space::Context;
+        match self.conduct(goal) {
+            Conduct::Work if goal => Context::Work,
+            Conduct::Work => Context::Worker,
+            Conduct::Conversation => Context::Companion,
+        }
     }
 
     /// The approvals for a conversation, new or saved. One that another agent
@@ -496,10 +623,7 @@ impl Product {
             product: &self.name,
             name: default(&self.agent.name, name),
             rules: &self.rules,
-            voice: default(
-                &self.agent.voice,
-                "Answer clearly in the person's language.",
-            ),
+            voice: default(&self.voice, "Answer clearly in the person's language."),
             duties: default(&self.agent.specialty, duties),
             method,
             needs: &[],
@@ -671,31 +795,77 @@ mod tests {
     }
 
     #[test]
-    fn a_declaration_nothing_assembles_yet_is_refused_and_not_ignored() {
+    fn a_declared_core_decides_the_engines_and_parts_of_its_agents() {
         let version = env!("CARGO_PKG_VERSION");
         let head = format!("format: unstable-1\nname: harbor\nmade_for: {version}\n");
-        let core = "core: {engines: {required: [atropos]}}\n";
-        for (product, agent, named) in [
-            (core, "", Some("`core`")),
-            ("", "personality: Careful\n", Some("personality")),
-            ("", "preferences: {tests: few}\n", Some("preferences")),
-            ("", "", None),
-        ] {
+        let product = |core: &str, agent: &str| {
             let dir = tempfile::tempdir().unwrap();
             std::fs::create_dir(dir.path().join("agents")).unwrap();
-            std::fs::write(dir.path().join("product.yaml"), format!("{head}{product}")).unwrap();
+            std::fs::write(dir.path().join("product.yaml"), format!("{head}{core}")).unwrap();
             let agent = format!("name: Mara\n{agent}");
             std::fs::write(dir.path().join("agents/mara.yaml"), agent).unwrap();
-            let refusal = Product::from(Some(dir.path().into()), Preset::Companion).err();
-            let refusal = refusal.map(|error| error.1);
-            match named {
-                Some(named) => {
-                    let refusal = refusal.unwrap();
-                    assert!(refusal.contains(named), "{refusal}");
-                }
-                None => assert_eq!(refusal, None),
-            }
+            Product::from(Some(dir.path().into()), Preset::Companion).unwrap()
+        };
+        let plain = product("", "");
+        assert!(plain.core.is_none() && !plain.feelings);
+        assert_eq!(plain.engines(Some("pieria")).unwrap(), ["pieria"]);
+
+        let memory = product("core: {engines: {required: [atropos]}}\n", "");
+        assert_eq!(memory.engines(None).unwrap(), ["moirai"]);
+        let parts = memory.parts(false).unwrap();
+        assert!(!parts.self_preference_and_growth && !parts.mood_and_closeness);
+        assert!(memory.engines(Some("pieria")).is_err());
+        let switches = memory.switches().unwrap();
+        assert!(switches.adaptation.is_none() && switches.contacts.is_none());
+        assert!(memory.check_ins().is_empty());
+
+        let core = "core: {engines: {required: [lachesis]}, behavior: [mood_and_closeness], \
+                    rhythm: {check_ins: [{name: morning, every_hours: 24}]}}\n";
+        let close = product(core, "");
+        let parts = close.parts(true).unwrap();
+        assert!(parts.mood_and_closeness && !parts.self_preference_and_growth);
+        assert!(close.feelings);
+        let switches = close.switches().unwrap();
+        assert!(switches.contacts.is_some() && switches.adaptation.is_none());
+        // Nobody set a switch, so none is named in a warning.
+        assert!(switches.named().is_empty());
+        assert_eq!(close.check_ins().len(), 1);
+        let rules = core.replace("mood_and_closeness", "rules_and_intervention");
+        let rules = product(&rules, "").switches().unwrap();
+        assert_eq!(rules.adaptation, Some(CASES));
+        // Without a check-in of its own, the same part still keeps promises.
+        let kept = "core: {engines: {required: [lachesis]}, behavior: [rules_and_intervention]}\n";
+        let kept = product(kept, "").switches().unwrap();
+        assert!(!kept.contacts.unwrap().check_ins());
+    }
+
+    #[test]
+    fn personality_and_first_preferences_are_where_an_agent_starts() {
+        let mut agent = companion().agent;
+        agent.voice = "Short and warm.".into();
+        assert_eq!(start(&agent), "Short and warm.");
+        agent.personality = "Curious about tides.".into();
+        agent.preferences = [("tests".into(), "few and sharp".into())].into();
+        let own = start(&agent);
+        for words in [
+            "Short and warm.",
+            "Curious about tides.",
+            "tests: few and sharp",
+            "since then comes before",
+        ] {
+            assert!(own.contains(words), "{own}");
         }
+        let mut product = companion();
+        product.agent = agent;
+        product.voice = own;
+        let tools = hands::tools(psys_tools::Access::Confined);
+        let fixed = product
+            .definition(Conduct::Conversation, "")
+            .compile_as(Conduct::Conversation, &names(&tools), "")
+            .unwrap();
+        assert!(fixed.contains("Curious about tides."), "{fixed}");
+        // A worker is a pair of hands and has no character.
+        assert!(!product.worker(&tools).unwrap().fixed.contains("tides"));
     }
 
     async fn opening(options: &Options, folder: &str) -> Instructions {

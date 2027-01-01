@@ -73,7 +73,10 @@ impl Matter {
 }
 
 /// Refuses what a room could not keep apart. The core brings such a matter by mistake.
-pub(super) fn check(matters: &[Matter], members: &[AgentId]) -> Result<(), WorkerError> {
+///
+/// # Errors
+/// Says which matter is wrong and why.
+pub fn check(matters: &[Matter], members: &[AgentId]) -> Result<(), WorkerError> {
     let mut ids = BTreeSet::new();
     for matter in matters {
         let refuse = |why: &str| Err(WorkerError(format!("matter {}: {why}", matter.id)));

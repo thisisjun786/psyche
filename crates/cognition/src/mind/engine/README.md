@@ -251,7 +251,8 @@ the half-open UTF-8 range containing the reason. `target` can only be
 `person`. A session marked `false` or left out supports nothing. Reopen with
 an updated policy after adding or removing witnesses. An optional
 `world_record` must name a current Clotho meeting close witnessed by this
-agent. Only its shared account accompanies the person's words. Atropos never
+agent. Only its shared account accompanies the person's words, marked as
+fiction in the request and in every conclusion that rests on it. Atropos never
 writes back to Clotho. Ordinary conversations work with World off.
 
 ## Rank with a dedicated judgment model

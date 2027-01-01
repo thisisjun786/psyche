@@ -72,8 +72,9 @@ core:
 `name`, `personality`, `voice` and `preferences` of an agent are where it
 starts. What it grows into replaces them, and no field locks them.
 
-Psyche Core does not run a `core` block, `personality` or `preferences` yet. It
-refuses to start on them and says so.
+[Psyche Core](../../apps/psyche-core/README.md#what-a-core-declaration-does) runs
+all of this. Another core gets the same assembly from
+[`psys_kit::core`](../kit/src/core.rs).
 
 ## Optional procedures for an agent
 

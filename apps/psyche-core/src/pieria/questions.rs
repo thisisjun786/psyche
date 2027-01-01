@@ -10,7 +10,7 @@ use psys_cognition::mind::{
     claim::Moment,
     decision::{Decision, Event as Moved, Status},
 };
-use psys_kit::{exclusions::Exclusions, seat::CoreSeat};
+use psys_kit::{exclusions::Exclusions, project, seat::CoreSeat};
 use psys_types::Owner;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -67,7 +67,9 @@ pub(crate) fn open(
     folder: &str,
     exclusions: Exclusions,
 ) -> Questions {
-    Questions::new(Store::new(seat), Arc::new(Desk(exclusions)), owner, folder)
+    let (project, older) = (project::id(folder), project::folders(folder));
+    let store = Store::new(seat);
+    Questions::new(store, Arc::new(Desk(exclusions)), owner, &project, &older)
 }
 
 pub(crate) fn listed(id: u64, decisions: Vec<View>) -> Event {

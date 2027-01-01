@@ -18,7 +18,7 @@ pub use observe::{Observer, Sight, Surroundings};
 /// Every record of a space carries whether it counts as real, and a real one lets whatever
 /// was made from a withdrawn source go too. The ledger has the same two words for both.
 pub use psys_outlets::canon::{Reality, Withdrawal};
-pub use room::{Advice, Agenda, Dispute, Evidence, Matter, Point, Room};
+pub use room::{Advice, Agenda, Dispute, Evidence, Matter, Point, Room, check};
 
 use crate::schedule::valid_id;
 use psys_outlets::{

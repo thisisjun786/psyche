@@ -5,7 +5,7 @@ mod answers;
 mod evidence;
 
 pub use answers::{Advice, Dispute, Point};
-pub use evidence::{Evidence, Matter};
+pub use evidence::{Evidence, Matter, check};
 
 use super::{Missed, Protocol, Reality, Space, Withdrawal, ask};
 use crate::{
@@ -387,7 +387,9 @@ impl Room {
         let runs = self.requests(&matter, progress, stage, &voice)?;
         let mut basis = matter.sources();
         basis.extend(progress.records.iter().map(|(record, _)| source(record)));
-        basis.extend(Minds::sources(&voices));
+        // Only what its people were shown. Feelings stay out of work, and so a mood that is
+        // withdrawn later never takes finished work along.
+        basis.extend(Minds::sources(&voices, self.space.reality()));
         basis.sort();
         basis.dedup();
         let step = self.step(seen, key, basis);

@@ -238,6 +238,8 @@ fn two_processes_bring_one_stream_up_to_date_together() {
             scope: RuleScope::Project,
             text: format!("wording {version}"),
             basis: vec![],
+            held: false,
+            terms: None,
         });
         let rows = vec![rule.proposal(At(version))];
         write(

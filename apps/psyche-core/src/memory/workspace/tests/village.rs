@@ -41,7 +41,8 @@ impl Bench {
         let light = CallProfile::new("light", "low");
         let home = self.dir.path();
         let shift = Shift::default();
-        let opened = worker(true, home, &self.owner, self.seat(), &light, None, shift);
+        let cast = crate::pieria::people::Cast::bare(self.seat(), &self.owner);
+        let opened = worker(home, &self.owner, self.seat(), &light, None, shift, &cast);
         let (owner, engine) = opened.unwrap().unwrap();
         let engine = engine
             .with_meetings(CallProfile::new("strong", "high"))

@@ -24,6 +24,9 @@ pub struct Sight {
 pub trait Surroundings: Send + Sync {
     /// `None` when there is nothing to see or it could not be seen in time.
     fn look(&self, now: At) -> BoxFuture<'_, Result<Option<Sight>, WorkerError>>;
+    /// The last state that the space has on record, told before each look. What is
+    /// seen can differ from it several times before it is written down.
+    fn recorded(&self, _sight: &str) {}
     /// When the core expects something, as its own scheduler has it.
     fn expected(&self, _now: At) -> Option<At> {
         None
@@ -86,6 +89,10 @@ impl Observer {
     }
 
     async fn notice(&self, now: At) -> Result<Option<Todo>, WorkerError> {
+        let seen = self.stream.read(self.seat.as_ref()).await?;
+        if let Some(last) = &seen.state.last {
+            self.around.recorded(last);
+        }
         let Some(sight) = self.around.look(now).await? else {
             return Ok(None);
         };
@@ -93,7 +100,6 @@ impl Observer {
         if !fallen.map_err(|e| WorkerError(e.0))?.is_empty() {
             return Ok(None);
         }
-        let seen = self.stream.read(self.seat.as_ref()).await?;
         if seen.state.last.as_ref() == Some(&sight.id) {
             return Ok(None);
         }

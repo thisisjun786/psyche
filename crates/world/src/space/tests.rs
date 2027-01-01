@@ -477,6 +477,65 @@ fn a_voice_loses_what_is_withdrawn_in_the_middle_of_a_scene() {
     assert_eq!(voices.0.lock().unwrap().len(), 2, "read once more");
 }
 
+/// Someone whose perspective rests on `who` and whose tone rests on `said`.
+struct Felt;
+impl Voices for Felt {
+    fn read<'a>(&'a self, scene: &'a Scene) -> BoxFuture<'a, Result<Vec<Voice>, WorkerError>> {
+        let voice = |agent: &String| Voice {
+            agent: agent.clone(),
+            perspective: "Counts first.".into(),
+            tone: "Short, today.".into(),
+            sources: vec![src("who")],
+            feelings: vec![src("said")],
+            ..Voice::default()
+        };
+        let voices = scene.agents.iter().map(voice).collect();
+        Box::pin(async move { Ok(voices) })
+    }
+    fn ended<'a>(&'a self, _: &'a Ended) -> BoxFuture<'a, Result<(), WorkerError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[test]
+fn a_mood_that_is_withdrawn_takes_no_work_along() {
+    for (reality, felt) in [(Reality::Real, false), (Reality::Fiction, true)] {
+        let place = start(&["space/any"]);
+        let seat = &place.1;
+        let any = || {
+            let any = space("any", reality, Protocol::BlindRound);
+            let any = any.with_withdrawal(Withdrawal::RemoveDerived).unwrap();
+            room(seat, any, vec![matter("move"), matter("next")]).with_voices(Arc::new(Felt))
+        };
+        let mut sent = vec![];
+        let first = any();
+        for _ in 0..3 {
+            assert!(step(seat, &first, NOON, &reply, &mut sent));
+        }
+        let before = rows(seat, "space/any");
+        for row in &before[1..] {
+            assert!(row.proposal.made_from.contains(&src("who")));
+            assert_eq!(row.proposal.made_from.contains(&src("said")), felt);
+        }
+        // Not an answer on its way either.
+        let next = block(first.next(&support::owner(), NOON)).unwrap();
+        let Some(Todo::Ask(asked, _)) = next else {
+            panic!("expected the next opinions");
+        };
+        assert_eq!(asked.basis.contains(&src("said")), felt);
+        place.withdraw("said");
+        let left = rows(seat, "space/any");
+        assert_eq!(left.len(), if felt { 1 } else { before.len() });
+        // They go on as who they are, without the tone.
+        let mut later = vec![];
+        drive(seat, &any(), NOON, &|run: &Private| {
+            assert!(!run.instructions.contains("Short, today."));
+            reply(run)
+        });
+        step(seat, &any(), NOON, &reply, &mut later);
+    }
+}
+
 #[test]
 fn an_end_is_told_once_even_if_a_later_one_is_withdrawn() {
     let place = start(&["space/advisory"]);

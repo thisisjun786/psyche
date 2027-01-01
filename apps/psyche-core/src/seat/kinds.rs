@@ -95,6 +95,10 @@ async fn kinds_belong_to_their_engine_and_legacy_names_are_exact() {
         ("other", "world_open"),
         ("other", "mind_event"),
         ("other", "draft"),
+        ("pieria", "clotho_space_opened"),
+        ("world", "lachesis_shift"),
+        ("moirai", "lachesis_rule"),
+        ("space/harbor", "clotho_space_event"),
     ] {
         rejected(engine, &[kind]).await;
     }
@@ -148,6 +152,45 @@ async fn each_engine_can_persist_its_own_kinds() {
             kinds
         );
     }
+}
+
+#[tokio::test]
+async fn a_declared_space_can_be_opened_and_lived_in() {
+    use psys_outlets::{canon, stream::Scope};
+    let dir = tempfile::tempdir().unwrap();
+    let seat = open(dir.path().join("seat")).unwrap();
+    let space = |id| {
+        let owner = Scope::Space { space: id }.owner("psyche", "local");
+        owner.unwrap()
+    };
+    let write_to = async |engine: &str, owner: Owner, proposal: Proposal| {
+        seat.start(engine).await.unwrap();
+        let step = Step {
+            engine: engine.into(),
+            owner,
+            key: StepKey(proposal.kind.clone()),
+            basis: vec![],
+            seen: None,
+        };
+        write(&seat, step, vec![proposal]).await
+    };
+    let opened = canon::Event::SpaceOpened(canon::SpaceOpened {
+        reality: canon::Reality::Real,
+        withdrawal: canon::Withdrawal::RemoveDerived,
+    });
+    let change = || Proposal {
+        kind: "space_change".into(),
+        at: At(2),
+        body: Json(r#"{"v":1,"space":"harbor","reality":"real"}"#.into()),
+        made_from: vec![],
+    };
+    let done = write_to("clotho", space("harbor"), opened.proposal(At(1))).await;
+    assert!(matches!(done, Committed::Written(_)));
+    let done = write_to("space/harbor", space("harbor"), change()).await;
+    assert!(matches!(done, Committed::Written(_)));
+    // No space writes into another one.
+    let done = write_to("space/attic", space("harbor"), change()).await;
+    assert_eq!(done, Committed::Refused(Refusal::NotAllowed));
 }
 
 #[tokio::test]

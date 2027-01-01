@@ -87,6 +87,7 @@ pub fn minds() -> Minds {
         perspective: perspective.into(),
         tone: tone.into(),
         sources: vec![],
+        feelings: vec![],
         toward: toward
             .into_iter()
             .map(|(to, closeness)| {

@@ -13,11 +13,14 @@ use psys_behavior::{
     voice::Channel,
 };
 use psys_outlets::{
-    At, Cancel, Owner,
+    At, Cancel, Json, Owner,
+    commit::*,
     judgment::Judgment,
     outlets::{Cx, HeardIn, Plugs},
+    projection::{self, MemoryProjection, sync},
     seat::SessionSeat,
     seat_test::block,
+    stream::{EngineId, Scope},
 };
 use psys_types::Note;
 use std::sync::{Arc, Mutex};
@@ -229,8 +232,8 @@ fn every_combination_of_parts_starts_and_an_absent_one_writes_nothing() {
                 "pieria_contact",
             ];
             assert_eq!(any(&rules), parts.rules_and_intervention, "{parts:?}");
-            assert_eq!(any(&["pieria_own"]), parts.self_preference_and_growth);
-            let felt = ["pieria_mood", "pieria_closeness", "pieria_address"];
+            assert_eq!(any(&["lachesis_growth"]), parts.self_preference_and_growth);
+            let felt = ["lachesis_shift", "lachesis_address"];
             assert_eq!(any(&felt), parts.mood_and_closeness, "{parts:?}");
             // What is on works, whatever else is off.
             let has = |text: &str| notes.iter().any(|(_, note)| note.text.contains(text));
@@ -274,7 +277,7 @@ fn the_same_ledger_and_time_restore_the_same_state_without_a_model() {
         // Time passes in the reading alone, and the ledger holds no total.
         let later = persona.state(At(NOON + 9 * DAY)).await.unwrap();
         assert_eq!(later.mood.shade(), None);
-        for row in desk.rows("pieria_mood") {
+        for row in desk.rows("lachesis_shift") {
             assert!(
                 row.contains(r#""decay":1"#) && !row.contains("total"),
                 "{row}"
@@ -283,7 +286,7 @@ fn the_same_ledger_and_time_restore_the_same_state_without_a_model() {
         // Forgetting the message leaves how it felt, and takes its words.
         desk.seat.withdraw_source("one/0").await.unwrap();
         assert_eq!(persona.state(now).await.unwrap(), before);
-        assert!(!desk.rows("pieria_mood").concat().contains("friend"));
+        assert!(!desk.rows("lachesis_shift").concat().contains("friend"));
     });
 }
 
@@ -890,5 +893,350 @@ fn agents_of_one_owner_keep_their_own_promises() {
         assert_eq!(keep(&more, tea, asked, "more/a").await, 1);
         room(&one).heard("Cancel the reminder").await.unwrap();
         assert_eq!(room(&one).view().await.unwrap().promised, 1);
+    });
+}
+
+/// Write one row as an earlier version did.
+async fn saved(desk: &Desk, stream: &str, kind: &str, body: &str, from: Option<&str>) {
+    let owner = Owner::new("desk", "sam", stream).unwrap();
+    let key = format!("old/{}", desk.seat.count());
+    let step = Step {
+        engine: psys_behavior::ENGINE.into(),
+        owner,
+        key: StepKey(key),
+        basis: vec![],
+        seen: None,
+    };
+    let Claimed::Yours(claim) = desk.seat.claim(step, At(NOON), 1, 1).await.unwrap() else {
+        panic!("claimed")
+    };
+    let row = Proposal {
+        kind: kind.into(),
+        at: At(NOON),
+        body: Json(body.into()),
+        made_from: from.map(line).into_iter().collect(),
+    };
+    let done = desk.seat.commit(claim, vec![row]).await.unwrap();
+    assert!(matches!(done, Committed::Written(_)), "{done:?}");
+}
+
+/// The view of one stream, as every store holds it.
+async fn view(desk: &Desk, scope: Scope<'_>) -> (MemoryProjection, Owner) {
+    let owner = scope.owner("desk", "sam").unwrap();
+    let store = MemoryProjection::new(EngineId::Lachesis);
+    sync(desk.seat.as_ref(), &store, &owner).await.unwrap();
+    (store, owner)
+}
+
+const ADA: Scope<'_> = Scope::Conversation { agent: "ada" };
+const SAM: Scope<'_> = Scope::Relation {
+    observer: "ada",
+    target: "sam",
+};
+
+#[test]
+fn what_an_earlier_version_saved_goes_on_and_new_rows_take_the_canonical_form() {
+    block(async {
+        let desk = Desk::new();
+        let heart = "persona/ada";
+        for (stream, kind, body, from) in [
+            (
+                heart,
+                "pieria_mood",
+                r#"{"shade":"low","steps":1,"decay":1}"#,
+                None,
+            ),
+            (
+                heart,
+                "pieria_closeness",
+                r#"{"toward":"sam","steps":3,"decay":1}"#,
+                None,
+            ),
+            (
+                heart,
+                "pieria_closeness",
+                r#"{"toward":"kim","steps":-3,"decay":1}"#,
+                None,
+            ),
+            (
+                heart,
+                "pieria_address",
+                r#"{"toward":"sam","name":"Bo","asked":true}"#,
+                Some("old/name"),
+            ),
+            (
+                heart,
+                "pieria_address",
+                r#"{"toward":"kim","name":"Mr Kim","asked":true}"#,
+                None,
+            ),
+            (
+                heart,
+                "pieria_own",
+                r#"{"kind":"preference","text":"I like tea"}"#,
+                None,
+            ),
+            (
+                "project/p1",
+                "pieria_rule",
+                r#"{"rule":"aaaa0001","recipient":"sam","standing":"approved","words":{"task":"conversation","home":"sam","kind":"method","text":"Put the total first","version":1,"project":"p1"}}"#,
+                None,
+            ),
+        ] {
+            saved(&desk, stream, kind, body, from).await;
+        }
+        let here = Agent::open(&desk, "one", &Script::away(), settings("ada", Some("p1"))).await;
+        let notes = texts_of(&here.say("Sum this").await).join("\n");
+        for mark in [
+            "a little low",
+            "know each other well",
+            "\"Bo\"",
+            "I like tea",
+            "total first",
+        ] {
+            assert!(notes.contains(mark), "{mark}: {notes}");
+        }
+        assert!(!notes.contains("Kim"));
+
+        // Each change joins the old sum.
+        desk.clock.pass(7 * HOUR);
+        here.tidy(Tidy::Feel {
+            shade: Shade::Low,
+            strongly: false,
+        })
+        .await
+        .unwrap();
+        here.tidy(Tidy::Closeness { warmer: true }).await.unwrap();
+        here.say("Please speak casually").await;
+        here.tidy(Tidy::Learned {
+            text: "I explain too much".into(),
+        })
+        .await
+        .unwrap();
+        let habits = here.engine.habits.as_ref().unwrap();
+        habits
+            .decide("aaaa0001", Decision::Suspend, None)
+            .await
+            .unwrap();
+        let persona = here.engine.persona.as_ref().unwrap();
+        let now = At(NOON + 7 * HOUR);
+        let state = persona.state(now).await.unwrap();
+        assert_eq!(state.mood.shade(), Some((Shade::Low, true)));
+
+        // The views say the same as the engine, for old and new rows alike.
+        let (own, ada) = view(&desk, ADA).await;
+        assert_eq!(projection::mood(&own, &ada, now).await.unwrap(), state.mood);
+        let grown = projection::persona(&own, &ada).await.unwrap();
+        let grown: Vec<_> = grown.into_values().collect();
+        assert_eq!(grown, ["I explain too much", "I like tea"]);
+        let (near, sam) = view(&desk, SAM).await;
+        let closeness = projection::closeness(&near, &sam, now).await.unwrap();
+        assert_eq!(closeness, state.closeness);
+        let address = projection::address(&near, &sam).await.unwrap();
+        assert_eq!(
+            (address.name, address.register),
+            (state.name, state.register)
+        );
+        let project = Scope::Project { project: "p1" };
+        let (rules, p1) = view(&desk, project).await;
+        assert!(projection::rules(&rules, &p1).await.unwrap().is_empty());
+        habits
+            .decide("aaaa0001", Decision::Resume, None)
+            .await
+            .unwrap();
+        let (rules, p1) = view(&desk, project).await;
+        let standing = projection::rules(&rules, &p1).await.unwrap();
+        assert_eq!(standing[0].1.text.as_deref(), Some("Put the total first"));
+
+        // Nothing new is written in the old form or into the old streams.
+        for kind in [
+            "pieria_mood",
+            "pieria_closeness",
+            "pieria_address",
+            "pieria_own",
+        ] {
+            let old = desk.seat.streams(kind);
+            assert!(old.iter().all(|stream| stream == heart), "{kind}: {old:?}");
+        }
+        assert_eq!(desk.seat.streams("lachesis_rule"), ["@project:p1"]);
+
+        // A forgotten message takes its name along, whichever form it has.
+        desk.seat.withdraw_source("old/name").await.unwrap();
+        assert_eq!(persona.state(now).await.unwrap().name, None);
+        let (near, sam) = view(&desk, SAM).await;
+        assert_eq!(projection::address(&near, &sam).await.unwrap().name, None);
+
+        // Both ends of a rule reach the view.
+        habits
+            .decide("aaaa0001", Decision::Withdraw, None)
+            .await
+            .unwrap();
+        let (rules, p1) = view(&desk, project).await;
+        assert!(projection::rules(&rules, &p1).await.unwrap().is_empty());
+        assert!(
+            !texts_of(&here.say("Sum this").await)
+                .concat()
+                .contains("total first")
+        );
+    });
+}
+
+#[test]
+fn a_mood_saved_by_a_newer_version_is_never_guessed() {
+    block(async {
+        let desk = Desk::new();
+        let body = r#"{"shade":"low","steps":1,"decay":2}"#;
+        saved(&desk, "persona/ada", "pieria_mood", body, None).await;
+        let core = Core {
+            store: desk.store(),
+            host: desk.host(),
+            talk: Arc::new(Talk::default()),
+            judges: Arc::new(Script::away()),
+            key: session("one"),
+        };
+        let engine = Lachesis::new(core, settings("ada", None));
+        let refused = engine.open().await.unwrap_err();
+        assert!(refused.contains("newer version"), "{refused}");
+    });
+}
+
+#[test]
+fn a_space_meets_the_same_agent_that_talks_with_the_person() {
+    use psys_behavior::people::{People, Person};
+    use psys_outlets::conduct;
+    let desk = Desk::new();
+    let agents = ["mara".to_owned(), "ivo".to_owned(), "lena".to_owned()];
+    block(async {
+        let agent = Agent::open(&desk, "one", &Script::away(), settings("mara", None)).await;
+        let persona = agent.engine.persona.clone().unwrap();
+        let strongly = Tidy::Feel {
+            shade: Shade::Glad,
+            strongly: true,
+        };
+        persona.tidy(strongly).await.unwrap();
+        let text = "I like short answers".into();
+        persona.tidy(Tidy::Prefer { text }).await.unwrap();
+
+        let start = |personality: &str, toward: &[(&str, &str)]| Person {
+            initial: conduct::Initial {
+                personality: personality.into(),
+                tone: "Dry.".into(),
+                ..Default::default()
+            },
+            toward: (toward.iter())
+                .map(|(other, text)| ((*other).into(), (*text).into()))
+                .collect(),
+        };
+        let on = conduct::Parts {
+            rules: false,
+            growth: true,
+            feelings: true,
+        };
+        let people = |parts| {
+            let starts = [
+                ("mara".into(), start("Keeps books.", &[("ivo", "A rival.")])),
+                ("ivo".into(), start("Repairs clocks.", &[])),
+            ];
+            People::new(
+                desk.store(),
+                desk.host(),
+                Arc::new(MemoryProjection::new(EngineId::Lachesis)),
+                Owner::new("desk", "sam", "mara").unwrap(),
+                parts,
+                starts.into(),
+            )
+        };
+        let all = people(on);
+        let present = all.present(&agents).await.unwrap();
+        let [mara, ivo] = &present[..] else {
+            panic!("{present:?}")
+        };
+        assert!(mara.perspective.starts_with("Keeps books."));
+        assert!(mara.perspective.contains("I like short answers"));
+        assert!(!mara.sources.is_empty() && mara.feelings.is_empty());
+        assert_eq!(mara.tone, "Dry. Clearly glad today.");
+        assert_eq!(mara.toward["ivo"].closeness.as_deref(), Some("A rival."));
+        // Her good day is not his.
+        assert_eq!(ivo.tone, "Dry.");
+        assert!(ivo.toward.is_empty());
+
+        // How they spoke holds in one direction, toward one person, and once for each scene.
+        let scene = |n: u64| line(&format!("scene/{n}"));
+        let before = desk.seat.count();
+        for _ in 0..2 {
+            let told = all.spoke(&scene(1), "mara", "ivo", "Teasing.").await;
+            told.unwrap();
+        }
+        assert_eq!(desk.seat.count(), before + 1);
+        let of = async |from: usize, to: &str| {
+            let all = people(on).present(&agents).await.unwrap();
+            let stance = all[from].toward.get(to).cloned();
+            stance.and_then(|stance| stance.spoke)
+        };
+        assert_eq!(of(0, "ivo").await.as_deref(), Some("Teasing."));
+        assert_eq!(of(1, "mara").await, None);
+        assert_eq!(of(0, "lena").await, None);
+
+        // A forgotten scene takes its way along, and the one before it holds again.
+        let told = all.spoke(&scene(2), "mara", "ivo", "By nickname.").await;
+        told.unwrap();
+        assert_eq!(of(0, "ivo").await.as_deref(), Some("By nickname."));
+        desk.seat.withdraw_source("scene/2").await.unwrap();
+        assert_eq!(of(0, "ivo").await.as_deref(), Some("Teasing."));
+
+        // With its part off nobody feels, and nothing is written.
+        let off = people(conduct::Parts::default());
+        let before = desk.seat.count();
+        let told = off.spoke(&scene(3), "mara", "ivo", "Coldly.").await;
+        told.unwrap();
+        assert_eq!(desk.seat.count(), before);
+        let plain = off.present(&agents).await.unwrap();
+        assert_eq!(
+            (&*plain[0].perspective, &*plain[0].tone),
+            ("Keeps books.", "Dry.")
+        );
+        assert_eq!(plain[0].toward["ivo"].spoke, None);
+    });
+}
+
+#[test]
+fn a_feeling_that_was_half_written_is_finished_once() {
+    block(async {
+        let desk = Desk::new();
+        let judge = Script::always(1.0);
+        let here = Agent::open(&desk, "one", &judge, settings("ada", None)).await;
+        let cancel = Cancel::default();
+        let persona = here.engine.persona.as_ref().unwrap();
+        let message = here.talk.say("one/0", "You are wonderful");
+        desk.seat.fail(Some("ada"));
+        assert!(persona.after_turn(&cancel).await.is_err());
+        desk.seat.fail(None);
+        assert_eq!(desk.rows("lachesis_shift").len(), 1, "closeness alone");
+        // Forgetting the message leaves how it felt, also what is still to be written.
+        desk.seat.withdraw_source(&message.id).await.unwrap();
+        let asked = judge.calls();
+        desk.clock.pass(2 * DAY);
+        for _ in 0..2 {
+            // Each opening is a process that weighed nothing yet.
+            let again = Agent::open(&desk, "one", &judge, settings("ada", None)).await;
+            again.talk.say("one/0", "You are wonderful");
+            let persona = again.engine.persona.as_ref().unwrap();
+            persona.after_turn(&cancel).await.unwrap();
+            assert_eq!(desk.rows("lachesis_shift").len(), 5, "four moods more");
+            // It was felt two days ago and has passed since.
+            let state = persona.state(At(NOON + 2 * DAY)).await.unwrap();
+            assert_eq!(state.mood.shade(), None);
+        }
+        assert_eq!(judge.calls(), asked, "nobody is asked twice");
+        here.tidy(Tidy::ClearMood).await.unwrap();
+        let again = Agent::open(&desk, "one", &judge, settings("ada", None)).await;
+        again.talk.say("one/0", "You are wonderful");
+        let persona = again.engine.persona.as_ref().unwrap();
+        persona.after_turn(&cancel).await.unwrap();
+        assert_eq!(
+            desk.rows("lachesis_shift").len(),
+            1,
+            "a cleared mood stays away"
+        );
     });
 }

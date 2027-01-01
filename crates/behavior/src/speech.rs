@@ -476,13 +476,7 @@ pub fn first(words: &str) -> Option<bool> {
     SECOND.contains(&text.as_str()).then_some(false)
 }
 
-/// How formally the agent speaks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Register {
-    Casual,
-    Polite,
-}
+pub use psys_outlets::canon::Register;
 
 /// How the person asks to be spoken to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -118,7 +118,7 @@ impl PostgresSeat {
         proposals: &[Proposal],
     ) -> Result<std::result::Result<(), Refusal>> {
         let mut engines = HashMap::new();
-        if EngineId::of(&step.engine).is_some() {
+        if EngineId::writer(&step.engine).is_some() {
             let numbers: Vec<i64> = proposals
                 .iter()
                 .flat_map(|p| canon::record_numbers(&p.made_from))

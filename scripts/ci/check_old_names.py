@@ -278,6 +278,7 @@ GUIDES = {
     "model-gateway/README.md": ("Rhea",),
     "crates/model/README.md": ("Rhea", "Outlet"),
     "crates/runtime/README.md": ("Icarus",),
+    "crates/harness/README.md": ("Daedalus",),
     "crates/behavior/README.md": ("Lachesis", "Pieria", "Outlet", "Plug"),
     "crates/cognition/README.md": ("Atropos", "Moirai"),
     "crates/world/README.md": ("Clotho",),

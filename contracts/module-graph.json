@@ -89,6 +89,7 @@
       "allowed_dependencies": [
         "contracts",
         "icarus",
+        "harness",
         "assembly-kit",
         "fleet"
       ]
@@ -104,6 +105,7 @@
         "method-engine",
         "world-engine",
         "icarus",
+        "harness",
         "assembly-kit",
         "postgres-seat",
         "fleet",
@@ -137,6 +139,12 @@
         "contracts"
       ]
     },
+    "harness": {
+      "path": "crates/harness",
+      "allowed_dependencies": [
+        "contracts"
+      ]
+    },
     "postgres-seat": {
       "path": "crates/seat-pg",
       "additional_paths": [
@@ -165,6 +173,7 @@
         "method-engine",
         "world-engine",
         "icarus",
+        "harness",
         "assembly-kit",
         "postgres-seat",
         "fleet",

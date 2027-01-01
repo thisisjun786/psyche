@@ -28,6 +28,7 @@ members = [
     "crates/surface",
     "crates/surface-browser",
     "crates/git-sync",
+    "crates/harness",
     "crates/backend",
     "crates/second-core",
     "crates/psyche-system",
@@ -62,6 +63,7 @@ psys-fleet = { path = "crates/fleet", version = "=0.0.1-alpha.1", default-featur
 psys-surface = { path = "crates/surface", version = "=0.0.1-alpha.1" }
 psys-surface-browser = { path = "crates/surface-browser", version = "=0.0.1-alpha.1" }
 psys-git-sync = { path = "crates/git-sync", version = "=0.0.1-alpha.1" }
+psys-harness = { path = "crates/harness", version = "=0.0.1-alpha.1" }
 psys-behavior = { path = "crates/behavior", version = "=0.0.1-alpha.1" }
 psys-cognition = { path = "crates/cognition", version = "=0.0.1-alpha.1" }
 psys-embed = { path = "crates/embed", version = "=0.0.1-alpha.1" }

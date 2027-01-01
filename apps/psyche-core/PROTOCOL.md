@@ -458,7 +458,8 @@ that is not a read or a web lookup, without a `permission` question. `delegate`
 can still start a child unless it asks for `edit` or a tool that changes
 something, and the child gets the same limits. `skills` lists what the person can ask for. `project` marks a skill from the working
 folder, which replaces a bundled one of the same name. `skipped` counts folders
-there without a valid one. Send `use_skill` only for a name the person chose.
+there without a valid one. `left_out` then names each `folder` and says `why`.
+Send `use_skill` only for a name the person chose.
 With `text` it sends that message once the skill is in, and `accepted` follows
 as for a `prompt`. `dw`, `du` and `dc` also turn on plan mode and the bundled
 `dg` ends it. Their old names `fw`, `fu`, `fc` and `fg` do the same. Each can end with `sw` or `vs`, such as `dwsw`, which

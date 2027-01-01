@@ -2,9 +2,11 @@
 //! One measurement per engine send. No engine events enter a session.
 mod file;
 mod judgment;
+mod lanes;
 mod recorded;
 pub use file::{FileReceipts, Mark, Report};
 pub use judgment::JudgmentReceipt;
+pub use lanes::{FileLanes, LaneReport};
 use psys_outlets::{
     Owner,
     commit::{Claim, Unsure},

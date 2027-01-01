@@ -1153,7 +1153,7 @@ include the displayed run, act, revision and permission ID.
 An approval belongs to one run, act and revision. `/stop` requests a stop.
 Wait for confirmation. When idle, `/model NAME` and `/effort LEVEL` change the next
 answers, `/compact` has the model summarize the conversation before the next one,
-and `/exit` leaves. `/help` lists the commands. The [full screen](../../terminal/README.md#commands) has more
+and `/exit` leaves. During work, `/exit` leaves once that work ends. `/help` lists the commands. The [full screen](../../terminal/README.md#commands) has more
 commands and a menu for them.
 
 ```sh

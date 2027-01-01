@@ -21,6 +21,7 @@ use crossterm::{
 };
 use psys::protocol::{Request, When};
 use psys_model::Provider;
+use std::collections::VecDeque;
 use std::io::{self, Write};
 
 /// From this width the board stands beside the conversation.
@@ -92,6 +93,8 @@ pub struct Screen {
     /// A `/resume` line that waits for a fresh list, because another window may
     /// have started the conversation since.
     pub lookup: Option<String>,
+    /// Lines entered while the conversation was still opening, oldest first.
+    pub held: VecDeque<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -210,7 +213,7 @@ impl Frame {
 
 impl Screen {
     fn opening(&self) -> bool {
-        self.session.log.empty() && self.session.run.is_none()
+        self.session.log.empty() && self.session.run.is_none() && self.held.is_empty()
     }
 
     /// Whether the board stands beside the conversation.
@@ -372,14 +375,15 @@ impl Screen {
     /// Messages that wait for the end of the work, the next one first.
     fn tray(&self, cols: usize) -> Vec<Line> {
         const LABEL: &str = "Queued: ";
-        let queued = &self.session.queued;
+        let sent = self.session.queued.iter().map(|queued| &queued.text);
+        let queued: Vec<_> = sent.chain(&self.held).collect();
         let mut rows: Vec<_> = queued
             .iter()
             .take(TRAY)
             .enumerate()
-            .map(|(n, queued)| {
+            .map(|(n, text)| {
                 let label = if n == 0 { LABEL } else { "        " };
-                let text = queued.text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
                 Line::new(Ink::Muted, label).with(Ink::Text, text)
             })
             .collect();
@@ -933,15 +937,15 @@ impl Screen {
 
     /// A line that starts like a command but is none. It could still be meant
     /// as a message, so the next Enter sends it.
-    fn doubt(&mut self, text: &str, why: String) -> Outcome {
+    fn doubt(&mut self, text: &str, when: When, why: String) -> Outcome {
         if self.unsure.take().as_deref() == Some(text) {
-            return self.session.submit(text, When::Interrupt).into();
+            return self.session.submit(text, when).into();
         }
         self.unsure = Some(text.into());
         self.notice(format!("{why} Press Enter again to send it as a message."))
     }
 
-    fn unknown(&mut self, text: &str, word: &str, args: &str) -> Outcome {
+    fn unknown(&mut self, text: &str, when: When, word: &str, args: &str) -> Outcome {
         let name = &word[1..];
         let plain = |b: u8| b.is_ascii_lowercase() || b"-_".contains(&b);
         let plain = !name.is_empty() && name.bytes().all(plain);
@@ -951,39 +955,43 @@ impl Screen {
         match near {
             Some(near) if plain => self.doubt(
                 text,
+                when,
                 format!("Unknown command {word}. Did you mean {near}?"),
             ),
             _ if plain && skill => self.doubt(
                 text,
+                when,
                 format!("Use /skill {name} to give the model that skill."),
             ),
             _ if plain && args.is_empty() => self.doubt(
                 text,
+                when,
                 format!("Unknown command {word}. Type / to choose one, or /help to list them."),
             ),
             // A path or a sentence that happens to start with a slash.
-            _ => self.session.submit(text, When::Interrupt).into(),
+            _ => self.session.submit(text, when).into(),
         }
     }
 
-    fn line(&mut self, text: &str) -> Outcome {
+    /// `when` is for a plain message during a run.
+    fn line(&mut self, text: &str, when: When) -> Outcome {
         if !text.starts_with('/') {
             // `dwsw TEXT` opens the door too, but never redirects active work.
             let door = self.session.run.is_none() && psys::lines::slashless(text, 1).is_some();
             return if door {
                 self.session.workflow(text)
             } else {
-                self.session.submit(text, When::Interrupt)
+                self.session.submit(text, when)
             }
             .into();
         }
         let (word, args) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
         let args = args.trim();
         let Some(command) = commands::find(word) else {
-            return self.unknown(text, word, args);
+            return self.unknown(text, when, word, args);
         };
         if command.hint.is_empty() && !args.is_empty() {
-            return self.doubt(text, format!("{word} takes no text."));
+            return self.doubt(text, when, format!("{word} takes no text."));
         }
         let running = self.session.run.is_some();
         if !command.available(running) {
@@ -1115,6 +1123,39 @@ impl Screen {
         }
     }
 
+    /// Enter the next line that waited for the conversation to open.
+    pub fn release(&mut self) -> Option<Request> {
+        if !self.session.settled() || !self.session.accepts() {
+            return None;
+        }
+        let text = self.held.pop_front()?;
+        // Nobody saw the work that may already go on, so it is not redirected.
+        match self.line(&text, When::Follow) {
+            Outcome::Sent(request) => Some(request),
+            Outcome::Done => None,
+            Outcome::Kept => {
+                self.restore(text);
+                None
+            }
+        }
+    }
+
+    /// Put a line back in front of what was typed since.
+    fn restore(&mut self, mut text: String) {
+        if !self.editor.text().is_empty() {
+            text = format!("{text}\n{}", self.editor.text());
+        }
+        self.editor.set(&text);
+    }
+
+    /// Everything that was written here and never sent.
+    pub fn draft(mut self) -> Editor {
+        while let Some(text) = self.held.pop_back() {
+            self.restore(text);
+        }
+        self.editor
+    }
+
     pub fn paste(&mut self, text: &str) {
         self.leaving = None;
         if self.session.question().is_none() && self.picker.is_some() {
@@ -1197,7 +1238,13 @@ impl Screen {
             }
             Enter => {
                 let text = self.editor.text().to_owned();
-                let sent = match self.line(&text) {
+                // A later line never overtakes an earlier one.
+                if (self.session.starting() || !self.held.is_empty()) && !text.trim().is_empty() {
+                    self.held.push_back(text);
+                    self.editor.clear();
+                    return None;
+                }
+                let sent = match self.line(&text, When::Interrupt) {
                     Outcome::Sent(request) => Some(request),
                     Outcome::Done => None,
                     Outcome::Kept => return None,
@@ -2281,6 +2328,76 @@ mod tests {
 
     fn shown(screen: &mut Screen, cols: usize, height: usize) -> String {
         painted(&screen.frame(cols, height), cols).join("\n")
+    }
+
+    #[test]
+    fn lines_entered_while_opening_go_out_in_order_once_it_is_open() {
+        use serde_json::json;
+        let mut screen = Screen::default();
+        assert!(enter(&mut screen, "First").is_none());
+        assert!(enter(&mut screen, "/model plum").is_none());
+        assert!(screen.editor.text().is_empty());
+        assert!(shown(&mut screen, 100, 24).contains("Queued: First"));
+        assert!(screen.release().is_none());
+
+        let hello = json!({"type":"ready","version":1,"session":"s","resumed":true});
+        let hello = serde_json::from_value(hello).unwrap();
+        let asked = screen.session.receive(hello).unwrap().unwrap();
+        // The earlier messages come first.
+        assert!(enter(&mut screen, "Third").is_none() && screen.release().is_none());
+        tell(
+            &mut screen,
+            json!({"type":"history","id":asked.id(),"messages":[],"list":[]}),
+        );
+        // Whether a run goes on is not known yet.
+        assert!(screen.release().is_none());
+        let status = screen.session.upkeep(false).unwrap();
+        tell(
+            &mut screen,
+            json!({"type":"status","id":status.id(),"run":null}),
+        );
+        let sent = screen.release().unwrap();
+        assert!(matches!(&sent, Request::Prompt { text, .. } if text == "First"));
+        assert!(screen.release().is_none());
+        tell(
+            &mut screen,
+            json!({"type":"accepted","id":sent.id(),"run":"r","message":"1"}),
+        );
+        // A line that is refused returns to the composer with its reason.
+        screen.editor.set("rest");
+        assert!(screen.release().is_none());
+        assert_eq!(screen.editor.text(), "/model plum\nrest");
+        assert!(shown(&mut screen, 100, 24).contains("wait for the run to finish"));
+        assert!(
+            matches!(screen.release(), Some(Request::Words { text, when: When::Follow, .. })
+            if text == "Third")
+        );
+    }
+
+    #[test]
+    fn an_early_line_does_not_redirect_work_that_already_goes_on() {
+        use serde_json::json;
+        let mut screen = Screen::default();
+        enter(&mut screen, "And the pears");
+        let ready = json!({"type":"ready","version":1,"session":"s","resumed":false});
+        tell(&mut screen, ready);
+        let status = screen.session.upkeep(false).unwrap();
+        assert!(screen.release().is_none());
+        tell(
+            &mut screen,
+            json!({"type":"status","id":status.id(),"run":"r"}),
+        );
+        assert!(matches!(screen.release(),
+            Some(Request::Words { run, when: When::Follow, .. }) if run == "r"));
+    }
+
+    #[test]
+    fn a_conversation_that_never_opens_gives_its_lines_back() {
+        let mut screen = Screen::default();
+        enter(&mut screen, "First");
+        enter(&mut screen, "Second");
+        screen.editor.set("rest");
+        assert_eq!(screen.draft().text(), "First\nSecond\nrest");
     }
 
     #[test]

@@ -4,7 +4,7 @@
     python3 scripts/ci/psyche_lanes.py --event pull_request --base HEAD^1 --head HEAD
 
 On `push` and `workflow_dispatch`, every execution lane (`rust`, `rust_workspace`,
-`rust_kits_icarus`, `rust_kits_storage`, `postgres`, `toolbox`) evaluates to `true`.
+`rust_kits_icarus`, `rust_kits_storage`, `postgres`, `postgres_update`, `toolbox`) evaluates to `true`.
 On `pull_request`, paths are classified against the domain table below, failing open
 to all `true` when the diff is empty or unavailable.
 """
@@ -84,9 +84,31 @@ TOOLBOX_PREFIXES: tuple[str, ...] = (
     *WIDE_PATHS,
 )
 
+# These standalone tests never build either version or supply fixtures to
+# the managed server tests. Any additional code path keeps the rehearsal.
+SEAT_ONLY_TESTS = (
+    "tests/seat-kit/",
+    "crates/psyche-system/tests/large_files.rs",
+    "apps/psyche-core/tests/corpus.rs",
+    "apps/psyche-core/tests/declared_core.rs",
+    "apps/psyche-core/tests/directory.rs",
+    "apps/psyche-core/tests/fleet.rs",
+    "apps/psyche-core/tests/forget.rs",
+    "apps/psyche-core/tests/git.rs",
+    "apps/psyche-core/tests/git/",
+    "apps/psyche-core/tests/graph_recall.rs",
+    "apps/psyche-core/tests/maintenance.rs",
+    "apps/psyche-core/tests/originals.rs",
+    "apps/psyche-core/tests/recall_models.rs",
+    "apps/psyche-core/tests/safety.rs",
+    "apps/psyche-core/tests/safety/",
+    "apps/psyche-core/tests/t3.rs",
+)
+
 # Direct DB/storage/cognition paths on PRs; indirect transitive crates are
 # validated on main pushes and guarded by scope-canary.yml.
 POSTGRES_PREFIXES: tuple[str, ...] = (
+    *SEAT_ONLY_TESTS,
     "crates/storage/",
     "crates/fleet/",
     "crates/fleet-pg/",
@@ -102,7 +124,6 @@ POSTGRES_PREFIXES: tuple[str, ...] = (
     "crates/cognition/",
     "crates/mind-cli/",
     "crates/record/",
-    "crates/psyche-system/tests/large_files.rs",
     "apps/psyche-core/Cargo.toml",
     "apps/psyche-core/src/bridge.rs",
     "apps/psyche-core/src/browsing.rs",
@@ -127,6 +148,7 @@ POSTGRES_PREFIXES: tuple[str, ...] = (
     "apps/psyche-core/src/originals/",
     "apps/psyche-core/src/pieria/reports.rs",
     "apps/psyche-core/src/product.rs",
+    "apps/psyche-core/src/program.rs",
     "apps/psyche-core/src/recall.rs",
     "apps/psyche-core/src/recovery_sessions.rs",
     "apps/psyche-core/src/recovery_sessions/",
@@ -138,29 +160,14 @@ POSTGRES_PREFIXES: tuple[str, ...] = (
     "apps/psyche-core/src/t3.rs",
     "apps/psyche-core/src/update.rs",
     "apps/psyche-core/src/views.rs",
-    "apps/psyche-core/tests/corpus.rs",
-    "apps/psyche-core/tests/declared_core.rs",
-    "apps/psyche-core/tests/directory.rs",
-    "apps/psyche-core/tests/fleet.rs",
-    "apps/psyche-core/tests/forget.rs",
     "apps/psyche-core/tests/gateway_keys.rs",
-    "apps/psyche-core/tests/git.rs",
-    "apps/psyche-core/tests/git/",
-    "apps/psyche-core/tests/graph_recall.rs",
-    "apps/psyche-core/tests/maintenance.rs",
-    "apps/psyche-core/tests/originals.rs",
-    "apps/psyche-core/tests/recall_models.rs",
-    "apps/psyche-core/tests/safety.rs",
-    "apps/psyche-core/tests/safety/",
     "apps/psyche-core/tests/support/computer.rs",
     "apps/psyche-core/tests/support/database.rs",
     "apps/psyche-core/tests/support/postgres.rs",
     "apps/psyche-core/tests/support/stored.rs",
-    "apps/psyche-core/tests/t3.rs",
     "apps/psyche-core/tests/update.rs",
     "apps/psyche-core/tests/update.sh",
     "scripts/release/",
-    "tests/seat-kit/",
     *TOOLCHAIN_WIDE_FILES,
     *WIDE_PATHS,
 )
@@ -188,6 +195,7 @@ class LaneDecision:
     rust_kits_icarus: bool
     rust_kits_storage: bool
     postgres: bool
+    postgres_update: bool
     toolbox: bool
     irreversible_paths: tuple[str, ...]
     reason: str
@@ -203,6 +211,7 @@ class LaneDecision:
             "rust_kits_icarus": str(self.rust_kits_icarus).lower(),
             "rust_kits_storage": str(self.rust_kits_storage).lower(),
             "postgres": str(self.postgres).lower(),
+            "postgres_update": str(self.postgres_update).lower(),
             "toolbox": str(self.toolbox).lower(),
             "irreversible": str(self.irreversible).lower(),
         }
@@ -288,30 +297,20 @@ def classify(files: Sequence[str], *, event: str = "pull_request") -> LaneDecisi
     cleaned = tuple(dict.fromkeys(p for raw in files if (p := _normalize(raw))))
     irreversible_paths = tuple(p for p in cleaned if _matches_prefix(p, IRREVERSIBLE_PREFIXES))
 
-    if event != "pull_request":
+    if event != "pull_request" or not cleaned:
         return LaneDecision(
             rust=True,
             rust_workspace=True,
             rust_kits_icarus=True,
             rust_kits_storage=True,
             postgres=True,
+            postgres_update=True,
             toolbox=True,
             irreversible_paths=irreversible_paths,
-            reason=f"full run ({event})",
+            reason=f"full run ({event})" if event != "pull_request" else "fail-open (empty diff)",
         )
 
-    if not cleaned:
-        return LaneDecision(
-            rust=True,
-            rust_workspace=True,
-            rust_kits_icarus=True,
-            rust_kits_storage=True,
-            postgres=True,
-            toolbox=True,
-            irreversible_paths=(),
-            reason="fail-open (empty diff)",
-        )
-
+    postgres = any(_needs_postgres(p) for p in cleaned)
     rust_workspace = any(_needs_rust_workspace(p) for p in cleaned)
     rust_kits_icarus = any(_needs_rust_kits_icarus(p) for p in cleaned)
     rust_kits_storage = any(_needs_rust_kits_storage(p) for p in cleaned)
@@ -320,7 +319,11 @@ def classify(files: Sequence[str], *, event: str = "pull_request") -> LaneDecisi
         rust_workspace=rust_workspace,
         rust_kits_icarus=rust_kits_icarus,
         rust_kits_storage=rust_kits_storage,
-        postgres=any(_needs_postgres(p) for p in cleaned),
+        postgres=postgres,
+        postgres_update=postgres and any(
+            not (is_plain_doc(p) or p.startswith(".design-map/") or _matches_prefix(p, SEAT_ONLY_TESTS))
+            for p in cleaned
+        ),
         toolbox=any(_needs_toolbox(p) for p in cleaned),
         irreversible_paths=irreversible_paths,
         reason=f"classified {len(cleaned)} changed path(s)",
@@ -355,6 +358,7 @@ def render_summary(decision: LaneDecision) -> str:
         f"| Rust kits (icarus) | `{'run' if decision.rust_kits_icarus else 'skip'}` |",
         f"| Rust kits (storage) | `{'run' if decision.rust_kits_storage else 'skip'}` |",
         f"| PostgreSQL seat | `{'run' if decision.postgres else 'skip'}` |",
+        f"| PostgreSQL update | `{'run' if decision.postgres_update else 'skip'}` |",
         f"| Toolbox | `{'run' if decision.toolbox else 'skip'}` |",
         "",
         f"Reason: {decision.reason}.",

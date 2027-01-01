@@ -3,7 +3,7 @@
 # Build this version and a later one with one more migration, then update
 # between them and back on the shipped PostgreSQL, as single programs and as
 # whole archives with a product's parts. No earlier release exists.
-# Usage: PSYCHE_POSTGRES_PROGRAMS=<unpacked archive> tests/update.sh
+# Usage: PSYCHE_POSTGRES_PROGRAMS=<unpacked archive> tests/update.sh [--prepare-database-tests]
 # Needs Python 3.12 or newer.
 set -euo pipefail
 : "${PSYCHE_POSTGRES_PROGRAMS:?set it to the unpacked PostgreSQL archive}"
@@ -100,7 +100,11 @@ earlier_pid=$!
 make_archive later &
 later_pid=$!
 result=0
-cargo test -q --locked -p psys --bin psyche --test update --no-run || result=$?
+# CI also runs the database unit tests after the rehearsal. Link their
+# harness while the archives are still being compressed.
+targets=(--bin psyche --test update)
+if [[ ${1:-} == --prepare-database-tests ]]; then targets+=(--lib); fi
+cargo test -q --locked -p psys "${targets[@]}" --no-run || result=$?
 echo "Test build finished at ${SECONDS}s"
 wait "$earlier_pid" || result=$?
 wait "$later_pid" || result=$?

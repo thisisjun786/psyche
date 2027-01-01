@@ -7,6 +7,7 @@ use std::{
 use psys_model::Gateway;
 use psys_outlets::{
     At, BoxFuture, Cancel,
+    media::Reads,
     model::{Answering, Block, Diagnostic, Format, Model, ModelError, Piece, Request, Stop, Wire},
     usage::Measurement,
 };
@@ -266,6 +267,10 @@ impl Drop for Meter {
 impl Model for Meter {
     fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
         self.gateway.wire(request)
+    }
+
+    fn reads(&self, model: &str) -> Reads {
+        self.gateway.reads(model)
     }
 
     fn diagnostic(&self, error: &ModelError) -> Option<Diagnostic> {

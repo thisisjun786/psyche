@@ -9,6 +9,7 @@ use super::{
 };
 use psys_outlets::{
     BoxFuture,
+    media::Reads,
     model::{
         Affinity, Answering, Block, Diagnostic, Format, Model, ModelError, Piece, Receipt, Request,
         Role, Wire,
@@ -173,6 +174,10 @@ impl<M: Model> Model for Parent<M> {
             sends.pop_front();
         }
         Ok(safe)
+    }
+
+    fn reads(&self, model: &str) -> Reads {
+        self.inner.reads(model)
     }
 
     fn diagnostic(&self, error: &ModelError) -> Option<Diagnostic> {

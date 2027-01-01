@@ -121,7 +121,7 @@ async fn receive(
             Piece::Block(block) => {
                 match &block {
                     Block::Text(_) | Block::Opaque { .. } | Block::Call { .. } => {}
-                    Block::Image { .. } | Block::Result { .. } => return Ok(Reply::Unreadable),
+                    Block::Media { .. } | Block::Result { .. } => return Ok(Reply::Unreadable),
                 }
                 blocks.push(block);
             }

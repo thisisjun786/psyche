@@ -3,10 +3,7 @@ use super::*;
 use psys_outlets::commit::RecordReader;
 
 fn unreadable(_: u64) -> Result<Piece, ModelError> {
-    Ok(Piece::Block(Block::Image {
-        mime: "image/png".into(),
-        base64: String::new(),
-    }))
+    Ok(Piece::Block(Block::inline_image("image/png", "")))
 }
 
 async fn exhaust(journal: &Journal, attempts: u64) {

@@ -368,6 +368,10 @@ impl Hub {
         format!("{}/{}/{reader}", self.line.base, self.route.name)
     }
 
+    pub fn reader(&self) -> &relay::Reader {
+        &self.route.reader
+    }
+
     fn last(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, String>> {
         self.last.lock().unwrap_or_else(PoisonError::into_inner)
     }

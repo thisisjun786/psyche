@@ -186,10 +186,9 @@ fn stopped(error: ModelError) -> (String, Option<At>) {
 async fn a_plain_answer_streams_and_the_conversation_stays_out_of_the_arguments() {
     let fixture = Fixture::one(json!([{"text":["Hel","lo"]}]));
     let mut request = request();
-    request.messages[0].blocks.push(Block::Image {
-        mime: "image/png".into(),
-        base64: "YQ==".into(),
-    });
+    request.messages[0]
+        .blocks
+        .push(Block::inline_image("image/png", "YQ=="));
     let pieces = ask(&fixture.open(&["first"]), &request).await.unwrap();
     assert_eq!(pieces[0], Piece::Text("Hel".into()));
     assert_eq!(pieces[1], Piece::Text("lo".into()));

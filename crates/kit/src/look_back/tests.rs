@@ -53,6 +53,7 @@ pub(super) async fn say(s: &mut Journal, id: u64, text: &str) -> u64 {
         id,
         delivery: Delivery::Immediate,
         text: text.into(),
+        files: vec![],
     });
     let seq = s.record(words).await.unwrap().seq;
     s.record(Entry::Placed(id)).await.unwrap();

@@ -74,6 +74,7 @@ fn words(id: u64, text: &str) -> Entry {
         id: MessageId(id),
         delivery: Delivery::Immediate,
         text: text.into(),
+        files: vec![],
     })
 }
 fn text(s: &str) -> Block {

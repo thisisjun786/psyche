@@ -70,6 +70,7 @@ fn arrive(items: &mut Vec<Item>, s: &str) -> MessageId {
             id,
             delivery: Delivery::Immediate,
             text: s.into(),
+            files: vec![],
         }),
     );
     id
@@ -1661,4 +1662,66 @@ fn gaps_replay_in_direct_and_late_results_and_leave_the_others_unchanged() {
     assert!(seen.contains("a\\n[4 bytes of output omitted here.]\\nf"));
     assert!(seen.contains(r#"text: "output""#));
     assert_eq!(seen, format!("{:?}", projected(&items).0.messages));
+}
+
+#[test]
+fn files_come_before_their_words_and_a_summary_keeps_only_their_names() {
+    let file = |name: &str, mime: &str| FileRef {
+        sha256: "0".repeat(64),
+        size: 9,
+        mime: mime.into(),
+        name: name.into(),
+    };
+    let say = |id, text: &str, files| {
+        Entry::Words(Message {
+            id: MessageId(id),
+            text: text.into(),
+            delivery: Delivery::Immediate,
+            files,
+        })
+    };
+    let mut items = journal();
+    let events = vec![
+        say(2, "Read it.", vec![file("plan.pdf", "application/pdf")]),
+        Entry::Placed(MessageId(2)),
+        Entry::Ended {
+            why: "done".into(),
+            answer: None,
+        },
+        say(5, "And this.", vec![file("a.png", "image/png")]),
+        Entry::Placed(MessageId(5)),
+    ];
+    for event in events {
+        push(&mut items, event);
+    }
+    let blocks = |items: &[Item]| -> Vec<Block> {
+        let (_, request, _) = replay(&key("parent"), items).unwrap();
+        request
+            .messages
+            .into_iter()
+            .flat_map(|m| m.blocks)
+            .collect()
+    };
+    let all = blocks(&items);
+    assert!(matches!(&all[0], Block::Media { file, data: None } if file.name == "plan.pdf"));
+    assert_eq!(all[1], Block::Text("Read it.".into()));
+    push(
+        &mut items,
+        Entry::Shortened(Shortened {
+            cut: 4,
+            views: vec![],
+            summary: "A plan was read.".into(),
+            from: vec![],
+            notes: vec![],
+            anchors: Anchors::default(),
+            reason: "budget".into(),
+            marked: false,
+        }),
+    );
+    let short = blocks(&items);
+    assert!(
+        matches!(&short[1], Block::Text(text) if text.ends_with("\n- plan.pdf · PDF · entry 2"))
+    );
+    assert!(matches!(&short[2], Block::Media { file, .. } if file.name == "a.png"));
+    assert_eq!(short.len(), 4);
 }

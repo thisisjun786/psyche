@@ -353,8 +353,13 @@ impl Sessions {
                     fallen.contains(&source)
                 };
                 match &mut item.event {
-                    Entry::Words(Message { text, .. })
-                    | Entry::ChildSettled(ChildSettled { result: text, .. }) => {
+                    Entry::Words(Message { text, files, .. }) => {
+                        if lost(0) {
+                            *text = crate::WITHDRAWN.into();
+                            files.clear();
+                        }
+                    }
+                    Entry::ChildSettled(ChildSettled { result: text, .. }) => {
                         if lost(0) {
                             *text = crate::WITHDRAWN.into();
                         }

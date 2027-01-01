@@ -666,6 +666,7 @@ async fn reopen_retry_waits_only_the_remaining_time() {
                 id: MessageId(2),
                 text: "first".into(),
                 delivery: Delivery::Immediate,
+                files: vec![],
             }),
             Entry::Loop(Input::Go),
             Entry::Placed(MessageId(2)),
@@ -1489,6 +1490,7 @@ async fn compaction_preserves_original_outcomes_and_sourced_notes_without_plugs(
             id: MessageId(1),
             text: "check".into(),
             delivery: Delivery::Boundary,
+            files: vec![],
         }))
         .await
         .unwrap();

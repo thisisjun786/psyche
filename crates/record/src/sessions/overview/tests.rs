@@ -166,6 +166,7 @@ fn lines(name: &str, plan: &Written) -> Vec<Json> {
                 id: MessageId(at as u64 + 1),
                 text: LINES[*text].into(),
                 delivery: Delivery::Immediate,
+                files: vec![],
             }))),
             Turn::Used => events.push(Some(receipt())),
             Turn::Changed => events.push(Some(Entry::ModelChanged {

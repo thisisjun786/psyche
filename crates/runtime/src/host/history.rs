@@ -83,6 +83,7 @@ impl Withdrawals {
                     && let Entry::Words(m) = &mut item.event
                 {
                     arrivals.insert(source, item.seq);
+                    m.files.clear();
                     result
                         .words
                         .push(std::mem::replace(&mut m.text, WITHDRAWN.into()));

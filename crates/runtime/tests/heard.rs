@@ -149,6 +149,7 @@ async fn run(inputs: &[&str]) -> Vec<String> {
             id,
             delivery: Delivery::Immediate,
             text: input.to_string(),
+            files: vec![],
         }))
         .await
         .unwrap();

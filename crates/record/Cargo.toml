@@ -13,6 +13,7 @@ categories = ["filesystem", "artificial-intelligence"]
 publish = true
 
 [dependencies]
+base64 = "0.23.1"
 sha2 = "0.11"
 psys-outlets.workspace = true
 psys-permission.workspace = true
@@ -22,5 +23,6 @@ serde_json = { version = "1", features = ["raw_value"] }
 time = { version = "0.3.55", features = ["local-offset"] }
 
 [dev-dependencies]
+tempfile = "3"
 proptest.workspace = true
 tokio = { version = "1", features = ["rt", "macros"] }

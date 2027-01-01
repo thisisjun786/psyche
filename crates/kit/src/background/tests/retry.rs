@@ -225,12 +225,7 @@ async fn wait_engines_bounds_unavailable_model_calls() {
 #[tokio::test(start_paused = true)]
 async fn unreadable_answers_exhaust_each_step_once_and_leave_the_owner_halted() {
     // A non-text answer is unreadable without a second shape-repair call.
-    let journal = Journal::new(|_| {
-        Ok(Piece::Block(Block::Image {
-            mime: "image/png".into(),
-            base64: String::new(),
-        }))
-    });
+    let journal = Journal::new(|_| Ok(Piece::Block(Block::inline_image("image/png", ""))));
     let bg = journal.start(3, false).await;
     for attempt in 1..=9 {
         assert_eq!(journal.calls(), attempt);

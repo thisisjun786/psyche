@@ -6,8 +6,10 @@ use crate::{
     Sessions,
     erase::{Codes, Copies, Snapshot, scope},
     family::decode_key,
+    files::{Vault, hash, is_hash, named},
     sessions::decode,
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
 use psys_types::Owner;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -20,6 +22,10 @@ use std::{
 pub struct JournalBackup {
     journal: String,
     title: Option<String>,
+    /// Originals of attached files in Base64, by hash. Of several journals of
+    /// one owner that name the same file, only the first carries it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    files: BTreeMap<String, String>,
 }
 
 const INVALID: StoreError = StoreError::Damaged { seq: 1 };
@@ -78,24 +84,34 @@ impl Sessions {
             if !owner.file_type().map_err(unsure)?.is_dir() {
                 return Err(INVALID);
             }
+            let mut carried = HashSet::new();
             for entry in fs::read_dir(owner.path()).map_err(unsure)? {
                 let path = entry.map_err(unsure)?.path();
                 if decode(&path).is_none() {
                     continue;
                 }
                 let title = path.with_extension("title");
-                let backup = JournalBackup {
+                let mut backup = JournalBackup {
                     journal: read(&path)?,
                     title: match title.symlink_metadata() {
                         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
                         _ => Some(read(&title)?),
                     },
+                    files: BTreeMap::new(),
                 };
                 let snapshot = backup.checked()?;
-                if self.path(&snapshot.key) != path
-                    || !Journal::tails(&path).map_err(unsure)?.is_empty()
-                {
+                if self.path(&snapshot.key) != path || !tails(&path).map_err(unsure)?.is_empty() {
                     return Err(INVALID);
+                }
+                let vault = Vault::beside(&path);
+                for sha256 in named(&snapshot.lines)? {
+                    // The conversation goes on without an original that is
+                    // gone already, and so does its copy.
+                    if carried.insert(sha256.clone())
+                        && let Some(bytes) = vault.load(&sha256)?
+                    {
+                        backup.files.insert(sha256, STANDARD.encode(bytes));
+                    }
                 }
                 journals.push(backup);
             }
@@ -126,13 +142,16 @@ impl Sessions {
             }
             let all: Vec<_> = group.iter().map(|(s, _)| s).collect();
             let scopes = scope(&all, &copies, &codes);
+            let mut live = HashSet::new();
+            let mut originals = BTreeMap::new();
             let dir = self.root.join(crate::sessions::owner_id(&owner));
             fs::DirBuilder::new()
                 .mode(0o700)
                 .create(&dir)
                 .map_err(unsure)?;
-            for ((mut snapshot, backup), copies) in group.into_iter().zip(scopes) {
+            for ((mut snapshot, mut backup), copies) in group.into_iter().zip(scopes) {
                 let path = self.path(&snapshot.key);
+                originals.append(&mut backup.files);
                 let mut file = new_file(&path)?;
                 if snapshot.rewrite(&copies, false)? {
                     snapshot.write_batches(&mut file)?;
@@ -140,12 +159,28 @@ impl Sessions {
                     file.write_all(backup.journal.as_bytes()).map_err(unsure)?;
                 }
                 file.sync_all().map_err(unsure)?;
+                live.extend(named(&snapshot.lines)?);
                 if let Some(mut title) = backup.title {
                     copies.redact_reply(&mut title);
                     let mut file = new_file(&path.with_extension("title"))?;
                     file.write_all(title.as_bytes()).map_err(unsure)?;
                     file.sync_all().map_err(unsure)?;
                 }
+            }
+            // Withdrawals since the backup are applied by now. A file that only
+            // a withdrawn message named stays out.
+            let mut kept = Vec::new();
+            for (sha256, encoded) in originals {
+                let bytes = STANDARD.decode(encoded).map_err(|_| INVALID)?;
+                if !is_hash(&sha256) || hash(&bytes) != sha256 {
+                    return Err(INVALID);
+                }
+                if live.contains(&sha256) {
+                    kept.push((sha256, bytes.into()));
+                }
+            }
+            if !kept.is_empty() {
+                Vault::beside(&dir.join("journal")).put(&kept)?.commit();
             }
             File::open(dir).and_then(|d| d.sync_all()).map_err(unsure)?;
         }

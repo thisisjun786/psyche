@@ -26,6 +26,11 @@ share, so that neither depends on the other. Engines do not need it.
 - [`replay`](src/replay.rs) turns a journal into the next request and
   [`wire`](src/wire.rs) into bytes. [`thinking`](src/thinking.rs) holds the
   portable setting. Nothing in them sends a request.
+- [`media`](src/media.rs) holds the files of a conversation. A model states the
+  types and sizes it takes with `Model::reads`, and the default is none.
+  `admit` turns every other past file into a fixed line of text, so the
+  conversation goes on after a change of model. Token estimates come from the
+  type and size of a file.
 - [`usage`](src/usage.rs) counts a send. A model that reports each attempt
   implements `MeasuredModel`.
 - [`capability`](src/capability.rs) names the options of a model in five lanes

@@ -6,8 +6,8 @@ The storage engine owns every PostgreSQL table of an installation: its migration
 
 ## Contents
 
-- `migrations/`: the tables of the [seat](migrations/seat), the views of Atropos ([recall](migrations/recall)), [Lachesis](migrations/lachesis) and [Clotho](migrations/clotho), the [hub's ledger](migrations/fleet), the records of the [shared backend parts](migrations/backend), the [originals of captures](migrations/capture), the withdrawal walk (`withdraw.sql`) and the search terms of a memory (`memory_terms.sql`).
-- `src/schema.rs`: the one place that installs those tables, on a new database or from any earlier version. `PostgresSeat`, `PgView` and `PgCapture` call it when they open.
+- `migrations/`: the tables of the [seat](migrations/seat), the views of Atropos ([recall](migrations/recall)), [Lachesis](migrations/lachesis) and [Clotho](migrations/clotho), the [hub's ledger](migrations/fleet), the records of the [shared backend parts](migrations/backend), the [originals of captures](migrations/capture), the [messages that were read in](migrations/ingest), the withdrawal walk (`withdraw.sql`) and the search terms of a memory (`memory_terms.sql`).
+- `src/schema.rs`: the one place that installs those tables, on a new database or from any earlier version. `PostgresSeat`, `PgView`, `PgCapture` and `PgIngest` call it when they open.
 - `src/pg.rs`: how every PostgreSQL adapter connects, begins a transaction and brings its schema up to date.
 - `src/products.rs`: [tables that a product registers](#product-owned-postgresql-schemas).
 - `src/recovery/`: [backup, restore and upgrade rehearsal](#recovering-a-postgresql-installation).
@@ -212,7 +212,8 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
    the backup holds them too. The restore marks their stores, and the
    [first opening](../seat-pg/README.md#schedules-deliveries-and-approvals) makes sure
    that nothing goes out for a second time. If `psyche_capture` holds a row, the backup
-   holds its tables and every file that an original there names.
+   holds its tables and every file that an original there names. The messages in
+   `psyche_ingest` and their files are in it too, once there is an account.
    Install the complete plan with `plan.protect_copies(&mut db).await?`
    after product migration and again after restoring a fresh target, before
    admitting writers. It checks existing copies and installs triggers to

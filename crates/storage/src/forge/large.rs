@@ -2,12 +2,12 @@
 //! Files too large for the history. A worktree commits a pointer in their place
 //! and keeps the bytes beside it until a push brings them to the large-file store.
 use super::{
-    Error, Forge, Result, command, git, invalid,
+    Error, Forge, ForgeError, Result, command, git, invalid,
     pointer::{self, Pointer},
 };
 use crate::large_files::{
-    LARGEST, Sha256, StoreError,
-    catalog::{About, Catalog, Holder, Kind},
+    Bucket, LARGEST, Sha256, StoreError,
+    catalog::{About, Catalog, CatalogError, Holder, Kind, pieces},
 };
 use std::{
     fs,
@@ -16,6 +16,7 @@ use std::{
     sync::Arc,
 };
 use tokio::io::AsyncWriteExt as _;
+use tokio_postgres::Client;
 
 /// From which size on Git gets a pointer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,33 +59,26 @@ impl Large {
         }
     }
 
-    /// Bring the staged bytes of a worktree to the store and record that `repo`
-    /// needs every object its history points to.
-    pub async fn hold(&self, repo: &str, dir: &Path, staged: &Staged) -> Result<()> {
-        let objects = pointed(dir)?;
-        let store = self.catalog.files();
-        for (sha256, size) in &objects {
-            if let Some(path) = staged.find(sha256) {
+    /// Bring the staged bytes that this history points to into the store.
+    pub async fn bring(&self, dir: &Path, staged: &Staged) -> Result<()> {
+        for (sha256, size) in pointed(dir).await? {
+            if let Some(path) = staged.find(&sha256) {
                 let file = tokio::fs::File::open(path).await?;
-                store
-                    .store(crate::large_files::Bucket::Files, sha256, *size, file)
+                let files = self.catalog.files();
+                files
+                    .store(Bucket::Files, &sha256, size, file)
                     .await
                     .map_err(mismatch)?;
             }
         }
-        let about = About::default();
-        let held = self.catalog.record(Self::holder(repo), about, &objects);
-        Ok(held.await?)
+        Ok(())
     }
 
-    /// Let go of what the published history no longer points to.
-    pub async fn settle(&self, repo: &str, dir: &Path) -> Result<()> {
-        let live: Vec<_> = pointed(dir)?
-            .into_iter()
-            .map(|(sha256, _)| sha256)
-            .collect();
-        self.catalog.keep(Self::holder(repo), &live).await?;
-        Ok(())
+    /// Keep the bytes of one file and return the pointer that stands for it.
+    pub async fn put(&self, bytes: &[u8]) -> Result<Pointer> {
+        let files = self.catalog.files();
+        let (sha256, size) = files.add(Bucket::Files, &mut pieces(bytes.into())).await?;
+        Ok(Pointer::own(&sha256, size))
     }
 
     /// The bytes behind a pointer, from the store.
@@ -92,7 +86,7 @@ impl Large {
         let (sha256, size) = pointer.stored().ok_or_else(invalid)?;
         let files = self.catalog.files();
         files
-            .read_into(crate::large_files::Bucket::Files, &sha256, size, out)
+            .read_into(Bucket::Files, &sha256, size, out)
             .await
             .map_err(mismatch)?;
         out.flush().await?;
@@ -110,7 +104,13 @@ fn mismatch(error: StoreError) -> Error {
 }
 
 /// Every object of our own that any blob of this repository points to.
-fn pointed(dir: &Path) -> Result<Vec<(Sha256, u64)>> {
+async fn pointed(dir: &Path) -> Result<Vec<(Sha256, u64)>> {
+    let dir = dir.to_owned();
+    let found = tokio::task::spawn_blocking(move || look(&dir)).await;
+    found.map_err(io::Error::from)?
+}
+
+fn look(dir: &Path) -> Result<Vec<(Sha256, u64)>> {
     let all = [
         "cat-file",
         "--batch-all-objects",
@@ -175,6 +175,41 @@ impl Forge {
     pub fn with_large_files(mut self, catalog: Arc<Catalog>, threshold: Threshold) -> Self {
         self.large = Some(Large { catalog, threshold });
         self
+    }
+
+    /// Record that `repo` needs every object the history in `dir` points to. Call
+    /// it before that history counts, so that none points to what is not there.
+    pub(super) async fn hold(&self, repo: &str, dir: &Path) -> std::result::Result<(), ForgeError> {
+        let Some(large) = &self.large else {
+            return Ok(());
+        };
+        let objects = pointed(dir).await?;
+        let held = large
+            .catalog
+            .record(Large::holder(repo), About::default(), &objects);
+        held.await.map_err(|error| match error {
+            CatalogError::Bytes(StoreError::Missing(sha256)) => {
+                ForgeError::Invalid(format!("the large-file store has no file {sha256}"))
+            }
+            error => Error::from(error).into(),
+        })
+    }
+
+    /// Let go of what the history of `repo` no longer points to. Only a history
+    /// that was rewritten after a withdrawal leaves something out.
+    pub(super) async fn settle(&self, db: &mut Client, repo: &str) -> Result<()> {
+        let Some(large) = &self.large else {
+            return Ok(());
+        };
+        // No other change takes hold of something meanwhile.
+        let tx = db.transaction().await?;
+        let sql = "SELECT generation FROM psyche_forge.repositories WHERE name=$1 FOR UPDATE";
+        let id: uuid::Uuid = tx.query_one(sql, &[&repo]).await?.try_get(0)?;
+        let objects = pointed(&self.root.join(id.to_string())).await?;
+        let live: Vec<_> = objects.into_iter().map(|(sha256, _)| sha256).collect();
+        large.catalog.keep(Large::holder(repo), &live).await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Put the bytes in place of the pointers that a fresh checkout holds.

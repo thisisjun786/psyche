@@ -2,14 +2,12 @@
 //! Who holds a large file, in one table for every holder, and the pointers that the Forge commits for one.
 use super::*;
 use psys_storage::{
+    forge::{Caller, Forge, ForgeError, Kind as Use, Threshold, Worktree},
     large_files::{
         StoreError, TakeError,
         catalog::{About, Catalog, CatalogError, Holder, Kind, pieces},
     },
-    recovery::{
-        Backups,
-        forge::{Forge, Threshold, Worktree},
-    },
+    recovery::Backups,
 };
 use std::{
     collections::HashSet,
@@ -326,6 +324,7 @@ fn git(dir: &Path, args: &[&str]) -> Vec<u8> {
 
 struct Repo {
     forge: Forge,
+    log: Ledger,
     catalog: Arc<Catalog>,
     film: Vec<u8>,
     sha256: Sha256,
@@ -338,12 +337,14 @@ async fn repo(db: &mut Client, target: &Client, dir: &Temp) -> Repo {
     Forge::prepare(db).await.unwrap();
     Forge::prepare(target).await.unwrap();
     let threshold = Threshold::mebibytes(1).unwrap();
-    let forge = Forge::new(dir.0.join("git"), log).with_large_files(catalog.clone(), threshold);
-    forge.create(db, "design").await.unwrap();
+    let forge =
+        Forge::new(dir.0.join("git"), log.clone()).with_large_files(catalog.clone(), threshold);
+    forge.create(db, "design", Use::Code, None).await.unwrap();
     let film: Vec<u8> = (0..(1 << 20) + 1).map(|at| (at / 11) as u8).collect();
     let sha256 = Sha256(sha2::Sha256::digest(&film).into());
     Repo {
         forge,
+        log,
         catalog,
         film,
         sha256,
@@ -374,10 +375,11 @@ async fn history_keeps_three_lines_for_a_large_file_and_every_read_gives_its_byt
         work.write_file("same", &dir.0.join("outside")).unwrap();
         assert_eq!(&work.read("film").await.unwrap(), film, "before the push");
         let head = work.commit().unwrap();
-        work.push(&db).await.unwrap();
+        work.push(&mut db).await.unwrap();
 
         let clone = dir.0.join("clone");
-        repo.forge.clone_into(&db, "design", &clone).await.unwrap();
+        let copy = repo.forge.clone_into(&mut db, "design", None, &clone);
+        copy.await.unwrap();
         let text = format!("large-file 1\nsha256 {sha256}\nsize {}\n", film.len());
         for name in ["film", "same"] {
             let blob = git(&clone, &["cat-file", "blob", &format!("{head}:{name}")]);
@@ -404,7 +406,7 @@ async fn history_keeps_three_lines_for_a_large_file_and_every_read_gives_its_byt
         assert_eq!(removed.unwrap(), 0);
         let (set, dest) = (dir.0.join("set"), dir.0.join("dest"));
         let plan = plan().with_forge(&repo.forge);
-        let log = repo.forge.ledger();
+        let log = &repo.log;
         plan.capture(&mut db, repo.catalog.files(), &set, log)
             .await
             .unwrap();
@@ -424,7 +426,7 @@ async fn a_withdrawn_large_file_cannot_come_back_by_any_way_of_writing() {
         work.write_from(&db, "film", film, "one", "message")
             .await
             .unwrap();
-        let log = repo.forge.ledger();
+        let log = &repo.log;
         log.withdraw(&log.id().to_string(), "one", "message")
             .unwrap();
         let work = main(&repo, &db).await;
@@ -456,23 +458,75 @@ async fn a_pointer_without_its_bytes_is_never_published_or_passed_off_as_the_fil
         let text = format!("large-file 1\nsha256 {gone}\nsize 4\n");
         work.write("film", text.as_bytes()).unwrap();
         work.commit().unwrap();
-        let refused = work.push(&db).await;
-        assert!(matches!(refused, Err(Error::Catalog(_))), "{refused:?}");
+        let refused = work.push(&mut db).await;
+        assert!(
+            matches!(refused, Err(ForgeError::Invalid(_))),
+            "{refused:?}"
+        );
         let published = main(&repo, &db).await;
         assert!(published.read("film").await.is_err());
 
         let mut work = main(&repo, &db).await;
         work.write("film", &repo.film).unwrap();
         let head = work.commit().unwrap();
-        work.push(&db).await.unwrap();
+        work.push(&mut db).await.unwrap();
         let path = dir.0.join("source/files").join(repo.sha256.to_string());
         fs::remove_file(path).unwrap();
         let fresh = main(&repo, &db).await;
         assert!(fresh.read("film").await.is_err());
         assert!(fresh.show(&head, "film").await.is_err());
         let clone = dir.0.join("clone");
-        assert!(repo.forge.clone_into(&db, "design", &clone).await.is_err());
+        let copy = repo.forge.clone_into(&mut db, "design", None, &clone);
+        assert!(copy.await.is_err());
         assert!(!clone.exists());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn files_and_merges_on_the_git_server_hold_the_large_files_they_point_to() {
+    databases(|mut db, target, dir| async move {
+        let repo = repo(&mut db, &target, &dir).await;
+        let (forge, film, jo) = (&repo.forge, &repo.film, Caller::owner("jo"));
+        let (version, head) = forge
+            .write(&mut db, &jo, "design", None, "film", Some(film), None, None)
+            .await
+            .unwrap();
+        let found = forge.read(&mut db, "design", "film", None).await.unwrap();
+        assert_eq!((&found.bytes, Some(found.version)), (film, version));
+        let work = main(&repo, &db).await;
+        assert_eq!(&work.read("film").await.unwrap(), film);
+
+        // Another program commits the three lines, as a clone of Git has them.
+        let clone = dir.0.join("clone");
+        let from = forge.folder(&mut db, "design").await.unwrap();
+        git(&dir.0, &["clone", "-q", from.to_str().unwrap(), "clone"]);
+        let commit = |text: &str| {
+            fs::write(clone.join("copy"), text).unwrap();
+            git(&clone, &["add", "copy"]);
+            let who = ["-c", "user.name=Jo", "-c", "user.email=jo@example.org"];
+            git(&clone, &[&who[..], &["commit", "-qm", "Copy"]].concat());
+            let head = git(&clone, &["rev-parse", "HEAD"]);
+            String::from_utf8(head).unwrap().trim().to_owned()
+        };
+        let gone = Sha256(sha2::Sha256::digest(b"gone").into());
+        let bad = commit(&format!("large-file 1\nsha256 {gone}\nsize 4\n"));
+        let taken = forge.take(&mut db, &jo, "design", "main", &clone, &bad);
+        assert!(matches!(taken.await, Err(ForgeError::Invalid(_))));
+        git(&clone, &["reset", "-q", "--hard", &head]);
+        let text = fs::read_to_string(clone.join("film")).unwrap();
+        let good = commit(&text);
+
+        // Nobody holds the film any more, and the next change takes it up again.
+        let released = "UPDATE psyche_files.objects SET released=now()";
+        assert_eq!(db.execute(released, &[]).await.unwrap(), 1);
+        let taken = forge.take(&mut db, &jo, "design", "main", &clone, &good);
+        taken.await.unwrap();
+        age(&db, &dir.0.join("source"), WEEK * 2).await;
+        let removed = plan().collect(&mut db, &repo.catalog).await;
+        assert_eq!(removed.unwrap(), 0);
+        let found = forge.read(&mut db, "design", "copy", None).await.unwrap();
+        assert_eq!(&found.bytes, film);
     })
     .await;
 }

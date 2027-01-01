@@ -33,7 +33,10 @@ pub fn store(data: &Path) -> Result<LargeFiles, Failure> {
 
 fn from(data: &Path, lookup: impl Fn(&str) -> Option<String>) -> Result<LargeFiles, Failure> {
     let Some(address) = lookup(ADDRESS) else {
-        return Ok(LargeFiles::built_in(data.to_owned()));
+        // The store makes its folders last one by one, up to the root.
+        let data = std::path::absolute(data)
+            .map_err(|_| Failure::new(Exit::Config, "cannot find the folder of large files"))?;
+        return Ok(LargeFiles::built_in(data));
     };
     let address = Address::parse(&address).filter(Address::is_http);
     match (address, lookup(KEY), lookup(SECRET)) {
@@ -132,6 +135,19 @@ mod tests {
                 open(&[(ADDRESS, address), all[1], all[2]]).is_err(),
                 "{address}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_folder_named_from_here_takes_large_files() {
+        let here = env::current_dir().unwrap();
+        let folder = tempfile::tempdir_in(&here).unwrap();
+        let name = Path::new(folder.path().file_name().unwrap());
+        for sessions in [name.to_owned(), name.join("sessions")] {
+            let files = from(&data(&sessions, None), |_| None).unwrap();
+            let mut bytes = psys_storage::large_files::catalog::pieces(b"film"[..].into());
+            let bucket = psys_storage::large_files::Bucket::Files;
+            files.add(bucket, &mut bytes).await.unwrap();
         }
     }
 

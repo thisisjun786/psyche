@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Merge finished work once the checks of that very commit passed.
 //!
-//! [`Host`] is what a code host has to offer. [`GitHub`](super::github::GitHub)
+//! [`Host`] is what a code host has to offer. [`GitHub`](crate::github::GitHub)
 //! implements it, and [`Branches`] does for a plain Git server. [`land`] makes
 //! a regular merge commit and has no other way to merge. It is an outside act,
 //! so the core decides first whether it may happen.
-#[cfg(unix)]
-use super::sync::{Checkout, PushError, SyncError};
+use crate::checkout::{Checkout, PushError, SyncError};
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 
@@ -238,7 +237,6 @@ pub async fn land(
 
 /// Merges branches on any Git server. The ID of a proposal is its branch. The
 /// product supplies the results of its own checks.
-#[cfg(unix)]
 pub struct Branches<F> {
     pub checkout: Checkout,
     pub base: String,
@@ -246,7 +244,6 @@ pub struct Branches<F> {
     pub runs: F,
 }
 
-#[cfg(unix)]
 impl<F> Branches<F> {
     async fn git<T: Send + 'static>(
         &self,
@@ -259,12 +256,10 @@ impl<F> Branches<F> {
     }
 }
 
-#[cfg(unix)]
 fn refused(error: SyncError) -> HostError {
     HostError::Refused(error.to_string())
 }
 
-#[cfg(unix)]
 impl<F: Fn(&str) -> Vec<CheckRun> + Send + Sync> Host for Branches<F> {
     async fn proposal(&self, id: &str) -> Result<Proposal, HostError> {
         let id = id.to_owned();

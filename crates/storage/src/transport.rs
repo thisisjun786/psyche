@@ -5,9 +5,9 @@
 //! names them. [`carry`] copies what another store lacks. [`unpack`] checks
 //! every byte again and puts the job into a new folder, all of it or nothing.
 //! None of this decides who may have the job. The core does that first.
+use crate::forge::pointer::{Form, LONGEST, Pointer};
+use crate::forge::snapshot;
 use crate::large_files::{Bucket, LargeFiles, LargeFilesError, Sha256, StoreError, UsingGuard};
-use crate::recovery::forge::pointer::{Form, LONGEST, Pointer};
-use crate::recovery::forge::snapshot;
 use psys_contract::handoff::{Attachment, Blob, Notes, Parcel, ParcelLimits, Refusal};
 use sha2::Digest as _;
 use std::io;

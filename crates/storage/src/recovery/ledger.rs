@@ -32,7 +32,7 @@ pub struct Ledger {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Review(pub(super) Uuid);
 
-pub(super) struct Seal {
+pub(crate) struct Seal {
     pub hash: Sha256,
     pub cursors: Vec<(String, i64)>,
 }
@@ -47,7 +47,7 @@ impl Drop for LedgerFile {
     }
 }
 
-pub(super) struct Locked {
+pub(crate) struct Locked {
     file: LedgerFile,
     witness: PathBuf,
     floor: Arc<Mutex<Sha256>>,
@@ -69,7 +69,7 @@ pub(super) struct Locked {
 // explicit provenance for excerpts. They must never match arbitrary substrings.
 const PREFIX: usize = 8;
 #[derive(Default, Clone, PartialEq, Eq)]
-pub(super) struct Blocked(HashMap<Sha256, HashSet<(usize, Sha256)>>);
+pub(crate) struct Blocked(HashMap<Sha256, HashSet<(usize, Sha256)>>);
 
 impl Blocked {
     pub fn is_empty(&self) -> bool {
@@ -100,6 +100,16 @@ impl Blocked {
             return matches(data);
         }
         (0..=data.len() - PREFIX).any(|at| matches(&data[at..]))
+    }
+
+    /// Changes when something else is withdrawn.
+    pub fn fingerprint(&self) -> Sha256 {
+        let entries = self.0.values().flatten();
+        let mut lines: Vec<_> = entries
+            .map(|(size, hash)| format!("{size}\t{hash}\n"))
+            .collect();
+        lines.sort();
+        digest(lines.concat().as_bytes())
     }
 
     pub fn insert(&mut self, prefix: Sha256, size: usize, hash: Sha256) {
@@ -328,7 +338,7 @@ impl Ledger {
 
     // A capture can finish just as a short withdrawal or delivery starts.
     // Wait only where the caller holds no database locks or transaction.
-    pub(super) async fn capture_lock(&self) -> Result<Locked> {
+    pub(crate) async fn capture_lock(&self) -> Result<Locked> {
         for _ in 0..40 {
             match self.lock() {
                 Err(Error::Busy) => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
@@ -339,7 +349,7 @@ impl Ledger {
     }
 
     // Never block the executor waiting for a restore that also needs it.
-    pub(super) fn lock(&self) -> Result<Locked> {
+    pub(crate) fn lock(&self) -> Result<Locked> {
         let file = OpenOptions::new()
             .read(true)
             .append(true)

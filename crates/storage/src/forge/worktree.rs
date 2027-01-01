@@ -90,7 +90,7 @@ impl Worktree {
     }
 
     fn lock(&self) -> Result<Locked> {
-        let guard = self.forge.log.lock()?;
+        let guard = self.forge.log()?.lock()?;
         self.check(&guard)?;
         Ok(guard)
     }
@@ -310,7 +310,7 @@ impl Worktree {
 
     /// Push to a private successor. PostgreSQL publishes the whole generation
     /// in one row change. A snapshot already reading the old row retains its Git history.
-    pub async fn push(&self, db: &Client) -> Result<()> {
+    pub async fn push(&self, db: &mut Client) -> std::result::Result<(), super::ForgeError> {
         let guard = self.forge.guard(db).await?;
         self.check(&guard)?;
         let tmp = Scratch::new(&self.forge.root)?;
@@ -337,14 +337,19 @@ impl Worktree {
             b"",
         )?;
         if let Some(large) = &self.forge.large {
-            // The bytes first. History never points to what is not there.
-            large.hold(&self.repo, &dest, &self.staged()).await?;
+            // A long upload must not keep a transaction open.
+            large.bring(&dest, &self.staged()).await?;
         }
-        publish(db, old, next, &dest, rewritten).await?;
-        if let Some(large) = &self.forge.large {
-            // The push is out. A row too many only keeps an object for longer.
-            let _ = large.settle(&self.repo, &dest).await;
-        }
+        let tx = db.transaction().await?;
+        let lock = "SELECT FROM psyche_forge.repositories WHERE name=$1 FOR UPDATE";
+        tx.execute(lock, &[&self.repo]).await?;
+        self.forge.hold(&self.repo, &dest).await?;
+        publish(&tx, old, next, &dest, rewritten).await?;
+        #[cfg(unix)]
+        self.forge.note(&tx, &self.repo, old).await?;
+        tx.commit().await?;
+        // The push is out. A row too many only keeps an object for longer.
+        let _ = self.forge.settle(db, &self.repo).await;
         Ok(())
     }
 }

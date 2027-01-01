@@ -14,6 +14,10 @@ mod patience;
 mod prose;
 mod schedule;
 pub mod space;
+mod stream;
+#[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod support;
 mod voices;
 pub use context::{Memories, Memory};
 pub use draw::World;

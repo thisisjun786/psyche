@@ -254,15 +254,17 @@ impl Driver {
                 request.effort.clone_from(&profile.effort);
                 request.thinking.clone_from(&profile.thinking);
                 request.max_output = profile.max_output.unwrap_or(request.max_output);
-                if let Some(separate) = route.separate {
+                // Without a format of its own the route is the parent's connection.
+                let home = self.app.link.as_ref().map(|link| link.home);
+                if let Some(separate) = route.separate.or(home) {
                     format = separate;
                     unbind(&mut request.messages);
                 }
                 let window = self.app.parts.context_window.or(route.window);
                 (route.model, window)
             } else {
-                let window = self.app.parts.window(self.session.key(), &request.model);
-                (self.app.parts.model_for(self.session.key()), window)
+                let window = self.app.window(self.session.key(), &request.model);
+                (self.app.model(self.session.key()), window)
             };
         compact::fit_output(window, used, &mut request);
         Attempt {
@@ -411,7 +413,11 @@ impl Driver {
         // Only a provider outage on a separate summary route can be deferred.
         // Failed local protection must never trigger a foreground retry.
         let summary_outage = self.summary.is_some() && self.app.parts.summarizes();
-        if (matches!(report.error, Some(ModelError::Fatal(_))) && !summary_outage)
+        // Another connection's outage ends only the child that uses it.
+        if self.app.link.is_some() && self.summary.is_none() && report.error.is_some() {
+            self.trouble = report.diagnostic.as_ref().map(|d| d.text);
+            report.hide_reason();
+        } else if (matches!(report.error, Some(ModelError::Fatal(_))) && !summary_outage)
             || (matches!(report.error, Some(ModelError::Later { .. }))
                 && report.answer.end.is_none()
                 && !matches!(self.summary, Some(compact::Summary::Automatic(_)))
@@ -438,10 +444,7 @@ impl Driver {
                     resumes: stop.and_then(|stop| stop.resumes),
                 },
             );
-            if let Some(ModelError::Fatal(reason)) = &mut report.error {
-                // The provider's own words stay private.
-                *reason = Module::Gateway.cause().into_owned();
-            }
+            report.hide_reason();
         }
         if let Some(summary) = self.summary.take() {
             return self.finish_summary(summary, report).await;

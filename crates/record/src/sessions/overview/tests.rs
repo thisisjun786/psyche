@@ -202,6 +202,7 @@ fn lines(name: &str, plan: &Written) -> Vec<Json> {
                     },
                 }));
                 events.push(Some(Entry::ChildStarted(ChildStarted {
+                    route: None,
                     call_id: id.clone(),
                     child: key(NAMES[*other]),
                     grant: grant(&folder),

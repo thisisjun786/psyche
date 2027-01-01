@@ -314,7 +314,7 @@ fn a_long_history_replays_to_one_life_and_a_refused_record_leaves_it_alone() {
 #[ignore = "a measurement"]
 fn replay_time() {
     let s = setting();
-    for events in [500, 1000, 2000, 4000] {
+    for events in [500, 1000, 2000, 4000, 8000, 16000] {
         let records = long_history(&s, events);
         let mut times: Vec<_> = (0..5)
             .map(|_| {

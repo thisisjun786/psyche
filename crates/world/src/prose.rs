@@ -87,6 +87,64 @@ mod tests {
         }
     }
 
+    /// A provider asks by the pattern and the code judges by the function.
+    #[test]
+    fn the_pattern_and_the_code_agree_on_any_text() {
+        let schema = json!({"type":"string","pattern":FINISHED});
+        let schema = jsonschema::validator_for(&schema).unwrap();
+        let parts = [
+            "Mina",
+            "gave it back",
+            "돌려주었다",
+            "手を振った",
+            "ทั้งสอง",
+            "မင်္ဂလာ",
+            ".",
+            "..",
+            "…",
+            "!",
+            "?",
+            "。",
+            "！",
+            "؟",
+            "។",
+            "｡",
+            "।",
+            "۔",
+            "։",
+            "ｱ",
+            "\"",
+            "”",
+            "」",
+            ")",
+            "*",
+            "_",
+            " ",
+            "\n",
+            "\u{3000}",
+            ",",
+            ":",
+            "-",
+            "7",
+            "é",
+        ];
+        let mut ends = [0, 0];
+        for case in 0..4000 {
+            let mut dice = crate::support::Dice::new(case);
+            let text: String = (0..dice.below(9)).map(|_| *dice.pick(&parts)).collect();
+            let whole = finished(&text);
+            let letters: usize = text
+                .chars()
+                .filter(|c| c.is_alphanumeric())
+                .map(char::len_utf8)
+                .sum();
+            let asked = schema.is_valid(&json!(text)) && letters >= super::LEAST;
+            assert_eq!(whole, asked, "case {case}: {text:?}");
+            ends[usize::from(whole)] += 1;
+        }
+        assert!(ends.iter().all(|&n| n > 500), "{ends:?}");
+    }
+
     #[test]
     fn the_pattern_leaves_room_for_the_whole_account() {
         // As a constrained decoder reads it, the pattern has to cover the string from its start.

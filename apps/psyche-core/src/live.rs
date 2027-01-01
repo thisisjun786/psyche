@@ -10,6 +10,7 @@ mod current;
 #[cfg(any(test, feature = "evaluation-clock"))]
 mod evaluation;
 pub(crate) mod judgments;
+mod routes;
 pub(crate) mod switch;
 mod tiers;
 use crate::calls::Calls;
@@ -1228,6 +1229,9 @@ impl Backend for App {
                     opening.max_output,
                 )
                 .map_err(|e| Failure::new(Exit::Config, e))?;
+            if items.is_empty() {
+                routes::describe(&plan, &mut opening);
+            }
             let behavior = if items.is_empty() && pieria && options.instructions.is_none() {
                 let goal = matches!(start, Start::Run(_));
                 Some(product.behavior(&opening.tools, goal, village_on)?)
@@ -1396,6 +1400,8 @@ impl Backend for App {
         let parent = key.clone();
         let writer = Arc::downgrade(&store.file);
         let sessions = db.clone();
+        // Every connection of this session gets the same guidance and leaves
+        // out the same private details.
         let wrap = {
             let (exclusions, db, key) = (exclusions.clone(), db.clone(), key.clone());
             let affinity = opening.affinity.clone();
@@ -1486,6 +1492,7 @@ impl Backend for App {
         let read_only = external.read_only();
         parts.classify_call = Some(Arc::new(move |tool, args| read_only.kind(tool, args)));
         parts.child_model = Some(contexts.efforts(connections.worker_model()));
+        parts.child_connection = Some(connections.child_connection());
         if self.bridge_scope.is_none() {
             parts.guards = Some(psys_runtime::WorkGuards {
                 edits: |tool| matches!(tool, "write" | "edit"),

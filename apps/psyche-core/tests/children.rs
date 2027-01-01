@@ -7,6 +7,8 @@ mod files;
 mod index;
 #[path = "children/resume.rs"]
 mod resume;
+#[path = "children/routes.rs"]
+mod routes;
 #[cfg(target_os = "linux")]
 #[path = "children/shell.rs"]
 mod shell;

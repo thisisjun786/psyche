@@ -12,7 +12,9 @@ use psys_outlets::budget::Task;
 use psys_outlets::thinking::EFFORTS;
 use psys_record::{Entries, Sessions};
 use psys_runtime::{Decision, Error, EventKind, Live, Module, RunHealth, Status, Stopped};
-use psys_types::{At, Block, Delivery, Entry, Item, MessageId, QuestionId, RunId, SessionKey};
+use psys_types::{
+    At, Block, ChildStarted, Delivery, Entry, Item, MessageId, QuestionId, RunId, SessionKey,
+};
 use std::collections::HashMap;
 use std::io;
 use std::sync::mpsc::{SyncSender, TrySendError};
@@ -180,24 +182,34 @@ impl Journal {
         Ok(answered)
     }
 
-    /// The session that served the `delegate` call this event ended. A later
-    /// call of the run may reuse the ID for another child.
-    fn child(&self, event: &psys_runtime::Event, call: &str) -> Option<String> {
-        let entries = self.db.current(&self.key).ok()?;
-        entries
-            .items
-            .into_iter()
-            .rev()
-            .find_map(|item| match item.event {
-                Entry::ChildStarted(start)
-                    if item.run == event.run
-                        && Some(item.seq) < event.seq
-                        && start.call_id == call =>
-                {
-                    Some(start.child.name)
-                }
-                _ => None,
-            })
+    /// The start of the child that served the `delegate` call of this event, and
+    /// the conversation's model at the time. A later call of the run may reuse
+    /// the ID for another child.
+    fn child(&self, event: &psys_runtime::Event, call: &str) -> Option<(ChildStarted, String)> {
+        let items = self.db.current(&self.key).ok()?.items;
+        let (at, start) =
+            items
+                .iter()
+                .enumerate()
+                .rev()
+                .find_map(|(at, item)| match &item.event {
+                    Entry::ChildStarted(start)
+                        if item.run == event.run
+                            && Some(item.seq) <= event.seq
+                            && start.call_id == call =>
+                    {
+                        Some((at, start.clone()))
+                    }
+                    _ => None,
+                })?;
+        Some((start, crate::live::recorded(&items[..at])?.model))
+    }
+
+    /// The model of a child that does not use the conversation's.
+    fn child_model(&self, event: &psys_runtime::Event, call: &str) -> Option<String> {
+        let (start, own) = self.child(event, call)?;
+        let route = start.route?;
+        (route.connection.is_some() || route.model != own).then_some(route.model)
     }
 
     /// The tool and arguments the model proposed.
@@ -260,7 +272,11 @@ impl Projection {
         let run = event.run.0.to_string();
         let seq = event.seq.unwrap_or_default();
         match event.kind {
-            EventKind::ToolStarted { call_id, call, .. } => {
+            EventKind::ToolStarted {
+                ref call_id,
+                ref call,
+                ..
+            } => {
                 let child = worker(&call.tool, &call.args);
                 let started = Event::ToolStarted {
                     seq,
@@ -268,12 +284,13 @@ impl Projection {
                     call: call_id.clone(),
                     about: psys_kit::glance::about(&call.tool, &call.args),
                     list: psys_kit::work_list::proposed(&call.tool, &call.args),
-                    tool: call.tool,
+                    tool: call.tool.clone(),
                 };
                 let child = child.map(|(name, task)| Event::ChildStarted {
                     seq,
+                    model: self.journal.child_model(&event, call_id),
                     run,
-                    call: call_id,
+                    call: call_id.clone(),
                     name,
                     task,
                 });
@@ -284,7 +301,10 @@ impl Projection {
                 // A blocked call never had a worker.
                 let child = worker(&tool, &arguments).filter(|_| how != Outcome::Blocked);
                 let child = child.map(|(name, _)| Event::ChildEnded {
-                    session: self.journal.child(&event, call_id),
+                    session: self
+                        .journal
+                        .child(&event, call_id)
+                        .map(|(start, _)| start.child.name),
                     seq,
                     run: run.clone(),
                     call: call_id.clone(),

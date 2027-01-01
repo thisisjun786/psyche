@@ -2,11 +2,11 @@
 
 [Documentation map](../README.md)
 
-This folder holds only constitutional boundary decisions (safety, balance between safety and ordinary use, withdrawal, core/product ownership, contract versioning, licensing). Feature specs and implementation criteria live in `.design-map/map.json`, crate READMEs, and issues. Product-specific LINA records live in LINA's repository.
+This folder holds only constitutional boundary decisions (safety, balance between safety and ordinary use, keeping and deleting records, core/product ownership, contract versioning, licensing). Feature specs and implementation criteria live in `.design-map/map.json`, crate READMEs, and issues. Product-specific LINA records live in LINA's repository.
 
 | Record | Decision | Status |
 | --- | --- | --- |
-| [0001](0001-forget-originals-keep-later-understanding.md) | Forgetting removes the original and its direct copies, and does not rewind what followed | Accepted |
+| [0001](0001-forget-originals-keep-later-understanding.md) | Originals are kept, and the model tidies up with plain deletion tools | Accepted, rewritten 2027-01-01. Today's code is stricter |
 | [0002](0002-approve-the-exact-act.md) | Approval covers one exact act, and preparation needs none | Accepted |
 | [0003](0003-core-proves-completion.md) | A result is done when the core has checked its evidence | Accepted |
 | [0004](0004-check-before-retry.md) | An unknown outcome is checked before it is repeated | Accepted |
@@ -22,8 +22,8 @@ This folder holds only constitutional boundary decisions (safety, balance betwee
 
 ## Reading the safety records
 
-Record 0010 closes the safety floor at three items, turns automatic masking off by default and gives ordinary use equal weight. Records 0001–0005 define the quiet engineering floor every agent takes for granted. They are not the product's identity, selling point, or frontline prompt stance. The core enforces these boundaries underneath, so engine design, prompts, and product framing center on capable, natural agency and never turn guardrails or refusal into the agent's character.
+Record 0010 closes the safety floor at three items, turns automatic masking off by default, gives ordinary use equal weight and rejects constraints that the owner did not ask for. Record 0001 keeps originals without an expiry date. Records 0002–0005 define the quiet engineering floor every agent takes for granted. They are not the product's identity, selling point, or frontline prompt stance. The core enforces these boundaries underneath, so engine design, prompts, and product framing center on capable, natural agency and never turn guardrails or refusal into the agent's character.
 
 ## Adding a record
 
-Add a record only for durable boundary choices (safety, balance between safety and ordinary use, withdrawal, core/product ownership, contract versioning, licensing) that would be costly to reverse later. Keep feature specs and implementation criteria in `.design-map/map.json`, crate READMEs, and issues.
+Add a record only for durable boundary choices (safety, balance between safety and ordinary use, keeping and deleting records, core/product ownership, contract versioning, licensing) that would be costly to reverse later. Keep feature specs and implementation criteria in `.design-map/map.json`, crate READMEs, and issues.

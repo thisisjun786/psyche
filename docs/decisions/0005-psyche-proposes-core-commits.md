@@ -29,7 +29,7 @@ This record counted seven engines. [0013](0013-twelve-modules-three-axes-four-la
 | What they give | What differs between agents: behavior, understanding, a life | What all agents stand on: records, methods and the connection to models |
 | How they decide | With a model, on Icarus | By fixed rules, without a model |
 
-**The storage engine (Mnemosyne)** lives in `crates/storage/`. It keeps the database, the Forge and large files as one record, finds what is missing or damaged, restores all three to the same moment, and makes sure that what a person withdrew does not come back with a backup. Mnemosyne knows whether a record is intact. Moirai knows what it means.
+**The storage engine (Mnemosyne)** lives in `crates/storage/`. It keeps the database, the Forge and large files as one record, finds what is missing or damaged, and restores all three to the same moment. It keeps originals for as long as possible ([0001](0001-forget-originals-keep-later-understanding.md)). Mnemosyne knows whether a record is intact. Moirai knows what it means.
 
 **The method engine (Themis, was Larnax)** lives in `crates/method/`. It finds the method that fits a request, puts the parts together, fixes their versions for the run, and tests a method before it is used again. The workflows, kits and skills are its material. Themis never grants a permission, runs a tool or decides that work is done.
 
@@ -53,7 +53,7 @@ A World event is an original record. It is a fact inside World, nobody rewrites 
 
 After the [move from LINA](https://github.com/lina-system/lina/issues/3052), the old `storage` folder became `crates/storage/` and `toolbox` became `crates/method/`. The folder changes leave package names and stored data alone.
 
-Backup, restore and withdrawal live in `crates/storage/`, and method selection lives in `crates/method/`, following [0006](0006-lina-is-built-on-psyche.md). Checks of permission and completion stay in the core.
+Backup, restore and deletion live in `crates/storage/`, and method selection lives in `crates/method/`, following [0006](0006-lina-is-built-on-psyche.md). Checks of permission and completion stay in the core.
 
 Themis does not yet test everything it hands out: a skill that an agent writes is [active at once](https://github.com/lina-system/lina/issues/2606). Official methods still change only through a reviewed release, whatever an agent learns.
 

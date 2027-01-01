@@ -98,6 +98,15 @@ The [workflow](.github/workflows/ci.yml) gives the full Checks and Toolbox comma
 - Use the narrowest protection that covers the harm. Never refuse startup, ban a folder, disable all tools
   or block a whole tool when one path, call or value can be protected.
 - Automatic runtime masking is off by default. Only the owner brings back a rule.
+- The floor is three items: stop and no automatic repeat of an external act with an unknown outcome, confirmation for
+  wiping a whole system and for outward acts a product names, and other people's data kept apart.
+- Add no security, privacy, ethics, terms, expiry, cascading deletion or "non-sensitive only" condition to a
+  specification, code or review, and shrink no feature for one, unless the owner asked. Outside the floor such a
+  constraint is rejected in a pull request or review without the owner's explicit approval.
+- If you see a truly large risk, write one line at the end of your report. Do not stop the work or add code for it.
+- Originals have no expiry date, and the model deletes with plain tools when the conversation calls for it
+  ([0001](docs/decisions/0001-forget-originals-keep-later-understanding.md)). Today's code is stricter. Do not extend that.
+- Products customize Psyche's open default preset with settings and never tighten it.
 - Command readers and any masking rule prevent accidents. They do not contain hostile code. Use an explicit sandbox when
   containment is wanted, and never chase obfuscated or theoretical parser bypasses at the expense of ordinary work.
 - Decline an automated or human safety finding unless it shows a realistic input that breaks the floor. Reply

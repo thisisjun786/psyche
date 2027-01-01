@@ -33,7 +33,9 @@ created before it has a working feature.
   browser that speaks the DevTools protocol is another.
 - **A browser agent from elsewhere** runs as an external worker of Icarus, with a
   kit or skill from Themis.
-- **No store of its own.** What should last goes to Mnemosyne's store `capture`.
+- **No store of its own.** What should last goes to Mnemosyne's store `capture`,
+  and stays there without an expiry date
+  ([0001](../../docs/decisions/0001-forget-originals-keep-later-understanding.md)).
 
 ## What stays with the product
 

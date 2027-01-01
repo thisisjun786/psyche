@@ -87,16 +87,16 @@ An agent does not step out of a village to go to work. It lives in one field wit
 
 Clotho is a thin kernel under both, and a Core attaches the spaces it needs.
 
-- **Each space has its own settings:** its reality, fixed when it is created, a protocol, its own switch, a withdrawal policy and a policy for missed time. Turning daily life off leaves the domain zone running.
-- **Withdrawal follows the space.** An event in the life zone stays and names its influences only as `basis`. In the domain zone, whatever was derived from a deleted source goes with it.
+- **Each space has its own settings:** its reality, fixed when it is created, a protocol, its own switch, a setting for what follows a deletion and a policy for missed time. Turning daily life off leaves the domain zone running.
+- **A deletion does not rewind a space.** An event in the life zone stays and names its influences only as `basis`. In the domain zone, the model tidies up what came from a deleted source when the conversation calls for it ([0001](0001-forget-originals-keep-later-understanding.md)).
 - **Four protocols:** `observe` calls no model while nothing changes, and a change in a real space gets one cheap call that says what it is about, `blind_round` collects independent opinions and compares their evidence, `turns` runs a dialogue, and `draft_critique_revise` lets each author revise a private draft after critique.
 - **Clotho has no persona of its own.** A scene reads Lachesis and Atropos once at its start and updates them once at its end. Mood, growth and closeness to each person and agent go on from there.
 - **Agreement in a space is a proposal.** Icarus runs tools, Daedalus tracks the steps of the work, Themis holds fixed verification procedures, the shared scheduler keeps time, and the Core owns what a goal means, permission and final approval.
 
 ### From the domain zone to the brain
 
-- **The outside original is the source.** A promoted memory names the original material itself in `made_from`, with its address and version, never Clotho's digest of it. The board appears only as `basis`. Forgetting the original therefore reaches the memory, as [0001](0001-forget-originals-keep-later-understanding.md) requires.
-- **A change is not a withdrawal.** When the original changes, the earlier content keeps the time in which it held and the new content is added. When a person says "Forget this", the original, its copies on the board and the memories made from them are all deleted.
+- **The outside original is the source.** A promoted memory names the original material itself in `made_from`, with its address and version, never Clotho's digest of it. The board appears only as `basis`. An answer can therefore lead back to the material itself.
+- **A change is not a deletion.** When the original changes, the earlier content keeps the time in which it held and the new content is added. When a person says "Forget this", the model deletes what they mean with plain tools, on the board and in memory.
 - **Watching runs in the background in two tiers.** A fast, low-cost background model, such as CoralBricks Value, does the everyday watching and sorting. Deep research runs as a delayed batch, such as a Flex tier.
 
 ### An agent's world is treated as real
@@ -115,7 +115,7 @@ An event of the life zone is never raised during focused work, is never a reason
 
 - No SQL joins these three schemas. One `PROJECTIONS` list names them, so backup skips them and restore rebuilds them. A file-based seat keeps the same views in memory.
 - **Read freely, decide in your own domain.** Through the Core, an engine may read another's conclusions as hints when it judges. It writes only its own domain, and marks the hint as `basis`, never as `made_from`, so no cycle of derivation can form.
-- **An approved rule is its own record** with its text, scope and version. It does not vanish when the correction that prompted it is forgotten.
+- **An approved rule is its own record** with its text, scope and version. It does not vanish when the correction that prompted it is deleted.
 - **Mood and closeness are stored as changes** with the version of the decay rule, and computed when read. Clotho's initial setting, `life_setting`, is in the ledger too.
 - **An outward promise is delivered through `Ledger::dispatch`**, whose receipts survive a restore. An older backup cannot send it twice.
 
@@ -136,7 +136,7 @@ Ownership has four scopes:
 4. The initial persona is a starting point and is never locked against growth. A clear request applies at once. Only an ambiguous conflict between rules is asked about, once.
 5. As an agent and a person grow close, warmth comes first. Before moving to casual speech or a closer form of address, the agent checks lightly in conversation. Nothing in the system locks this: an easygoing agent may shift by itself, and the person can correct it in plain words.
 6. A spoken promise with a clear time is scheduled by itself and is easy to cancel. Lachesis never holds back a direct schedule or a promised report.
-7. "Forget this" gets no cascade engine for mood and closeness. The model has plain tools for memory, mood and closeness, and tidies up with judgment. [0001](0001-forget-originals-keep-later-understanding.md) still removes the original and its direct copies.
+7. "Forget this" gets no cascade engine. The model has plain tools for messages, memory, mood and closeness, and tidies up with judgment ([0001](0001-forget-originals-keep-later-understanding.md)).
 
 ## Alternatives
 
@@ -146,7 +146,7 @@ Ownership has four scopes:
 
 **Split Clotho into a village and a competing advisory room.** Each part would have a clear purpose. But the agent would be one person in the village and another at work, and a debate that starts only when asked notices nothing in between.
 
-**Name Clotho's digest as the source of a promoted memory.** It is at hand and short. Forgetting the original would then leave the memory standing.
+**Name Clotho's digest as the source of a promoted memory.** It is at hand and short. An answer could then show only a retelling, and nobody could check it against the material.
 
 **Sort alerts into urgent, periodic and silent.** The rule would be easy to test. The same news matters differently depending on the moment and the person, and a fixed class cannot learn that.
 
@@ -154,7 +154,7 @@ Ownership has four scopes:
 
 **Keep daily life in the field and real life apart.** Nothing could leak. The agent would then act as if a hard day had never happened, and its world would be scenery.
 
-**Give each engine its own database.** Isolation would be complete. Backup, restore and withdrawal would have to agree across three stores.
+**Give each engine its own database.** Isolation would be complete. Backup and restore would have to agree across three stores.
 
 **Let engines read only the originals.** They would be independent, but each would interpret the same words again and they could disagree.
 
@@ -180,4 +180,4 @@ Two parts of 0005 no longer hold: that affection, friendship, moods and tastes a
 
 `0.0.1` includes a first connection of the domain zone, from watching to gathering, and one Lachesis persona and mood throughout the field. The [design map](../../.design-map/map.json) holds the mechanisms, tests and research, and its cards for this record are open to implementation.
 
-A later change must not let mood reach work, must not give Clotho a voice of its own, must not decide a Core's behavior parts from the kind of product, must not name Clotho's digest as the source of a memory, must not let one space's switch or withdrawal policy govern another, and must not make a projection the only copy of anything.
+A later change must not let mood reach work, must not give Clotho a voice of its own, must not decide a Core's behavior parts from the kind of product, must not name Clotho's digest as the source of a memory, must not let one space's switch or settings govern another, and must not make a projection the only copy of anything.

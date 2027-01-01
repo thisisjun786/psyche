@@ -16,7 +16,7 @@ This is Brand v1.2. Who owns what is settled here. The [design map](../../.desig
 | **`MOIRAI · AGENT ENGINE`** | **Clotho** | The living field: what happens around an agent |
 | | **Lachesis** | How an agent judges, speaks and acts |
 | | **Atropos** | What an agent knows, and the `directory` of people, teams and organizations |
-| **`GAIA · FOUNDATION ENGINE`** | **Mnemosyne** | Stores originals and the ledger, restores them together and carries out withdrawal |
+| **`GAIA · FOUNDATION ENGINE`** | **Mnemosyne** | Stores originals and the ledger for as long as possible, and restores them together |
 | | **Themis** (L2) | Methods: skills, work kits and scenarios. Was Larnax |
 | | **Rhea** | Runs remote and local models. Was RIYA |
 | | **Theia** | Sees and operates screens, and is the way in for the senses of a device |
@@ -52,7 +52,7 @@ Work is built in four layers, and each rests on the one before it.
 | Today | Final name | Why |
 | --- | --- | --- |
 | `psys-record` | `psys-session-journal` | It is the session journal of Icarus. It is not a store of originals |
-| `psys-seat-pg` | `psys-ledger-pg` | It is the adapter for the one ledger, its receipts and withdrawals |
+| `psys-seat-pg` | `psys-ledger-pg` | It is the adapter for the one ledger, its receipts and deletions |
 
 The code takes the two new names in a change of its own. What `0.0.1-alpha.1` published under the old ones is not yanked.
 
@@ -107,7 +107,7 @@ What reaches Psyche from outside passes three stages. Each stage has one owner.
 
 **1. The way in moves data and judges nothing.** It owns no store of originals.
 
-- **Tethys has two separate halves.** `channel` is the direct conversation: messages to the agent, approval cards, notices and mail it sends. A body is deleted once it is handled, a duplicate is ignored, and a ledger of five states that a restore never winds back proves each delivery. `ingest` only reads messages that were meant for the person. Originals are kept, edits and deletions are followed, rooms can be left out, and it states what it has covered and what it has not.
+- **Tethys has two separate halves.** `channel` is the direct conversation: messages to the agent, approval cards, notices and mail it sends. Bodies are kept, a duplicate is ignored, and a ledger of five states that a restore never winds back proves each delivery. `ingest` only reads messages that were meant for the person. Originals are kept, an edit or a deletion at the source is added as a new version, rooms can be left out, and it states what it has covered and what it has not.
 - **Theia sees and operates screens by fixed rules, without a model.** It is open by default ([0010](0010-protect-the-act-not-the-tool.md)). One agent holds the keyboard and pointer on a short lease, and gives way at once when the person types or clicks. Each look states its `completeness`, so that a page read in part never passes for a whole one.
   - The browser host may be written in TypeScript, the one exception to Rust. The browser behind it is a plug: Chromium through Playwright, or a light one that speaks the DevTools protocol, such as Blood Browser.
   - A browser agent from elsewhere is an external worker of Icarus with a kit or skill from Themis.
@@ -119,24 +119,24 @@ What reaches Psyche from outside passes three stages. Each stage has one owner.
 | Store | What it holds | What sets it apart |
 | --- | --- | --- |
 | `session` | The original of each session | Its address has a prefix of its own. The existing `record:` stays for what the ledger derives |
-| `ingest` (`psyche_ingest`) | Messages that were read in | Follows edits and deletions at the source |
-| `capture` (`psyche_capture`) | What was on the screen and heard by a device | Two tiers: the original, and a permanent table of identifiers. After 30 days the body, the window title and the full address are deleted. The name of the app or site and the time stay |
+| `ingest` (`psyche_ingest`) | Messages that were read in | Notes edits and deletions at the source, and keeps the earlier versions |
+| `capture` (`psyche_capture`) | What was on the screen and heard by a device | The original, with the window title and the full address, and an index by app, site and time |
 
-Each is a package of its own, and none sits above another. The ledger of Mnemosyne ties their sources and withdrawals together, so all three are backed up, restored and withdrawn with it. Automatic masking stays off, as [0010](0010-protect-the-act-not-the-tool.md) says.
+Each is a package of its own, and none sits above another. The ledger of Mnemosyne ties their sources together, so all three are backed up and restored with it. Automatic masking stays off, as [0010](0010-protect-the-act-not-the-tool.md) says.
 
-`capture` writes nothing until six things hold:
+**All three keep everything, with no expiry date** ([0001](0001-forget-originals-keep-later-understanding.md)). PostgreSQL compresses large values by itself (TOAST), and large attachments are stored apart. Only when a disk is really filling up are old originals moved to a compressed archive and temporary logs cleared. No record is marked as forgotten or sorted by how long it may live.
 
-1. The owner has turned it on, and can see that it runs and stop it at once.
-2. Apps, sites and windows that the owner leaves out are never written.
-3. Originals and identifiers are separate, so that expiry removes the first and keeps the second.
-4. Expiry reaches every copy, index and search entry made from the original.
-5. A restored backup applies expiry and withdrawal before anyone can read it.
-6. Another person's or product's data cannot be read through it.
+**What is collected for learning stays apart from the operating ledger.**
+
+- `psyche_corpus` (packages `psys-corpus` and `psys-corpus-pg`) is a normalized schema of seven tables that points to originals by address and copies none. `outlets::Corpus` fills it through `observe` and `signal` without making anyone wait. It records `origin`, `generation`, `replay_of`, `root` and `job`, with the `route` and `model`. Filtering happens on export, and a running agent never reads it.
+- A product may declare a `feedback` block in its contract, with `signals` and a slot for `explicit` ratings.
+
+`capture` is a feature that the owner turns on and can stop at any time. Apps, sites and windows can be left out in the settings, and by default none is. What belongs to one person is not read by another, as everywhere.
 
 **3. Moirai uses what was kept.**
 
-- **Clotho** watches what is going on now. A raw window title is never copied into its permanent records.
-- **Atropos** reads all three stores through `OriginalRef` and names them in `made_from`. It does not copy an original that will expire.
+- **Clotho** watches what is going on now.
+- **Atropos** reads all three stores through `OriginalRef` and names them in `made_from`, so an answer can lead back to the original.
 - **Lachesis** asks the core for `now()`, which answers from `spans`, and stores no copy.
 
 ### One directory for people, teams and organizations
@@ -166,11 +166,11 @@ Themis holds **skills**, which can grow, **work kits**, which are fixed, and **s
 
 ### A restore never sends twice
 
-A restored backup knows less than the world does. Records of `psyche_backend` are therefore sorted into kinds. Approval cards and message bodies are not restored. The ledger of deliveries is never wound back:
+A restored backup knows less than the world does. Everything in `psyche_backend` is backed up and restored, including approval cards and message bodies. Only one thing is never wound back, the ledger of deliveries:
 
 `planned → dispatching → uncertain | delivered | failed`
 
-Each entry is keyed by its attempt number and carries a format version. "An attempt was started" is not "it was sent": `AlreadyStarted` must never be read as `Sent::Before`. An uncertain delivery is checked before anything goes out again.
+Each entry is keyed by its attempt number and carries a format version. "An attempt was started" is not "it was sent": `AlreadyStarted` must never be read as `Sent::Before`. An uncertain delivery is checked before anything goes out again. An approval card that comes back open cannot send twice either, because the ledger is asked first.
 
 ### Where a job runs
 
@@ -184,9 +184,9 @@ Phoebe places a job by the labels it `needs`. `NewJob.node` may name one compute
 
 **Let Daedalus close a goal when all evidence is there.** One step fewer. But evidence shows that something exists, not that it is what the person wanted.
 
-**One store for everything that comes in.** One schema and one backup. A screen capture that expires in 30 days, a message its sender deleted and the record of a session follow three different rules.
+**One store for everything that comes in.** One schema and one backup. A screen capture, a message that its sender edits later and the record of a session differ in size, in pace and in how they change.
 
-**One messenger part for talking and reading.** They share sign-ins. But handled messages are deleted in one and kept in the other, and a mistake would send from a mailbox that was only to be read.
+**One messenger part for talking and reading.** They share sign-ins. But a mistake would then send from a mailbox that was only to be read.
 
 **Join accounts automatically when names match.** It would feel clever. A wrong match shows one person's words as another's, or a customer's as a supplier's.
 
@@ -200,4 +200,4 @@ Five older records change in part. Each one says where.
 
 Today the packages are those of the [module map](../development/modules.md). None of the new packages above exists yet, and the two renames are still to come. Their work is in `psys-method`, `psys-storage` and `psys-backend` or still to be written. Until the code moves, its modules and settings use the old names, and the pictures in the README show v1.1.
 
-A later change must not let a group name become a package, must not let Daedalus or Themis close a goal, must not put a model's judgment into Gaia, must not join two entries of the directory without the owner, must not bring an expired original back, and must not let a restore repeat a delivery.
+A later change must not let a group name become a package, must not let Daedalus or Themis close a goal, must not put a model's judgment into Gaia, must not join two entries of the directory without the owner, must not give originals an expiry date, and must not let a restore repeat a delivery.

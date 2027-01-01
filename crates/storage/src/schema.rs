@@ -278,6 +278,8 @@ const RECALL: [Step; 11] = [
 pub struct Recall {
     /// The quoted schema that holds the `vector` extension.
     pub vector_schema: String,
+    /// The column type of the shadow vectors, with its schema and width.
+    pub shadow_type: String,
     /// This call added lineage. The engine has to work out the order of the
     /// existing replacements again in the same transaction.
     pub reorder: bool,
@@ -311,6 +313,9 @@ pub async fn recall_dims(
     }
     Ok(None)
 }
+
+/// How many numbers a shadow vector has: the width of every local model.
+pub const SHADOW_DIMS: usize = 384;
 
 /// Install or upgrade the recall view. `dims` is the width of owners that have
 /// vectors and named none. Only the first installation stores it.
@@ -363,8 +368,38 @@ pub async fn install_recall(tx: &Transaction<'_>, dims: i32) -> Result<Recall, E
         tx.batch_execute(include_str!("../migrations/recall/014_owner_width.sql"))
             .await?;
     }
+    if !holds(
+        tx,
+        "to_regclass('psyche_atropos.shadow_vectors') IS NOT NULL",
+    )
+    .await?
+    {
+        // `halfvec` takes half the room. pgvector before 0.7 does not have it.
+        let half = format!(
+            "to_regtype('{}.halfvec')",
+            vector_schema.replace('\'', "''")
+        );
+        let kind = if holds(tx, format!("{half} IS NOT NULL")).await? {
+            "halfvec"
+        } else {
+            "vector"
+        };
+        let column = format!("{vector_schema}.{kind}({SHADOW_DIMS})");
+        let step = include_str!("../migrations/recall/015_shadow_vectors.sql");
+        tx.batch_execute(&step.replace("@shadow@", &column)).await?;
+    }
+    // The extension can have gained `halfvec` since. The column decides.
+    let shadow_type = tx
+        .query_one(
+            "SELECT pg_catalog.format_type(atttypid,atttypmod) FROM pg_catalog.pg_attribute
+             WHERE attrelid='psyche_atropos.shadow_vectors'::regclass AND attname='embedding'",
+            &[],
+        )
+        .await?
+        .get(0);
     Ok(Recall {
         vector_schema,
+        shadow_type,
         reorder,
     })
 }

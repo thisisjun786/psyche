@@ -41,6 +41,22 @@ pub(super) fn best<'a>(scores: impl Iterator<Item = (&'a Item, f64)>, limit: usi
         .collect()
 }
 
+/// Which of an item's two vectors a question is compared with.
+#[derive(Clone, Copy)]
+pub(super) enum Space {
+    Main,
+    Shadow,
+}
+
+impl Document {
+    fn vector(&self, space: Space) -> Option<(&[f32], f64)> {
+        match space {
+            Space::Main => Some((&self.vector, self.norm)),
+            Space::Shadow => self.shadow.as_ref().map(|(v, norm)| (&**v, *norm)),
+        }
+    }
+}
+
 impl Index {
     pub(super) fn scoped(&self, scope: Scope) -> impl Iterator<Item = (&Document, Interval)> {
         self.docs
@@ -49,23 +65,29 @@ impl Index {
             .filter_map(move |doc| Some((doc, self.visible(doc, scope)?)))
     }
 
-    pub(super) fn meaning(&self, vector: &[f32], scope: Scope, limit: usize) -> Vec<Hit> {
+    pub(super) fn meaning(
+        &self,
+        vector: &[f32],
+        space: Space,
+        scope: Scope,
+        limit: usize,
+    ) -> Vec<Hit> {
         let length = norm(vector);
         if length <= 0.0 || !length.is_finite() {
             return Vec::new();
         }
         best(
             self.scoped(scope).filter_map(|(doc, _)| {
-                if doc.vector.len() != vector.len() || doc.norm <= 0.0 || !doc.norm.is_finite() {
+                let (stored, norm) = doc.vector(space)?;
+                if stored.len() != vector.len() || norm <= 0.0 || !norm.is_finite() {
                     return None;
                 }
-                let dot: f64 = doc
-                    .vector
+                let dot: f64 = stored
                     .iter()
                     .zip(vector)
                     .map(|(&x, &y)| f64::from(x) * f64::from(y))
                     .sum();
-                Some((&doc.item, (dot / (doc.norm * length)).clamp(-1.0, 1.0)))
+                Some((&doc.item, (dot / (norm * length)).clamp(-1.0, 1.0)))
             }),
             limit,
         )

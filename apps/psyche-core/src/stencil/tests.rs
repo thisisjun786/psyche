@@ -191,8 +191,8 @@ mod reranking {
         let pass = pass.ok().unwrap().unwrap();
         let judge = pass.judge(Arc::new(Nobody), Arc::new(Nobody)).unwrap();
         let models = RecallModels {
-            embed: None,
             judge: local,
+            ..RecallModels::default()
         };
         pass.rerank(models, judge).judge.unwrap()
     }

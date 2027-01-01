@@ -1991,7 +1991,7 @@ another person's or agent's words never arrive.
 Atropos finds memories by words, links and time. Two local models add search
 by meaning and rerank the best matches. They run on the CPU and send nothing
 anywhere. With a key, [OpenGateway](#opengateway) takes the place of the
-embedding model. Download the local ones once, about 133 MB:
+embedding model, which then stands in while the service is away. Download the local ones once, about 133 MB:
 
 ```sh
 psyche models fetch
@@ -2036,7 +2036,8 @@ settings above and OpenGateway. Such a client sends memory text to its endpoint.
 The [PostgreSQL index](../../crates/recall-pg/README.md) needs the `vector`
 extension, which the managed server includes. Session folders that share a
 database have separate rows and can use different models. The first session with
-another model, or another vector size, embeds the folder again. A session builds its own index in memory,
+another model, or another vector size, embeds the folder again. The texts in the
+index stay. Turning OpenGateway on or off keeps the vectors of both sides. A session builds its own index in memory,
 and says so on stderr, in these cases:
 
 - The extension or the index is not available.
@@ -2076,17 +2077,22 @@ Opening a session asks the service with one word and waits at most three seconds
 Its vectors cannot be compared with those of the local model, so the answer decides
 for the whole session:
 
-- It answers. The session uses it. A PostgreSQL index of the local model starts
-  over, unless another open session still uses that index. Then this one joins it.
+- It answers. The session uses it. The vectors of the local model move to the
+  offline index, and the service embeds the folder. If another open session still
+  uses the local index, this one joins it instead.
 - It does not answer. The session uses the local model and says so on stderr. A
-  PostgreSQL index that already holds vectors of OpenGateway stays as it is, and
-  words find memories until the service is back.
+  PostgreSQL index that already holds vectors of OpenGateway stays as it is.
 
-If the service fails later, words still find memories, and the next update of the
-index adds the missing vectors. After a refused key or an unknown model Psyche asks
+Once `psyche models fetch` has brought the default local model, every memory also
+gets a small vector of that model in an offline index of its own. When the service
+fails, is late or has no key, that index answers the question by meaning. It never
+mixes its ranking with that of the service, which would only add noise. Without the
+local model, words still find memories. The next update of the index adds the
+vectors that the service missed, and no others. Forgetting a message erases it from
+both indexes in one step. After a refused key or an unknown model Psyche asks
 again after six hours, after other failures when the service says or in one minute.
 A question waits at most 450 ms for its vector. Keep the key in the file if some of
-your sessions do not see the setting. Otherwise each change embeds the folder again.
+your sessions do not see the setting, so that they use the service too.
 
 ### Memory worker
 

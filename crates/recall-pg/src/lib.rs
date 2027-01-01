@@ -21,6 +21,7 @@ mod inspection;
 pub mod memory;
 mod peers;
 mod search;
+mod shadow;
 mod supplement;
 mod write;
 
@@ -35,11 +36,22 @@ pub struct PgView {
     pool: Pool,
     dims: i32,
     vector_schema: String,
+    shadow_type: String,
     journal: Option<String>,
 }
 
 fn key(owner: &Owner) -> String {
     json!([owner.product(), owner.person(), owner.agent()]).to_string()
+}
+
+/// The item in the first two columns: its sequence number and its reference.
+fn item(row: &Row) -> Result<Item, Unsure> {
+    match row.get::<_, Option<i64>>(0) {
+        Some(seq) => Ok(Item::Claim(seq.try_into().map_err(unsure)?)),
+        None => serde_json::from_value(row.get(1))
+            .map(Item::Said)
+            .map_err(unsure),
+    }
 }
 
 fn unsure(err: impl std::fmt::Display) -> Unsure {
@@ -70,17 +82,43 @@ impl PgView {
         }
     }
 
+    /// Name the vector types of this database. Identifiers cannot be bound.
+    fn qualified(&self, sql: &str) -> String {
+        sql.replace("@vector@", &self.vector_schema)
+            .replace("@shadow@", &self.shadow_type)
+    }
+
     async fn rows(&self, sql: &str, args: &[Param<'_>]) -> Result<Vec<Row>, Unsure> {
         let client = self.pool.get().await.map_err(unsure)?;
         let qualified;
         let sql = if sql.contains("@vector@") {
-            qualified = sql.replace("@vector@", &self.vector_schema);
+            qualified = self.qualified(sql);
             &qualified
         } else {
             sql
         };
         let stmt = client.prepare_cached(sql).await.map_err(unsure)?;
         client.query(&stmt, args).await.map_err(unsure)
+    }
+
+    /// Standing documents for which `gap` holds, in order of their reference.
+    async fn gaps(
+        &self,
+        owner: &Owner,
+        gap: &str,
+        after: Option<&Item>,
+        limit: usize,
+    ) -> Result<Vec<Item>, Unsure> {
+        let cursor = after.map_or(json!(null), write::reference);
+        let sql = format!(
+            "SELECT seq,ref FROM psyche_atropos.docs
+             WHERE owner=$1 AND ref>$2 AND NOT fallen AND {gap} ORDER BY ref LIMIT $3"
+        );
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows = self
+            .rows(&sql, &[&self.key(owner), &cursor, &limit])
+            .await?;
+        rows.iter().map(item).collect()
     }
 
     /// Initialize once per database. This view reads and writes vectors of `dims`
@@ -109,6 +147,7 @@ impl PgView {
             pool,
             dims,
             vector_schema: recall.vector_schema,
+            shadow_type: recall.shadow_type,
             journal: None,
         })
     }
@@ -129,20 +168,7 @@ impl View for PgView {
         after: Option<&'a Item>,
         limit: usize,
     ) -> Reply<'a, Vec<Item>> {
-        Box::pin(async move {
-            let cursor = match after {
-                None => json!(null),
-                Some(Item::Claim(seq)) => write::record(*seq),
-                Some(Item::Said(r)) => json!(r),
-            };
-            self.rows("SELECT seq,ref FROM psyche_atropos.docs
-                WHERE owner=$1 AND ref>$2 AND NOT fallen AND embedding IS NULL ORDER BY ref LIMIT $3",
-                &[&self.key(owner), &cursor, &i64::try_from(limit).unwrap_or(i64::MAX)]).await?
-                .into_iter().map(|row| match row.get::<_,Option<i64>>(0) {
-                    Some(seq) => Ok(Item::Claim(seq.try_into().map_err(unsure)?)),
-                    None => serde_json::from_value(row.get(1)).map(Item::Said).map_err(unsure),
-                }).collect()
-        })
+        Box::pin(self.gaps(owner, "embedding IS NULL", after, limit))
     }
     fn walk<'a>(
         &'a self,
@@ -352,6 +378,45 @@ impl View for PgView {
                 .await
         })
     }
+    fn bind_shadow<'a>(
+        &'a self,
+        owner: &'a Owner,
+        name: &'a str,
+        dims: usize,
+    ) -> Reply<'a, EmbeddingSpace> {
+        Box::pin(self.bind_second(owner, name, dims))
+    }
+    fn missing_shadow<'a>(
+        &'a self,
+        owner: &'a Owner,
+        after: Option<&'a Item>,
+        limit: usize,
+    ) -> Reply<'a, Vec<Item>> {
+        Box::pin(self.gaps(owner, "NOT shadowed", after, limit))
+    }
+    fn fill_shadow<'a>(
+        &'a self,
+        owner: &'a Owner,
+        expected: Mark,
+        vectors: &'a [(Item, Vec<f32>)],
+    ) -> Reply<'a, bool> {
+        Box::pin(self.fill_second(owner, expected, vectors))
+    }
+    fn by_shadow<'a>(
+        &'a self,
+        owner: &'a Owner,
+        vector: &'a [f32],
+        scope: Scope,
+        limit: usize,
+    ) -> Reply<'a, Vec<Hit>> {
+        Box::pin(async move {
+            let Some(vector) = shadow::unit(vector)? else {
+                return Ok(vec![]);
+            };
+            self.search(owner, scope, limit, search::Path::Shadow, &[&vector])
+                .await
+        })
+    }
     fn by_words<'a>(
         &'a self,
         owner: &'a Owner,
@@ -373,13 +438,7 @@ impl View for PgView {
         limit: usize,
     ) -> Reply<'a, Vec<Hit>> {
         Box::pin(async move {
-            let refs: Vec<_> = seeds
-                .iter()
-                .map(|s| match s {
-                    Item::Claim(n) => write::record(*n),
-                    Item::Said(r) => json!(r),
-                })
-                .collect();
+            let refs: Vec<_> = seeds.iter().map(write::reference).collect();
             self.search(owner, scope, limit, search::Path::Links, &[&refs, &names])
                 .await
         })

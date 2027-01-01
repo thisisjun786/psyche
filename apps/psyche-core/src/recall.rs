@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The recall index that a folder keeps beside its PostgreSQL seat. The seat
 //! and the journals stay the only sources: the index can always be built again.
-use crate::{cli::Exit, program::Failure};
+use crate::{cli::Exit, models::RecallModels, program::Failure};
 use deadpool_postgres::{Hook, HookError, Manager, Pool, Runtime};
 use psys_cognition::mind::{
     claim::Ref,
@@ -11,6 +11,7 @@ use psys_cognition::mind::{
 use psys_outlets::{commit::Commit, embed::Space, past::Past, run::WorkerError};
 use psys_recall_pg::PgView;
 use psys_record::Sessions;
+use psys_storage::schema::SHADOW_DIMS;
 use psys_types::{Owner, Unsure};
 use std::{fs::File, sync::Arc, time::Duration};
 use tokio_postgres::{Config, NoTls};
@@ -117,13 +118,14 @@ impl RecallIndex {
         self.view(dims).await.ok()?.bound(owner).await.ok()?
     }
 
-    /// Open the index for recall with this model, or say why it cannot serve.
+    /// Open the index for recall with these models, or say why it cannot serve.
+    /// The models come back in the parts that they have to take in this index.
     pub async fn attach(
         &self,
         owner: &Owner,
-        embed: Option<&dyn Embed>,
-    ) -> Result<Arc<PgView>, &'static str> {
-        let opened = self.open(owner, embed).await;
+        models: &RecallModels,
+    ) -> Result<(Arc<PgView>, RecallModels), &'static str> {
+        let opened = self.open(owner, models.clone()).await;
         if opened.is_err() {
             // This session goes on without the index.
             let _ = self.gate.unlock();
@@ -134,27 +136,60 @@ impl RecallIndex {
     async fn open(
         &self,
         owner: &Owner,
-        embed: Option<&dyn Embed>,
-    ) -> Result<Arc<PgView>, &'static str> {
+        mut models: RecallModels,
+    ) -> Result<(Arc<PgView>, RecallModels), &'static str> {
         self.gate.try_lock_shared().map_err(|_| IN_USE)?;
         let stored = PgView::installed(&self.pool).await.map_err(unavailable)?;
-        let dims = match embed {
+        let dims = match &models.embed {
             Some(embed) => i32::try_from(embed.dims()).map_err(unavailable)?,
             None => stored.unwrap_or(WIDTH),
         };
         let view = self.view(dims).await.map_err(unavailable)?;
-        if let Some(embed) = embed {
-            let bind = || view.bind_embedding(owner, embed.name(), embed.dims());
-            // Vectors of two models cannot be compared. Start this owner over.
-            if bind().await.map_err(unavailable)? == EmbeddingSpace::RebuildRequired {
-                self.reset(owner, &view).await?;
-                if bind().await.map_err(unavailable)? == EmbeddingSpace::RebuildRequired {
-                    return Err(UNAVAILABLE);
+        if let Some(embed) = models.embed.clone() {
+            let bound = view.bind_embedding(owner, embed.name(), embed.dims());
+            if bound.await.map_err(unavailable)? == EmbeddingSpace::RebuildRequired {
+                let held = view.bound(owner).await.map_err(unavailable)?;
+                let remote = held.is_some_and(|space| space.dims != SHADOW_DIMS);
+                if remote && models.shadow.is_none() && embed.dims() == SHADOW_DIMS {
+                    // The service that made the main index is not in use now,
+                    // such as without its key. Its vectors wait for it.
+                    models.shadow = models.embed.take();
+                } else {
+                    // Vectors of two models cannot be compared. The texts stay,
+                    // and so do the vectors of a model that stands in from now on.
+                    let shadow = models.shadow.as_ref().map(|shadow| shadow.space());
+                    self.alone(view.replace_model(owner, embed.name(), shadow.as_ref()))
+                        .await?;
                 }
             }
         }
+        if let Some(shadow) = models.shadow.clone()
+            && let Err(cause) = self.stand_in(owner, &view, &*shadow).await
+        {
+            if models.embed.is_none() {
+                return Err(cause);
+            }
+            models.shadow = None;
+        }
         self.warm().await;
-        Ok(Arc::new(view))
+        Ok((Arc::new(view), models))
+    }
+
+    /// Make the shadow index ready for this model.
+    async fn stand_in(
+        &self,
+        owner: &Owner,
+        view: &PgView,
+        shadow: &dyn Embed,
+    ) -> Result<(), &'static str> {
+        let bound = view.bind_shadow(owner, shadow.name(), shadow.dims());
+        if bound.await.map_err(unavailable)? == EmbeddingSpace::Compatible {
+            return Ok(());
+        }
+        if shadow.dims() != SHADOW_DIMS {
+            return Err(UNAVAILABLE);
+        }
+        self.alone(view.replace_shadow(owner, shadow.name())).await
     }
 
     /// Connect now, outside the short time limit of the first lookup. A
@@ -170,14 +205,22 @@ impl RecallIndex {
     }
 
     async fn reset(&self, owner: &Owner, view: &PgView) -> Result<(), &'static str> {
+        self.alone(view.clear(owner)).await
+    }
+
+    /// Change the index while no other session uses it.
+    async fn alone(
+        &self,
+        change: impl Future<Output = Result<(), Unsure>>,
+    ) -> Result<(), &'static str> {
         if self.gate.try_lock().is_err() {
             // The failed attempt may have dropped the shared lock.
             let _ = self.gate.try_lock_shared();
             return Err(IN_USE);
         }
-        let cleared = view.clear(owner).await.map_err(unavailable);
+        let changed = change.await.map_err(unavailable);
         self.gate.try_lock_shared().map_err(|_| IN_USE)?;
-        cleared
+        changed
     }
 
     /// Bring the index up to date. It starts over if this folder no longer

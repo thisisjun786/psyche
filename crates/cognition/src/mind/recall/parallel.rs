@@ -49,7 +49,7 @@ pub(super) async fn compute<T: Send + 'static>(
 }
 
 /// Drive two futures at once and wait for the results of both.
-pub(super) async fn both<A: Future, B: Future>(a: A, b: B) -> (A::Output, B::Output) {
+pub(in crate::mind) async fn both<A: Future, B: Future>(a: A, b: B) -> (A::Output, B::Output) {
     let (mut a, mut b) = (std::pin::pin!(a), std::pin::pin!(b));
     let (mut first, mut second) = (None, None);
     poll_fn(|cx| {
@@ -69,6 +69,34 @@ pub(super) async fn both<A: Future, B: Future>(a: A, b: B) -> (A::Output, B::Out
                 (first, second) = rest;
                 Poll::Pending
             }
+        }
+    })
+    .await
+}
+
+/// The answer of `main`, or that of `spare` once `main` ends without one. Both
+/// run from the start, so a main port that fails late costs no extra time.
+pub(in crate::mind) async fn or_spare<A, B>(
+    main: impl Future<Output = Option<A>>,
+    spare: impl Future<Output = Option<B>>,
+) -> Result<A, Option<B>> {
+    let (mut main, mut spare) = (std::pin::pin!(main), std::pin::pin!(spare));
+    let (mut failed, mut ready) = (false, None);
+    poll_fn(|cx| {
+        if !failed && let Poll::Ready(answer) = main.as_mut().poll(cx) {
+            match answer {
+                Some(answer) => return Poll::Ready(Ok(answer)),
+                None => failed = true,
+            }
+        }
+        if ready.is_none()
+            && let Poll::Ready(answer) = spare.as_mut().poll(cx)
+        {
+            ready = Some(answer);
+        }
+        match ready.take_if(|_| failed) {
+            Some(answer) => Poll::Ready(Err(answer)),
+            None => Poll::Pending,
         }
     })
     .await

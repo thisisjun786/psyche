@@ -2,7 +2,7 @@
 use deadpool_postgres::{Manager, Pool};
 use psys_cognition::mind::{
     claim::{Moment, Ref},
-    ports::{Inspection, Mark, View, Walk},
+    ports::{Batch, Inspection, Mark, Said, View, Walk},
 };
 use psys_outlets::Owner;
 use psys_recall_pg::PgView;
@@ -55,6 +55,100 @@ async fn earlier_documents_are_traversable_without_replay() {
             .unwrap();
     }
     asking_during_the_rename_finds_the_view(&pool, &migrations).await;
+    vectors_outlive_the_shadow_upgrade(&pool, &migrations).await;
+    an_older_pgvector_still_gets_a_shadow(&pool).await;
+}
+
+/// pgvector before 0.7 has no `halfvec`. The shadow then takes full numbers, and
+/// goes on with them after an update of the extension.
+async fn an_older_pgvector_still_gets_a_shadow(pool: &Pool) {
+    let db = pool.get().await.unwrap();
+    let rename = async |from: &str, to: &str| {
+        let sql = format!("ALTER TYPE public.{from} RENAME TO {to}");
+        db.batch_execute(&sql).await.unwrap();
+    };
+    rename("halfvec", "not_yet").await;
+    let owner = Owner::new("p", "older-extension", "a").unwrap();
+    let mut asked = vec![0.; 384];
+    asked[3] = 1.;
+    let mut line = Batch::default();
+    let said = Said {
+        source: Ref {
+            id: "one".into(),
+            revision: 1,
+        },
+        of: None,
+        utc_offset_min: None,
+        session: "s".into(),
+        place: 1,
+        speaker: "A".into(),
+        person: false,
+        at: Moment(1),
+        text: "word".into(),
+    };
+    line.said.push((said, vec![]));
+    line.upto.record = 1;
+    for updated in [false, true] {
+        if updated {
+            rename("not_yet", "halfvec").await;
+        }
+        let view = PgView::new(pool.clone(), 2).await.unwrap();
+        view.apply(&owner, &line).await.unwrap();
+        let gaps = view.missing_shadow(&owner, None, 9).await.unwrap();
+        assert_eq!(gaps.len(), usize::from(!updated));
+        let filled: Vec<_> = gaps.into_iter().map(|gap| (gap, asked.clone())).collect();
+        let filled = view.fill_shadow(&owner, line.upto, &filled).await;
+        assert!(filled.unwrap());
+        let hits = view.by_shadow(&owner, &asked, Default::default(), 9).await;
+        assert_eq!(hits.unwrap().len(), 1);
+    }
+}
+
+/// The version before the shadow index, with vectors and a withdrawn line in it.
+/// The upgrade keeps every row and vector, and lists what the shadow lacks.
+async fn vectors_outlive_the_shadow_upgrade(pool: &Pool, migrations: &[&str]) {
+    let db = pool.get().await.unwrap();
+    for sql in migrations {
+        db.batch_execute(&sql.replace("@vector@", "public"))
+            .await
+            .unwrap();
+    }
+    db.batch_execute("INSERT INTO psyche_recall.config(dims) VALUES(2)")
+        .await
+        .unwrap();
+    for sql in [
+        include_str!("../../storage/migrations/recall/013_atropos.sql"),
+        include_str!("../../storage/migrations/recall/014_owner_width.sql"),
+        r#"INSERT INTO psyche_atropos.marks(owner,record,withdrawal,embedding_model,embedding_dims)
+           VALUES('["p","filled","a"]',0,1,'service',2);
+           INSERT INTO psyche_atropos.docs(owner,ref,body,known,uttered,names,evidence,parents,words,embedding)
+           SELECT '["p","filled","a"]',source,
+                  jsonb_build_object('source',source,'speaker','A','at',1,'place',n,'session','s','text','word'),
+                  1,1,'{}','{}','{}','word','[1,0]'
+           FROM generate_series(1,3) n,
+                LATERAL (SELECT jsonb_build_object('id','line-'||n,'revision',1) AS source) s;
+           UPDATE psyche_atropos.docs SET fallen=true WHERE ref->>'id'='line-3';"#,
+    ] {
+        db.batch_execute(sql).await.unwrap();
+    }
+    let rows = "SELECT string_agg((to_jsonb(d)-'shadowed')::text,E'\n' ORDER BY ref)
+        FROM psyche_atropos.docs d";
+    let before: String = db.query_one(rows, &[]).await.unwrap().get(0);
+    let owner = Owner::new("p", "filled", "a").unwrap();
+    for _ in 0..2 {
+        let view = PgView::new(pool.clone(), 2).await.unwrap();
+        let after: String = db.query_one(rows, &[]).await.unwrap().get(0);
+        assert_eq!(after, before);
+        assert_eq!(view.bound(&owner).await.unwrap().unwrap().name, "service");
+        let hits = view.by_meaning(&owner, &[1., 0.], Default::default(), 9);
+        assert_eq!(hits.await.unwrap().len(), 2);
+        assert!(view.missing(&owner, None, 9).await.unwrap().is_empty());
+        let gaps = view.missing_shadow(&owner, None, 9).await.unwrap();
+        assert_eq!(gaps.len(), 2);
+    }
+    db.batch_execute("DROP SCHEMA psyche_atropos CASCADE")
+        .await
+        .unwrap();
 }
 
 /// A caller that asks during the rename learns of the view. `None` would tell it

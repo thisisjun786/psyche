@@ -398,6 +398,38 @@ pub trait View: Send + Sync {
     ) -> BoxFuture<'a, Result<bool, Unsure>> {
         Box::pin(async { Err(Unsure("read only".into())) })
     }
+    /// Bind the owner's shadow index, or verify its model. The shadow holds a
+    /// second vector per item, of a model that runs on this computer, and serves
+    /// only while the main model gives no answer. Its model and its gaps are
+    /// tracked apart from those of the main index. `RebuildRequired` means that
+    /// it cannot serve this model, also for a view that has no shadow.
+    fn bind_shadow<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _name: &'a str,
+        _dims: usize,
+    ) -> BoxFuture<'a, Result<EmbeddingSpace, Unsure>> {
+        Box::pin(async { Ok(EmbeddingSpace::RebuildRequired) })
+    }
+    /// Like [`View::missing`], for the shadow index.
+    fn missing_shadow<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _after: Option<&'a Item>,
+        _limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Item>, Unsure>> {
+        Box::pin(async { Err(Unsure("no shadow index".into())) })
+    }
+    /// Fill missing shadow vectors under the apply lock. What has fallen stays
+    /// out. False means the mark changed: resync before retrying.
+    fn fill_shadow<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _expected: Mark,
+        _vectors: &'a [(Item, Vec<f32>)],
+    ) -> BoxFuture<'a, Result<bool, Unsure>> {
+        Box::pin(async { Err(Unsure("no shadow index".into())) })
+    }
     /// Forget everything derived for this owner. The next `apply` starts from zero.
     fn clear<'a>(&'a self, owner: &'a Owner) -> BoxFuture<'a, Result<(), Unsure>>;
 
@@ -408,6 +440,17 @@ pub trait View: Send + Sync {
         scope: Scope,
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<Hit>, Unsure>>;
+    /// Like [`View::by_meaning`], with a question vector of the shadow's model.
+    /// Scores of the two indexes are never comparable.
+    fn by_shadow<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _vector: &'a [f32],
+        _scope: Scope,
+        _limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<Hit>, Unsure>> {
+        Box::pin(async { Err(Unsure("no shadow index".into())) })
+    }
     fn by_words<'a>(
         &'a self,
         owner: &'a Owner,

@@ -111,6 +111,7 @@ fn scripted_host() {
     };
     let app = app.with_recall_models(RecallModels {
         embed,
+        shadow: None,
         judge: models.contains("judge").then(|| Arc::new(Scripted) as _),
     });
     let exit = program::execute(

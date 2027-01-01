@@ -20,6 +20,8 @@ mod peers;
 mod period;
 #[path = "view/recovery.rs"]
 pub mod recovery;
+#[path = "view/shadow.rs"]
+mod shadow;
 #[path = "view/widths.rs"]
 mod widths;
 

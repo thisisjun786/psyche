@@ -27,7 +27,8 @@ const JUDGE: &str = "PSYCHE_JUDGE_MODEL";
 #[derive(Debug, PartialEq, Eq)]
 enum Source {
     Off,
-    /// A provider that the host has already opened.
+    /// A provider that the host has already opened. The local default stands in
+    /// for it if its files are here. Nothing is said if they are not.
     Remote,
     /// An ID in the catalog of `psys-embed`.
     Local(String),
@@ -116,6 +117,9 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
 #[derive(Clone, Default)]
 pub struct RecallModels {
     pub embed: Option<Arc<dyn Embed>>,
+    /// A model of this computer that answers while `embed` does not. It keeps
+    /// an index of its own, for which PostgreSQL takes vectors of 384 numbers.
+    pub shadow: Option<Arc<dyn Embed>>,
     pub judge: Option<Arc<dyn Judge>>,
 }
 
@@ -123,6 +127,9 @@ impl RecallModels {
     pub(crate) fn attach(&self, mut engine: Mind) -> Mind {
         if let Some(embed) = &self.embed {
             engine = engine.with_embed(embed.clone());
+        }
+        if let Some(shadow) = &self.shadow {
+            engine = engine.with_shadow(shadow.clone());
         }
         if let Some(judge) = &self.judge {
             engine = engine.with_judge(judge.clone());
@@ -132,21 +139,29 @@ impl RecallModels {
 
     /// The same engine for background work, which must end when `stop` does.
     pub(crate) fn stopping(&self, engine: Mind, stop: Cancel) -> Mind {
-        match self.embed.clone() {
-            Some(model) => engine.with_embed(Arc::new(Stopping { model, stop })),
-            None => engine,
-        }
+        let wrap = |model: &Option<Arc<dyn Embed>>| {
+            let (model, stop) = (model.clone()?, stop.clone());
+            Some(Arc::new(Stopping { model, stop }) as Arc<dyn Embed>)
+        };
+        let models = Self {
+            embed: wrap(&self.embed),
+            shadow: wrap(&self.shadow),
+            judge: None,
+        };
+        models.attach(engine)
     }
 
     /// The models this process selected. Each is loaded once and shared by
     /// all its sessions. A missing or damaged model is reported and left out.
-    /// `remote` takes the place of the local embedding model.
+    /// `remote` takes the place of the local embedding model, which then stands
+    /// in for it.
     ///
     /// # Errors
     /// Fails on a setting that names no supported model.
     pub(crate) fn local(judge: bool, remote: Option<Arc<dyn Embed>>) -> Result<Self, Failure> {
         static LOADED: Mutex<RecallModels> = Mutex::new(RecallModels {
             embed: None,
+            shadow: None,
             judge: None,
         });
         let mut settings = Settings::read(|name| env::var_os(name))?;
@@ -161,8 +176,14 @@ impl RecallModels {
         if let Some(notice) = notice {
             eprintln!("psyche: {notice}");
         }
+        let local = loaded.embed.clone();
+        let (embed, shadow) = match remote {
+            Some(remote) => (Some(remote), local),
+            None => (local, None),
+        };
         Ok(Self {
-            embed: remote.or_else(|| loaded.embed.clone()),
+            embed,
+            shadow,
             judge: loaded.judge.clone().filter(|_| judge),
         })
     }
@@ -181,6 +202,11 @@ impl RecallModels {
             {
                 self.embed = Some(Arc::new(previous));
             }
+        }
+        if let (None, Source::Remote, Some(cache)) = (&self.embed, &settings.embed, &settings.cache)
+            && let Ok(local) = LocalEmbed::open(cache, DEFAULT_EMBED)
+        {
+            self.embed = Some(Arc::new(local));
         }
         if let (None, Source::Local(id)) = (&self.judge, &settings.judge) {
             self.judge = opened(JUDGE, settings, &mut failed, |cache| {

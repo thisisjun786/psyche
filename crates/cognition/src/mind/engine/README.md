@@ -277,11 +277,21 @@ and only then sends the comparison. The result never writes a verdict.
 Live recall does not call it. A host calls it for the pair it wants to show
 or review, with a query bound to the same snapshot.
 
+## Search by meaning without the main model
+
+`Engine::with_shadow` adds a model that runs on this computer. `follow` keeps a
+second index for it in the same view, beside the main one and with its own gaps,
+which `Followed::missing_shadow` counts. A question goes to both models at once. If
+the main one answers, only its index is searched. If it fails, is late, has another
+space than the view, or is not set, only the shadow is. The two never rank
+together. `Engine::path_counts().shadow_searches` counts the questions that the
+shadow answered. Withdrawing a memory removes it from both indexes in one step.
+
 ## Recover from an embedding model change
 
 `Heard` and `Opening` still index new text when the configured model name
 or dimension differs, or the view contains vectors of unknown origin.
-Neither plug embeds a question or stored text in that case. Word, time
+Neither plug asks that model for a vector in that case. Word, time
 and link recall remain available. `Engine::path_counts().embedding_mismatch`
 counts affected note attempts across engine clones. Storage errors still
 propagate. Background `follow` returns an error after indexing the text

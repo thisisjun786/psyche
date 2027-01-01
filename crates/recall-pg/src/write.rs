@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{
-    Batch, JournalDelta, Mark, Owner, PgView, Ref, Row, Said, Unsure, number, peers, unsure,
+    Batch, Item, JournalDelta, Mark, Owner, PgView, Ref, Row, Said, Unsure, number, peers, unsure,
 };
 use deadpool_postgres::Transaction;
 use psys_outlets::past::Of;
@@ -30,6 +30,13 @@ pub(super) fn line(l: &Said) -> Value {
 
 pub(super) fn record(seq: u64) -> Value {
     json!({"id":format!("record:{seq}"),"revision":1})
+}
+
+pub(super) fn reference(item: &Item) -> Value {
+    match item {
+        Item::Claim(n) => record(*n),
+        Item::Said(r) => json!(r),
+    }
 }
 
 pub(super) fn mark(row: &Row) -> Result<Mark, Unsure> {
@@ -130,7 +137,7 @@ impl PgView {
             self.settle_width(&tx, &owner).await?;
         }
         tx.execute(
-            &*include_str!("insert.sql").replace("@vector@", &self.vector_schema),
+            &*self.qualified(include_str!("insert.sql")),
             &[&owner, &docs, &vectors, &self.dims],
         )
         .await

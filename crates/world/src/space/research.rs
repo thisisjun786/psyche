@@ -116,11 +116,11 @@ impl Research {
         let begun = |looked: &Looked| looked.begun.filter(|at| at.0 + DAY > now.0);
         let today: Vec<_> = shelf.looked.values().filter_map(begun).collect();
         let mut left = self.plan.per_day.saturating_sub(today.len());
-        let mut open: Vec<_> = shelf.pinned.values().collect();
+        let mut open: Vec<_> = shelf.newest().collect();
         open.sort_by_key(|pinned| pinned.seq);
         for pinned in open {
             let question = pinned.grasp.as_ref().and_then(|(_, g)| g.research.as_ref());
-            let Some(question) = question.filter(|_| shelf.newest(pinned)) else {
+            let Some(question) = question else {
                 continue;
             };
             let id = || pinned.id.clone();
@@ -329,6 +329,8 @@ impl Research {
             Ok(Committed::Already(_) | Committed::Refused(Refusal::Withdrawn)) => {
                 Ok(Noted::Settled)
             }
+            // This one took too long, and somebody else is at it.
+            Ok(Committed::Refused(Refusal::NotHeld)) => Ok(Noted::Busy),
             Ok(Committed::Refused(why)) => Err(WorkerError(format!("refused: {why:?}"))),
             Err(error) => Err(unsure(error)),
         }

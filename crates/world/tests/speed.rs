@@ -19,12 +19,13 @@ use psys_world::{
     space::{
         Attached, Evidence, Kernel, Matter, Observer, Protocol, Reality, Room, Sight, Space,
         Surroundings,
+        board::{Board, Materials, Original, Versions},
     },
 };
 use serde_json::json;
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
     time::Instant,
@@ -222,6 +223,63 @@ fn plan(seat: &Seat, days: u64) -> World {
     World::new(schedule, Arc::new(seat.clone()), "scripted".into())
 }
 
+/// A folder of documents with nothing to see but their versions.
+struct Folder(Mutex<Versions>);
+impl Materials for Folder {
+    fn versions(&self, _: At) -> BoxFuture<'_, Result<Option<Versions>, WorkerError>> {
+        let all = self.0.lock().unwrap().clone();
+        Box::pin(std::future::ready(Ok(Some(all))))
+    }
+    fn open<'a>(
+        &'a self,
+        id: &'a str,
+        version: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Original>, WorkerError>> {
+        let original = Original {
+            address: format!("docs/{id}.md"),
+            title: id.into(),
+            text: format!("{id} says {version}. The fee is due in May."),
+            at: NOW,
+        };
+        Box::pin(std::future::ready(Ok(Some(original))))
+    }
+}
+
+/// A board on which every document changed once and was read.
+fn board(seat: &Seat, documents: u64) -> (Board, Arc<Folder>) {
+    let id = |n: u64| format!("doc-{n}");
+    let space = Space::new("lab", Reality::Real, Protocol::Observe).unwrap();
+    let all = (0..documents).map(|n| (id(n), "v0".into())).collect();
+    let folder = Arc::new(Folder(Mutex::new(all)));
+    let still = Arc::new(Weather(AtomicU64::new(0)));
+    let shared = Arc::new(seat.clone());
+    let watch = Observer::new(space.clone(), owner(), shared.clone(), still).unwrap();
+    let profile = CallProfile::new("scripted", "low");
+    let board = Board::new(space, owner(), shared, watch, folder.clone(), profile).unwrap();
+    let board = board.with_per_day(usize::MAX);
+    settle(seat, &board);
+    for n in 0..documents {
+        folder.0.lock().unwrap().insert(id(n), "v1".into());
+    }
+    settle(seat, &board);
+    (board, folder)
+}
+
+fn settle(seat: &Seat, board: &Board) -> u32 {
+    let quote = "The fee is due in May.";
+    let grasp = json!({"topic":"Fees","gist":"When the fee is due.","research":null,
+        "facts":[{"quote":quote,"replaces":null}]})
+    .to_string();
+    let mut steps = 0;
+    while !matches!(
+        step(seat, board, &owner(), NOW, &mut |_| grasp.clone()),
+        Moved::Quiet
+    ) {
+        steps += 1;
+    }
+    steps
+}
+
 fn started(engines: &[&str]) -> Seat {
     let seat = Seat::default();
     for engine in engines {
@@ -257,6 +315,28 @@ fn a_wake_with_a_long_past() {
                 around.0.fetch_add(1, Ordering::Relaxed);
                 assert!(matches!(take(&seat, space), Moved::Ready(_)));
             }
+        });
+    }
+
+    for documents in [500, 2000] {
+        let seat = started(&["space/lab"]);
+        let start = Instant::now();
+        let (board, folder) = board(&seat, documents);
+        let ms = start.elapsed().as_millis();
+        println!(
+            "{}",
+            json!({"case":format!("board_all_changed/{documents}"),"ms":ms})
+        );
+        time(&format!("board_quiet/{documents}"), 100, 1, &seat, || {
+            quiet(&seat, &board);
+        });
+        let mut round = 1;
+        let name = format!("board_change/{documents}");
+        time(&name, 20, 1, &seat, || {
+            round += 1;
+            let version = format!("v{round}");
+            folder.0.lock().unwrap().insert("doc-7".into(), version);
+            assert_eq!(settle(&seat, &board), 2);
         });
     }
 

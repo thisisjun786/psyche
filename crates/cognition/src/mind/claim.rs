@@ -56,6 +56,19 @@ pub struct Ref {
     pub revision: u64,
 }
 
+/// The record with this number in the seat.
+pub(super) fn record(seq: u64) -> Ref {
+    Ref {
+        id: format!("record:{seq}"),
+        revision: 1,
+    }
+}
+
+/// The number of a record. `None` for a source outside of the seat.
+pub(super) fn number(id: &str) -> Option<u64> {
+    id.strip_prefix("record:")?.parse().ok()
+}
+
 impl From<&SourceRef> for Ref {
     fn from(s: &SourceRef) -> Self {
         Self {

@@ -6,7 +6,7 @@
 //! When an original changes, the earlier words stay with the time they held. When it is
 //! withdrawn, everything here that came from it falls in the same way as for a spoken line.
 use super::{
-    claim::{Claim, Kind, Moment, Quote, Ref, Span, Standing, Verdict, Why},
+    claim::{Claim, Kind, Moment, Quote, Ref, Span, Standing, Verdict, Why, number, record},
     engine::{NAME, kind},
 };
 use psys_outlets::{
@@ -68,76 +68,135 @@ struct Kept {
     words: String,
 }
 
-#[derive(Clone)]
-struct Said {
-    seq: u64,
-    root: String,
-    text: String,
+/// A record that says something about an original.
+enum Told {
+    Kept(Kept),
+    Claim(Claim),
+    Verdict(Verdict),
+}
+
+impl Told {
+    fn read(row: &Record) -> Result<Option<Self>, Unsure> {
+        let text = &row.proposal.body.0;
+        let (kind, key) = (row.proposal.kind.as_str(), &row.key.0);
+        let told = if kind == ORIGINAL {
+            serde_json::from_str(text).map(Self::Kept)
+        } else if kind == kind::CLAIM && key.starts_with("form/external/") {
+            serde_json::from_str(text).map(Self::Claim)
+        } else if kind == kind::VERDICT && key.starts_with("external/") {
+            serde_json::from_str(text).map(Self::Verdict)
+        } else {
+            return Ok(None);
+        };
+        told.map(Some)
+            .map_err(|_| Unsure(format!("record {}: unreadable", row.seq)))
+    }
+}
+
+/// What came since a look.
+#[derive(Default)]
+struct News {
+    done: Vec<String>,
+    told: Vec<(u64, String, Told)>,
+    gone: HashSet<u64>,
 }
 
 #[derive(Clone, Default)]
 struct State {
+    /// How far each list of the seat was read.
     record: u64,
     receipt: u64,
     fallen: u64,
     done: HashSet<String>,
-    kept: BTreeMap<String, Kept>,
-    /// In the order they were written.
-    said: Vec<Said>,
+    /// By the version, with the number of each record. The last one counts.
+    kept: BTreeMap<String, Vec<(u64, Kept)>>,
+    /// The claims with the same words from the same original, in the order they were written.
+    said: HashMap<String, HashMap<String, Vec<u64>>>,
     /// The records of each step that holds claims.
     written: HashMap<String, Vec<(u64, Claim)>>,
-    /// The claims whose place was taken, by the verdict that says so.
-    replaced: BTreeMap<u64, (u64, Verdict)>,
-    records: HashSet<u64>,
+    /// The claims whose place was taken, with each verdict that says so.
+    replaced: HashMap<u64, BTreeMap<u64, Verdict>>,
     /// Which space wrote each claim, and since when it holds.
     seen: HashMap<u64, (String, Moment)>,
 }
 
 impl State {
-    fn add(&mut self, row: Record) -> Result<(), Unsure> {
-        self.record = row.seq;
-        let broken = |_| Unsure(format!("record {}: unreadable", row.seq));
-        if row.proposal.kind == ORIGINAL {
-            let kept: Kept = serde_json::from_str(&row.proposal.body.0).map_err(broken)?;
-            self.records.insert(row.seq);
-            self.kept.insert(kept.source.id.clone(), kept);
-        } else if row.proposal.kind == kind::CLAIM && row.key.0.starts_with("form/external/") {
-            let claim: Claim = serde_json::from_str(&row.proposal.body.0).map_err(broken)?;
-            self.records.insert(row.seq);
-            let own = claim
-                .evidence
-                .first()
-                .and_then(|q| self.kept.get(&q.line.id));
-            if let Some(kept) = own {
-                self.said.push(Said {
-                    seq: row.seq,
-                    root: kept.root.id.clone(),
-                    text: claim.text.clone(),
-                });
+    fn take(&mut self, news: News) {
+        self.done.extend(news.done);
+        for (seq, key, told) in news.told {
+            self.add(seq, key, told);
+        }
+        if news.gone.is_empty() {
+            return;
+        }
+        let stands = |seq: &u64| !news.gone.contains(seq);
+        self.kept.retain(|_, rows| {
+            rows.retain(|(seq, _)| stands(seq));
+            !rows.is_empty()
+        });
+        for said in self.said.values_mut() {
+            said.retain(|_, seqs| {
+                seqs.retain(stands);
+                !seqs.is_empty()
+            });
+        }
+        for written in self.written.values_mut() {
+            written.retain(|(seq, _)| stands(seq));
+        }
+        self.replaced.retain(|_, verdicts| {
+            verdicts.retain(|seq, _| stands(seq));
+            !verdicts.is_empty()
+        });
+    }
+
+    fn add(&mut self, seq: u64, key: String, told: Told) {
+        match told {
+            Told::Kept(kept) => {
+                let rows = self.kept.entry(kept.source.id.clone()).or_default();
+                rows.push((seq, kept));
             }
-            if let Some(from) = claim.held.from {
-                self.seen.insert(row.seq, (space_of(&row.key.0), from));
+            Told::Claim(claim) => {
+                let line = claim.evidence.first().map(|quote| quote.line.id.as_str());
+                if let Some(kept) = line.and_then(|line| self.original(line)) {
+                    let root = kept.root.id.clone();
+                    let said = self.said.entry(root).or_default();
+                    said.entry(claim.text.clone()).or_default().push(seq);
+                }
+                if let Some(from) = claim.held.from {
+                    self.seen.insert(seq, (space_of(&key), from));
+                }
+                self.written.entry(key).or_default().push((seq, claim));
             }
-            let written = self.written.entry(row.key.0).or_default();
-            written.push((row.seq, claim));
-        } else if row.proposal.kind == kind::VERDICT && row.key.0.starts_with("external/") {
-            let verdict: Verdict = serde_json::from_str(&row.proposal.body.0).map_err(broken)?;
-            let earlier = verdict.earlier.id.strip_prefix("record:");
-            if let Some(earlier) = earlier.and_then(|seq| seq.parse().ok()) {
-                self.records.insert(row.seq);
-                self.replaced.insert(row.seq, (earlier, verdict));
+            Told::Verdict(verdict) => {
+                if let Some(earlier) = number(&verdict.earlier.id) {
+                    let verdicts = self.replaced.entry(earlier).or_default();
+                    verdicts.insert(seq, verdict);
+                }
             }
         }
-        Ok(())
+    }
+
+    fn original(&self, line: &str) -> Option<&Kept> {
+        self.kept.get(line)?.last().map(|(_, kept)| kept)
+    }
+
+    fn originals(&self) -> impl Iterator<Item = &Kept> {
+        self.kept
+            .values()
+            .flat_map(|rows| rows.last())
+            .map(|(_, kept)| kept)
+    }
+
+    fn said(&self, root: &str, text: &str) -> &[u64] {
+        let said = self.said.get(root).and_then(|said| said.get(text));
+        said.map_or(&[], Vec::as_slice)
     }
 
     /// The claims with these words that came from this original and still hold. There is more
     /// than one if several spaces watch it.
-    fn standing<'a>(&'a self, root: &'a str, text: &'a str) -> impl Iterator<Item = u64> + 'a {
-        let said = self.said.iter();
-        let same = said.filter(move |said| said.root == root && said.text == text);
-        let holds = |seq: &u64| !self.replaced.values().any(|(gone, _)| gone == seq);
-        same.map(|said| said.seq).filter(holds)
+    fn standing(&self, root: &str, text: &str) -> impl Iterator<Item = u64> {
+        let said = self.said(root, text).iter().copied();
+        said.filter(|seq| !self.replaced.contains_key(seq))
     }
 
     /// Since when this claim holds, if another space took it from a later version than this one.
@@ -151,18 +210,20 @@ impl State {
     /// What a faster space already saw in the place of these words. This slower one then tells
     /// history and not what holds now.
     fn overtaken(&self, version: &Version, own: u64, texts: &[&str]) -> Option<Verdict> {
-        let said = self.said.iter().filter(|said| {
-            said.seq != own && said.root == version.root.id && texts.contains(&&*said.text)
-        });
-        let said: Vec<_> = said.map(|said| said.seq).collect();
-        let replaced = self
-            .replaced
-            .values()
-            .filter(|(gone, _)| said.contains(gone));
-        let replaced = replaced.filter_map(|(_, verdict)| {
-            let later = verdict.later.id.strip_prefix("record:")?.parse().ok()?;
-            Some((later, verdict.standing))
-        });
+        let said = texts
+            .iter()
+            .flat_map(|text| self.said(&version.root.id, text));
+        let mut said: Vec<_> = said.copied().filter(|seq| *seq != own).collect();
+        said.sort_unstable();
+        let replaced = said
+            .iter()
+            .filter_map(|seq| self.replaced.get(seq))
+            .flatten();
+        let mut replaced: Vec<_> = replaced.collect();
+        replaced.sort_unstable_by_key(|(seq, _)| **seq);
+        let replaced = replaced.into_iter();
+        let replaced = replaced
+            .filter_map(|(_, verdict)| Some((number(&verdict.later.id)?, verdict.standing)));
         let same = said
             .iter()
             .map(|seq| (*seq, Standing::Replaces(Why::Changed)));
@@ -185,14 +246,8 @@ impl State {
 /// Writes memories of originals, and lends their words to the engine as a past.
 pub struct Originals {
     seat: Arc<dyn Commit>,
-    states: Mutex<HashMap<Owner, State>>,
-}
-
-fn record(seq: u64) -> Ref {
-    Ref {
-        id: format!("record:{seq}"),
-        revision: 1,
-    }
+    /// Shared with whoever looks at it, so that a look at many memories copies none.
+    states: Mutex<HashMap<Owner, Arc<State>>>,
 }
 
 fn escaped(id: &str) -> String {
@@ -236,64 +291,57 @@ impl Originals {
     }
 
     /// What stands now. Only what came since the last look is read.
-    async fn state(&self, owner: &Owner) -> Result<State, Unsure> {
-        let held = |states: &Mutex<HashMap<Owner, State>>| {
-            let states = states.lock().unwrap_or_else(PoisonError::into_inner);
-            states.get(owner).cloned().unwrap_or_default()
-        };
-        let mut state = held(&self.states);
+    async fn state(&self, owner: &Owner) -> Result<Arc<State>, Unsure> {
+        let states = || self.states.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = states().entry(owner.clone()).or_default().clone();
+        let (mut receipt, mut record, mut fallen) = (held.receipt, held.record, held.fallen);
+        let mut news = News::default();
         loop {
-            let page = self.seat.done(NAME, owner, state.receipt, PAGE).await?;
+            let page = self.seat.done(NAME, owner, receipt, PAGE).await?;
             let Some((last, _)) = page.last() else { break };
-            state.receipt = *last;
+            receipt = *last;
             let ours =
                 |key: &String| key.starts_with("form/external/") || key.starts_with("external/");
             let keys = page.into_iter().map(|(_, key)| key.0);
-            state.done.extend(keys.filter(ours));
+            news.done.extend(keys.filter(ours));
         }
         loop {
-            let page = self.seat.read(NAME, owner, state.record, PAGE).await?;
-            if page.is_empty() {
-                break;
-            }
+            let page = self.seat.read(NAME, owner, record, PAGE).await?;
+            let Some(last) = page.last() else { break };
+            record = last.seq;
             for row in page {
-                state.add(row)?;
-            }
-        }
-        // Looked at last, so that one that fell during the read counts too.
-        let mut gone = HashSet::new();
-        loop {
-            let page = self.seat.fallen_since(state.fallen, PAGE).await?;
-            let Some((last, _)) = page.last() else { break };
-            state.fallen = *last;
-            gone.extend(page.iter().filter_map(|(_, source)| {
-                let seq = source.id.strip_prefix("record:")?;
-                seq.parse::<u64>().ok()
-            }));
-        }
-        if gone.iter().any(|seq| state.records.contains(seq)) {
-            state.kept.clear();
-            state.said.retain(|said| !gone.contains(&said.seq));
-            for written in state.written.values_mut() {
-                written.retain(|(seq, _)| !gone.contains(seq));
-            }
-            state.replaced.retain(|seq, _| !gone.contains(seq));
-            state.records.retain(|seq| !gone.contains(seq));
-            // The lines are few. Read them again rather than guess which are left.
-            let records = state.records.iter().copied().collect::<Vec<_>>();
-            for seq in records {
-                let rows = self.seat.read(NAME, owner, seq - 1, 1).await?;
-                let row = rows.into_iter().find(|row| row.seq == seq);
-                if let Some(row) = row.filter(|row| row.proposal.kind == ORIGINAL) {
-                    let kept: Kept = serde_json::from_str(&row.proposal.body.0)
-                        .map_err(|_| Unsure(format!("record {seq}: unreadable")))?;
-                    state.kept.insert(kept.source.id.clone(), kept);
+                if let Some(told) = Told::read(&row)? {
+                    news.told.push((row.seq, row.key.0, told));
                 }
             }
         }
-        let mut states = self.states.lock().unwrap_or_else(PoisonError::into_inner);
-        states.insert(owner.clone(), state.clone());
-        Ok(state)
+        // Looked at last, so that one that fell during the read counts too.
+        loop {
+            let page = self.seat.fallen_since(fallen, PAGE).await?;
+            let Some((last, _)) = page.last() else { break };
+            fallen = *last;
+            let gone = page.iter().filter_map(|(_, source)| number(&source.id));
+            news.gone.extend(gone);
+        }
+        if (receipt, record, fallen) == (held.receipt, held.record, held.fallen) {
+            return Ok(held);
+        }
+        let mut states = states();
+        let slot = states.entry(owner.clone()).or_default();
+        // Nobody but this look has the state then, and nothing is copied. Somebody else who
+        // looked meanwhile may have gone further, and then this look is for its caller alone.
+        let mut own = held;
+        let first = Arc::ptr_eq(slot, &own);
+        if first {
+            *slot = Arc::default();
+        }
+        let next = Arc::make_mut(&mut own);
+        (next.receipt, next.record, next.fallen) = (receipt, record, fallen);
+        next.take(news);
+        if first {
+            slot.clone_from(&own);
+        }
+        Ok(own)
     }
 
     /// Remembers what one version of an original says. Hand versions of one original in the
@@ -309,7 +357,8 @@ impl Originals {
         loop {
             let state = self.state(owner).await?;
             if state.done.contains(&links) {
-                return Ok(state.kept.contains_key(&version.source.id) || version.facts.is_empty());
+                let kept = state.original(&version.source.id).is_some();
+                return Ok(kept || version.facts.is_empty());
             }
             let (key, basis, proposals) = if state.done.contains(&words) {
                 let (basis, proposals) = Self::link(&state, version, &words, now)?;
@@ -514,7 +563,7 @@ impl Originals {
     /// The seat could not be read.
     pub async fn workspace(&self, owner: &Owner, line: &str) -> Result<Option<String>, Unsure> {
         let state = self.state(owner).await?;
-        Ok(state.kept.get(line).map(|kept| kept.workspace.clone()))
+        Ok(state.original(line).map(|kept| kept.workspace.clone()))
     }
 
     fn stretch(kept: &Kept) -> Stretch {
@@ -550,7 +599,7 @@ impl Past for WithOriginals {
         Box::pin(async move {
             let mut all = self.talks.ended(owner).await?;
             let state = self.originals.state(owner).await?;
-            let kept = state.kept.values();
+            let kept = state.originals();
             all.extend(kept.map(|kept| (SourceRef::from(&kept.source), At(kept.at))));
             all.sort_by_key(|(_, at)| *at);
             Ok(all)
@@ -564,7 +613,7 @@ impl Past for WithOriginals {
     ) -> BoxFuture<'a, Result<Option<Stretch>, Unsure>> {
         Box::pin(async move {
             let state = self.originals.state(owner).await?;
-            match state.kept.get(&source.id) {
+            match state.original(&source.id) {
                 Some(kept) => Ok(Some(Originals::stretch(kept)).filter(|s| s.source == *source)),
                 None => self.talks.stretch(owner, source).await,
             }
@@ -613,7 +662,7 @@ impl WithOriginals {
         let state = self.originals.state(owner).await?;
         let (mut own, mut rest) = (vec![], vec![]);
         for source in sources {
-            match state.kept.get(&source.id) {
+            match state.original(&source.id) {
                 Some(kept) => own.extend(
                     Some(Originals::stretch(kept)).filter(|stretch| stretch.source == *source),
                 ),

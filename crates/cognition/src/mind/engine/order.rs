@@ -7,7 +7,7 @@ use super::{
     ledger::{Ledger, parts},
 };
 use crate::mind::{
-    claim::{Claim, Ref, Verdict},
+    claim::{Claim, Ref, Verdict, number},
     ports::Item,
     thought::{Material, Offer},
 };
@@ -95,9 +95,7 @@ impl Numbers {
     }
 
     fn reference(&self, r: &mut Ref) {
-        if let Some(n) =
-            r.id.strip_prefix("record:")
-                .and_then(|s| s.parse::<u64>().ok())
+        if let Some(n) = number(&r.id)
             && let Some(mapped) = self.0.get(&n)
         {
             r.id = format!("record:{mapped}");

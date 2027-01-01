@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use super::*;
+use super::{super::claim::Ref, *};
 use crate::mind::{
     claim::{Claim, Quote, Replaces, Span, Why},
     ports::Item,

@@ -12,7 +12,7 @@ use crate::{
     draw::memory,
     life::ledger::AgentId,
     schedule::valid_id,
-    stream::{Fold, Seen, Stream},
+    stream::{Fold, Seen, Stream, source},
     voices::{Ended, Minds, Scene, Voice, Voices, Voicing},
 };
 use psys_outlets::{
@@ -128,7 +128,7 @@ impl Fold for Log {
         let kind = record.proposal.kind.as_str();
         if ENDED.contains(&kind) {
             let what = body["answer"].as_str().map(str::to_owned);
-            self.ended = Some((id.into(), source(&record), what));
+            self.ended = Some((id.into(), source(record.seq), what));
         }
         let progress = self.matters.entry(id.into()).or_default();
         progress.over |= OVER.contains(&kind);
@@ -388,7 +388,12 @@ impl Room {
         let voice = |id: &str| voices.iter().find(|voice| voice.agent == id);
         let runs = self.requests(&matter, progress, stage, &voice)?;
         let mut basis = matter.sources();
-        basis.extend(progress.records.iter().map(|(record, _)| source(record)));
+        basis.extend(
+            progress
+                .records
+                .iter()
+                .map(|(record, _)| source(record.seq)),
+        );
         // Only what its people were shown. Feelings stay out of work, and so a mood that is
         // withdrawn later never takes finished work along.
         basis.extend(Minds::sources(&voices, self.space.reality()));
@@ -610,13 +615,6 @@ impl Room {
     ) -> Result<Vec<Value>, WorkerError> {
         let answers = self.members.iter().zip(asked);
         answers.map(|(id, a)| read(id, &a.answer.0)).collect()
-    }
-}
-
-fn source(record: &Record) -> SourceRef {
-    SourceRef {
-        id: format!("record:{}", record.seq),
-        revision: 1,
     }
 }
 

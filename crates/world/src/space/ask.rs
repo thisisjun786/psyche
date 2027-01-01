@@ -177,3 +177,45 @@ pub(super) fn run(
     };
     crate::patience::wait(run, profile)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::voices::Toward;
+    use proptest::{option, prelude::*};
+
+    proptest! {
+        /// How someone feels never reaches work, and how familiar they are only where people
+        /// talk with each other. A story gets all of it but the words for work.
+        #[test]
+        fn feelings_stay_out_of_work(
+            (view, tone) in (any::<bool>(), any::<bool>()),
+            closeness in option::of(Just("CLOSE".to_owned())),
+            spoke in option::of(Just("SPOKE".to_owned())),
+            at_work in option::of(Just("WORK".to_owned())),
+            talk in any::<bool>(),
+        ) {
+            let word = |on: bool, text: &str| if on { text.to_owned() } else { String::new() };
+            let toward = Toward {
+                closeness: closeness.clone(),
+                spoke: spoke.clone(),
+                at_work: at_work.clone(),
+            };
+            let voice = Voice {
+                perspective: word(view, "VIEW"),
+                tone: word(tone, "TONE"),
+                toward: [("fern".into(), toward)].into(),
+                ..Voice::default()
+            };
+            let real = persona(Reality::Real, &voice, talk);
+            let story = persona(Reality::Fiction, &voice, talk);
+            for (text, set) in [("TONE", tone), ("CLOSE", closeness.is_some()), ("SPOKE", spoke.is_some())] {
+                prop_assert!(!real.contains(text));
+                prop_assert_eq!(story.contains(text), set);
+            }
+            prop_assert_eq!(real.contains("WORK"), talk && at_work.is_some());
+            prop_assert!(!story.contains("WORK"));
+            prop_assert_eq!((real.contains("VIEW"), story.contains("VIEW")), (view, view));
+        }
+    }
+}

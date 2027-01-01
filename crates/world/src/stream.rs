@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Follows one stream of records in the commit seat. Every worker of this crate reads its past
 //! through here. A wake pays for what is new and not for how long the past is.
+use crate::life::ledger::Seq;
 use psys_outlets::{
     Owner,
     commit::{Record, RecordReader, Unsure},
@@ -14,6 +15,19 @@ use std::{
 
 // A file seat reads its whole file for every page.
 const PAGE: usize = 4096;
+
+/// The record with this number, as a source.
+pub(crate) fn source(seq: Seq) -> SourceRef {
+    SourceRef {
+        id: format!("record:{seq}"),
+        revision: 1,
+    }
+}
+
+/// The number of a record. `None` for a source outside of the seat.
+pub(crate) fn number(source: &SourceRef) -> Option<Seq> {
+    source.id.strip_prefix("record:")?.parse().ok()
+}
 
 /// What the records of a stream add up to.
 pub(crate) trait Fold: Clone {
@@ -145,9 +159,7 @@ impl<T: Fold> Stream<T> {
                 return Ok(again);
             };
             let ours = |source: &SourceRef| {
-                let seq = source.id.strip_prefix("record:");
-                let seq = seq.and_then(|seq| seq.parse::<u64>().ok());
-                seq.is_some_and(|seq| reading.records.binary_search(&seq).is_ok())
+                number(source).is_some_and(|seq| reading.records.binary_search(&seq).is_ok())
                     || reading
                         .seen
                         .state

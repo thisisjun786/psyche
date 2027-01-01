@@ -1,0 +1,111 @@
+# Harness
+
+`psys-harness` is **Daedalus**, the module of Pieria that keeps track of work in
+several steps. It says which step is next, what would prove it and whether a
+goal can be accepted. The core accepts it, and nothing here closes a goal
+([0003](../../docs/decisions/0003-core-proves-completion.md)).
+
+It runs nothing, reads no clock and calls no model. The core starts the
+workers, reads their files and looks for receipts. Daedalus and Themis never
+import each other. The core takes a method from Themis and passes it on.
+
+| Part | What it does |
+| --- | --- |
+| [`Route`](../outlets/src/envelope/route.rs) | Four doors (`dw`, `du`, `dg`, `dc`), seven targets and nine methods. The older names of the doors are still read |
+| [`Envelope`](../outlets/src/envelope.rs) | The goal, the scope, the evidence it owes and when to stop. A piece of the work never reaches further than the whole |
+| [`Ledger`](src/ledger.rs) | The only state machine for steps. Its state comes from its events alone |
+| [`Reports`, `Outcome`](src/evidence.rs) | What a step tells when it ends, and what that is worth |
+| [`Slice`](src/slice.rs) | What one worker gets: its piece, its inputs by name and digest, one kit and at most two skills |
+| [`Book`](src/book.rs) | Saves a ledger in the core's own commit seat, so another session or computer can go on |
+
+Routes and envelopes live in `psys-outlets`, so that Themis and a core can use
+them without this package. They are exported here as well.
+
+## Run a goal
+
+```rust
+use psys_harness::{Ending, Envelope, Ledger, Method, Plan, Reports, Route, Slot, Step, Target};
+
+let plan = Plan {
+    envelope: Envelope::new(
+        Route::method(Method::Write, Some(Target::Document)),
+        "Tell the harbour what the repairs cost",
+    ),
+    cards: vec![],
+    steps: vec![
+        Step::new("prices", "List the prices").gives(Slot::form("prices", &["item", "source"])),
+        Step::new("letter", "Write the letter")
+            .needs(&["prices"])
+            .gives(Slot::file("letter")),
+    ],
+};
+let mut ledger = Ledger::new(plan)?;
+assert_eq!(ledger.ready(), ["prices"]);
+
+// The worker forgot a source. The step fails by the name of the field.
+let attempt = ledger.start("prices", |_| None)?.attempt;
+let form = Slot::form("prices", &["item", "source"]);
+let handed = vec![form.inspect(br#"[{"item": "rope", "source": ""}]"#)];
+ledger.end("prices", attempt, Ending::Done, Reports { handed, ..Reports::default() })?;
+assert!(ledger.ready().is_empty());
+
+// The next attempt is told what was wrong.
+ledger.again("prices")?;
+let attempt = ledger.start("prices", |_| None)?.attempt;
+let handed = vec![form.inspect(br#"[{"item": "rope", "source": "list 7"}]"#)];
+ledger.end("prices", attempt, Ending::Done, Reports { handed, ..Reports::default() })?;
+assert_eq!(ledger.ready(), ["letter"]);
+assert!(!ledger.standing().can_be_accepted());
+# Ok::<(), psys_harness::Refusal>(())
+```
+
+## What always holds
+
+- **Evidence moves a step.** The host reads the files itself. The worker's own
+  words are kept and count for nothing. A test does not stand in for a file, nor
+  a file for a receipt.
+- **Form and content are separate.** A missing field is a `Gap`. A well-formed
+  result that fails its check is `NotMet`.
+- **A skipped step stays visible.** It keeps its reason and never reads as
+  passed. One reported as done that left nothing behind shows as skipped. Only a
+  step that the method calls optional lets the next one go on, and a plan whose goal
+  or card rests on such a step alone is refused.
+- **Changed input counts.** A result made from something that has changed since
+  is made again. An act that already went out is not. It shows as `Outdated`.
+- **An outward act without a receipt is unknown.** Look for it and call
+  `settle`. Nothing repeats it before
+  ([0004](../../docs/decisions/0004-check-before-retry.md)).
+- **A stop waits.** The work has stopped once every running step has ended.
+- **A late answer is refused.** Each start has an attempt number.
+
+Ordinary work that finishes its steps is never asked anything extra.
+
+## Doors
+
+| Door | Opens with | Can be widened to |
+| --- | --- | --- |
+| `dw` find out | `Look`: read and search | `Probe`, to find a cause |
+| `du` decide | `Look` | |
+| `dc` check | `Probe`: run and change things in a disposable copy | |
+| `dg` do | `Act`: the door adds no limit | |
+
+`Reach::place` says where a tool call may run. The host sorts its tools and
+provides the copy. Psyche Core does not connect this to its tools yet. There the
+reading doors still use its read-only mode.
+
+## Keep it
+
+`Book` commits each change under the engine name `daedalus` and the kind
+`step-event`, so the seat has to allow those. Save first, then act. When two
+drivers go on from the same place, one of them gets `Moved` and opens the book
+again. After a restart call `recover` once, and only when no earlier driver can
+still be alive.
+
+[`psys-second-core`](../second-core/tests/voyage.rs) kills its process in the
+third step and goes on. Psyche Core uses the same machine for
+[local file work](../../apps/psyche-core/README.md#run-independent-reviews-on-one-computer),
+with its own records.
+
+```sh
+cargo test --locked -p psys-harness
+```

@@ -20,6 +20,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 
 [dev-dependencies]
+psys-harness.workspace = true
 psys-fleet = { workspace = true, features = ["full"] }
 psys-backend.workspace = true
 psys-git-sync = { path = "../git-sync" }

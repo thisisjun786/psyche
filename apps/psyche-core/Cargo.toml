@@ -40,7 +40,7 @@ base16ct = { version = "1", features = ["alloc"] }
 jiff = { version = "1", default-features = false, features = ["std"] }
 psys-types.workspace = true
 psys-outlets = { workspace = true, features = ["requests"] }
-psys-record.workspace = true
+psys-session-journal.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
@@ -62,7 +62,7 @@ psys-runtime.workspace = true
 deadpool-postgres = "0.15.0"
 tokio-postgres = "0.7.18"
 psys-recall-pg.workspace = true
-psys-seat-pg.workspace = true
+psys-ledger-pg.workspace = true
 psys-storage.workspace = true
 psys-tools.workspace = true
 psys-world.workspace = true

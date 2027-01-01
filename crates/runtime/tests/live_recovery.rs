@@ -7,8 +7,8 @@ use psys_outlets::{
     store::{Opened, StoreError, Writer},
 };
 use psys_permission::{Gate, Rules};
-use psys_record::{Begun, FileStore, tools::*};
 use psys_runtime::{Error, EventKind, How, Icarus, Live, Parts, Stopped as StopReport};
+use psys_session_journal::{Begun, FileStore, tools::*};
 use psys_types::*;
 use std::{
     future::pending,

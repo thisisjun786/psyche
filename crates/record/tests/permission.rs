@@ -4,7 +4,7 @@ use psys_outlets::{
     store::{Opened, StoreError, Writer},
 };
 use psys_permission::{Allowed, Answer, Decision, Gate, Rules, fingerprint};
-use psys_record::{Begun, FileStore, Refused, Session, Store};
+use psys_session_journal::{Begun, FileStore, Refused, Session, Store};
 use psys_types::Json;
 use psys_types::{Act, Call, Kind, Owner, RunId, SessionKey};
 use psys_types::{

@@ -3,7 +3,7 @@ use super::{JournalTalks, Locked};
 use crate::{clotho::Talks, hands, index};
 use psys_outlets::commit::RecordReader;
 use psys_outlets::{past::Past, store::Arrival};
-use psys_record::{Session, Sessions};
+use psys_session_journal::{Session, Sessions};
 use psys_types::*;
 use std::sync::Arc;
 

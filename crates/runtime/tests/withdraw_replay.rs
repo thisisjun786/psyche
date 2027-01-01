@@ -7,10 +7,10 @@ use psys_outlets::{
     store::StoreError,
 };
 use psys_permission::{Gate, Rules};
-use psys_record::{FileStore, Session, Sessions};
 use psys_runtime::{
     EventKind, Events, How, Icarus, Live, Parts, drive::seat::FileSeat, host::history,
 };
+use psys_session_journal::{FileStore, Session, Sessions};
 use psys_types::*;
 use std::{
     fs,

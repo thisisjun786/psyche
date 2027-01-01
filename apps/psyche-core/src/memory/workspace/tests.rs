@@ -14,8 +14,8 @@ use psys_outlets::{
     run::{Asked, Todo, Worker},
     seat::SourceSeat,
 };
-use psys_record::Session;
 use psys_runtime::drive::seat::FileSeat;
+use psys_session_journal::Session;
 use psys_types::{At, Delivery, Entry, Message, MessageId, RunId, SourceRef};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};

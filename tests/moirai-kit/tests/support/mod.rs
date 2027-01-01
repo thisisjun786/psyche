@@ -13,12 +13,12 @@ use psys_outlets::{
     store::StoreError,
 };
 use psys_permission::{Gate, Rules};
-use psys_record::Sessions;
 use psys_runtime::{
     EventKind, How, Icarus, Live, Parts,
     drive::{Driver, Outcome, Runner, seat::FileSeat},
     host::dispatch::Dispatcher,
 };
+use psys_session_journal::Sessions;
 use psys_types::{
     At, Call, Cancel, ChildGrant, Committed, Delivery, Format, Lane, Limits, Opening, Owner,
     Record, SessionKey, SourceRef,

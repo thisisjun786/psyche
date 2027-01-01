@@ -19,7 +19,7 @@ use psys_outlets::{
     run::{Asked, Todo, Worker},
 };
 use psys_runtime::drive::seat::FileSeat;
-use psys_seat_pg::PostgresSeat;
+use psys_ledger_pg::PostgresSeat;
 use serde_json::{Value, json};
 use std::{
     env, fs,

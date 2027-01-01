@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
-name = "psys-record"
-description = "File-backed session journals for agents, with crash recovery and durable approvals"
+name = "psys-session-journal"
+description = "File-backed session journals for agents, with crash recovery and durable approvals. Formerly psys-record"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

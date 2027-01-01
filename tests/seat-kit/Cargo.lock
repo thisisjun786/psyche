@@ -1277,6 +1277,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "psys-ledger-pg"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "base64 0.23.1",
+ "futures-util",
+ "psys-backend",
+ "psys-fleet",
+ "psys-outlets",
+ "psys-storage",
+ "psys-types",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+]
+
+[[package]]
 name = "psys-loop"
 version = "0.0.1-alpha.1"
 dependencies = [
@@ -1304,7 +1320,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "psys-record"
+name = "psys-runtime"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "jsonschema",
+ "libc",
+ "psys-loop",
+ "psys-outlets",
+ "psys-permission",
+ "psys-session-journal",
+ "psys-types",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "psys-session-journal"
 version = "0.0.1-alpha.1"
 dependencies = [
  "base64 0.23.1",
@@ -1315,38 +1347,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "time",
-]
-
-[[package]]
-name = "psys-runtime"
-version = "0.0.1-alpha.1"
-dependencies = [
- "jsonschema",
- "libc",
- "psys-loop",
- "psys-outlets",
- "psys-permission",
- "psys-record",
- "psys-types",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "psys-seat-pg"
-version = "0.0.1-alpha.1"
-dependencies = [
- "base64 0.23.1",
- "futures-util",
- "psys-backend",
- "psys-fleet",
- "psys-outlets",
- "psys-storage",
- "psys-types",
- "serde_json",
- "tokio",
- "tokio-postgres",
 ]
 
 [[package]]
@@ -1608,9 +1608,9 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 name = "seat-kit"
 version = "0.0.0"
 dependencies = [
+ "psys-ledger-pg",
  "psys-outlets",
  "psys-runtime",
- "psys-seat-pg",
  "serde_json",
  "tempfile",
  "tokio",

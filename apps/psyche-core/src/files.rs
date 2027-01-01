@@ -4,7 +4,7 @@
 //! PostgreSQL records who holds them. Without PostgreSQL each original stays
 //! beside the journals of its owner.
 use crate::{cli::Exit, program::Failure};
-use psys_seat_pg::files::Originals;
+use psys_ledger_pg::files::Originals;
 use psys_storage::{
     large_files::{Address, LargeFiles, catalog::Catalog},
     recovery::{Error, Plan},

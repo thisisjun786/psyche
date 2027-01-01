@@ -2,7 +2,7 @@
 //! Route an engine's actions through the same durable launch gate as worker tools.
 use crate::evidence;
 use psys_outlets::{BoxFuture, past::Line};
-use psys_record::{
+use psys_session_journal::{
     Begun, Sessions,
     tools::{
         Effect, Gone, Identity, Launched, Pending, Release, Reopened, Running, Stopped, Survivors,
@@ -405,7 +405,7 @@ mod tests {
     use super::*;
     use psys_outlets::past::{By, What};
     use psys_permission::{Decision, Gate, Rules};
-    use psys_record::{Session, tools::LaunchError};
+    use psys_session_journal::{Session, tools::LaunchError};
     use psys_types::{At, SourceRef};
 
     struct Closed;

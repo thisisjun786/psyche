@@ -2,8 +2,8 @@
 use super::{FileSeat, engines};
 use crate::{cli::Exit, database, program::Failure, recall::RecallIndex, views::Views};
 use psys_kit::{exclusions::RuleLog, seat::CoreSeat};
+use psys_ledger_pg::{Journal, PostgresSeat, local_config};
 use psys_outlets::store::Library;
-use psys_seat_pg::{Journal, PostgresSeat, local_config};
 use psys_storage::recovery::{Checkpoint, Ledger};
 use std::{
     env,

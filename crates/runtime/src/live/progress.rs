@@ -2,7 +2,7 @@
 //! A small live view of a command that still runs. It carries at most two
 //! short lines, a few times a second at most, and never enters the journal.
 use super::*;
-use psys_record::tools::Output;
+use psys_session_journal::tools::Output;
 use std::time::Duration;
 
 /// How often the output is looked at.

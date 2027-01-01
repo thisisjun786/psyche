@@ -390,7 +390,8 @@ impl Driver {
                         && let Some(text) = workers::cut_output(&self.session, a.id)
                     {
                         text
-                    } else if how == Outcome::Blocked && call.args == psys_record::MASKED_ARGUMENTS
+                    } else if how == Outcome::Blocked
+                        && call.args == psys_session_journal::MASKED_ARGUMENTS
                     {
                         self.refusal_reason(a)
                     } else {

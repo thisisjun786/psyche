@@ -16,7 +16,7 @@ from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
 ALLOWED = {
-    "psys-runtime": {"psys-types", "psys-outlets", "psys-loop", "psys-permission", "psys-record"},
+    "psys-runtime": {"psys-types", "psys-outlets", "psys-loop", "psys-permission", "psys-session-journal"},
     "psys-types": set(),
     "psys-loop": {"psys-types"},
     "psys-outlets": {"psys-types"},
@@ -26,25 +26,25 @@ ALLOWED = {
     "psys-cognition": {"psys-types", "psys-outlets"},
     "psys-world": {"psys-types", "psys-outlets"},
     "psys-behavior": {"psys-types", "psys-outlets"},
-    "psys-record": {"psys-types", "psys-outlets", "psys-permission", "psys-masking"},
-    "psys-tools": {"psys-types", "psys-outlets", "psys-record", "psys-contract"},
-    "psys-seat-pg": {"psys-types", "psys-outlets", "psys-storage", "psys-fleet", "psys-backend"},
+    "psys-session-journal": {"psys-types", "psys-outlets", "psys-permission", "psys-masking"},
+    "psys-tools": {"psys-types", "psys-outlets", "psys-session-journal", "psys-contract"},
+    "psys-ledger-pg": {"psys-types", "psys-outlets", "psys-storage", "psys-fleet", "psys-backend"},
     "psys-recall-pg": {"psys-outlets", "psys-cognition", "psys-storage"},
     "psys-embed": {"psys-outlets", "psys-cognition"},
     "psys-masking": set(),
     "psys-contract": set(),
-    "psys-method": set(),
+    "psys-method": {"psys-types"},
     "psys-storage": {"psys-contract"},
     "psys-fleet": set(),
     "psys-mock-gateway": set(),
     "psys-mind-cli": {"psys-outlets", "psys-model", "psys-runtime", "psys-cognition", "psys-embed", "psys-recall-pg"},
-    "psys-kit": {"psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-record", "psys-runtime", "psys-tools"},
+    "psys-kit": {"psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-session-journal", "psys-runtime", "psys-tools"},
     "psys-backend": {"psys-types", "psys-outlets", "psys-permission"},
-    "psys-second-core": {"psys-fleet", "psys-types", "psys-outlets", "psys-record", "psys-runtime", "psys-kit", "psys-backend"},
-    "psyche-system": {"psys-fleet", "psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-backend", "psys-kit", "psys-record", "psys-runtime", "psys-behavior", "psys-cognition", "psys-world", "psys-storage", "psys-method", "psys-model"},
-    "psys": {"psys-fleet", "psys-backend", "psys-kit", "psys-types", "psys-outlets", "psys-model", "psys-model-relay", "psys-record", "psys-permission", "psys-runtime", "psys-seat-pg", "psys-tools", "psys-cognition", "psys-behavior", "psys-world", "psys-contract", "psys-method", "psys-storage", "psys-embed", "psys-recall-pg"},
+    "psys-second-core": {"psys-fleet", "psys-types", "psys-outlets", "psys-session-journal", "psys-runtime", "psys-kit", "psys-backend"},
+    "psyche-system": {"psys-fleet", "psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-backend", "psys-kit", "psys-session-journal", "psys-ledger-pg", "psys-runtime", "psys-behavior", "psys-cognition", "psys-world", "psys-storage", "psys-method", "psys-model"},
+    "psys": {"psys-fleet", "psys-backend", "psys-kit", "psys-types", "psys-outlets", "psys-model", "psys-model-relay", "psys-session-journal", "psys-permission", "psys-runtime", "psys-ledger-pg", "psys-tools", "psys-cognition", "psys-behavior", "psys-world", "psys-contract", "psys-method", "psys-storage", "psys-embed", "psys-recall-pg"},
 }
-REQUIRED = {"psys-types", "psys-loop", "psys-outlets", "psys-permission", "psys-model", "psys-record"}
+REQUIRED = {"psys-types", "psys-loop", "psys-outlets", "psys-permission", "psys-model", "psys-session-journal"}
 # These never see one another. Adding such an edge to ALLOWED is an error too.
 SEPARATE = {"psys-behavior", "psys-cognition", "psys-world", "psys-model", "psys-storage", "psys-method", "psys-runtime"}
 # A product with engines of its own uses the kit unchanged, and the second core

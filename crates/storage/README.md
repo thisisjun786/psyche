@@ -29,8 +29,8 @@ The storage engine owns every PostgreSQL table of an installation: its migration
 | Engine | Schema | Opened by |
 | --- | --- | --- |
 | Atropos | `psyche_atropos`, before migration 013 `psyche_recall` | `psys_recall_pg::PgView` |
-| Lachesis | `psyche_lachesis` | `psys_seat_pg::PgProjection` |
-| Clotho | `psyche_clotho` | `psys_seat_pg::PgProjection` |
+| Lachesis | `psyche_lachesis` | `psys_ledger_pg::PgProjection` |
+| Clotho | `psyche_clotho` | `psys_ledger_pg::PgProjection` |
 
 `PROJECTIONS` in `src/schema.rs` lists them. A backup leaves them out, a restore
 drops them and the next opening builds them again. Add a view there first.

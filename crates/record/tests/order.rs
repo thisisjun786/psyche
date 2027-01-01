@@ -4,7 +4,7 @@ use psys_outlets::{
     store::{Opened, StoreError, Writer},
 };
 use psys_permission::{Gate, Rules};
-use psys_record::Session;
+use psys_session_journal::Session;
 use psys_types::*;
 struct Yes;
 #[path = "support/batch.rs"]
@@ -191,7 +191,7 @@ async fn child_start_cannot_take_another_runs_call() {
     let path = std::env::temp_dir().join(format!("foreign-child-{}.jsonl", std::process::id()));
     let mut s = session().await;
     s.record(calls(&["a"])).await.unwrap();
-    let store = psys_record::FileStore::open(&path).unwrap();
+    let store = psys_session_journal::FileStore::open(&path).unwrap();
     let mut writer = store.open(key("s")).await.unwrap().writer;
     store.append(&mut writer, 0, s.read()).await.unwrap();
     drop(store);
@@ -233,7 +233,7 @@ async fn legacy_orphan_child_start_keeps_its_sequence_without_blocking_end() {
             .unwrap();
         let mut lines = s.read().to_vec();
         lines.push(donor.read().last().unwrap().clone());
-        let store = psys_record::FileStore::open(&path).unwrap();
+        let store = psys_session_journal::FileStore::open(&path).unwrap();
         let mut writer = store.open(key("s")).await.unwrap().writer;
         store.append(&mut writer, 0, &lines).await.unwrap();
         drop(store);
@@ -297,18 +297,18 @@ async fn child_file(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
     ])
     .await
     .unwrap();
-    let store = psys_record::FileStore::open(&path).unwrap();
+    let store = psys_session_journal::FileStore::open(&path).unwrap();
     let mut writer = store.open(key("s")).await.unwrap().writer;
     store.append(&mut writer, 0, s.read()).await.unwrap();
     (dir, path)
 }
 
-async fn reopen(path: &std::path::Path, run: u64) -> Session<psys_record::FileStore> {
+async fn reopen(path: &std::path::Path, run: u64) -> Session<psys_session_journal::FileStore> {
     Session::open(
         key("s"),
         RunId(run),
         &Gate::new(Box::new(Yes)),
-        psys_record::FileStore::open(path).unwrap(),
+        psys_session_journal::FileStore::open(path).unwrap(),
     )
     .await
     .unwrap()
@@ -324,7 +324,7 @@ async fn review_legacy_settlement_by_a_recovery_run_closes_the_original_child() 
         }})
         .to_string(),
     );
-    let store = psys_record::FileStore::open(&path).unwrap();
+    let store = psys_session_journal::FileStore::open(&path).unwrap();
     let mut writer = store.open(key("s")).await.unwrap().writer;
     store
         .append(&mut writer, 4, std::slice::from_ref(&old))
@@ -366,7 +366,7 @@ async fn child_cannot_be_settled_by_another_run() {
 async fn child_survives_a_torn_or_premature_legacy_end() {
     for torn in [true, false] {
         let (dir, path) = child_file("legacy").await;
-        let store = psys_record::FileStore::open(&path).unwrap();
+        let store = psys_session_journal::FileStore::open(&path).unwrap();
         let mut writer = store.open(key("s")).await.unwrap().writer;
         let old = Json(
             serde_json::json!({"item":{
@@ -755,7 +755,7 @@ async fn rejected_batch_leaves_arrival_and_placement_retryable() {
 
 #[tokio::test]
 async fn partial_output_is_kept_even_for_a_surviving_worker() {
-    use psys_record::tools::Stopped;
+    use psys_session_journal::tools::Stopped;
     let mut s = session().await;
     s.record(calls(&["a", "b"])).await.unwrap();
     for (id, gone, want) in [("a", true, How::Cut), ("b", false, How::Unknown)] {

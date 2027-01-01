@@ -23,7 +23,7 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 psys-loop = { path = "../../crates/loop" }
-psys-record = { path = "../../crates/record" }
+psys-session-journal = { path = "../../crates/record" }
 psys-types = { path = "../../crates/types" }
 psys-model = { path = "../../crates/model" }
 psys-outlets = { path = "../../crates/outlets", features = ["requests"] }

@@ -4,6 +4,7 @@ use crate::protocol::{
     Arrives, Event, MapAction, Outcome, QuestionReason, Request, Role, SkillView, When, WorkMode,
     WorkPart, provider_title,
 };
+use psys_types::Door;
 use std::fmt;
 use std::io::{self, Write};
 
@@ -237,32 +238,40 @@ files: Vec::new(),
 /// What a door can end with, and the skill that it adds.
 const MODIFIERS: [(&str, &str); 2] = [("sw", "swarm"), ("vs", "arena")];
 
-/// The door that a name such as `fw` or `fwsw` opens, and the skill its ending adds.
-pub(crate) fn door_skills(name: &str) -> Option<(&'static str, Option<&'static str>)> {
-    psys_method::DOORS.into_iter().find_map(|door| {
-        let ending = name.strip_prefix(door)?;
-        if ending.is_empty() {
-            return Some((door, None));
-        }
-        let (_, skill) = MODIFIERS.into_iter().find(|(end, _)| *end == ending)?;
+/// The door that a name such as `dw` or `dwsw` opens, and the skill its ending
+/// adds. The old names `fw`, `fu`, `fg` and `fc` open the same doors.
+pub(crate) fn door_skills(name: &str) -> Option<(Door, Option<&'static str>)> {
+    if let Some(door) = Door::parse(name) {
+        return Some((door, None));
+    }
+    MODIFIERS.into_iter().find_map(|(ending, skill)| {
+        let door = Door::parse(name.strip_suffix(ending)?)?;
         Some((door, Some(skill)))
     })
 }
 
-/// `/fw TEXT` loads the door and sends the text, which can span lines.
-/// `/fw` alone only loads it.
+/// `/dw TEXT` loads the door and sends the text, which can span lines.
+/// `/dw` alone only loads it.
 pub fn door(input: &str, id: u64) -> Option<Request> {
     let input = input.trim();
     let (name, text) = input.split_once(char::is_whitespace).unwrap_or((input, ""));
     open_door(name.strip_prefix('/')?, text, id)
 }
 
-/// A message whose whole first word is a door, in any case: `fw TEXT` or `fw`.
+/// A message whose whole first word is a door, in any case: `dwsw TEXT` or `fw`.
 /// Only for an idle session. Words for active work go to that work unchanged.
+///
+/// A bare `dw`, `du`, `dg` or `dc` needs the slash. Ordinary messages start with
+/// those words (`du -sh .`, `DC motor`, `dw about it`), and a door would turn
+/// on plan mode for them.
 pub fn slashless(input: &str, id: u64) -> Option<Request> {
     let input = input.trim();
     let (name, text) = input.split_once([' ', '\t', '\n']).unwrap_or((input, ""));
-    open_door(&name.to_ascii_lowercase(), text, id)
+    let name = name.to_ascii_lowercase();
+    if Door::ALL.iter().any(|door| door.name() == name) {
+        return None;
+    }
+    open_door(&name, text, id)
 }
 
 fn open_door(name: &str, text: &str, id: u64) -> Option<Request> {
@@ -363,7 +372,7 @@ pub fn skill_lines(skills: &[SkillView], skipped: u64) -> Vec<String> {
         .iter()
         .map(|skill| {
             let from = if skill.project { " (project)" } else { "" };
-            let door = psys_method::DOORS.contains(&skill.name.as_str());
+            let door = Door::parse(&skill.name).is_some();
             let command = if door { "/" } else { "/skill " };
             format!("{command}{}{from}  {}", skill.name, brief(&skill.about))
         })
@@ -800,7 +809,7 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
 
 /// What the person reads when a promise is booked: what and when, and where.
 pub fn booked_lines(due_ms: u64, text: &str, arrives: Arrives) -> [String; 2] {
-    let offset = psys_record::utc_offset_min(psys_types::At(due_ms));
+    let offset = psys_session_journal::utc_offset_min(psys_types::At(due_ms));
     let zone = jiff::tz::Offset::from_seconds(offset.unwrap_or(0) * 60);
     let time = jiff::Timestamp::from_millisecond(i64::try_from(due_ms).unwrap_or(i64::MAX));
     let when = match (time, zone) {
@@ -875,7 +884,7 @@ mod tests {
                 text: text.map(Into::into),
             })
         };
-        for name in psys_method::DOORS {
+        for name in Door::ALL.into_iter().flat_map(|d| [d.name(), d.old_name()]) {
             assert_eq!(ask(&format!("/{name}")), door(name, None));
             assert_eq!(
                 ask(&format!("/{name}  Do it. ")),
@@ -883,18 +892,21 @@ mod tests {
             );
         }
         assert_eq!(
-            super::door("/fw one\ntwo", 2),
-            door("fw", Some("one\ntwo")).ok()
+            super::door("/dw one\ntwo", 2),
+            door("dw", Some("one\ntwo")).ok()
         );
         assert!(ask("/fgx").is_err());
         for name in [
+            "dwsw", "dusw", "dgsw", "dcsw", "dwvs", "duvs", "dgvs", "dcvs", //
             "fwsw", "fusw", "fgsw", "fcsw", "fwvs", "fuvs", "fgvs", "fcvs",
         ] {
             assert_eq!(ask(&format!("/{name} Do it.")), door(name, Some("Do it.")));
             assert_eq!(ask(&format!("{name} Do it.")), door(name, Some("Do it.")));
             assert_eq!(ask(&name.to_uppercase()), door(name, None));
         }
-        for name in ["/fwswvs", "/fwswarm", "/sw", "/vs", "/swfw"] {
+        for name in [
+            "/dwswvs", "/fwswvs", "/dwswarm", "/dgx", "/sw", "/vs", "/swfw",
+        ] {
             assert!(ask(name).is_err(), "{name}");
         }
         let map = |action| Ok(Request::Map { id: 2, action });
@@ -922,13 +934,13 @@ mod tests {
         }
         let lines = skill_lines(
             &[SkillView {
-                name: "fw".into(),
+                name: "dw".into(),
                 about: "word ".repeat(100),
                 project: false,
             }],
             0,
         );
-        assert!(lines[0].starts_with("/fw  word") && lines[0].ends_with("word..."));
+        assert!(lines[0].starts_with("/dw  word") && lines[0].ends_with("word..."));
         assert!(lines[0].len() < 140);
     }
 
@@ -937,6 +949,8 @@ mod tests {
         for (line, name, text) in [
             ("fw why?", "fw", Some("why?")),
             ("fgsw build it", "fgsw", Some("build it")),
+            ("dgsw build it", "dgsw", Some("build it")),
+            ("DCVS", "dcvs", None),
             ("FC check this", "fc", Some("check this")),
             (" fu\tone\n two ", "fu", Some("one\n two")),
             ("fcvs\nboth", "fcvs", Some("both")),
@@ -963,6 +977,11 @@ mod tests {
             "fw\u{a0}why?",
             "fwswarm it",
             "why fw?",
+            "du -sh target",
+            "Du hast recht",
+            "DC motor wiring",
+            "dw about it",
+            "dg",
             "",
         ] {
             assert_eq!(slashless(line, 2), None, "{line}");

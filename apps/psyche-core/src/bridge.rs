@@ -11,8 +11,8 @@ use psys_model::budget::{Budget, Totals};
 use psys_outlets::budget::Task;
 use psys_outlets::media::Attachment;
 use psys_outlets::thinking::EFFORTS;
-use psys_record::{Entries, Sessions};
 use psys_runtime::{Decision, Error, EventKind, Live, Module, RunHealth, Status, Stopped};
+use psys_session_journal::{Entries, Sessions};
 use psys_types::{
     At, Block, ChildStarted, Delivery, Entry, Item, MessageId, QuestionId, RunId, SessionKey,
 };
@@ -36,7 +36,7 @@ fn outage_text(reason: Option<&'static str>, resumes: Option<At>) -> String {
     let mut cause = Module::Gateway.cause().into_owned();
     if let Some(reason) = reason {
         cause = format!("{cause} {reason}");
-        if let Some(time) = resumes.and_then(psys_record::local_time) {
+        if let Some(time) = resumes.and_then(psys_session_journal::local_time) {
             cause = format!("{cause} First reset: {time}.");
         }
     }
@@ -1423,7 +1423,7 @@ fn request_cause(error: Error) -> Cow<'static, str> {
         Error::Busy => "A run is in progress.".into(),
         Error::Invalid(reason) => reason.into(),
         Error::Files(reason) => reason.into(),
-        Error::Store(e) => psys_record::FileStore::path_message(&e)
+        Error::Store(e) => psys_session_journal::FileStore::path_message(&e)
             .unwrap_or(REJECTED)
             .into(),
         _ => REJECTED.into(),

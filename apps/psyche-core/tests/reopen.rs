@@ -98,7 +98,7 @@ fn interrupted_delegation_reopens_the_same_child() {
 }
 
 fn delegate(allow: bool, kill: bool) {
-    use psys_record::Sessions;
+    use psys_session_journal::Sessions;
     use psys_types::Entry;
     let root = tempfile::tempdir().unwrap();
     let work = root.path().join("work");
@@ -239,7 +239,7 @@ async fn fork_busy_source_is_a_session_error() {
     use psys_outlets::Store;
     let fixture = Fixture::new(1);
     fixture.run("source");
-    let db = psys_record::Sessions::at(fixture.root.path().join("sessions"));
+    let db = psys_session_journal::Sessions::at(fixture.root.path().join("sessions"));
     let key = psys_types::SessionKey {
         owner: psys_types::Owner::new("psyche", "local", "core").unwrap(),
         name: "source".into(),
@@ -319,7 +319,7 @@ fn removed_guide_after_fork_is_recorded_once_before_new_work() {
     std::fs::remove_file(&guide).unwrap();
     fixture.run("copy");
     fixture.run("copy");
-    let db = psys_record::Sessions::at(fixture.root.path().join("sessions"));
+    let db = psys_session_journal::Sessions::at(fixture.root.path().join("sessions"));
     let entries = db
         .entries(&SessionKey {
             owner: Owner::new("psyche", "local", "core").unwrap(),
@@ -442,7 +442,7 @@ cases!(Responses, true, responses_default, responses_default_killed);
 
 #[test]
 fn folder_change_during_follow_up_is_recorded_before_next_idle_prompt() {
-    use psys_record::Sessions;
+    use psys_session_journal::Sessions;
     use psys_types::{Entry, Owner, SessionKey};
     use serde_json::Value;
     use std::io::{BufRead, BufReader, Write};

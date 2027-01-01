@@ -372,8 +372,8 @@ async fn receipt_paths_are_private_on_creation_and_reopen() {
 #[tokio::test(start_paused = true)]
 async fn engine_work_does_not_change_the_session_or_its_request() {
     use psys_permission::{Gate, Rules};
-    use psys_record::{Session, Sessions};
     use psys_runtime::{EventKind, How, Icarus, Parts};
+    use psys_session_journal::{Session, Sessions};
     use psys_types::{Call, ChildGrant, Delivery, Opening, RunId, SessionKey};
 
     struct Deny;

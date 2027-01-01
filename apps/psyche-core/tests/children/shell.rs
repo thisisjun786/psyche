@@ -4,7 +4,7 @@ mod process;
 
 use crate::support::{self, Gateway};
 use process::parent;
-use psys_record::Sessions;
+use psys_session_journal::Sessions;
 use psys_types::{ChildHow, Entry, Format, Owner, SessionKey};
 use serde_json::{Value, json};
 use std::fs;

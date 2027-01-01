@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Resolve only a person's instruction against their current journal. Never ask
 //! a model to choose the source or to attest that withdrawal succeeded.
-use psys_record::Entries;
+use psys_session_journal::Entries;
 use psys_types::{Entry, SessionKey, SourceRef};
 use std::collections::HashSet;
 

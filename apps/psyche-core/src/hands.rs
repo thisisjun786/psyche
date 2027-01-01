@@ -6,8 +6,8 @@ pub(crate) use psys_kit::{
     boundary::Workspace,
     hands::{classify, external_gate, gate, reversible, worker_tool},
 };
-use psys_record::tools::Tools;
 use psys_runtime::ChildHands;
+use psys_session_journal::tools::Tools;
 use psys_tools::Access;
 use psys_types::{ChildGrant, SessionKey, Tool};
 use std::{

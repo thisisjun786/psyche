@@ -9,7 +9,7 @@ use psys_outlets::{
     BoxFuture,
     worker::{Progress, Protocol},
 };
-use psys_record::{
+use psys_session_journal::{
     Begun,
     tools::{Effect, Gone, Identity, Pending, Release, Reopened, Running, Stopped, Tools},
 };

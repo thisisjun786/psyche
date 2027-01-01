@@ -8,7 +8,6 @@ use psys_outlets::{
     },
 };
 use psys_permission::{Answer as Approval, Decision, Gate, Rules};
-use psys_record::{FileStore, Session};
 use psys_runtime::{
     drive::seat::FileSeat,
     host::{
@@ -17,6 +16,7 @@ use psys_runtime::{
         session::{Error as SessionError, SessionOutlets, opening_batch},
     },
 };
+use psys_session_journal::{FileStore, Session};
 use psys_types::*;
 use std::path::Path;
 

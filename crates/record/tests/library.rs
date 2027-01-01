@@ -8,7 +8,7 @@ use psys_outlets::{
     store::{Files, Hold, Library, Pieces, StoreError, Stored},
 };
 use psys_permission::{Gate, Rules};
-use psys_record::{FileStore, Session, Sessions};
+use psys_session_journal::{FileStore, Session, Sessions};
 use psys_types::*;
 use sha2::{Digest, Sha256};
 use std::{

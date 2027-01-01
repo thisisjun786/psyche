@@ -109,7 +109,7 @@ fn a_large_tool_result_reaches_the_model_in_part() {
         owner,
         name: "big".into(),
     };
-    let items = psys_record::Sessions::at(root.path().join("home/sessions"))
+    let items = psys_session_journal::Sessions::at(root.path().join("home/sessions"))
         .entries(&key)
         .unwrap()
         .items;

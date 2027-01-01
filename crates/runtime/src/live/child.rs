@@ -28,7 +28,7 @@ pub(super) struct Job {
     pub origin: store::Origin,
     /// See `Icarus::task_sources`.
     pub sources: Vec<Vec<psys_types::SourceRef>>,
-    pub parent_filter: psys_record::WithdrawalFilter,
+    pub parent_filter: psys_session_journal::WithdrawalFilter,
     pub expires: u64,
     pub book: Children,
     pub feed: Feed,

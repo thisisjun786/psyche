@@ -19,13 +19,13 @@ use psys_behavior::{
 use psys_model::judgment::ModelJudge;
 use psys_outlets::{BoxFuture, judgment::*, outlets::Plugs, store::StoreError};
 use psys_permission::{Gate, Rules};
-use psys_record::FileStore;
 use psys_runtime::{
     EventKind, How, Icarus,
     drive::seat::FileSeat,
     host::dispatch::Dispatcher,
     judgment::{JudgmentHost, JudgmentReceipt, JudgmentRunner},
 };
+use psys_session_journal::FileStore;
 use psys_types::{
     At, Call, CallProfile, Cancel, ChildGrant, Delivery, Format, Lane, Limits, Note, Opening,
     Owner, SessionKey, SourceRef,

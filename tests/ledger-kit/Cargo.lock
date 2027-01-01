@@ -956,10 +956,10 @@ version = "0.0.0"
 dependencies = [
  "deadpool-postgres",
  "psys-cognition",
+ "psys-ledger-pg",
  "psys-outlets",
  "psys-recall-pg",
  "psys-runtime",
- "psys-seat-pg",
  "serde",
  "serde_json",
  "tokio",
@@ -1331,6 +1331,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "psys-ledger-pg"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "base64 0.23.1",
+ "futures-util",
+ "psys-backend",
+ "psys-fleet",
+ "psys-outlets",
+ "psys-storage",
+ "psys-types",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+]
+
+[[package]]
 name = "psys-loop"
 version = "0.0.1-alpha.1"
 dependencies = [
@@ -1370,7 +1386,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "psys-record"
+name = "psys-runtime"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "jsonschema",
+ "libc",
+ "psys-loop",
+ "psys-outlets",
+ "psys-permission",
+ "psys-session-journal",
+ "psys-types",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "psys-session-journal"
 version = "0.0.1-alpha.1"
 dependencies = [
  "base64 0.23.1",
@@ -1381,38 +1413,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "time",
-]
-
-[[package]]
-name = "psys-runtime"
-version = "0.0.1-alpha.1"
-dependencies = [
- "jsonschema",
- "libc",
- "psys-loop",
- "psys-outlets",
- "psys-permission",
- "psys-record",
- "psys-types",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "psys-seat-pg"
-version = "0.0.1-alpha.1"
-dependencies = [
- "base64 0.23.1",
- "futures-util",
- "psys-backend",
- "psys-fleet",
- "psys-outlets",
- "psys-storage",
- "psys-types",
- "serde_json",
- "tokio",
- "tokio-postgres",
 ]
 
 [[package]]

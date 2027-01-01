@@ -297,14 +297,52 @@ fn a_door_loads_its_skill_sets_the_mode_and_sends_the_message() {
     let requests = gateway.requests();
     assert_eq!(requests.len(), 4);
     let input = requests[0]["input"].to_string();
-    let skill = input.find("Larnax skill fw (Official, ").unwrap();
+    let skill = input.find("Larnax skill dw (Official, ").unwrap();
     assert!(skill < input.find("Why is it slow?").unwrap());
     assert!(input.contains("Mode: plan."));
     assert!(!requests[0].to_string().contains("design map"));
     let input = requests[2]["input"].to_string();
-    assert!(input.contains("Larnax skill fg (Official, "));
+    assert!(input.contains("Larnax skill dg (Official, "));
     assert!(input.contains("Mode: default."));
     assert_eq!(requests[2]["instructions"], requests[0]["instructions"]);
+}
+
+#[test]
+fn a_door_works_by_its_current_and_old_name_with_the_same_page_and_mode() {
+    let root = work();
+    let gateway = Gateway::new(vec![answer()]);
+    let mut rpc = Rpc::open(root.path(), &gateway, Format::Responses);
+    let doors = [
+        ("dw", "plan"),
+        ("dg", "default"),
+        ("dusw", "plan"),
+        ("fg", "default"),
+        ("dcvs", "plan"),
+    ];
+    for (id, (name, mode)) in (1..).zip(doors) {
+        rpc.send(json!({"type":"use_skill","id":id,"skill":name}));
+        // The receipt repeats the name that was asked for.
+        assert_eq!(
+            rpc.until("skill_added"),
+            json!({"type":"skill_added","id":id,"skill":name})
+        );
+        assert_eq!(rpc.until("mode")["mode"], mode, "{name}");
+    }
+    prompt(&mut rpc, 9, "Go.");
+    rpc.until("done");
+    rpc.finish(0);
+    let input = gateway.requests()[0]["input"].to_string();
+    for (name, times) in [
+        ("dw", 1),
+        ("dg", 2),
+        ("du", 1),
+        ("dc", 1),
+        ("swarm", 1),
+        ("arena", 1),
+    ] {
+        let page = format!("Larnax skill {name} (Official, ");
+        assert_eq!(input.matches(&page).count(), times, "{name}");
+    }
 }
 
 #[test]
@@ -354,11 +392,11 @@ fn a_doors_ending_adds_its_skill_and_keeps_the_doors_mode() {
     let requests = gateway.requests();
     let first = requests[0]["input"].to_string();
     let at = |text: &str| first.find(text).expect(text);
-    assert!(at("Larnax skill fw (Official, ") < at("Larnax skill swarm (Official, "));
+    assert!(at("Larnax skill dw (Official, ") < at("Larnax skill swarm (Official, "));
     assert!(at("Larnax skill swarm (Official, ") < at("Go."));
     assert!(!first.contains("Larnax skill arena"));
     let third = requests[2]["input"].to_string();
-    assert!(third.contains("Larnax skill fc (Official, "));
+    assert!(third.contains("Larnax skill dc (Official, "));
     assert!(third.contains("Larnax skill arena (Official, "));
 }
 
@@ -372,7 +410,8 @@ fn a_projects_door_can_restrict_the_mode_but_not_lift_it() {
     rpc.send(json!({"type":"use_skill","id":1,"skill":"fu"}));
     assert_eq!(rpc.until("skill_added")["project"], true);
     assert_eq!(rpc.until("mode")["mode"], "plan");
-    rpc.send(json!({"type":"use_skill","id":2,"skill":"fg","text":"Go."}));
+    // The page carries the old name and also answers the current one.
+    rpc.send(json!({"type":"use_skill","id":2,"skill":"dg","text":"Go."}));
     assert_eq!(rpc.until("skill_added")["project"], true);
     rpc.until("accepted");
     rpc.until("done");

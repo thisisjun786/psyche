@@ -529,7 +529,7 @@ fn a_copy_opens_and_a_busy_conversation_leaves_the_screen_usable() {
     assert!(child.wait().unwrap().success());
     let owner = psys_types::Owner::new("psyche", "local", "core").unwrap();
     let name = "jam".to_owned();
-    let entries = psys_record::Sessions::at(root.path().join("sessions"))
+    let entries = psys_session_journal::Sessions::at(root.path().join("sessions"))
         .entries(&psys_types::SessionKey { owner, name })
         .unwrap();
     assert!(!format!("{:?}", entries.items).contains("One more"));

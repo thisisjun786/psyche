@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use psys_cognition::moirai::{Recall, Remember};
+use psys_ledger_pg::{PostgresSeat, local_config};
 use psys_outlets::commit::RecordReader;
 use psys_outlets::{
     At, BoxFuture, Cancel, Owner,
@@ -15,7 +16,6 @@ use psys_runtime::{
         graph::{GraphIndex, GraphRecall, RecordLinks},
     },
 };
-use psys_seat_pg::{PostgresSeat, local_config};
 use std::{env, future::pending, sync::Arc, time::Duration};
 use tokio::{sync::mpsc, time::timeout};
 

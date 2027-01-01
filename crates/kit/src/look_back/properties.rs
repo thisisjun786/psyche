@@ -8,7 +8,7 @@ use super::tests::{answer_of, open, ran, say, shorten};
 use super::*;
 use crate::fixture::key;
 use cases::{Source, check};
-use psys_record::{cover, quotes};
+use psys_session_journal::{cover, quotes};
 use psys_types::{Stop, output::parts};
 
 /// Compare at every character, one after another.

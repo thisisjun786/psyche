@@ -5,7 +5,7 @@ use std::fs;
 #[tokio::test]
 async fn settled_unknown_action_cannot_begin_again() {
     use psys_permission::Decision;
-    use psys_record::{FileStore, Refused};
+    use psys_session_journal::{FileStore, Refused};
     let dir = std::env::temp_dir().join(format!("completed-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let path = dir.join("s");
@@ -80,7 +80,7 @@ async fn settling_a_doubtful_tail_is_one_batch() {
     ])
     .await
     .unwrap();
-    let store = psys_record::FileStore::open(&path).unwrap();
+    let store = psys_session_journal::FileStore::open(&path).unwrap();
     let mut writer = store.open(key("s")).await.unwrap().writer;
     store.append(&mut writer, 0, seed.read()).await.unwrap();
     drop(store);

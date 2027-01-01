@@ -124,7 +124,7 @@ fn a_continued_child_sends_its_first_run_again_byte_for_byte_and_remembers() {
 
         let last = gateway.requests().last().unwrap().to_string();
         assert!(last.contains("Its color is cobalt."), "{format:?} {last}");
-        let db = psys_record::Sessions::at(root.path().join("sessions"));
+        let db = psys_session_journal::Sessions::at(root.path().join("sessions"));
         let owner = psys_types::Owner::new("psyche", "local", "core").unwrap();
         assert_eq!(db.list(&owner).unwrap().len(), 2);
     }

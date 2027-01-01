@@ -9,7 +9,7 @@ use super::*;
 use crate::live::events::equiv_tests::{MemSeat, MemStore, key, opening};
 use cases::check;
 use psys_permission::{Gate, Rules};
-use psys_record::Session;
+use psys_session_journal::Session;
 use psys_types::*;
 
 struct Deny;

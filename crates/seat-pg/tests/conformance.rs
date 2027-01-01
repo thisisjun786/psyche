@@ -5,9 +5,9 @@ mod common;
 #[path = "conformance/records.rs"]
 mod records;
 use common::{client, config, name};
+use psys_ledger_pg::PostgresSeat;
 use psys_outlets::{BoxFuture, commit::Commit, seat_test};
 use psys_outlets::{driver_seat_test as driver, seat::DriverSeat};
-use psys_seat_pg::PostgresSeat;
 use psys_types::SourceRef;
 use tokio::runtime::Runtime;
 

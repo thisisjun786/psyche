@@ -13,7 +13,7 @@ use psyche_system::{
         host::dispatch::Dispatcher,
     },
     kit::hands,
-    larnax::Library,
+    larnax::{Library, pack::Packs},
     mnemosyne::large_files::{Bucket, LargeFiles, Sha256},
     moirai::mind::{
         engine::{Engine, NAME, kind},
@@ -58,13 +58,17 @@ fn owner(agent: &str) -> Owner {
 fn instructions(root: &Path) -> String {
     let folder = root.join("product");
     fs::create_dir_all(folder.join("agents")).unwrap();
-    let product = format!("format: unstable-1\nname: Harbor\nmade_for: {VERSION}\n");
+    let product =
+        format!("format: unstable-1\nname: Harbor\nmade_for: {VERSION}\npacks: [coding]\n");
     fs::write(folder.join("product.yaml"), product).unwrap();
     let agent = "name: Mara\nspecialty: Departures\nvoice: Call the reader Skipper.\n";
     fs::write(folder.join("agents/mara.yaml"), agent).unwrap();
     let contract = Contract::read(&folder, &VERSION.parse().unwrap()).unwrap();
 
-    let method = Library::default().select("coding", "tdd").unwrap();
+    let chosen = contract.packs.iter().map(String::as_str);
+    let packs = Packs::choose(&[&psys_pack_coding::PACK], chosen).unwrap();
+    let methods = Library::new(&packs).unwrap();
+    let method = methods.select("coding", "tdd").unwrap();
     let agent = &contract.agents[0];
     Definition {
         product: &contract.name,

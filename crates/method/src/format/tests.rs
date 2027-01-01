@@ -1,9 +1,12 @@
 use super::*;
 
-const IMAGE: &str = include_str!("../../kits/image/manifest.yaml");
-const GOODS: &str = include_str!("../../scenarios/compare-household-goods.yaml");
-const TRAIN: &str = include_str!("../../scenarios/book-korail-train.yaml");
-const CONTRACT: &str = include_str!("../../scenarios/compare-contract-revisions.yaml");
+const IMAGE: &str = include_str!("../../../packs/psys-pack-general/kits/image/manifest.yaml");
+const GOODS: &str =
+    include_str!("../../../packs/psys-pack-general/scenarios/compare-household-goods.yaml");
+const TRAIN: &str =
+    include_str!("../../../packs/psys-pack-general/scenarios/book-korail-train.yaml");
+const CONTRACT: &str =
+    include_str!("../../../packs/psys-pack-general/scenarios/compare-contract-revisions.yaml");
 
 fn changed(text: &str, from: &str, to: &str) -> String {
     assert!(text.contains(from), "missing fixture fragment {from}");
@@ -42,7 +45,8 @@ fn manifest_requires_exact_keys_and_types() {
         ("machine: {}", "machine: {gpu_memory: -1}"),
         ("machine: {}", "machine: {permissions: [3]}"),
         ("RENTAL_KEY", "bad secret"),
-        ("rent_gpu", "-step"),
+        // What needs an approval is the core's to say, never a kit's.
+        ("machine: {}", "machine: {}\nask_first: [upload]"),
         ("upload,", "delete,"),
         ("images]", "'']"),
         ("artifacts: [images]", "artifacts: [], extra: []"),
@@ -152,7 +156,7 @@ fn spending_and_plugin_provenance_are_consistent() {
             "{to}"
         );
     }
-    let code = include_str!("../../kits/code/manifest.yaml");
+    let code = include_str!("../../../packs/psys-pack-coding/kits/code/manifest.yaml");
     assert!(
         Manifest::parse(
             "code",
@@ -333,7 +337,7 @@ fn effects_match_the_entire_referenced_release() {
 
 #[test]
 fn documented_sample_and_optional_machine_needs() {
-    let sample = include_str!("../../kits/README.md")
+    let sample = include_str!("../../KITS.md")
         .split_once("```yaml\n")
         .unwrap()
         .1
@@ -350,7 +354,8 @@ fn documented_sample_and_optional_machine_needs() {
 
 #[test]
 fn a_kit_context_is_optional_and_exact() {
-    const RESEARCH: &str = include_str!("../../kits/research/manifest.yaml");
+    const RESEARCH: &str =
+        include_str!("../../../packs/psys-pack-general/kits/research/manifest.yaml");
     assert!(Manifest::parse("image", IMAGE).unwrap().context.is_none());
     let context = Manifest::parse("research", RESEARCH)
         .unwrap()

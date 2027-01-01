@@ -40,6 +40,8 @@ exceptions = [
     { crate = "psys-model", allow = ["AGPL-3.0-only"] },
     { crate = "psys-model-relay", allow = ["AGPL-3.0-only"] },
     { crate = "psys-outlets", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-pack-coding", allow = ["AGPL-3.0-only"] },
+    { crate = "psys-pack-general", allow = ["AGPL-3.0-only"] },
     { crate = "psys-permission", allow = ["AGPL-3.0-only"] },
     { crate = "psys-recall-pg", allow = ["AGPL-3.0-only"] },
     { crate = "psys-runtime", allow = ["AGPL-3.0-only"] },

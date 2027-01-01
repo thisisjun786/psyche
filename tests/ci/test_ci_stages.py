@@ -131,7 +131,7 @@ def test_checks_and_classification_start_together_then_each_lane_runs_independen
         ("pull_request", ["tests/icarus-kit/Cargo.toml"], None, _FAST | {"rust-kits-icarus"}, False),
         ("pull_request", ["tests/ledger-kit/Cargo.toml"], None, _FAST | {"rust-kits-storage"}, False),
         ("pull_request", ["tests/seat-kit/tests/postgres.rs"], None, _FAST | {"rust-kits-storage", *_POSTGRES}, False),
-        ("pull_request", ["crates/method/skills/follow-playbook/scripts/watch-pr.ts"], None, _FAST, True),
+        ("pull_request", ["crates/packs/psys-pack-coding/skills/follow-playbook/scripts/watch-pr.ts"], None, _FAST, True),
         ("pull_request", [], None, _FULL, True),
         ("push", ["README.md"], None, _FULL, True),
         ("workflow_dispatch", ["README.md"], None, _FULL, True),

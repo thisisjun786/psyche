@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit crates/method/skills/ indexing, run BM25 shortlist diagnostics, and verify positive/negative reach controls.
+"""Audit the skill index of the official packs (crates/packs/*/skills), run BM25 shortlist diagnostics, and verify positive/negative reach controls.
 
 Usage:
     python3 scripts/dev/skill_reach.py --check-reach
@@ -12,14 +12,13 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import os
 import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_SKILLS = REPO_ROOT / "crates/method" / "skills"
+DEFAULT_SKILLS = REPO_ROOT / "crates/packs"
 DEFAULT_CASES = Path(__file__).resolve().parent / "skill_reach_cases.json"
 NOTE_DESCRIPTION = 100
 
@@ -49,10 +48,10 @@ DIAGNOSTIC_QUERIES = (
 
 def load_skills(skills_root: Path = DEFAULT_SKILLS) -> list[dict[str, Any]]:
     skills: list[dict[str, Any]] = []
-    for name in sorted(os.listdir(skills_root)):
-        path = skills_root / name / "SKILL.md"
-        if not path.is_file():
-            continue
+    # A folder of skills, or one of packs that each hold such a folder.
+    found = [*skills_root.glob("*/SKILL.md"), *skills_root.glob("*/skills/*/SKILL.md")]
+    for path in sorted(found, key=lambda path: path.parent.name):
+        name = path.parent.name
         text = path.read_text(encoding="utf-8")
         match = re.match(r"^---\n(.*?)\n---\n(.*)", text, re.S)
         frontmatter = match.group(1) if match else ""

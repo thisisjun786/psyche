@@ -191,14 +191,19 @@ impl Conversation for Talk {
         let mut sources = vec![];
         let standing = |item: &&Item| !entries.withdrawn.contains(&item.seq);
         for item in items.iter().rev().filter(standing) {
-            let (who, text) = match &item.event {
-                Entry::Words(message) => ("person", message.text.clone()),
+            let (who, text): (String, String) = match &item.event {
+                Entry::Words(message) => {
+                    // Several people may write here. The judge has to tell them apart.
+                    let other = message.speaker.as_ref().filter(|by| !by.owner);
+                    let who = other.map(|by| format!("another person, {}", by.label()));
+                    (who.unwrap_or_else(|| "person".into()), message.text.clone())
+                }
                 Entry::Answer { answer, .. } => {
                     let text = answer.blocks.iter().filter_map(|block| match block {
                         Block::Text(text) => Some(text.as_str()),
                         _ => None,
                     });
-                    ("agent", text.collect())
+                    ("agent".into(), text.collect())
                 }
                 _ => continue,
             };

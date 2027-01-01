@@ -4,7 +4,7 @@
 //! nor a withdrawal nor a slow answer in one reaches another.
 //!
 //! A space only proposes. It asks without tools, so nothing here runs one. Times come from the
-//! core's scheduler, fixed procedures from Larnax, and goals, permission and the final word
+//! core's scheduler, fixed procedures from Themis, and goals, permission and the final word
 //! stay with the core. Nobody votes: what counts is the evidence behind a point.
 mod alone;
 mod ask;
@@ -20,7 +20,10 @@ pub use observe::{Observer, Sight, Surroundings};
 /// Every record of a space carries whether it counts as real, and a real one lets whatever
 /// was made from a withdrawn source go too. The ledger has the same two words for both.
 pub use psys_outlets::canon::{Reality, Withdrawal};
-pub use room::{Advice, Agenda, Dispute, Evidence, Floor, Matter, Opening, Point, Room, check};
+pub use room::{
+    Advice, Agenda, Dispute, End, Evidence, Floor, Matter, Minute, Minutes, Opening, Point, Room,
+    check,
+};
 
 use crate::schedule::valid_id;
 use psys_outlets::{

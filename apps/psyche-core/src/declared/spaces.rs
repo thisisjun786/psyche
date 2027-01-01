@@ -30,6 +30,9 @@ pub(crate) struct Attached {
     /// Those that watch real work, each with its stream.
     /// The bell rings when something landed on its board.
     pub watching: Vec<(world::Space, Owner, Arc<Notify>)>,
+    /// The rooms on real work. What they come to is news for the person.
+    /// The bell rings when a matter is over.
+    pub meeting: Vec<(world::Space, Owner, Arc<Notify>)>,
 }
 
 pub(crate) struct Ground<'a> {
@@ -96,12 +99,19 @@ impl Ground<'_> {
                 let agenda = Arc::new(questions);
                 let room = Room::new(space.clone(), stream, members, seat, profile, agenda);
                 let voices = Arc::new(self.cast.voices(Default::default(), None));
-                kernel.attach(
-                    space,
-                    true,
-                    owner,
-                    room.map_err(refused)?.with_voices(voices),
-                )
+                let mut room = room.map_err(refused)?.with_voices(voices);
+                room = room.with_names(self.cast.names());
+                if let Some(chair) = self.cast.chair(id) {
+                    room = room.with_floor(Arc::new(chair));
+                }
+                // A story stays where it is told.
+                if space.reality() == Reality::Real {
+                    let bell = Arc::new(Notify::new());
+                    let meeting = (space.clone(), owner.clone(), bell.clone());
+                    all.meeting.push(meeting);
+                    room = room.on_ended(move || bell.notify_one());
+                }
+                kernel.attach(space, true, owner, room)
             };
             attached.map_err(refused)?;
             all.running += 1;

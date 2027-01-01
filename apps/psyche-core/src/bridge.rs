@@ -1305,7 +1305,7 @@ impl Bridge {
         id: u64,
         text: String,
         delivery: Delivery,
-        speaker: Option<Speaker>,
+        speaker: Option<Box<Speaker>>,
     ) -> Result<Vec<Event>, Error> {
         let (text, notice) = self
             .exclusions
@@ -1350,7 +1350,7 @@ impl Bridge {
         let files = std::mem::take(&mut *self.attachments.lock().expect("attached files"));
         let message = self
             .live
-            .say_with(text, files, delivery, speaker.map(Into::into))
+            .say_with(text, files, delivery, speaker.map(|by| (*by).into()))
             .await
             .inspect_err(|error| {
                 self.exclusions.take_back(None);

@@ -953,7 +953,7 @@ fn a_turn_that_is_asked_again_goes_to_the_same_speaker() {
             Box::pin(async move {
                 Some(crate::life::group::Reaction {
                     relevance: 1.0 / (1 + (n * 7) % 5) as f64,
-                    warranted: n % 2 == 0,
+                    warranted: n.is_multiple_of(2),
                 })
             })
         }
@@ -971,6 +971,50 @@ fn a_turn_that_is_asked_again_goes_to_the_same_speaker() {
     for _ in 0..8 {
         assert_eq!(lane(), first);
     }
+}
+
+#[test]
+fn what_a_room_came_to_can_be_read_and_goes_with_its_question() {
+    let place = start(&["space/talk"]);
+    let ended = Arc::new(AtomicU64::new(0));
+    let bell = ended.clone();
+    let talk = trio(&place.1, 3).on_ended(move || {
+        bell.fetch_add(1, Ordering::SeqCst);
+    });
+    let minutes = Minutes::new(
+        talk.space().clone(),
+        support::owner(),
+        Arc::new(place.1.clone()),
+    );
+    let all = || block(minutes.all()).unwrap();
+    assert!(all().is_empty());
+    // It is open as soon as somebody spoke, and it already says what it is about.
+    for _ in 0..2 {
+        assert!(step(&place.1, &talk, NOON, &reply, &mut vec![]));
+    }
+    let open = all();
+    assert_eq!((open.len(), &open[0].end), (1, &None));
+    assert_eq!(open[0].question.as_deref(), Some(&*matter("move").question));
+    assert_eq!(ended.load(Ordering::SeqCst), 0);
+
+    drive(&place.1, &talk, NOON, &reply);
+    assert_eq!(ended.load(Ordering::SeqCst), 1, "told once");
+    let over = all();
+    let [
+        Minute {
+            end: Some(End::Advice(advice)),
+            sources,
+            ..
+        },
+    ] = &*over
+    else {
+        panic!("{over:?}");
+    };
+    assert!(!advice.answer.is_empty());
+    let source = matter("move").source.unwrap();
+    assert!(sources.contains(&source));
+    place.withdraw(&source.id);
+    assert!(all().is_empty());
 }
 
 #[test]

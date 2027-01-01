@@ -31,8 +31,20 @@ or an `Observer`. Every space has
 | --- | --- |
 | `Observe` | Notices that the surroundings changed. An `Observer` has no way to ask a model. A `Board` also reads what changed |
 | `BlindRound` | Everyone answers alone from their own evidence, then the evidence is compared |
-| `Turns` | One speaks after another, up to a limit |
+| `Turns` | One speaks after another, up to a limit. Three or more talk by name and judgment |
 | `DraftCritiqueRevise` | Everyone drafts alone, hears notes on the draft and revises it alone |
+
+Two members simply take turns. With three or more, code picks the next speaker in this order:
+whoever waited for longer than a full round, whoever the last words call by name
+(`Room::with_names`), and whoever `Floor` finds has something to add (`Room::with_floor`).
+Nobody answers themselves. Who had nothing to add is asked again only after someone else has
+added something, so a talk without anything new ends after one round and every other one at its
+limit. One turn is one step in the seat, so two never speak at once. `Opening` holds the
+question and what was said in the open, never the evidence of one member. Without a `Floor`, or
+when it cannot tell, people speak in the order in which they waited.
+
+`Minutes` reads what became of each matter, and `Room::on_ended` rings when one is over. A
+core can carry the conclusion to the person from there.
 
 A room asks no model unless a matter is due. Members may share the same evidence.
 Nobody votes. Each `Point` of an `Advice` cites evidence, code
@@ -172,6 +184,17 @@ goodbye. They may still walk out on someone hostile. `Rules.turns` ends a talk
 after 20 turns unless the product sets another limit. For the last four turns,
 or the last third of a shorter talk, they open nothing new and settle what is
 still open. Line breaks in what they say become spaces.
+
+## More than two in one talk
+
+Whoever seeks someone in a talk that is still going on joins it, and so does a character whom
+someone in it seeks. Who only happens to be at the same place does not. `Encounter.joined` names
+them, and the meeting keeps the ID of the first two. The next speaker follows the same rules as
+in a room: nobody twice in a row, whoever waited too long first, then whoever was called by name,
+then `group::group_turns`. Code decides it from the records, without a model call. When one
+leaves, the others have one last line each. Each request holds only what its own character knows. A secret
+may be told only if the character has talked with everyone present before. All of them remember
+the talk, and a promise made there stays plain speech: only a talk of two makes a dated plan.
 
 ## Events and memory
 

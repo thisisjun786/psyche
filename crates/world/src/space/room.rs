@@ -3,10 +3,12 @@
 //! The core brings the matter, and what comes out is a proposal to it.
 mod answers;
 mod evidence;
+mod minutes;
 mod order;
 
 pub use answers::{Advice, Dispute, Point};
 pub use evidence::{Evidence, Matter, check};
+pub use minutes::{End, Minute, Minutes};
 pub use order::{Floor, Opening};
 
 use super::{Missed, Protocol, Reality, Space, Withdrawal, ask};
@@ -179,6 +181,9 @@ pub struct Room {
     names: BTreeMap<AgentId, String>,
     floor: Option<Arc<dyn Floor>>,
     settled: Mutex<Option<Settled>>,
+    /// Called once for each scene that ended, with the record of the last one in `rung`.
+    ended: Box<dyn Fn() + Send + Sync>,
+    rung: Mutex<Option<SourceRef>>,
     chosen: Mutex<Option<Chosen>>,
 }
 
@@ -219,6 +224,8 @@ impl Room {
             names: BTreeMap::new(),
             floor: None,
             settled: Mutex::new(None),
+            ended: Box::new(|| {}),
+            rung: Mutex::new(None),
             chosen: Mutex::new(None),
         })
     }
@@ -241,6 +248,13 @@ impl Room {
     #[must_use]
     pub fn with_floor(mut self, floor: Arc<dyn Floor>) -> Self {
         self.floor = Some(floor);
+        self
+    }
+
+    /// Calls `ended` when a matter is over, so that whoever reads [`Minutes`] need not wait.
+    #[must_use]
+    pub fn on_ended(mut self, ended: impl Fn() + Send + Sync + 'static) -> Self {
+        self.ended = Box::new(ended);
         self
     }
 
@@ -389,6 +403,13 @@ impl Room {
                 took: vec![],
                 held: false,
             };
+            let last = {
+                let mut rung = self.rung.lock().unwrap_or_else(PoisonError::into_inner);
+                rung.replace(record.clone())
+            };
+            if last.as_ref() != Some(record) {
+                (self.ended)();
+            }
             self.voices.end(&ended).await?;
         }
         let mut matters = self.agenda.matters(now).await?;
@@ -714,10 +735,15 @@ impl Room {
                 json!({"question":matter.question,"by_when":matter.by.map(|at| at.0),
                     "opinions":opinions})
             }
-            Stage::Turn(_) => {
+            Stage::Turn(n) => {
                 let id = speaker.as_deref();
                 let id = id.ok_or_else(|| WorkerError("no speaker".into()))?;
-                answers::turn(matter, id, &asked[0].answer.0)?
+                let mut said = answers::turn(matter, id, &asked[0].answer.0)?;
+                if *n == 1 {
+                    said["question"] = json!(matter.question);
+                    said["by_when"] = json!(matter.by.map(|at| at.0));
+                }
+                said
             }
             Stage::Drafts => {
                 let drafts = self.each(asked, answers::draft)?;

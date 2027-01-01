@@ -44,7 +44,7 @@ pub enum Request {
         files: Vec<std::path::PathBuf>,
         /// Who wrote it, in a chat that several people share.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        speaker: Option<Speaker>,
+        speaker: Option<Box<Speaker>>,
     },
     Words {
         id: u64,
@@ -55,7 +55,7 @@ pub enum Request {
         files: Vec<std::path::PathBuf>,
         /// Who wrote it, in a chat that several people share.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        speaker: Option<Speaker>,
+        speaker: Option<Box<Speaker>>,
     },
     TakeBack {
         id: u64,
@@ -134,7 +134,7 @@ pub enum Request {
         text: Option<String>,
         /// Who wrote that message.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        speaker: Option<Speaker>,
+        speaker: Option<Box<Speaker>>,
     },
     /// Read the folder's design map, or record a decision in it.
     Map {
@@ -517,7 +517,7 @@ impl Request {
             ..
         } = &mut self
         {
-            *speaker = by;
+            *speaker = by.map(Box::new);
         }
         self
     }

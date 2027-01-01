@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+use super::*;
+use crate::mind::{
+    engine::Engine,
+    recall::{MemoryView, Query, recall},
+    workspace::{Workspace, WorkspaceScope, Workspaces},
+};
+use psys_outlets::{
+    Cancel,
+    run::{Todo, Worker},
+    seat_test::block,
+};
+use std::path::PathBuf;
+
+#[allow(dead_code)]
+mod seat {
+    include!("../../moirai/seat.rs");
+}
+
+mod crash {
+    pub fn pause(_: &std::path::Path) -> ! {
+        unreachable!()
+    }
+}
+
+const MONDAY: &str = "The ferry to Oslo leaves on Monday.";
+const TUESDAY: &str = "The ferry to Oslo leaves on Tuesday.";
+const BERTH: &str = "The ferry uses berth 4.";
+const DAY: u64 = 86_400_000;
+
+struct Talks;
+impl Past for Talks {
+    fn ended<'a>(&'a self, _: &'a Owner) -> BoxFuture<'a, Result<Vec<(SourceRef, At)>, Unsure>> {
+        Box::pin(async { Ok(vec![(source("run"), At(5 * DAY))]) })
+    }
+    fn stretch<'a>(
+        &'a self,
+        _: &'a Owner,
+        wanted: &'a SourceRef,
+    ) -> BoxFuture<'a, Result<Option<Stretch>, Unsure>> {
+        let line = Line {
+            source: source("hello"),
+            of: None,
+            at: At(5 * DAY),
+            utc_offset_min: None,
+            what: What::Said {
+                by: By::Person,
+                text: "Good morning.".into(),
+            },
+        };
+        let found = (wanted.id == "run").then(|| Stretch {
+            source: source("run"),
+            session: "talk".into(),
+            lines: vec![line],
+        });
+        Box::pin(async { Ok(found) })
+    }
+}
+
+fn source(id: &str) -> SourceRef {
+    SourceRef {
+        id: id.into(),
+        revision: 1,
+    }
+}
+
+fn owner() -> Owner {
+    Owner::new("app", "Ada", "agent").unwrap()
+}
+
+struct Fixture {
+    dir: PathBuf,
+    seat: Arc<seat::Seat>,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.dir).unwrap();
+    }
+}
+
+fn version(number: u64, day: u64, facts: &[(&str, Option<&str>)], ended: &[&str]) -> Version {
+    Version {
+        root: source("external/ferry"),
+        source: source(&format!("external/ferry/{number}")),
+        address: "docs/ferry.md".into(),
+        title: "ferry.md".into(),
+        at: At(day * DAY),
+        workspace: "harbor".into(),
+        facts: facts
+            .iter()
+            .map(|(quote, replaces)| Fact {
+                quote: (*quote).into(),
+                replaces: replaces.map(Into::into),
+            })
+            .collect(),
+        ended: ended.iter().map(|quote| (*quote).into()).collect(),
+    }
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!("external-{}", uuid::Uuid::new_v4()));
+        let seat = Arc::new(seat::Seat::open(&dir));
+        block(seat.start(NAME)).unwrap();
+        Self { dir, seat }
+    }
+
+    /// Each call is a process of its own.
+    fn promote(&self, version: &Version) -> bool {
+        let originals = Originals::new(self.seat.clone());
+        block(originals.promote(&owner(), version, At(9 * DAY))).unwrap()
+    }
+
+    fn engine(&self) -> (Engine, Arc<MemoryView>) {
+        let past = WithOriginals {
+            talks: Arc::new(Talks),
+            originals: Arc::new(Originals::new(self.seat.clone())),
+        };
+        let view = Arc::new(MemoryView::default());
+        let engine = Engine::new(self.seat.clone(), Arc::new(past), view.clone(), "m".into());
+        block(engine.follow(&owner(), &Cancel::default())).unwrap();
+        (engine, view)
+    }
+
+    fn ask(&self, question: &str) -> String {
+        self.ask_about(question, None)
+    }
+
+    /// `day` is the one that the question names.
+    fn ask_about(&self, question: &str, day: Option<u64>) -> String {
+        let owner = owner();
+        let (_, view) = self.engine();
+        let at = |day: u64| Moment(i64::try_from(day * DAY).unwrap());
+        let mut query = Query::new(&owner, question, at(9));
+        query.scope.within = day.map(|day| Span {
+            from: Some(at(day)),
+            to: Some(at(day + 1)),
+        });
+        let note = block(recall(&*view, &query)).unwrap().note;
+        note.map(|note| note.text).unwrap_or_default()
+    }
+
+    fn rows(&self) -> Vec<Record> {
+        use psys_outlets::commit::RecordReader;
+        block(self.seat.read(NAME, &owner(), 0, 1000)).unwrap()
+    }
+
+    fn forget(&self, id: &str) {
+        self.seat.withdraw(id);
+    }
+}
+
+#[test]
+fn a_memory_rests_on_the_original_and_tells_where_it_is() {
+    let f = Fixture::new();
+    let first = version(1, 1, &[(MONDAY, None), (BERTH, None)], &[]);
+    assert!(f.promote(&first));
+    let count = f.rows().len();
+    assert!(f.promote(&first));
+    assert_eq!(f.rows().len(), count);
+    for row in f.rows() {
+        let from: Vec<_> = row
+            .proposal
+            .made_from
+            .iter()
+            .map(|s| s.id.as_str())
+            .collect();
+        assert!(
+            from.iter().all(|id| id.starts_with("external/ferry")),
+            "{from:?}"
+        );
+        assert!(!from.is_empty());
+        if row.proposal.kind == kind::CLAIM {
+            let claim: Claim = serde_json::from_str(&row.proposal.body.0).unwrap();
+            assert_eq!(claim.kind, Kind::Hearsay);
+            assert_eq!(claim.origin.as_deref(), Some("docs/ferry.md"));
+            assert!(!claim.fiction);
+        }
+    }
+    let note = f.ask("Which berth does the ferry use?");
+    assert!(
+        note.contains(BERTH) && note.contains("docs/ferry.md"),
+        "{note}"
+    );
+    // Its words are settled. Only the conversation is left to read.
+    let (engine, _) = f.engine();
+    let Some(Todo::Ask(_, runs)) = block(engine.next(&owner(), At(9 * DAY))).unwrap() else {
+        panic!("the conversation is still unread")
+    };
+    assert!(runs.iter().all(|run| !run.input.contains("berth")));
+}
+
+#[test]
+fn a_change_answers_for_now_and_keeps_what_was_true_then() {
+    let f = Fixture::new();
+    f.promote(&version(1, 1, &[(MONDAY, None), (BERTH, None)], &[]));
+    f.promote(&version(2, 3, &[(TUESDAY, Some(MONDAY))], &[BERTH]));
+    let (_, view) = f.engine();
+    let edits = crate::mind::edit::Edits(f.seat.clone());
+    let listing = block(edits.list(&owner(), &*view, 0)).unwrap().claims;
+    let current: Vec<_> = listing.iter().filter(|k| k.replaced_by.is_none()).collect();
+    let current: Vec<_> = current.iter().map(|k| k.claim.text.as_str()).collect();
+    assert_eq!(
+        current,
+        [TUESDAY, "ferry.md no longer says: The ferry uses berth 4."]
+    );
+
+    let question = "When does the ferry to Oslo leave?";
+    let now = f.ask(question);
+    let current = format!("\"hearsay\":\"{TUESDAY}\",\"origin\":\"docs/ferry.md\"");
+    assert!(now.contains(&current), "{now}");
+    assert!(
+        now.contains("\"since\":\"1970-01-04\",\"change\":\"changed\""),
+        "{now}"
+    );
+    // A question about the time before finds what held then, and until when.
+    let then = f.ask_about(question, Some(2));
+    let then: serde_json::Value = serde_json::from_str(&then).unwrap();
+    let before = &then["memory_data"][0][0]["before"];
+    assert_eq!(
+        (&before["text"], &before["until"]),
+        (&MONDAY.into(), &"1970-01-04".into())
+    );
+}
+
+#[test]
+fn a_link_that_was_cut_off_is_finished_by_the_next_try() {
+    let f = Fixture::new();
+    f.promote(&version(1, 1, &[(MONDAY, None)], &[]));
+    let second = version(2, 3, &[(TUESDAY, Some(MONDAY))], &[]);
+    let originals = Originals::new(f.seat.clone());
+    // Only the first of both steps was written.
+    let state = block(originals.state(&owner())).unwrap();
+    let (basis, proposals) = Originals::words(&state, &second, At(4 * DAY)).unwrap();
+    let step = Step {
+        engine: NAME.into(),
+        owner: owner(),
+        key: StepKey(words_key(&second.source)),
+        basis,
+        seen: None,
+    };
+    let Claimed::Yours(claim) = block(f.seat.claim(step, At(4), 10, 3)).unwrap() else {
+        panic!()
+    };
+    block(f.seat.commit(claim, proposals)).unwrap();
+    let verdicts = || {
+        let rows = f.rows().into_iter();
+        rows.filter(|r| r.proposal.kind == kind::VERDICT).count()
+    };
+    assert_eq!(verdicts(), 0);
+    assert!(f.promote(&second));
+    assert!(f.promote(&second));
+    assert_eq!(verdicts(), 1);
+}
+
+#[test]
+fn forgetting_the_original_takes_every_memory_of_it_and_nothing_else() {
+    let f = Fixture::new();
+    f.promote(&version(1, 1, &[(MONDAY, None), (BERTH, None)], &[]));
+    f.promote(&version(2, 3, &[(TUESDAY, Some(MONDAY))], &[BERTH]));
+    for id in ["external/ferry", "external/ferry/1", "external/ferry/2"] {
+        f.forget(id);
+    }
+    assert!(f.rows().is_empty(), "{:?}", f.rows());
+    assert_eq!(f.ask("When does the ferry to Oslo leave?"), "");
+    assert!(f.ask("Good morning.").contains("Good morning."));
+    // Neither an old version nor a new one brings it back.
+    assert!(!f.promote(&version(3, 4, &[(TUESDAY, None)], &[])));
+    assert!(f.rows().is_empty());
+}
+
+struct Folders(Originals);
+impl Workspaces for Folders {
+    fn of<'a>(
+        &'a self,
+        owner: &'a Owner,
+        lines: &'a [String],
+    ) -> BoxFuture<'a, Result<Vec<Option<Workspace>>, Unsure>> {
+        Box::pin(async move {
+            let mut all = vec![];
+            for line in lines {
+                let id = self.0.workspace(owner, line).await?;
+                all.push(id.and_then(Workspace::from_id));
+            }
+            Ok(all)
+        })
+    }
+}
+
+#[test]
+fn a_memory_of_one_project_stays_in_that_project() {
+    let f = Fixture::new();
+    f.promote(&version(1, 1, &[(BERTH, None)], &[]));
+    for (here, found) in [("harbor", true), ("garden", false)] {
+        let origins = Arc::new(Folders(Originals::new(f.seat.clone())));
+        let scope = WorkspaceScope::new(Workspace::from_id(here).unwrap(), origins);
+        let (_, view) = f.engine();
+        let scoped = scope.view(view);
+        let owner = owner();
+        let query = Query::new(&owner, "Which berth does the ferry use?", Moment(9));
+        let note = block(recall(&*scoped, &query)).unwrap().note;
+        assert_eq!(
+            note.is_some_and(|n| n.text.contains(BERTH)),
+            found,
+            "{here}"
+        );
+    }
+}

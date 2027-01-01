@@ -132,6 +132,12 @@ async fn pointer_and_keys(mac: &Mac) {
         Err(Error::Refused(_))
     ));
 
+    let gift = |look: &_| find(look, "checkbox", "Gift").states.clone();
+    assert!(gift(&first).contains(&"checked=false".into()));
+    let on = click(find(&first, "checkbox", "Gift"));
+    screen.act(&lease, &on).await.unwrap();
+    assert!(gift(&look(&screen).await).contains(&"checked".into()));
+
     // Rows come into view by scrolling.
     assert!(first.text.contains("Item 0") && !first.text.contains("Item 30\n"));
     let row = first

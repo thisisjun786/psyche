@@ -79,6 +79,7 @@ extension Desktop {
                 }
                 let pid = try await keyboard(scope, input)
                 try strike(stroke, pid, input)
+                try await arrive()
             case .scroll(let at, let right, let down):
                 try await scroll(at, right: right, down: down, scope, input)
             case .choose(let from, let option):
@@ -100,6 +101,26 @@ extension Desktop {
         }
         return ActDone(dialog: openDialog(scope)?.told)
     }
+
+    /// Asks again until it holds, for about two seconds. What has gone away needs no more waiting.
+    private func settles(_ holds: () throws(Fail) -> Bool) async throws -> Bool {
+        let end = ContinuousClock.now + .seconds(2)
+        repeat {
+            do throws(Fail) {
+                if try holds() { return true }
+            } catch {
+                if error == .gone { return true }
+                // The app may be busy with what it was just told.
+                if error != .late { throw error }
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        } while ContinuousClock.now < end
+        return false
+    }
+
+    /// Events take a moment to reach the app, and a question or a press through
+    /// Accessibility could overtake them.
+    private func arrive() async throws { try await Task.sleep(for: .milliseconds(50)) }
 
     struct Scope {
         /// Zero is the whole desktop.
@@ -189,6 +210,7 @@ extension Desktop {
             try input.post(pair, to: nil)
             try await Task.sleep(for: .milliseconds(20))
         }
+        try await arrive()
     }
 
     private func mouse(_ type: CGEventType, _ point: CGPoint, _ button: CGMouseButton) -> CGEvent? {
@@ -212,6 +234,7 @@ extension Desktop {
             wheel3: 0)
         wheel?.location = point
         try input.post([wheel], to: nil)
+        try await arrive()
     }
 
     private func pixels(_ value: Double) -> Int32 {
@@ -333,10 +356,19 @@ extension Desktop {
             }
             if text.isEmpty {
                 guard let delete = await Keys.stroke("Delete", with: []) else { throw Fail.unsupported("type") }
-                return try strike(delete, pid, input)
+                try strike(delete, pid, input)
+                return try await arrive()
             }
         }
+        let before = try (contents(field), field.range("AXSelectedTextRange"))
         try await typeKeys(text, pid, input)
+        // A password shows nothing but where its cursor is.
+        guard into != nil, !text.isEmpty, before.0 != Contents() || before.1 != nil else { return }
+        _ = try await settles { () throws(Fail) in
+            let now = try field.range("AXSelectedTextRange")
+            return try contents(field) != before.0 || now?.location != before.1?.location
+                || now?.length != before.1?.length
+        }
     }
 
     /// The app that takes the keys meant for `field`, which has the cursor and
@@ -396,6 +428,7 @@ extension Desktop {
             if let stroke { try strike(stroke, pid, input) }
             try await Task.sleep(for: .milliseconds(8))
         }
+        try await arrive()
     }
 
     // MARK: Lists and dialogs
@@ -420,6 +453,7 @@ extension Desktop {
         }
         guard let menu else { throw Fail.unknown("no options have appeared") }
         let wanted = option.trimmingCharacters(in: .whitespaces)
+        let before = try shown(list)
         var labels: [String] = []
         for item in try menu.nodes("AXChildren") {
             let label = (try item.text("AXTitle") ?? "").trimmingCharacters(in: .whitespaces)
@@ -428,19 +462,35 @@ extension Desktop {
                 continue
             }
             if try item.get("AXEnabled") as? Bool == false {
-                try close(menu, input)
+                try await close(menu, of: list, input)
                 throw Fail.refused("the option is locked")
             }
-            return try input.perform("AXPress", on: item)
+            try input.perform("AXPress", on: item)
+            // The menu answers at once, and the app has the choice only when it has closed.
+            let taken = try await settles { () throws(Fail) in
+                guard try self.menu(of: list) == nil else { return false }
+                let now = try shown(list)
+                return now == nil || now == wanted || now != before
+            }
+            guard try taken || shown(list) == wanted else { throw Fail.unknown("the list does not show the choice") }
+            return
         }
-        try close(menu, input)
+        try await close(menu, of: list, input)
         throw Fail.refused("no such option. There are: \(labels.joined(separator: ", "))")
     }
 
     /// Closing counts as input too. The person may be in this menu by now.
-    private func close(_ menu: Node, _ input: Input) throws(Fail) {
+    private func close(_ menu: Node, of list: Node, _ input: Input) async throws {
         try input.may()
         _ = menu.perform("AXCancel")
+        // The next choice must not meet the old menu.
+        _ = try await settles { () throws(Fail) in try self.menu(of: list) == nil }
+    }
+
+    /// The choice that a list shows. A menu of commands shows none.
+    private func shown(_ list: Node) throws(Fail) -> String? {
+        guard try list.text("AXRole") == "AXPopUpButton" else { return nil }
+        return try list.text("AXValue")?.trimmingCharacters(in: .whitespaces)
     }
 
     private func menu(of list: Node) throws(Fail) -> Node? {
@@ -468,5 +518,7 @@ extension Desktop {
             try await type(text, into: field, replace: true, scope, input)
         }
         try input.perform("AXPress", on: button)
+        // A sheet stays for a moment after its answer has arrived.
+        _ = try await settles { () throws(Fail) in try dialog(over: window)?.node != node }
     }
 }

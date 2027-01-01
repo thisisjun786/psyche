@@ -15,3 +15,24 @@ CREATE TABLE psyche_browser.links (
 );
 CREATE INDEX by_journal ON psyche_browser.links (journal, owner);
 CREATE INDEX by_source ON psyche_browser.links USING gin (sources);
+
+-- Direct deletion by ID, time range or SQL releases the matching holder.
+-- /forget has already marked its links withdrawn and needs them for the
+-- journal sweep, including after an interrupted file removal.
+CREATE FUNCTION psyche_browser.release_picture() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+    WITH gone AS (
+        DELETE FROM psyche_browser.links
+        WHERE (product, person, id, arrived) = (OLD.product, OLD.person, OLD.id, OLD.arrived)
+          AND NOT withdrawn
+        RETURNING owner, arrived
+    )
+    DELETE FROM psyche_files.objects f USING gone g
+    WHERE f.kind = 'browser' AND f.owner = g.owner AND f.holder = g.arrived::text;
+    RETURN NULL;
+END
+$$;
+
+CREATE TRIGGER release_browser_picture AFTER DELETE ON psyche_capture.originals
+FOR EACH ROW EXECUTE FUNCTION psyche_browser.release_picture();

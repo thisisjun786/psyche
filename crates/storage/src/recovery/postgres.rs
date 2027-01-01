@@ -488,7 +488,7 @@ impl Plan {
             if manifest.is_some() && populated {
                 return Err(Error::Occupied);
             }
-            // A manually deleted page can leave a journal link to its picture.
+            // A pending withdrawal can still name a picture after its page is gone.
             // Preserve the arrival sequence even if it was the last original.
             let keep_cursor = manifest.is_none()
                 && store.schema == crate::schema::CAPTURE.schema

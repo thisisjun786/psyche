@@ -122,18 +122,6 @@ impl PgCapture {
         batch.check()?;
         let mut client = connection(&self.pool).await?;
         let tx = client.transaction().await.map_err(failed)?;
-        // A withdrawal must not remove the last copy between checking a
-        // recorder's file and publishing its new reference.
-        if batch
-            .originals
-            .iter()
-            .any(|original| !original.files.is_empty())
-        {
-            tx.batch_execute("LOCK TABLE psyche_capture.originals IN ROW EXCLUSIVE MODE")
-                .await
-                .map_err(failed)?;
-            self.check_files(batch).await?;
-        }
         let link = if let Some((journal, sources)) = browser {
             schema::install_browser(&tx)
                 .await
@@ -161,6 +149,18 @@ impl PgCapture {
         } else {
             None
         };
+        // A withdrawal must not remove the last copy between checking a
+        // recorder's file and publishing its new reference.
+        if batch
+            .originals
+            .iter()
+            .any(|original| !original.files.is_empty())
+        {
+            tx.batch_execute("LOCK TABLE psyche_capture.originals IN ROW EXCLUSIVE MODE")
+                .await
+                .map_err(failed)?;
+            self.check_files(batch).await?;
+        }
         // Two devices can send at once. Without turns a reader could pass the number of
         // the slower one.
         let turn = "SELECT pg_advisory_xact_lock(1667330164, hashtext($1||'/'||$2))";

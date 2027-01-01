@@ -838,3 +838,57 @@ async fn a_new_recorder_entry_after_restore_does_not_inherit_a_deleted_page() {
     target.drop().await;
     db.drop().await;
 }
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn deleting_browser_originals_releases_only_their_own_picture_holders() {
+    let db = Database::new().await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = db.open("jun", dir.path()).await;
+    let client = admin(&db.pool).await;
+    client
+        .execute("INSERT INTO psyche_seat.seats(name) VALUES ('one')", &[])
+        .await
+        .unwrap();
+    let (files, hold) = store
+        .files()
+        .put(vec![Attachment {
+            name: "page.png".into(),
+            mime: "image/png".into(),
+            bytes: b"same".as_slice().into(),
+        }])
+        .await
+        .unwrap();
+    for (id, hour) in [("first", 1), ("second", 2)] {
+        let mut look = page(id, hour, "https://example.org", "page");
+        look.files = files.clone();
+        let source = psys_types::SourceRef {
+            id: format!("line/one/{hour}/0"),
+            revision: 1,
+        };
+        store.put_browser(look, "one", &[source]).await.unwrap();
+    }
+    drop(hold);
+    let remaining = async || {
+        let row = client
+            .query_one(
+                "SELECT (SELECT count(*) FROM psyche_browser.links),
+            (SELECT count(*) FROM psyche_files.objects WHERE kind='browser' AND released IS NULL)",
+                &[],
+            )
+            .await
+            .unwrap();
+        (row.get::<_, i64>(0), row.get::<_, i64>(1))
+    };
+    assert_eq!(remaining().await, (2, 2));
+    assert_eq!(
+        store.delete(&Delete::Ids(vec!["first".into()])).await,
+        Ok(1)
+    );
+    assert_eq!(remaining().await, (1, 1));
+    assert!(store.files().load(&files[0]).await.unwrap().is_some());
+    assert!(store.get("second").await.unwrap().is_some());
+    assert_eq!(store.delete(&Delete::Span(hours(2, 3))).await, Ok(1));
+    assert_eq!(remaining().await, (0, 0));
+    db.drop().await;
+}

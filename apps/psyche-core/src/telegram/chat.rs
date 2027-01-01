@@ -162,6 +162,13 @@ impl Wish {
     }
 }
 
+/// Whether someone wished to hear this answer. Wishes for later ones stay.
+fn wished(wishes: &mut Vec<Wish>, run: &str, before: Option<&str>) -> bool {
+    let open = wishes.len();
+    wishes.retain(|wish| !wish.answered_by(run, before));
+    wishes.len() < open
+}
+
 /// What belongs to one process of the core. A new generation starts empty.
 #[derive(Default)]
 struct Live {
@@ -177,8 +184,8 @@ struct Live {
     /// The latest words of the model beside its tools.
     partial: String,
     retrying: Option<String>,
-    /// The message whose answer is said aloud, whatever the chat is set to.
-    aloud: Option<Wish>,
+    /// The messages whose answers are said aloud, whatever the chat is set to.
+    aloud: Vec<Wish>,
 }
 
 pub struct Worker {
@@ -365,8 +372,7 @@ impl Worker {
 
     /// An answer of the model, aloud if someone wants that.
     fn answer(&mut self, run: &str, before: Option<&str>, text: String) {
-        let wished = |wish: &mut Wish| wish.answered_by(run, before);
-        let wished = self.live.aloud.take_if(wished).is_some();
+        let wished = wished(&mut self.live.aloud, run, before);
         let aloud = wished || self.gateway.state().aloud(self.scope);
         self.post(if aloud {
             Out::Speak(text)
@@ -926,7 +932,7 @@ impl Worker {
             self.live.steps.clear();
             self.live.partial.clear();
             self.live.retrying = None;
-            self.live.aloud.take_if(|wish| wish.run == run);
+            self.live.aloud.retain(|wish| wish.run != run);
             self.post(Out::Typing(false));
             self.post(Out::Progress(None));
         }
@@ -979,7 +985,7 @@ impl Worker {
                 }) = &sent
                 {
                     let run = run.clone();
-                    self.live.aloud = Some(Wish { run, message });
+                    self.live.aloud.push(Wish { run, message });
                 }
                 if let Some(Asked {
                     job: job @ (Job::Say(..) | Job::Fresh(_) | Job::Aloud(_) | Job::Files { .. }),
@@ -1299,18 +1305,21 @@ mod tests {
     }
 
     #[test]
-    fn only_the_answer_to_its_own_message_is_wished_aloud() {
-        let wish = Wish {
+    fn each_wish_to_hear_an_answer_meets_its_own() {
+        let wish = |message: &str| Wish {
             run: "2".into(),
-            message: "10".into(),
+            message: message.into(),
         };
+        let mut open = vec![wish("9"), wish("12")];
         // An earlier run ends, or this one answered an earlier message.
-        assert!(!wish.answered_by("1", None));
-        assert!(!wish.answered_by("2", Some("9")));
-        assert!(!wish.answered_by("2", Some("10")));
-        // The answer came before a later message, or at the end.
-        assert!(wish.answered_by("2", Some("11")));
-        assert!(wish.answered_by("2", None));
+        assert!(!wished(&mut open, "1", None));
+        assert!(!wished(&mut open, "2", Some("8")));
+        assert!(!wished(&mut open, "2", Some("9")));
+        // The first answer comes before message 10, and that of 10 is text.
+        assert!(wished(&mut open, "2", Some("10")));
+        assert!(!wished(&mut open, "2", Some("12")));
+        assert!(wished(&mut open, "2", None));
+        assert!(open.is_empty());
     }
 
     #[test]

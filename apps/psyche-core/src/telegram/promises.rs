@@ -155,7 +155,7 @@ impl Courier {
             let ledger = Deliveries::new(&self.mail.store);
             for delivery in ledger.open().await.map_err(failed)? {
                 let ours = delivery.message.as_ref().map(|m| m.place.channel.as_str());
-                if delivery.state == State::InFlight && ours == Some(NAME) {
+                if delivery.state == State::Dispatching && ours == Some(NAME) {
                     let reason = "the gateway ended during the attempt".into();
                     let lost = Sent::Unknown { reason };
                     let (id, number) = (&delivery.id, delivery.attempts);
@@ -353,7 +353,7 @@ impl Courier {
         let place = delivery.message.as_ref().map(|m| &m.place);
         let target = place.and_then(scope).unwrap_or(target);
         let due = match &delivery.state {
-            State::Pending => now.0,
+            State::Planned => now.0,
             State::Failed {
                 retry_ms: Some(at), ..
             } => again(&delivery, *at),
@@ -361,7 +361,7 @@ impl Courier {
         };
         let waiting = matches!(
             delivery.state,
-            State::Pending
+            State::Planned
                 | State::Failed {
                     retry_ms: Some(_),
                     ..
@@ -386,11 +386,11 @@ impl Courier {
         };
         Ok(match &delivery.state {
             // Telegram numbers its messages. A screen names its session.
-            State::Confirmed(receipt) if receipt.message.parse::<i64>().is_err() => {
+            State::Delivered(receipt) if receipt.message.parse::<i64>().is_err() => {
                 Attempt::Shown(receipt.message.clone())
             }
-            State::Confirmed(_) => Attempt::Ended(Outcome::Arrived, target),
-            State::Unknown { .. } => Attempt::Ended(Outcome::Unsure, target),
+            State::Delivered(_) => Attempt::Ended(Outcome::Arrived, target),
+            State::Uncertain { .. } => Attempt::Ended(Outcome::Unsure, target),
             State::Failed {
                 reason,
                 retry_ms: None,
@@ -403,7 +403,7 @@ impl Courier {
                 retry_ms: Some(at), ..
             } => Attempt::Later(again(&delivery, *at)),
             State::Cancelled | State::Altered { .. } => Attempt::Replaced,
-            State::Pending | State::InFlight => Attempt::Later(now.0 + 1_000),
+            State::Planned | State::Dispatching => Attempt::Later(now.0 + 1_000),
         })
     }
 
@@ -417,7 +417,7 @@ impl Courier {
         now: At,
     ) -> Result<Attempt, String> {
         let id = &delivery.id;
-        if delivery.state == State::InFlight {
+        if delivery.state == State::Dispatching {
             let ends = delivery.changed_ms + SCREEN_MS;
             if ends > now.0 {
                 return Ok(Attempt::Later(ends));
@@ -428,7 +428,7 @@ impl Courier {
             settled.map_err(failed)?;
         }
         if let Some(delivery) = ledger.get(id).await.map_err(failed)?
-            && matches!(delivery.state, State::Unknown { .. })
+            && matches!(delivery.state, State::Uncertain { .. })
         {
             ledger.accept_duplicate(id, now).await.map_err(failed)?;
         }

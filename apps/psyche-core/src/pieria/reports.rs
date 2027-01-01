@@ -5,6 +5,7 @@
 use crate::{
     live::Wall,
     pieria::contacts::hand,
+    program::Failure,
     protocol::{Arrives, Event},
     session::Input,
 };
@@ -16,14 +17,19 @@ use psys_backend::{
     store::SharedStore,
 };
 use psys_behavior::contacts::{Promised, Room, Shown};
+use psys_ledger_pg::LedgerAttempts;
 use psys_model::Clock as _;
-use psys_outlets::BoxFuture;
+use psys_outlets::{
+    BoxFuture,
+    commit::Unsure,
+    delivery::{Attempts, Stage, Standing},
+};
 use psys_types::{At, Owner, SessionKey};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError, mpsc::SyncSender},
+    sync::{Arc, Mutex, OnceLock, PoisonError, mpsc::SyncSender},
 };
 
 /// The gateway of a messenger names the chat of a session in this variable.
@@ -41,6 +47,49 @@ fn hash(text: &str) -> String {
     base16ct::lower::encode_string(&Sha256::digest(text.as_bytes()))
 }
 
+/// What went out, in the recovery ledger. A restored session folder comes without
+/// the store of reports, while its room can still hold a promise that was kept.
+struct Outside {
+    name: String,
+    ledger: OnceLock<LedgerAttempts>,
+}
+
+impl Outside {
+    /// Another program can hold the ledger for a moment, so a failure here is not
+    /// the last word. Until it opens, no report goes out.
+    fn ledger(&self) -> Result<&LedgerAttempts, Unsure> {
+        if let Some(ledger) = self.ledger.get() {
+            return Ok(ledger);
+        }
+        let postgres = std::env::var_os(crate::database::SETTING).is_some();
+        let ledger = match crate::seat::recovery(postgres) {
+            Ok(Some(ledger)) => ledger,
+            Ok(None) => return Err(Unsure("no recovery ledger is configured".into())),
+            Err(Failure(_, cause)) => return Err(Unsure(cause)),
+        };
+        Ok(self
+            .ledger
+            .get_or_init(|| LedgerAttempts::new(ledger, &*self.name)))
+    }
+}
+
+impl Attempts for Outside {
+    fn standing<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<Standing>, Unsure>> {
+        Box::pin(async move { self.ledger()?.standing(id).await })
+    }
+    fn begin<'a>(&'a self, id: &'a str, attempt: u32) -> BoxFuture<'a, Result<(), Unsure>> {
+        Box::pin(async move { self.ledger()?.begin(id, attempt).await })
+    }
+    fn record<'a>(
+        &'a self,
+        id: &'a str,
+        attempt: u32,
+        stage: Stage,
+    ) -> BoxFuture<'a, Result<(), Unsure>> {
+        Box::pin(async move { self.ledger()?.record(id, attempt, stage).await })
+    }
+}
+
 /// The clock and the ledger for the reports of one person.
 pub(crate) struct Mail {
     pub store: SharedStore,
@@ -48,10 +97,27 @@ pub(crate) struct Mail {
 
 impl Mail {
     pub fn at(sessions: &Path, owner: &Owner) -> Self {
-        let person = hash(&format!("{}\0{}", owner.product(), owner.person()));
-        Self {
-            store: SharedStore::at(sessions.join(format!("reports-{}", &person[..16]))),
+        let name = Self::name(owner);
+        let store = SharedStore::at(sessions.join(&name));
+        let configured = ["PSYCHE_RECOVERY", "PSYCHE_RECOVERY_DIR"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some());
+        if !configured {
+            return Self { store };
         }
+        let attempts = Outside {
+            name,
+            ledger: OnceLock::new(),
+        };
+        Self {
+            store: store.with_attempts(Arc::new(attempts)),
+        }
+    }
+
+    /// The folder of a person's reports, and their name in the recovery ledger.
+    fn name(owner: &Owner) -> String {
+        let person = hash(&format!("{}\0{}", owner.product(), owner.person()));
+        format!("reports-{}", &person[..16])
     }
 
     /// The name of a report in the clock and the ledger. It tells nothing.
@@ -201,7 +267,7 @@ impl Postman {
         if delivery.message.as_ref().is_some_and(another) {
             return Ok(Shown::Later(ELSEWHERE_MS));
         }
-        if delivery.state == State::InFlight {
+        if delivery.state == State::Dispatching {
             let left = (delivery.changed_ms + SCREEN_MS).saturating_sub(now.0);
             if left > 0 {
                 return Ok(Shown::Later(left.min(ELSEWHERE_MS)));
@@ -211,7 +277,7 @@ impl Postman {
             ledger.settle(id, delivery.attempts, lost, now).await?;
         }
         if let Some(delivery) = ledger.get(id).await?
-            && matches!(delivery.state, State::Unknown { .. })
+            && matches!(delivery.state, State::Uncertain { .. })
         {
             // A rule of this product: a line that comes twice on the person's
             // own screen costs less than a reminder that never comes.
@@ -229,7 +295,7 @@ impl Postman {
             return Ok(Shown::Gone);
         }
         Ok(match sent {
-            Ok(delivery) if matches!(delivery.state, State::Confirmed(_)) => Shown::Yes,
+            Ok(delivery) if matches!(delivery.state, State::Delivered(_)) => Shown::Yes,
             Ok(delivery) if delivery.message.is_none() => Shown::Later(ELSEWHERE_MS),
             // Another conversation was faster, or its result is not in yet.
             Ok(_) | Err(Error::InFlight | Error::NotYet(_)) => Shown::Later(1_000),
@@ -343,7 +409,7 @@ mod tests {
             async move { one.show("p", None, event()).await }
         });
         let done = next(&seen).await;
-        assert_eq!(state(&one).await, State::InFlight);
+        assert_eq!(state(&one).await, State::Dispatching);
         assert!(matches!(
             two.show("p", None, event()).await,
             Shown::Later(_)
@@ -366,7 +432,7 @@ mod tests {
         // It was taken from the queue, and the program ended.
         drop(next(&seen).await);
         assert_eq!(showing.await.unwrap(), Shown::Gone);
-        assert!(matches!(state(&one).await, State::Unknown { .. }));
+        assert!(matches!(state(&one).await, State::Uncertain { .. }));
 
         // Nobody reads this one at all, so it certainly did not arrive.
         let (gone, closed) = postman(dir.path(), "two");
@@ -384,6 +450,32 @@ mod tests {
         let showing = tokio::spawn(async move { next_one.show("p", None, event()).await });
         next(&seen).await.send(()).unwrap();
         assert_eq!(showing.await.unwrap(), Shown::Yes);
+    }
+
+    #[tokio::test]
+    async fn a_report_shown_after_the_backup_does_not_come_again_after_a_restore() {
+        let (dir, state) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let owner = Owner::new("desk", "local", "core").unwrap();
+        let ledger = psys_storage::recovery::Ledger::create(state.path()).unwrap();
+        let open = |session: &str| {
+            let (postman, seen) = postman(dir.path(), session);
+            let mut postman = Arc::into_inner(postman).unwrap();
+            let attempts = LedgerAttempts::new(ledger.clone(), Mail::name(&owner));
+            postman.mail.store = postman.mail.store.with_attempts(Arc::new(attempts));
+            (postman, seen)
+        };
+        let (one, seen) = open("one");
+        let showing = tokio::spawn(async move { one.show("p", None, event()).await });
+        next(&seen).await.send(()).unwrap();
+        assert_eq!(showing.await.unwrap(), Shown::Yes);
+
+        // The restored folder holds no reports, and its room asks for this one.
+        for entry in std::fs::read_dir(dir.path()).unwrap() {
+            std::fs::remove_dir_all(entry.unwrap().path()).unwrap();
+        }
+        let (two, seen) = open("two");
+        assert_eq!(two.show("p", None, event()).await, Shown::Yes);
+        assert!(seen.try_recv().is_err());
     }
 
     #[tokio::test]

@@ -10,10 +10,12 @@ use psys_types::At;
 /// Settles the clock, the deliveries and the approvals. Give it to a store that can
 /// be restored, such as `PgStore` in `psys-ledger-pg`.
 ///
-/// - What was still to be sent may have gone out since the backup, so it becomes
-///   [`State::Unknown`](crate::delivery::State::Unknown).
+/// - What was still to be sent may have gone out since the backup. The store's ledger
+///   of attempts tells, and what it does not know becomes
+///   [`State::Uncertain`](crate::delivery::State::Uncertain).
 /// - Schedules go on with their next slot.
-/// - Open questions and given permissions go. The core asks again.
+/// - Open questions come back. A given permission goes, because its act may have run.
+///   The core asks again.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Restored;
 

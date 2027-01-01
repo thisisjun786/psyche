@@ -2,13 +2,25 @@
 //! Rows that came back from a backup do nothing for a second time.
 use psys_backend::{
     Error, Restored,
-    channel::{Outbound, Place},
+    channel::{Channels, Outbound, Place, Sends},
     clock::{Clock, Misfire, Plan, When},
-    delivery::{Deliveries, Sent, State},
-    store::{Change, FileStore, Store},
+    delivery::{Deliveries, Found, Receipt, Sent, State},
+    store::{Change, FileStore, Row, Store},
 };
-use psys_outlets::rows::{RowError, Settle};
+use psys_outlets::{
+    BoxFuture,
+    commit::Unsure,
+    delivery::{Attempts, Stage, Standing},
+    rows::{RowError, Settle},
+};
 use psys_types::At;
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+};
 
 const BACKUP: At = At(1_000);
 const RESTORE: At = At(10_500);
@@ -53,7 +65,7 @@ async fn a_restored_store_sends_wakes_and_permits_nothing_twice() {
     assert_eq!(open.len(), 3);
     for delivery in open {
         assert!(
-            matches!(delivery.state, State::Unknown { .. }),
+            matches!(delivery.state, State::Uncertain { .. }),
             "{delivery:?}"
         );
         let again = ledger.claim(&delivery.id, At(u64::MAX)).await;
@@ -76,4 +88,315 @@ async fn a_damaged_row_stops_the_settling_under_its_own_name() {
     store.commit(vec![damaged]).await.unwrap();
     let settled = Restored.settle(&store, RESTORE).await;
     assert_eq!(settled, Err(RowError::Damaged(key)));
+}
+
+type Kept = BTreeMap<String, BTreeMap<u32, Stage>>;
+
+/// A ledger that no restore takes back, with the rules of the real one.
+#[derive(Default)]
+struct Outside {
+    attempts: Mutex<Kept>,
+    closed: AtomicBool,
+}
+
+impl Outside {
+    fn open(&self) -> Result<MutexGuard<'_, Kept>, Unsure> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(Unsure("unknown format".into()));
+        }
+        Ok(self.attempts.lock().unwrap())
+    }
+}
+
+fn last(all: Option<&BTreeMap<u32, Stage>>) -> Option<Standing> {
+    let all = all?;
+    let arrived = all.iter().find(|(_, s)| matches!(s, Stage::Delivered(_)));
+    arrived
+        .or_else(|| all.last_key_value())
+        .map(|(n, s)| Standing {
+            attempt: *n,
+            stage: s.clone(),
+        })
+}
+
+impl Attempts for Outside {
+    fn standing<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<Standing>, Unsure>> {
+        Box::pin(async move { Ok(last(self.open()?.get(id))) })
+    }
+    fn begin<'a>(&'a self, id: &'a str, attempt: u32) -> BoxFuture<'a, Result<(), Unsure>> {
+        Box::pin(async move {
+            let mut all = self.open()?;
+            let free = last(all.get(id)).is_none_or(|last| match last.stage {
+                Stage::Failed => attempt > last.attempt,
+                Stage::Planned => attempt >= last.attempt,
+                _ => false,
+            });
+            if !free {
+                return Err(Unsure("already started".into()));
+            }
+            let own = all.entry(id.into()).or_default();
+            own.insert(attempt, Stage::Dispatching);
+            Ok(())
+        })
+    }
+    fn record<'a>(
+        &'a self,
+        id: &'a str,
+        attempt: u32,
+        stage: Stage,
+    ) -> BoxFuture<'a, Result<(), Unsure>> {
+        Box::pin(async move {
+            let mut all = self.open()?;
+            let own = all.entry(id.into()).or_default();
+            if !matches!(own.get(&attempt), Some(Stage::Delivered(_))) {
+                own.insert(attempt, stage);
+            }
+            Ok(())
+        })
+    }
+}
+
+/// Rows that a test can copy and bring back.
+#[derive(Default)]
+struct Rows {
+    rows: Mutex<BTreeMap<String, Row>>,
+    outside: Outside,
+}
+
+impl Store for Rows {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Row>, RowError>> {
+        Box::pin(async move { Ok(self.rows.lock().unwrap().get(key).cloned()) })
+    }
+    fn scan<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<Vec<(String, Row)>, RowError>> {
+        Box::pin(async move {
+            let rows = self.rows.lock().unwrap().clone().into_iter();
+            Ok(rows.filter(|(key, _)| key.starts_with(prefix)).collect())
+        })
+    }
+    fn commit(&self, changes: Vec<Change>) -> BoxFuture<'_, Result<(), RowError>> {
+        Box::pin(async move {
+            let mut rows = self.rows.lock().unwrap();
+            let now = |key: &str| rows.get(key).map_or(0, |row| row.version);
+            if changes.iter().any(|new| now(&new.key) != new.expect) {
+                return Err(RowError::Conflict);
+            }
+            for change in changes {
+                let version = change.expect + 1;
+                match change.body {
+                    Some(body) => drop(rows.insert(change.key, Row { version, body })),
+                    None => drop(rows.remove(&change.key)),
+                }
+            }
+            Ok(())
+        })
+    }
+    fn durable(&self) -> bool {
+        true
+    }
+    fn attempts(&self) -> Option<&dyn Attempts> {
+        Some(&self.outside)
+    }
+}
+
+/// A messenger that can lose answers, and cannot always say what arrived.
+#[derive(Default)]
+struct Post {
+    arrived: Mutex<Vec<String>>,
+    answers: AtomicUsize,
+    looks: AtomicBool,
+}
+
+impl Post {
+    fn count(&self, id: &str) -> usize {
+        let arrived = self.arrived.lock().unwrap();
+        arrived.iter().filter(|own| *own == id).count()
+    }
+}
+
+fn receipt(id: &str) -> Receipt {
+    Receipt {
+        message: format!("post-{id}"),
+        at_ms: 5,
+    }
+}
+
+impl Sends for Post {
+    fn name(&self) -> &str {
+        "post"
+    }
+    fn send<'a>(&'a self, id: &'a str, _: &'a Outbound) -> BoxFuture<'a, Sent> {
+        Box::pin(async move {
+            let answer = self.answers.load(Ordering::SeqCst);
+            let reason = "no answer".into();
+            if answer == 3 {
+                let retry_after_ms = Some(0);
+                return Sent::Refused {
+                    reason,
+                    retry_after_ms,
+                };
+            }
+            self.arrived.lock().unwrap().push(id.into());
+            match answer {
+                0 => Sent::Delivered(receipt(id)),
+                1 => Sent::Unknown { reason },
+                // The program ends here.
+                _ => std::future::pending().await,
+            }
+        })
+    }
+    fn look_up<'a>(&'a self, id: &'a str, _: &'a Outbound) -> BoxFuture<'a, Found> {
+        Box::pin(async move {
+            match (self.looks.load(Ordering::SeqCst), self.count(id)) {
+                (false, _) => Found::Unknown,
+                (true, 0) => Found::Absent,
+                (true, _) => Found::Delivered(receipt(id)),
+            }
+        })
+    }
+}
+
+fn place() -> Place {
+    Place {
+        channel: "post".into(),
+        room: "harbour".into(),
+        topic: None,
+    }
+}
+
+fn post(store: &Rows) -> (Deliveries<'_>, Arc<Post>, Channels) {
+    let post = Arc::new(Post::default());
+    let mut channels = Channels::default();
+    channels.add_sender(post.clone()).unwrap();
+    (Deliveries::new(store), post, channels)
+}
+
+/// Poll once, then drop the future as the end of the program would.
+fn once<T>(future: impl Future<Output = T>) -> Option<T> {
+    let mut future = std::pin::pin!(future);
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    match future.as_mut().poll(&mut context) {
+        std::task::Poll::Ready(done) => Some(done),
+        std::task::Poll::Pending => None,
+    }
+}
+
+/// Whatever was sent, lost or decided before, no restore of any earlier backup lets
+/// a message out more often than a person allowed.
+#[test]
+fn no_restore_at_any_moment_sends_a_message_twice() {
+    let (mut restores, mut proven, mut sent) = (0, 0, 0);
+    for seed in 0..2_000_u64 {
+        let mut state = seed;
+        let mut below = |end: usize| {
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut n = state;
+            n = (n ^ (n >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            n = (n ^ (n >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            usize::try_from((n ^ (n >> 31)) % end as u64).unwrap()
+        };
+        let store = Rows::default();
+        let (ledger, post, channels) = post(&store);
+        let mut backups = vec![BTreeMap::new()];
+        let mut allowed = BTreeMap::<&str, usize>::new();
+        for _ in 0..50 {
+            let id = ["a", "b"][below(2)];
+            match below(9) {
+                0 | 1 => {
+                    let message = Outbound::text(place(), id);
+                    once(ledger.enqueue(id, &message, BACKUP)).unwrap().unwrap();
+                }
+                2..=4 => {
+                    post.answers.store(below(4), Ordering::SeqCst);
+                    post.looks.store(below(3) == 0, Ordering::SeqCst);
+                    let _ = once(channels.deliver(&store, id, RESTORE));
+                }
+                5 => drop(once(ledger.recover(RESTORE)).unwrap().unwrap()),
+                6 => {
+                    if once(ledger.accept_duplicate(id, RESTORE)).unwrap().is_ok() {
+                        *allowed.entry(id).or_default() += 1;
+                    }
+                }
+                7 => backups.push(store.rows.lock().unwrap().clone()),
+                _ => {
+                    let backup = backups[below(backups.len())].clone();
+                    *store.rows.lock().unwrap() = backup;
+                    once(Restored.settle(&store, RESTORE)).unwrap().unwrap();
+                    restores += 1;
+                }
+            }
+            for id in ["a", "b"] {
+                let limit = 1 + allowed.get(id).copied().unwrap_or(0);
+                assert!(post.count(id) <= limit, "seed {seed}: {id}");
+                let Some(own) = once(ledger.get(id)).unwrap().unwrap() else {
+                    continue;
+                };
+                if matches!(own.state, State::Delivered(_)) {
+                    assert!(post.count(id) > 0, "seed {seed}: {id} never arrived");
+                    proven += 1;
+                }
+            }
+        }
+        sent += post.arrived.lock().unwrap().len();
+    }
+    assert!(restores > 1_000 && proven > 1_000 && sent > 1_000);
+}
+
+#[tokio::test]
+async fn the_ledger_outside_knows_what_a_backup_does_not() {
+    let store = Rows::default();
+    let (ledger, post, channels) = post(&store);
+    let message = Outbound::text(place(), "Low tide at six");
+    for id in ["before", "refused", "waiting"] {
+        ledger.enqueue(id, &message, BACKUP).await.unwrap();
+    }
+    post.answers.store(3, Ordering::SeqCst);
+    channels.deliver(&store, "refused", BACKUP).await.unwrap();
+    let backup = store.rows.lock().unwrap().clone();
+    post.answers.store(0, Ordering::SeqCst);
+    channels.deliver(&store, "before", BACKUP).await.unwrap();
+    ledger.enqueue("after", &message, BACKUP).await.unwrap();
+    channels.deliver(&store, "after", BACKUP).await.unwrap();
+    // This one stops between its record and the messenger.
+    ledger.enqueue("stopped", &message, BACKUP).await.unwrap();
+    ledger.claim("stopped", BACKUP).await.unwrap();
+
+    *store.rows.lock().unwrap() = backup;
+    Restored.settle(&store, RESTORE).await.unwrap();
+    let state = async |id: &str| ledger.get(id).await.unwrap().unwrap().state;
+    assert_eq!(state("before").await, State::Delivered(receipt("before")));
+    // It certainly did not arrive, so it may go out now.
+    assert!(matches!(state("refused").await, State::Failed { .. }));
+    channels.deliver(&store, "refused", RESTORE).await.unwrap();
+    assert!(matches!(state("waiting").await, State::Uncertain { .. }));
+    // The product's restored journal asks for these again.
+    for id in ["after", "stopped"] {
+        ledger.enqueue(id, &message, RESTORE).await.unwrap();
+        channels.deliver(&store, id, RESTORE).await.unwrap();
+    }
+    assert_eq!(state("after").await, State::Delivered(receipt("after")));
+    assert!(matches!(state("stopped").await, State::Uncertain { .. }));
+    assert_eq!(
+        *post.arrived.lock().unwrap(),
+        ["before", "after", "refused"]
+    );
+}
+
+#[tokio::test]
+async fn a_ledger_that_cannot_be_read_sends_nothing_and_says_so() {
+    let store = Rows::default();
+    let (ledger, post, channels) = post(&store);
+    let message = Outbound::text(place(), "Low tide at six");
+    ledger.enqueue("a", &message, BACKUP).await.unwrap();
+    store.outside.closed.store(true, Ordering::SeqCst);
+    for _ in 0..2 {
+        let sent = channels.deliver(&store, "a", BACKUP).await;
+        assert_eq!(sent, Err(Error::Ledger("unknown format".into())));
+    }
+    assert_eq!(post.count("a"), 0);
+    // It waits as it was, and goes out once the ledger is there again.
+    let waiting = ledger.get("a").await.unwrap().unwrap();
+    assert_eq!((waiting.state, waiting.attempts), (State::Planned, 0));
+    store.outside.closed.store(false, Ordering::SeqCst);
+    channels.deliver(&store, "a", BACKUP).await.unwrap();
+    assert_eq!(post.count("a"), 1);
 }

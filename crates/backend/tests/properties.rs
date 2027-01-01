@@ -285,7 +285,7 @@ proptest! {
                 let arrived = post.arrived.lock().unwrap().get(*id).copied().unwrap_or(0);
                 prop_assert!(arrived <= 1 + accepted, "{id} arrived {arrived} times");
                 let state = run(ledger.get(id)).unwrap().map(|delivery| delivery.state);
-                if matches!(state, Some(State::Confirmed(_))) {
+                if matches!(state, Some(State::Delivered(_))) {
                     prop_assert!(arrived >= 1, "confirmed without arriving");
                 }
             }

@@ -1,15 +1,7 @@
 name: Sync design map summary
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.design-map/**'
-      - 'crates/method/src/design_map/**'
-      - 'crates/method/src/bin/psyche-design-map.rs'
-      - 'docs/DESIGN-MAP.md'
-      - 'scripts/ci/check_design_map.sh'
-      - '.github/workflows/sync-design-map-doc.yml'
+  # By hand at the end of a work cycle or before a new design dialogue, not on every push.
   workflow_dispatch:
 
 permissions: {}

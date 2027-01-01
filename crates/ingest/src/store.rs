@@ -124,7 +124,8 @@ pub trait Originals: Send + Sync {
     /// Keep everything or nothing, and move the cursor from that of `ask` on.
     ///
     /// # Errors
-    /// [`Error::Moved`] if the cursor is not that of `ask` any more.
+    /// [`Error::Moved`] if the cursor is not that of `ask` any more. Also if a room
+    /// was let back in while its files were left out. Read the round again.
     fn take<'a>(
         &'a self,
         account: &'a Account,

@@ -125,13 +125,21 @@ impl PgIngest {
             return Err(Error::Invalid("a cursor holds no zero character"));
         }
         // The pins last until the rows that name the files are there.
-        let (stored, _pins) = self.store_files(account, read).await?;
+        let (stored, skipped, _pins) = self.store_files(account, read).await?;
         let mut db = self.db().await?;
         let tx = db.transaction().await.map_err(failed)?;
-        let (account, cursor) = self.lock(&tx, account).await?;
+        let (id, cursor) = self.lock(&tx, account).await?;
         if cursor != ask.cursor {
             return Err(Error::Moved);
         }
+        if !skipped.is_empty() {
+            // A room that is let back in meanwhile would lose the files left behind.
+            let excluded = self.excluded_rooms(&*tx, account).await?;
+            if skipped.iter().any(|room| !excluded.contains(room)) {
+                return Err(Error::Moved);
+            }
+        }
+        let account = id;
         let mut round = Round {
             tx: &tx,
             account,
@@ -152,11 +160,12 @@ impl PgIngest {
         Ok(taken)
     }
 
+    /// Also the excluded rooms whose files it left behind.
     async fn store_files(
         &self,
         account: &Account,
         read: &Read,
-    ) -> Result<(Stored, Option<UsingGuard>), Error> {
+    ) -> Result<(Stored, HashSet<String>, Option<UsingGuard>), Error> {
         let messages = read.events.iter().filter_map(|event| match event {
             Event::Message(message) if message.files.iter().any(|f| f.path.is_some()) => {
                 Some(message)
@@ -165,17 +174,19 @@ impl PgIngest {
         });
         let messages: Vec<&Message> = messages.collect();
         if messages.is_empty() {
-            return Ok((Stored::new(), None));
+            return Ok((Stored::new(), HashSet::new(), None));
         }
         let excluded = {
             let db = self.db().await?;
             self.excluded_rooms(&**db, account).await?
         };
-        let excluded: HashSet<&str> = excluded.iter().map(String::as_str).collect();
+        let mut skipped = HashSet::new();
         let broken = |error: std::io::Error| Error::File(error.kind().to_string());
         let mut paths: HashSet<&PathBuf> = HashSet::new();
         for message in messages {
-            if !excluded.contains(message.room.as_str()) {
+            if excluded.contains(&message.room) {
+                skipped.insert(message.room.clone());
+            } else {
                 paths.extend(message.files.iter().filter_map(|f| f.path.as_ref()));
             }
         }
@@ -197,7 +208,7 @@ impl PgIngest {
             }
             stored.insert(path.clone(), (hash.to_string(), number(size)?));
         }
-        Ok((stored, Some(pins)))
+        Ok((stored, skipped, Some(pins)))
     }
 }
 

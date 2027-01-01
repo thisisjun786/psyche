@@ -13,7 +13,10 @@ use psys_storage::{
 };
 use std::{
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
     time::SystemTime,
 };
 use tokio_postgres::{Client, Config, NoTls};
@@ -27,7 +30,10 @@ struct Lab {
 
 fn unique(prefix: &str) -> String {
     let stamp = SystemTime::UNIX_EPOCH.elapsed().unwrap().as_nanos();
-    format!("{prefix}_{}_{stamp}", std::process::id())
+    // Two tests can read the same time.
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("{prefix}_{}_{stamp}_{next}", std::process::id())
 }
 
 async fn connect(config: &Config) -> Client {
@@ -798,5 +804,57 @@ async fn a_pool_of_one_connection_is_enough() {
     let wait = std::time::Duration::from_secs(20);
     tokio::time::timeout(wait, work).await.unwrap().unwrap();
     one.close();
+    lab.end().await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL"]
+async fn a_room_let_back_in_during_a_round_keeps_its_files() {
+    let lab = Lab::new().await;
+    let store = lab.store("ann").await;
+    store.exclude(&room("inbox"), true).await.unwrap();
+    let path = lab.folder.path().join("plan");
+    std::fs::write(&path, "the plan").unwrap();
+    let mut sent = message("a", 10, "one");
+    sent.files.push(File {
+        name: "plan.pdf".into(),
+        media_type: "application/pdf".into(),
+        path: Some(path),
+    });
+    let round = || keep(&store, vec![Event::Message(sent.clone())], 20);
+
+    // The round has left the file behind and waits for the account.
+    let mut other = connect(&lab.config).await;
+    let gate = other.transaction().await.unwrap();
+    gate.batch_execute(
+        "SELECT FROM psyche_ingest.accounts FOR UPDATE;
+         UPDATE psyche_ingest.rooms SET excluded=false",
+    )
+    .await
+    .unwrap();
+    let let_in = async {
+        let waiting = "SELECT EXISTS (SELECT FROM pg_stat_activity
+            WHERE datname=current_database() AND wait_event_type='Lock')";
+        // A transaction sees one snapshot of the activity until it clears it.
+        let clear = "SELECT pg_stat_clear_snapshot()";
+        while !gate
+            .query_one(waiting, &[])
+            .await
+            .unwrap()
+            .get::<_, bool>(0)
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            gate.batch_execute(clear).await.unwrap();
+        }
+        gate.commit().await.unwrap();
+    };
+    let (kept, ()) = tokio::join!(round(), let_in);
+    assert!(matches!(kept, Err(Error::Moved)), "{kept:?}");
+
+    round().await.unwrap();
+    let found = page(&store, "inbox", 0, 100).await.messages;
+    let history = store.history(found[0].id).await.unwrap();
+    assert!(content(&history[0].state).files[0].stored.is_some());
+    drop((store, other));
     lab.end().await;
 }

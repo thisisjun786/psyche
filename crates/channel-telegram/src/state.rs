@@ -158,14 +158,14 @@ impl State {
             .map(|last| last + 1)
     }
 
-    /// Commit the batch and its offset together. Return only new updates, in order.
+    /// Commit the batch and its offset together. Return inbox keys and updates in order.
+    /// Only the wire offset follows Telegram when it starts numbering anew.
     pub fn received(&mut self, updates: Vec<Value>) -> io::Result<Vec<(i64, Value)>> {
         let offset = self.offset();
         let mut batch = BTreeMap::new();
         for update in updates {
             if let Some(id) = update["update_id"].as_i64()
                 && offset.is_none_or(|next| id >= next)
-                && !self.saved.inbox.contains_key(&id)
             {
                 batch.entry(id).or_insert(update);
             }
@@ -176,23 +176,32 @@ impl State {
         let before = (self.saved.last_update_id, self.saved.last_update_ms);
         self.saved.last_update_id = Some(last);
         self.saved.last_update_ms = now_ms();
-        for (&id, update) in &batch {
+        // An old job can still own its key when Telegram reuses its update_id.
+        // Keep both jobs distinct and ordered, including across another restart.
+        let mut entries = Vec::with_capacity(batch.len());
+        for (id, update) in batch {
+            let key = self
+                .saved
+                .inbox
+                .last_key_value()
+                .map_or(id, |(&previous, _)| id.max(previous + 1));
             self.saved.inbox.insert(
-                id,
+                key,
                 Pending {
                     update: update.clone(),
                     started: false,
                 },
             );
+            entries.push((key, update));
         }
         if let Err(error) = self.save() {
             (self.saved.last_update_id, self.saved.last_update_ms) = before;
-            for id in batch.keys() {
+            for (id, _) in &entries {
                 self.saved.inbox.remove(id);
             }
             return Err(error);
         }
-        Ok(batch.into_iter().collect())
+        Ok(entries)
     }
 
     /// Only work that never started can be resumed without checking its effects.
@@ -361,6 +370,32 @@ mod tests {
         state.serve(8);
         assert_eq!(state.offset(), None);
         assert_eq!(state.route("dm:1"), Some(route("a")));
+    }
+
+    #[test]
+    fn reused_update_numbers_do_not_hide_messages_or_replace_pending_work() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = State::open(root.path()).unwrap();
+        let batch = |text| {
+            (41..=42)
+                .map(|id| serde_json::json!({"update_id":id,"message":text}))
+                .collect()
+        };
+        state.received(batch("old")).unwrap();
+        assert!(state.start(41, &[]).unwrap());
+        state.saved.last_update_ms -= OFFSET_LASTS_MS;
+        let new = state.received(batch("new")).unwrap();
+        assert_eq!(new.len(), 2);
+        assert!(state.received(batch("new")).unwrap().is_empty());
+        state.complete(41).unwrap();
+        drop(state);
+        let state = State::open(root.path()).unwrap();
+        assert_eq!(state.offset(), Some(43));
+        let waiting = state.waiting();
+        assert_eq!(waiting[0].1["message"], "old");
+        assert_eq!(&waiting[1..], new);
+        assert_eq!(new[0].1["update_id"], 41);
+        assert_eq!(new[1].1["update_id"], 42);
     }
 
     #[test]

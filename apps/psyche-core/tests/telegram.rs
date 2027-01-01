@@ -591,6 +591,18 @@ fn a_new_session_leaves_the_old_run_and_its_late_answer_behind() {
 }
 
 #[test]
+fn without_speech_a_voice_request_opens_the_same_door_as_text() {
+    let root = tempfile::tempdir().unwrap();
+    let telegram = Telegram::new();
+    let model = model(|_| says("finished"));
+    let psyche = Psyche::start(root.path(), &telegram, &model);
+    telegram.write(OWNER, &private(), "/voice FWSW slow look");
+    let (after, _) = telegram.text(0, "No speech service");
+    telegram.text(after, "Skill added: fwsw");
+    psyche.stop();
+}
+
+#[test]
 fn a_door_needs_no_slash_only_while_nothing_runs() {
     let root = tempfile::tempdir().unwrap();
     let telegram = Telegram::new();

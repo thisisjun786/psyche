@@ -568,9 +568,13 @@ impl Worker {
                 }
                 continue;
             }
-            if update.is_some() && matches!(job, Job::Aloud(_)) && !self.gateway.voice.speaks() {
-                self.note(SILENT);
-            }
+            let job = match job {
+                Job::Aloud(text) if !self.gateway.voice.speaks() => {
+                    self.note(SILENT);
+                    Job::Fresh(text)
+                }
+                job => job,
+            };
             let id = self.id();
             let run = self.live.run.clone();
             let request = match (&job, &run) {
@@ -1440,8 +1444,8 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn stop_does_not_wait_for_a_failed_inbox_write() {
-        use crate::telegram::{Bot, State};
-        use std::{fs, sync::Mutex, time::Duration};
+        use crate::telegram::State;
+        use std::{fs, time::Duration};
         use tokio::time::timeout;
 
         let home = tempfile::tempdir().unwrap();
@@ -1451,18 +1455,7 @@ mod tests {
         state
             .received((41..=43).map(|id| json!({"update_id":id})).collect())
             .unwrap();
-        let gateway = Arc::new(Gateway {
-            bot: Arc::new(Bot::new("http://127.0.0.1", "12345:test-only_KEY").unwrap()),
-            voice: crate::voice::Voice::open(|_| None, |_| {}),
-            state: Mutex::new(state),
-            program: PathBuf::new(),
-            folder: folder.clone(),
-            sessions: folder.join("sessions"),
-            incoming: folder.join("incoming"),
-            paths: vec![],
-            idle: Duration::from_secs(600),
-            ready: tokio::sync::Notify::new(),
-        });
+        let gateway = crate::telegram::test_gateway(folder.clone(), state);
         let (send, inbound) = unbounded_channel();
         let (out, mut notes) = unbounded_channel();
         let (lives, mut events) = unbounded_channel();

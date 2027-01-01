@@ -101,6 +101,8 @@ fn background_model(endpoint: Option<&Endpoint>) -> &'static str {
 
 const ONLY_LEVELS: &str = "This provider's official client takes only thinking levels. Use low or default instead of off or a token budget.";
 
+const NO_LEVEL: &str = "This provider's official client does not offer this thinking level for the model. Use low, medium, high or default.";
+
 /// Known limits of a model on its connection. `None` is the shared address,
 /// which speaks `shared`. An official client adapts its own requests.
 fn check_model(
@@ -120,6 +122,19 @@ fn check_model(
                 && (effort == "none" || object.is_some()) =>
         {
             Err(ONLY_LEVELS)
+        }
+        Some(Endpoint::Subscription(s)) if s.provider == Provider::Antigravity => {
+            let highest = model.starts_with("gemini-") && model != "gemini-4-carbon";
+            match effort {
+                "" | "low" | "medium" | "high" => Ok(()),
+                "xhigh" if highest => Ok(()),
+                _ => Err(NO_LEVEL),
+            }
+        }
+        Some(Endpoint::Subscription(s))
+            if s.provider == Provider::Claude && effort == "minimal" =>
+        {
+            Err(NO_LEVEL)
         }
         Some(Endpoint::Subscription(_)) => Ok(()),
         endpoint if endpoint.map_or(shared, Endpoint::protocol) == Protocol::Messages => {
@@ -207,22 +222,14 @@ impl Plan {
         effort: &str,
         thinking: Option<&Json>,
     ) -> bool {
-        // Each official client refuses some settings before it sends anything.
-        let client = match endpoint {
-            Some(Endpoint::Subscription(s)) => match s.provider {
-                Provider::Claude => effort != "minimal",
-                Provider::Codex => psys_model::chatgpt::check_effort(model, effort).is_ok(),
-                Provider::Antigravity => {
-                    let highest = model.starts_with("gemini-") && model != "gemini-4-carbon";
-                    let known = matches!(effort, "" | "low" | "medium" | "high");
-                    known || (effort == "xhigh" && highest)
-                }
-                Provider::ChatGpt | Provider::Grok | Provider::GrokDirect => true,
-            },
+        let fits = match endpoint {
+            Some(Endpoint::Subscription(s)) if s.provider == Provider::Codex => {
+                psys_model::chatgpt::check_effort(model, effort).is_ok()
+            }
             Some(Endpoint::Service(Service::Coral(_))) => thinking.is_none(),
             _ => true,
         };
-        client && check_model(endpoint.as_ref(), self.shared, model, (effort, thinking)).is_ok()
+        fits && check_model(endpoint.as_ref(), self.shared, model, (effort, thinking)).is_ok()
     }
 }
 

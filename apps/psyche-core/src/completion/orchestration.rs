@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Schedule local file work. Only the coordinator can publish checked outputs.
+//! The shared step machine in `psys-harness` decides which step runs next and
+//! what an ending is worth. This file prepares, checks and publishes the files.
 use super::{Dispatch, Ledger, Output, Part, Receipt, Records, Result, Step, digest, ledger::Log};
+use psys_harness::{
+    Assignment, Criterion, Ending, Envelope, Fault, Handed, Ledger as Steps, Method,
+    Plan as Course, Proof, Reports, Route, Slot, State,
+};
 use psys_types::Cancel;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -73,6 +79,38 @@ impl Goal {
         self.steps.sort_by_key(|step| order[&step.id]);
         Ok(())
     }
+
+    /// The same goal for the shared step machine. Every step hands on one
+    /// file, and one with a destination also owes the receipt.
+    fn course(&self) -> Course {
+        let step = |step: &Step| {
+            let needs: Vec<_> = step.requires.iter().map(String::as_str).collect();
+            let of = psys_harness::Step::new(&step.id, &step.id)
+                .needs(&needs)
+                .gives(Slot::file(OUTPUT));
+            match &step.send_to {
+                None => of,
+                Some(_) => psys_harness::Step {
+                    criteria: vec![delivered()],
+                    ..of.outward()
+                },
+            }
+        };
+        Course {
+            envelope: Envelope::new(Route::method(Method::Write, None), "local file work"),
+            cards: Vec::new(),
+            steps: self.steps.iter().map(step).collect(),
+        }
+    }
+}
+
+const OUTPUT: &str = "output";
+
+fn delivered() -> Criterion {
+    Criterion {
+        text: "delivered".into(),
+        proof: Proof::Receipt,
+    }
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
@@ -107,6 +145,20 @@ pub enum Status {
     Verified,
 }
 
+impl Status {
+    /// What the machine says, in the words of this recipe.
+    fn of(state: State, dispatch: Option<Dispatch>) -> Self {
+        match (state, dispatch) {
+            (State::Done, _) => Self::Verified,
+            (State::OutcomeUnknown, Some(dispatch)) => Self::Pending(dispatch),
+            (State::Stopped | State::Running, _) => Self::Stopped,
+            (State::Failed(faults), _) if !faults.iter().any(Fault::is_form) => Self::Failed,
+            (State::Failed(_) | State::Skipped(_) | State::OutcomeUnknown, _) => Self::Invalid,
+            (State::Waiting | State::Ready | State::Stopping, _) => Self::Blocked,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Progress {
     pub states: BTreeMap<String, Status>,
@@ -128,9 +180,12 @@ struct Run<'a> {
     ledger: Ledger<'a>,
     log: Log,
     location: [u64; 2],
+    steps: Steps,
+    /// Deliveries without a confirmation.
+    pending: BTreeMap<String, Dispatch>,
     progress: Progress,
     cancel: Cancel,
-    running: JoinSet<(Step, TempDir, Outcome)>,
+    running: JoinSet<(Step, u32, TempDir, Outcome)>,
 }
 
 impl Records {
@@ -177,10 +232,13 @@ impl Records {
             Some(_) => {}
             None => log.plan = Some(ledger.write("plan", 1, &mut log, |_, _| Ok(plan)).await?),
         }
+        let course = log.plan.as_ref().ok_or("missing plan")?.goal.course();
         let mut run = Run {
             ledger,
             log,
             location,
+            steps: Steps::new(course).map_err(|_| "invalid task or dependencies")?,
+            pending: BTreeMap::new(),
             progress: Progress::default(),
             cancel,
             running: JoinSet::new(),
@@ -228,29 +286,18 @@ impl Run<'_> {
         mut worker: impl FnMut(Task) -> F,
         mut lookup: impl FnMut(&Dispatch) -> Option<Receipt>,
     ) -> Result<()> {
-        let mut waiting =
-            std::mem::take(&mut self.log.plan.as_mut().expect("saved plan").goal.steps);
-        for step in &waiting {
-            self.progress
-                .states
-                .insert(step.id.clone(), Status::Blocked);
-        }
+        let steps = std::mem::take(&mut self.log.plan.as_mut().expect("saved plan").goal.steps);
+        let steps: BTreeMap<_, _> = steps.into_iter().map(|s| (s.id.clone(), s)).collect();
         loop {
-            for step in std::mem::take(&mut waiting) {
-                if self.cancel.is_cancelled() {
-                    break;
-                }
-                if !step
-                    .requires
-                    .iter()
-                    .all(|id| self.progress.states[id] == Status::Verified)
-                {
-                    waiting.push(step);
-                    continue;
-                }
+            // A recorded file can open the next step at once, so look again after each.
+            while !self.cancel.is_cancelled()
+                && let Some(id) = self.steps.ready().first().map(ToString::to_string)
+            {
+                let step = steps[&id].clone();
                 self.check_location()?;
                 let inputs = self.log.checked_inputs(&self.ledger, &step)?;
-                if let Some(saved) = self.log.outputs.get(&step.id) {
+                let attempt = self.start(&id)?.attempt;
+                if let Some(saved) = self.log.outputs.get(&id) {
                     let (bytes, used) = self.compose(&step)?;
                     if saved.step != step
                         || saved.revision != 1
@@ -260,54 +307,85 @@ impl Run<'_> {
                         return Err("recorded artifact does not match the goal");
                     }
                     if saved.read(&self.ledger).is_ok() {
-                        self.confirm(&step.id, &mut lookup)?;
+                        self.confirm(&id, attempt, &mut lookup)?;
                         continue;
                     }
                     // A delivery may already have happened. Require restoration
                     // of its original file instead of replaying its producer.
                     if step.send_to.is_some() {
-                        self.progress.states.insert(step.id, Status::Invalid);
+                        self.end(&id, attempt, Ending::Unknown, Reports::default())?;
                         continue;
                     }
                 }
                 let stage = tempfile::tempdir_in(&self.ledger.directory)
                     .map_err(|_| "cannot stage task")?;
                 let task = Task {
-                    id: step.id.clone(),
+                    id,
                     inputs,
                     output: stage.path().join("output"),
                     cancel: self.cancel.clone(),
                 };
-                if self.cancel.is_cancelled() {
-                    break;
-                }
                 let future = worker(task);
                 self.running
-                    .spawn(async move { (step, stage, future.await) });
+                    .spawn(async move { (step, attempt, stage, future.await) });
             }
             let Some(joined) = self.running.join_next().await else {
                 break;
             };
-            let (step, stage, outcome) = joined.map_err(|_| "worker did not exit normally")?;
-            let status = match outcome {
-                Outcome::Failed => Status::Failed,
-                Outcome::Stopped => Status::Stopped,
-                Outcome::Done if self.cancel.is_cancelled() => Status::Stopped,
-                Outcome::Done => {
-                    if self.publish(&step, stage.path()).await? {
-                        self.confirm(&step.id, &mut lookup)?;
-                        continue;
-                    }
-                    Status::Invalid
+            let (step, attempt, stage, outcome) =
+                joined.map_err(|_| "worker did not exit normally")?;
+            // A worker only prepares a file, so nothing has gone out yet.
+            match outcome {
+                Outcome::Failed => {
+                    self.end(&step.id, attempt, Ending::Failed, Reports::default())?;
                 }
-            };
-            self.progress.states.insert(step.id, status);
+                Outcome::Done if !self.cancel.is_cancelled() => {
+                    if self.publish(&step, stage.path()).await? {
+                        self.confirm(&step.id, attempt, &mut lookup)?;
+                    } else {
+                        let wrong = Reports {
+                            handed: vec![Handed {
+                                name: OUTPUT.into(),
+                                digest: String::new(),
+                                gaps: vec!["it is not the file that the recipe makes".into()],
+                            }],
+                            ..Reports::default()
+                        };
+                        self.end(&step.id, attempt, Ending::Failed, wrong)?;
+                    }
+                }
+                Outcome::Stopped | Outcome::Done => {
+                    self.end(&step.id, attempt, Ending::Stopped, Reports::default())?;
+                }
+            }
+        }
+        for (id, state) in self.steps.states() {
+            let status = Status::of(state, self.pending.remove(id));
+            self.progress.states.insert(id.into(), status);
         }
         self.check_location()?;
         for id in self.progress.paths.keys() {
             self.log.outputs[id].read(&self.ledger)?;
         }
         Ok(())
+    }
+
+    fn start(&mut self, id: &str) -> Result<Assignment> {
+        let (ledger, outputs) = (&self.ledger, &self.log.outputs);
+        let now = |input: &psys_harness::Input| {
+            let bytes = outputs.get(&input.step)?.read(ledger).ok()?;
+            Some(digest(&bytes))
+        };
+        self.steps
+            .start(id, now)
+            .map_err(|_| "a prerequisite changed")
+    }
+
+    fn end(&mut self, id: &str, attempt: u32, ending: Ending, reports: Reports) -> Result<()> {
+        self.steps
+            .end(id, attempt, ending, reports)
+            .map(drop)
+            .map_err(|_| "this attempt is over")
     }
 
     fn check_location(&self) -> Result<()> {
@@ -367,24 +445,36 @@ impl Run<'_> {
     fn confirm(
         &mut self,
         id: &str,
+        attempt: u32,
         lookup: &mut impl FnMut(&Dispatch) -> Option<Receipt>,
     ) -> Result<()> {
         let output = &self.log.outputs[id];
-        let mut status = Status::Verified;
-        if let Some(dispatch) = output.dispatch(&self.ledger)
-            && !lookup(&dispatch).is_some_and(|receipt| receipt.confirms(&dispatch))
-        {
-            status = Status::Pending(dispatch);
+        let mut reports = Reports {
+            handed: vec![Handed {
+                name: OUTPUT.into(),
+                digest: output.digest.clone(),
+                gaps: Vec::new(),
+            }],
+            ..Reports::default()
+        };
+        if let Some(dispatch) = output.dispatch(&self.ledger) {
+            match lookup(&dispatch).filter(|receipt| receipt.confirms(&dispatch)) {
+                Some(receipt) => reports
+                    .findings
+                    .push(delivered().met(&receipt.confirmation)),
+                None => drop(self.pending.insert(id.into(), dispatch)),
+            }
         }
         self.check_location()?;
         output.read(&self.ledger)?;
-        if self.cancel.is_cancelled() {
-            status = Status::Stopped;
-        }
         self.progress
             .paths
             .insert(id.into(), output.path(&self.ledger));
-        self.progress.states.insert(id.into(), status);
-        Ok(())
+        // After a stop the file stays recorded, but nothing is claimed. The
+        // attempt stays open and the next run confirms the same file.
+        if self.cancel.is_cancelled() {
+            return Ok(());
+        }
+        self.end(id, attempt, Ending::Done, reports)
     }
 }

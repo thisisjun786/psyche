@@ -17,6 +17,7 @@ gateway in this repository. The caller supplies a `Model`.
 | Rights of each engine | `engines` in [`lib.rs`](src/lib.rs) |
 | An engine with a worker and a Plug | [`notebook.rs`](src/notebook.rs) |
 | Programs over the keeper's files, run in [its own worker](src/bin/harbour-worker.rs) | `Desk` in [`lib.rs`](src/lib.rs) |
+| Its own [manual](../kit/src/guide.rs), which the model looks things up in | [`MANUAL.md`](MANUAL.md) |
 | An engine that follows a schedule | [`tide.rs`](src/tide.rs) |
 | Work of several steps on the [shared step machine](../harness/README.md) | [`tests/voyage.rs`](tests/voyage.rs) |
 | Boats that work as [workers](../fleet/README.md) on other computers | [`tests/outpost.rs`](tests/outpost.rs) |
@@ -30,6 +31,7 @@ gateway in this repository. The caller supplies a `Model`.
 - Withdrawing a message removes the memory made from it.
 - The model reads back what a handoff replaced, until that is withdrawn. A saved
   conversation keeps the tools it opened with.
+- The model looks up how the harbour log works in the manual of this product.
 - A required engine that fails stops the turn under its own name.
 - An external tool server from the kit is searched and used, but only after the
   keeper said yes to the call. The fixed part of each request stays the same.

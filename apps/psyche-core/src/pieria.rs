@@ -775,6 +775,7 @@ fn check_names(
         .chain(crate::memory::TOOLS)
         .chain([
             psys_kit::status::STATUS,
+            psys_kit::guide::GUIDE,
             psys_kit::persona::PERSONA,
             psys_kit::forge::TOOL,
             psys_kit::originals::TOOL,

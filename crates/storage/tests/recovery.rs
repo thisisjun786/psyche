@@ -902,6 +902,8 @@ mod forge;
 mod git_server;
 #[path = "recovery/large_files.rs"]
 mod large_files;
+#[path = "recovery/registration.rs"]
+mod registration;
 #[path = "recovery/search.rs"]
 mod search;
 

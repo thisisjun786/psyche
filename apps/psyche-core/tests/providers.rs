@@ -567,3 +567,83 @@ fn a_reopened_conversation_still_lists_the_gateway_it_left() {
     assert_eq!(gateway["models"][0]["id"], "plum-1", "{gateway}");
     rpc.finish(0);
 }
+
+/// What the key files of this home and its sign-in alone lead to. A first
+/// conversation leaves something to remember. The second draws the memory, and
+/// with CoralBricks also sends a scout. Returns the requests of the client, CoralBricks and the pass.
+fn from_files_alone(bricks: bool) -> (Vec<Value>, [Vec<psys_mock_gateway::Request>; 2]) {
+    use psys_mock_gateway::{MockGateway, Reply};
+    let scout = json!({"name":"finder","role":"scout","task":"Find the orchard."});
+    let calls = json!([["mcp_psyche_delegate", scout.to_string()]]);
+    let claims = json!({"text":[r#"{"claims":[]}"#]});
+    let mut replies = vec![claims; 40];
+    // Without CoralBricks the client also gets the background work, in any order.
+    if bricks {
+        replies[1] = json!({ "calls": calls });
+    }
+    let home = Home::new(json!([]), replies.into());
+    let server = || {
+        MockGateway::answering(|request| {
+            let event = json!({"model":request.body["model"],"choices":[{"index":0,
+                "delta":{"content":r#"{"claims":[]}"#},"finish_reason":"stop"}]});
+            Reply::Raw(format!("data: {event}\n\ndata: [DONE]\n\n"))
+        })
+    };
+    let (coral, pass, search) = (server(), server(), server());
+    fs::create_dir_all(home.path(".config/psyche")).unwrap();
+    let keys = ["coralbricks", "omp-pass", "opengateway"];
+    for name in keys.iter().skip(usize::from(!bricks)) {
+        let file = home.path(&format!(".config/psyche/{name}.key"));
+        fs::write(&file, format!("{name}-secret")).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    for (session, engines, text) in [
+        ("seed", "none", "My orchard is in Bristol."),
+        ("next", "moirai", "Where is the orchard?"),
+    ] {
+        // The addresses lead to the local servers. Nothing else is set.
+        let output = home
+            .command()
+            .env("CORALBRICKS_BASE_URL", coral.base_url())
+            .env("STENCIL_CLOUD_URL", pass.base_url())
+            .env("OPENGATEWAY_BASE_URL", search.base_url())
+            .args(["run", "--session", session, "--engines", engines])
+            .args(["--allow", "all", "--wait-engines", text])
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{log}");
+        assert!(!log.contains("-secret"), "{log}");
+        assert!(!log.contains("model unavailable"), "{log}");
+    }
+    assert!(!search.embedding_requests().is_empty());
+    assert!(home.requests("claude").is_empty());
+    (home.requests("agy"), [coral.requests(), pass.requests()])
+}
+
+#[test]
+fn key_files_and_a_sign_in_place_every_model_without_a_setting() {
+    for bricks in [true, false] {
+        let (asked, [coral, pass]) = from_files_alone(bricks);
+        let of = |model: &str| -> Vec<_> {
+            let options = asked.iter().map(|sent| &sent["options"]);
+            options.filter(|sent| sent["model"] == model).collect()
+        };
+        let (chat, light) = (of("gemini-4-neon"), of("gemini-4-hydrogen"));
+        assert_eq!(chat.len() + light.len(), asked.len());
+        assert!(chat.len() >= 2);
+        assert!(chat.iter().all(|sent| sent["thought_level"] == "high"));
+        // Background work goes to CoralBricks, or else to a light model of the
+        // subscription, which cannot turn thinking off for extraction.
+        assert_eq!((coral.is_empty(), light.is_empty()), (!bricks, bricks));
+        assert!(light.iter().all(|sent| sent["thought_level"] == "low"));
+        for request in &coral {
+            assert_eq!(request.body["model"], "deepseek-v4.1-flash-value");
+        }
+        let scouts = pass.iter().filter(|request| {
+            request.body["model"] == "deepseek/deepseek-v4.1-flash"
+                && request.body["reasoning_effort"] == "high"
+        });
+        assert_eq!(scouts.count(), usize::from(bricks), "{pass:?}");
+    }
+}

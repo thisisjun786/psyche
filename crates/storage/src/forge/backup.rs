@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use super::{Forge, Scratch, durable, git, history, init, invalid, path, publish, refs};
+use super::{Forge, Scratch, durable, git, init, invalid, path, refs};
 use crate::{
     large_files::Sha256,
-    recovery::{Error, Plan, Result, Table, ledger::Locked, postgres::has_forge_tables},
+    recovery::{Error, Plan, Result, Table, postgres::has_forge_tables},
 };
 use std::{collections::BTreeMap, fs, path::Path};
 use tokio_postgres::Transaction;
@@ -68,7 +68,6 @@ impl Plan {
         set: &Path,
         dest: &Path,
         bundles: &Bundles,
-        guard: &Locked,
     ) -> Result<()> {
         if self.forge.is_none() {
             return Ok(());
@@ -85,13 +84,10 @@ impl Plan {
             let source = tmp.0.join("source");
             unpack(&bundle, bundles[&id], &source, &expected, &trunk).await?;
             let dir = root.join(id.to_string());
-            if guard.blocked.is_empty() {
-                fs::rename(source, &dir)?;
-                durable(&dir)?;
-            } else {
-                let rewritten = history::clean(&source, &dir, &guard.blocked)?;
-                publish(tx, id, id, &dir, rewritten).await?;
-            }
+            // Every commit keeps its ID, also after a later withdrawal. A memory
+            // and a receipt name the commit, and a file is deleted by name.
+            fs::rename(source, &dir)?;
+            durable(&dir)?;
         }
         Ok(())
     }

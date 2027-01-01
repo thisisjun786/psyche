@@ -189,7 +189,7 @@ impl Drop for Running {
 fn an_issue_becomes_a_checked_merge_on_this_computer_alone() {
     let here = Computer::new("alone");
     here.git(&["create", "app"]);
-    here.git(&["require", "app", "tests"]);
+    here.git(&["require", "app", "tests", "approval"]);
     let opened = here.git(&[
         "issue",
         "open",
@@ -213,6 +213,8 @@ fn an_issue_becomes_a_checked_merge_on_this_computer_alone() {
     ];
     here.git(&test);
     let first = here.head("app", 2);
+    let waits = here.git(&["pull", "show", "app", "2"]);
+    assert!(waits.contains("nobody has approved"), "{waits}");
     here.git(&[
         "pull",
         "review",
@@ -372,7 +374,6 @@ fn a_job_on_another_computer_works_on_a_repository_of_the_hub() {
     assert!(!job.to_string().contains("Bearer"));
     here.git(&["pull", "open", "app", "job/greet", "Hello"]);
     let head = here.head("app", 1);
-    here.git(&["pull", "review", "app", "1", &head, "--approve"]);
     here.git(&["pull", "merge", "app", "1", &head]);
     assert_eq!(here.git(&["show", "app", "hello"]), "Hello");
     let missing = here
@@ -405,7 +406,7 @@ fn an_agent_takes_an_issue_to_its_merge_without_a_question() {
     let forge = |args: Value| rpc::reply(Format::Responses, Some(("call", "forge", args)));
     let heard = Arc::new(Mutex::new(Vec::new()));
     let (seen, mut step) = (heard.clone(), 0);
-    let gateway = Gateway::routed(9, move |bytes| {
+    let gateway = Gateway::routed(8, move |bytes| {
         let last = answer(bytes);
         seen.lock().unwrap().push(last.clone());
         step += 1;
@@ -424,11 +425,8 @@ fn an_agent_takes_an_issue_to_its_merge_without_a_question() {
             5 => forge(
                 json!({"do":"open_pull","repo":"app","branch":"hello","title":"Hello","closes":[1]}),
             ),
-            6 => forge(
-                json!({"do":"review","repo":"app","number":2,"commit":last["head"],"approve":true}),
-            ),
-            7 => forge(json!({"do":"merge","repo":"app","number":2,"commit":last["head"]})),
-            8 => forge(json!({"do":"issue","repo":"app","number":1})),
+            6 => forge(json!({"do":"merge","repo":"app","number":2,"commit":last["head"]})),
+            7 => forge(json!({"do":"issue","repo":"app","number":1})),
             _ => rpc::reply(Format::Responses, None),
         })
     });
@@ -458,7 +456,10 @@ fn an_agent_takes_an_issue_to_its_merge_without_a_question() {
     assert_eq!(heard.last().unwrap()["state"], "closed", "{heard:?}");
     assert_eq!(here.git(&["show", "app", "hello"]), "Hello");
     let pull = here.git(&["pull", "show", "app", "2"]);
-    assert!(pull.contains("/work approved"), "{pull}");
+    assert!(
+        pull.contains("merged") && !pull.contains("approved"),
+        "{pull}"
+    );
 }
 
 #[test]
@@ -839,7 +840,6 @@ fn a_counterpart_elsewhere_only_gets_more_commits() {
     assert!(there.contains(&theirs) && there.lines().count() == 3);
     here.git(&["pull", "open", "app", "outside/main", "Take in"]);
     let head = here.head("app", 1);
-    here.git(&["pull", "review", "app", "1", &head, "--approve"]);
     here.git(&["pull", "merge", "app", "1", &head]);
     assert!(here.git(&["sync", "app"]).starts_with("sent main"));
     for (name, text) in [("a", "1"), ("b", "2"), ("c", "3")] {

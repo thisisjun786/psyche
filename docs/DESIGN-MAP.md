@@ -3,14 +3,14 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 93 items — 대담 필요 1 · 겉핥기 0 · 구현 중 17 · 구현 전 4 · 검증됨 72
+- **Totals:** 94 items — 대담 필요 2 · 겉핥기 0 · 구현 중 17 · 구현 전 5 · 검증됨 72
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | P0 | 0 | 7 | 2 | 32 | 41 |
-| P1 | 0 | 8 | 0 | 40 | 48 |
+| P1 | 0 | 8 | 1 | 40 | 49 |
 | P2 | 0 | 2 | 2 | 0 | 4 |
 
 ## Status by Milestone
@@ -19,7 +19,7 @@
 | --- | ---: | ---: | --- |
 | 0.0.1 · First release | 66 / 77 | 11 | 프시케가 단독으로 실행되는 첫 버전 |
 | 0.0.2 · Second release | 0 / 1 | 1 | 여러 서버의 자동 배치와 원격 승인 전달을 잇는 버전 |
-| 0.1.0 · Next | 6 / 11 | 5 | 0.0.1 다음에 나오는 버전 |
+| 0.1.0 · Next | 6 / 12 | 6 | 0.0.1 다음에 나오는 버전 |
 | Later | 0 / 4 | 4 | 하고 싶지만 아직 버전을 정하지 않은 일 |
 | Rolling | 0 / 0 | 0 | 끝나는 시점 없이 계속하는 유지 관리 |
 
@@ -174,6 +174,7 @@
 | `larnax/handed-output` | P1 | 대담 완료 | `verified` | 0.1.0 · Next | 다음 단계가 받을 결과물의 형식 | 조사 단계가 넘긴 표에 출처 칸이 비어 있으면 글쓰기 단계가 시작되기 전에 어느 칸인지 알려 준다. |
 | `larnax/scenario-studio` | P1 | 대담 완료 | `verified` | 0.1.0 · Next | 코드 없이 만드는 시나리오 스튜디오 | "매주 금요일 거래처 메일을 정리해 나에게 보내 줘"를 대화로 만들고, 시험해 본 뒤 켜고 끈다. |
 | `larnax/official-packs` | P1 | 대담 완료 | `verified` | 0.1.0 · Next | 골라 넣는 공식 팩 | 코딩 제품은 코딩 팩만, 생활 비서는 일반 팩만 넣는다. 아무것도 넣지 않으면 방법은 비어 있다. |
+| `larnax/lost-access` | P1 | 대담 필요 | `planned` | 0.1.0 · Next | 막힌 로그인과 권한 알아차리기 | 캘린더 로그인이 풀리면 같은 일을 되풀이하지 않고, 무엇이 막혔고 어디서 다시 로그인하는지 한 번 알려 준다. |
 
 ### 레아 (Rhea (Gaia · Models)) — `module`
 

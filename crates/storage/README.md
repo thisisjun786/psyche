@@ -234,6 +234,9 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
    that nothing goes out for a second time. If `psyche_capture` holds a row, the backup
    holds its tables and every file that an original there names. The messages in
    `psyche_ingest` and their files are in it too, once there is an account.
+   In these schemas, in `psyche_files` and in `psyche_session` a backup knows every table by name and the newest version.
+   A table or version that a later program added stops the backup with its name, instead of being left out.
+   Add a new table to `src/recovery/mod.rs` with its migration.
    Install the complete plan with `plan.protect_copies(&mut db).await?`
    after product migration and again after restoring a fresh target, before
    admitting writers. It checks existing copies and installs triggers to
@@ -333,8 +336,8 @@ a conflict, and nothing changes. `restore` brings back what one commit deleted.
 
 **A merge** names one exact commit. That commit has to have passed `pushed` (the branch is at it), `changes`
 (it changes something) and `merges` (no conflict with the branch it goes into now), each check that
-`require` names, and every other check that reported. Someone has to have approved it, and nobody may have asked for
-changes. A commit that comes later has none of this. `changed_tests` lists
+`require` names, and every other check that reported. Nobody may have asked for changes. Nobody has to approve it,
+unless `require` names `approval` for that repository. A commit that comes later has none of this. `changed_tests` lists
 tests that were removed, skipped or given other expectations, with what the text of the pull request says about each, so that a
 reviewer sees them. It blocks nothing.
 Asking again for a merge that went through returns that merge, so a lost answer is safe to repeat.
@@ -351,9 +354,12 @@ a backup sees issues, branches and files of the same moment, and a program that 
 A replaced folder stays for a day, because a backup or clone may still read it. `sweep` then removes it.
 
 **Backups.** Construct the forge with the same ledger as the recovery plan and add `with_forge(&forge)`. Each backup then
-holds every branch and tag. A withdrawal cleans exact copies out of the history of every repository,
-and `version_of` and the merge receipts follow the rewritten commits. `checkout` and `write_from` are for a core that
-writes quotations itself: they record which source a file came from. Without a ledger, nothing that was pushed is ever cleaned.
+holds every branch and tag, and a restore brings each commit back under its own ID.
+
+**History is never rewritten**, also when the source of a file is withdrawn
+([0001](../../docs/decisions/0001-forget-originals-keep-later-understanding.md)). Every older version stays at its address.
+To remove a file, delete it: `delete` takes that one file off the branch, and `restore` can bring it back.
+`checkout` and `write_from` are for a core that writes quotations itself. `write_from` refuses a source that is gone.
 
 Keep the folder, the ledger and the archives out of reach of agents. Git LFS objects are not served yet.
 [`with_large_files`](#large-files-in-git) keeps large files out of the history. To sync with GitHub or another host, use the separate

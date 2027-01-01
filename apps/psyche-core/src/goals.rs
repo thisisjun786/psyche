@@ -13,6 +13,7 @@ use psys_harness::{
     Why,
 };
 use psys_outlets::commit::{Claimed, Commit, Committed, Proposal, Step as Seat, StepKey};
+use psys_runtime::MAX_CHILD_NAME;
 use psys_types::{At, Block, Door, Entry, How, Item, Json, Owner};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -427,7 +428,17 @@ impl Desk {
             let name = plan.name;
             return Err(format!("Goal {name} is closed. Choose another name."));
         }
+        let name = plan.name.clone();
         let plan = self.plan(plan)?;
+        for step in &plan.steps {
+            // A child does the step under this name.
+            if format!("{name}:{}", step.id).chars().count() > MAX_CHILD_NAME {
+                return Err(format!(
+                    "The goal did not start. {name}:{} is longer than {MAX_CHILD_NAME} characters.",
+                    step.id
+                ));
+            }
+        }
         let (seat, owner) = (self.seat.clone(), self.owner.clone());
         let book = Book::begin(seat, owner, &work, plan, (self.now)());
         book.await.map(drop).map_err(|error| {

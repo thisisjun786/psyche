@@ -14,6 +14,9 @@ use std::{
 
 pub(crate) const NAME: &str = "delegate";
 const MAX_LABEL: usize = 48;
+/// Characters in the name of a child. A host may look up its own work by it, such
+/// as a step of a goal.
+pub const MAX_CHILD_NAME: usize = 200;
 
 /// The arguments of the `delegate` tool. A host can write the same JSON.
 /// An omitted restriction inherits the grant. An explicit null is invalid.
@@ -181,7 +184,7 @@ impl WorkerSpec {
         let spec: Self = serde_json::from_str(args).ok()?;
         let hint = |text: &Option<String>| text.as_ref().is_none_or(|t| !t.trim().is_empty());
         (!spec.name.trim().is_empty()
-            && spec.name.chars().count() <= MAX_LABEL
+            && spec.name.chars().count() <= MAX_CHILD_NAME
             && !spec.task.trim().is_empty()
             && spec.role.as_deref().is_none_or(label)
             // The host's own list decides which names exist.
@@ -283,7 +286,7 @@ pub fn delegate_tool() -> Tool {
         schema: Json(serde_json::json!({
             "type":"object", "additionalProperties":false, "required":["name","task"],
             "properties":{
-                "name":{"type":"string","minLength":1,"maxLength":MAX_LABEL},
+                "name":{"type":"string","minLength":1,"maxLength":MAX_CHILD_NAME},
                 "task":{"type":"string","minLength":1},
                 "role":{"type":"string","minLength":1,"maxLength":MAX_LABEL,"description":"The part the child plays, such as reviewer."},
                 "folder":{"type":"string","minLength":1},

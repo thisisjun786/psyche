@@ -45,7 +45,9 @@ pub(super) fn key(name: &str, parent: &SessionKey) -> Result<SessionKey, Error> 
     std::fs::File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(&mut nonce))
         .map_err(|_| Error::Invalid("cannot allocate child identity"))?;
-    let label: String = name.chars().filter(char::is_ascii_alphanumeric).collect();
+    let label = name.chars().filter(char::is_ascii_alphanumeric);
+    // The name of the session is also the name of its files.
+    let label: String = label.take(48).collect();
     Ok(SessionKey {
         owner: parent.owner.clone(),
         name: format!("child-{label}-{:032x}", u128::from_be_bytes(nonce)),

@@ -686,3 +686,20 @@ fn an_open_conversation_hears_what_another_did_to_its_goal() {
         [0, 0, 1, 1]
     );
 }
+
+#[test]
+fn a_step_with_a_long_name_still_has_a_child_of_its_own() {
+    let scene = Scene::new();
+    let step = "core-slot/fleet-auto-placement-and-approval/green";
+    let named = format!("placement-of-work:{step}");
+    let gateway = Gateway::new(vec![child("split", &named, "edit"), answer(), answer()]);
+    let mut rpc = scene.open(&gateway, "job", false);
+    let (ok, text) = goal(&mut rpc, simple("quay", &"s".repeat(196)));
+    assert!(!ok && text.contains("longer than 200"), "{text}");
+    assert!(goal(&mut rpc, simple("placement-of-work", step)).0);
+    assert!(goal(&mut rpc, begin("placement-of-work", step)).0);
+    turn(&mut rpc, "Split it.");
+    rpc.finish(0);
+    let told = gateway.requests()[1]["input"].to_string();
+    assert!(told.contains("Work for placement-of-work"), "{told}");
+}

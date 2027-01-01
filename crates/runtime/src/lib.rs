@@ -12,8 +12,9 @@ pub mod judgment;
 
 mod live;
 pub use children::{
-    CODE_TOOL, ChildConnection, ChildConnections, ChildModel, WorkerAct, WorkerMode, WorkerModel,
-    WorkerReceipt, WorkerSpec, WorkerUsage, code_tool, delegate_tool, worker::Worker,
+    CODE_TOOL, ChildConnection, ChildConnections, ChildModel, MAX_CHILD_NAME, WorkerAct,
+    WorkerMode, WorkerModel, WorkerReceipt, WorkerSpec, WorkerUsage, code_tool, delegate_tool,
+    worker::Worker,
 };
 pub use live::{
     ChildBrief, ChildCarry, ChildHands, Decision, Error, Event, EventKind, Events, How, Icarus,

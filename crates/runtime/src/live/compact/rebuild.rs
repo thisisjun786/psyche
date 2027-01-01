@@ -115,6 +115,7 @@ impl Driver {
         let mut saved = self
             .session
             .rebuild_progress(view.target)
+            .filter(|_| view.fresh.is_empty())
             .filter(|i| {
                 !items.iter().any(|j| {
                     j.seq > i.seq

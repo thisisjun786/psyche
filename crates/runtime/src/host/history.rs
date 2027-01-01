@@ -304,7 +304,7 @@ pub(crate) struct Rebuild {
     pub target: u64,
     pub previous: Shortened,
     refs: Vec<SourceRef>,
-    fresh: Gone,
+    pub fresh: Gone,
     withdrawn: Withdrawals,
 }
 

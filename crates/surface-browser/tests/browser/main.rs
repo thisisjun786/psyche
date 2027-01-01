@@ -172,6 +172,15 @@ async fn a_light_browser_takes_the_same_order_and_says_what_it_cannot_tell() {
     assert_eq!(light.lock().unwrap().heard, ["Input.insertText"]);
     assert_eq!(page.act(&lease, &text).await.unwrap_err(), Error::Closed);
 
+    // Bringing an element into view already moves the page.
+    light.lock().unwrap().die_at = Some("DOM.scrollIntoViewIfNeeded");
+    let endpoint = format!("ws://{address}/session");
+    let again = Browser::connect(&endpoint).await.unwrap();
+    let again = again.page("T").await.unwrap();
+    let lease = again.hands().take("Mara").unwrap();
+    let lost = again.act(&lease, &click(city)).await.unwrap_err();
+    assert!(lost.may_have_acted(), "{lost:?}");
+
     // It was only connected, so it is still there for another connection.
     light.lock().unwrap().die_at = None;
     browser.close().await.unwrap();
@@ -272,6 +281,21 @@ async fn a_form_is_filled_with_every_kind_of_input() {
     .unwrap();
     let day = form.elements.iter().find(|e| e.name == "Day").unwrap();
     does(enter(day, "2027-01-02", true)).await.unwrap();
+    let named = |name: &str| form.elements.iter().find(|e| e.name == name).unwrap();
+    does(enter(named("Volume"), "7", true)).await.unwrap();
+    does(enter(named("Paint"), "#ff0000", true)).await.unwrap();
+    // A value that a field does not take leaves the old one in place.
+    for (name, wrong) in [
+        ("Day", "2027-02-31"),
+        ("Volume", "loud"),
+        ("Paint", "nothing"),
+    ] {
+        let refused = does(enter(named(name), wrong, true)).await;
+        assert!(
+            matches!(refused, Err(Error::Refused(_))),
+            "{name}: {refused:?}"
+        );
+    }
     let locked = does(enter(find(&form, "textbox", "Locked"), "x", true)).await;
     assert!(matches!(locked, Err(Error::Refused(_))));
     // The form around these two is locked, and not they themselves.
@@ -279,6 +303,14 @@ async fn a_form_is_filled_with_every_kind_of_input() {
     assert!(matches!(closed, Err(Error::Refused(why)) if why.contains("locked")));
     let later = does(choose_from("Later", "Two")).await;
     assert!(matches!(later, Err(Error::Refused(why)) if why.contains("locked")));
+    // A dialog that opens first keeps the text out, and that is not a success.
+    let asks = does(enter(find(&form, "textbox", "Asks"), "x", false)).await;
+    assert!(asks.unwrap_err().may_have_acted());
+    let answer = Act::Answer {
+        accept: true,
+        text: None,
+    };
+    does(answer).await.unwrap();
     // This click also takes one list off the page.
     does(click(find(&form, "checkbox", "Agree"))).await.unwrap();
     let short = does(choose_from("Short", "Two")).await;
@@ -291,6 +323,10 @@ async fn a_form_is_filled_with_every_kind_of_input() {
     assert_eq!(value("textbox", "Free"), "new");
     let day = filled.elements.iter().find(|e| e.name == "Day").unwrap();
     assert!(format!("{day:?}").contains("2027"), "{day:?}");
+    let volume = filled.elements.iter().find(|e| e.name == "Volume").unwrap();
+    assert_eq!(volume.value.as_deref(), Some("7"));
+    let paint = filled.elements.iter().find(|e| e.name == "Paint").unwrap();
+    assert_eq!(paint.value.as_deref(), Some("#ff0000"));
     let agree = find(&filled, "checkbox", "Agree");
     assert!(agree.states.contains(&"checked".into()), "{agree:?}");
     assert!(filled.text.contains("ArrowLeft"));

@@ -22,8 +22,9 @@ const PARTS: &str = r#"<!doctype html><title>Parts</title><table><tr><td>Tea</td
 
 const FORM: &str = r#"<!doctype html><title>Form</title>
 <select aria-label="Size"><option value="s">Small</option><option value="l">Large</option></select>
-<input type="date" aria-label="Day"><textarea aria-label="Note">first</textarea>
-<input aria-label="Locked" readonly value="fixed"><div contenteditable aria-label="Free" role="textbox">old</div>
+<input type="date" aria-label="Day"><input type="range" aria-label="Volume" min="0" max="10" value="4">
+<input type="color" aria-label="Paint" value='#00ff00'><textarea aria-label="Note">first</textarea>
+<input aria-label="Asks" onfocus="alert('Hold on')"><input aria-label="Locked" readonly value="fixed"><div contenteditable aria-label="Free" role="textbox">old</div>
 <label><input type="checkbox">Agree</label>
 <fieldset disabled><select aria-label="Later"><option>One</option><option>Two</option></select><input aria-label="Closed"></fieldset>
 <div id="short"><select aria-label="Short"><option>One</option><option>Two</option></select></div>

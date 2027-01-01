@@ -45,8 +45,14 @@ const PLACE: &str = r"function(replace, text) {
   e.focus();
   if (e.getRootNode().activeElement !== e) return 'the field cannot take the cursor now';
   if (e.tagName === 'INPUT' && /^(date|time|datetime-local|month|week|color|range)$/.test(e.type)) {
+    // These fields replace a value they do not take, so a copy tries it first.
+    const copy = e.cloneNode();
+    copy.value = text;
+    const wrong = e.type === 'range' ? Number(copy.value) !== Number(text)
+      : e.type === 'color' ? copy.value === '#000000' && !/^(#000(000)?|black)$/i.test(text)
+      : text && !copy.value;
+    if (wrong) return 'the field does not take this value';
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, text);
-    if (text && !e.value) return 'the field does not take this value';
     e.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
     e.dispatchEvent(new Event('change', { bubbles: true }));
     return 'set';
@@ -256,7 +262,14 @@ impl Page {
         let place = match field {
             Some(field) => {
                 let arguments = json!([{"value": replace}, {"value": text}]);
-                self.change(lease, field, PLACE, arguments).await?
+                match self.change(lease, field, PLACE, arguments).await {
+                    // The text may not be there yet, so this is not done.
+                    Err(Outcome::Opened) => {
+                        let why = "a dialog opened before the text was entered";
+                        return Err(Error::Unknown(why.into()).into());
+                    }
+                    place => place?,
+                }
             }
             None => Value::Null,
         };
@@ -469,6 +482,8 @@ impl Page {
         self.may(lease, false)?;
         match self.ask("DOM.scrollIntoViewIfNeeded", params.clone()).await {
             Ok(_) | Err(Fail::Unsupported(_)) => {}
+            // The page may have moved.
+            Err(fail @ (Fail::Late | Fail::Lost)) => return Err(sent(fail)),
             Err(fail) => return Err(about_node(fail)),
         }
         let quads = self.ask("DOM.getContentQuads", params).await;

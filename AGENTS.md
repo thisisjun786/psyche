@@ -16,7 +16,7 @@ Korean is allowed only in human-facing maps and decision records under `.design-
 - Before implementing a mapped item, confirm `dialogue: aligned`, open/reuse its issue with `design-map issue open <id> --doc "$(mktemp)"`, review its brief (`design-map brief <id> --agent` or `.design-map/map.json`), and satisfy its Pre-Code Gate. Keep completed cards as `verified` (never delete them). Do not write long spec docs; keep `docs/decisions/` constitutional-only.
 - Edit only paths under `live_paths`. Never treat `ignore_paths` as a specification.
 - On feature branches, update the map, decisions and evidence under `.design-map/` and run `bash scripts/ci/check_design_map.sh`. Leave `docs/DESIGN-MAP.md` out of the commit, including any rewrite from the issue helper. To preview, run `design-map build --out "$(mktemp -d)"` and open the viewer it reports.
-- After a merge, [Sync design map summary](.github/workflows/sync-design-map-doc.yml) renders and verifies the latest `main` with `bash scripts/ci/check_design_map.sh --write-doc` and maintains one summary-only pull request. The repository secret `DESIGN_MAP_SYNC_TOKEN` needs Contents and Pull requests write access to this repository so checks start automatically. Do not substitute the default workflow token. GitHub holds those runs for manual approval.
+- At the end of a work cycle and before a new design dialogue, run `gh workflow run sync-design-map-doc.yml`, never per merge. [Sync design map summary](.github/workflows/sync-design-map-doc.yml) renders and verifies the latest `main` with `bash scripts/ci/check_design_map.sh --write-doc` and maintains one summary-only pull request. The repository secret `DESIGN_MAP_SYNC_TOKEN` needs Contents and Pull requests write access to this repository so checks start automatically. Do not substitute the default workflow token. GitHub holds those runs for manual approval.
 
 ## Names
 
@@ -64,6 +64,13 @@ These three only group modules. The module is the unit that is replaced, owns re
 | Shared schemas, masking and mock gateway | `contracts/`, `crates/masking/`, `crates/mock-gateway/` |
 | Plans for model gateway and terminal screen | `model-gateway/`, `terminal/` |
 
+## Add a part
+
+- Ship a new part with at least one real call path from `psyche-system`, `psyche-core` or `second-core` in the same pull request.
+  Do not leave the wiring to a follow-up. `check_packages.py` refuses a library that none of them uses.
+- Keep `crates/outlets/` small. It holds only contracts that several modules share. A contract of one module belongs in that module's crate.
+- List a new crate once in [`contracts/module-graph.json`](contracts/module-graph.json) with the crates it may use. Every dependency check reads that file.
+
 ## Live model baseline
 
 Route live model calls in Psyche tests, benchmarks, and evaluations directly through Rhea, Psyche's built-in provider layer. Choose a supported route for the run, such as ChatGPT Direct HTTP with `gpt-6.2-sol` for high-parallelism runs, `experiential/deepseek-flash-latest` for DeepSeek baselines, or an official provider CLI or API route. Use the exact same model and reasoning effort across all systems compared in a run.
@@ -88,6 +95,7 @@ For documentation and repo invariants:
 python3 scripts/ci/check_doc_paths.py
 python3 scripts/ci/check_psyche_alone.py
 python3 scripts/ci/check_ported_notices.py
+python3 scripts/ci/check_module_graph.py
 python3 scripts/ci/check_icarus_layers.py
 python3 scripts/ci/check_packages.py
 ```

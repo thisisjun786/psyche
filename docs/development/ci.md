@@ -33,8 +33,10 @@ in the review body still block.
 Scope Canary replays the PR classifier on each first-parent diff after a
 failure on `main` and reports missed lanes on the affected PRs.
 
-After a merge, [Sync design map summary](../../.github/workflows/sync-design-map-doc.yml)
-runs the same script with `--write-doc` to regenerate and verify
+At the end of a work cycle and before a new design dialogue, a maintainer starts
+[Sync design map summary](../../.github/workflows/sync-design-map-doc.yml) with
+`gh workflow run sync-design-map-doc.yml`. It never runs on a push. It uses
+the same script with `--write-doc` to regenerate and verify
 `docs/DESIGN-MAP.md` in the latest `main` checkout. It updates one summary-only
 PR and enables auto-merge under the usual checks and review.
 
@@ -108,8 +110,8 @@ For a future review gate, require the same repository, PR author `github-actions
 `Cargo.toml` names the crates that build alone.
 
 Run `python3 scripts/ci/check_icarus_layers.py` from the root to check the
-dependencies of every workspace package. `ALLOWED` in the script is the full
-list. A package that is not in it fails the check, even without dependencies,
+dependencies of every workspace package. [`contracts/module-graph.json`](../../contracts/module-graph.json)
+is the only list. A package that is not in it fails the check, even without dependencies,
 so add a new one together with the packages it may use. `Checks` uses
 `cargo metadata --format-version 1 --no-deps --offline`
 to read declarations without fetching or building dependencies.
@@ -118,42 +120,17 @@ The same check reads independent Cargo workspaces, including replay.
 No engine may depend on `apps/psyche-core/`, including through build, development or
 target-specific dependencies. The showroom can depend on the engines it assembles.
 
-| Package | Allowed direct workspace dependencies |
-| --- | --- |
-| `psys-types`, `psys-masking`, `psys-contract`, `psys-fleet`, `psys-git-sync`, `psys-mock-gateway` | None |
-| `psys-storage` | `psys-contract` |
-| `psys-surface` | `psys-outlets` |
-| `psys-surface-browser` | `psys-outlets`, `psys-surface` |
-| `psys-loop`, `psys-outlets` | `psys-types` |
-| `psys-pack-coding`, `psys-pack-general` | `psys-method` |
-| `psys-permission`, `psys-model`, `psys-behavior`, `psys-cognition`, `psys-world`, `psys-harness`, `psys-method`, `psys-corpus` | `psys-types`, `psys-outlets` |
-| `psys-session-journal` | Also `psys-permission`, `psys-masking` |
-| `psys-runtime` | The contracts, `psys-loop`, `psys-permission`, `psys-session-journal` |
-| `psys-tools` | The contracts, `psys-contract` and `psys-session-journal` |
-| `psys-ledger-pg` | The contracts, `psys-storage`. Its tests also use `psys-backend` |
-| `psys-fleet-pg` | `psys-fleet` and `psys-storage` |
-| `psys-corpus-pg` | The contracts, `psys-corpus` and `psys-storage` |
-| `psys-session-journal-pg` | The contracts, `psys-session-journal` and `psys-storage`. Its tests also use `psys-permission` |
-| `psys-embed` | `psys-outlets` |
-| `psys-connector-runner` | None |
-| `psys-ingest` | `psys-connector-runner` |
-| `psys-capture` | `psys-types`, `psys-outlets`, `psys-connector-runner` |
-| `psys-ingest-pg` | `psys-ingest`, `psys-storage`. Its tests also use `psys-connector-runner` |
-| `psys-recall-pg` | `psys-outlets`, `psys-cognition` and `psys-storage` |
-| `psys-capture-pg` | The contracts, `psys-capture` and `psys-storage`. Its tests also use `psys-connector-runner` |
-| `psys-model-relay` | The contracts and `psys-model` |
-| `psys-kit` | The contracts, `psys-contract`, `psys-permission`, `psys-session-journal`, `psys-runtime` and `psys-tools`. Its tests also use `psys-world` |
-| `psys-channel` | `psys-outlets` |
-| `psys-channel-telegram`, `psys-channel-mail` | `psys-outlets` and `psys-channel`. Their tests also use `psys-backend` and `psys-types` |
-| `psys-backend` | The contracts, `psys-permission` and `psys-channel` |
-| `psys-second-core` | The contracts, `psys-session-journal`, `psys-runtime`, `psys-harness`, `psys-kit`, `psys-backend` and `psys-fleet`. Its tests also use `psys-contract`, `psys-storage` and `psys-git-sync` |
-| `psys`, `psys-mind-cli` | The packages they assemble |
-| `psyche-system` | The contracts, `psys-permission`, `psys-session-journal`, `psys-session-journal-pg`, `psys-harness`, `psys-kit`, `psys-backend`, `psys-fleet`, `psys-fleet-pg`, `psys-git-sync`, `psys-ledger-pg` and every module that has code, which it only re-exports. Its tests also use `psys-mock-gateway` |
+Each crate has one entry, under the module that owns it:
 
-`psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`,
-`psys-embed`, `psys-storage`, `psys-method`, `psys-surface`, `psys-runtime` and `psys-harness` never depend on one
-another. The check also refuses an entry in `ALLOWED` that would join two of
-them, or give `psys-kit` or `psys-second-core` any of them but the runtime and the harness. `psys-types` and `psys-loop` take no external libraries.
+- `uses` names the workspace crates it may use, and `tests_use` those that only its tests may.
+- `path` is its folder, and `note` says why an exception is there.
+
+`python3 scripts/ci/check_module_graph.py` derives from the same entries which module may
+use which. It refuses a cycle between modules and a workspace crate without a module.
+
+`invariants` in the same file holds the rules that no entry may break. The crates in
+`separate_crates` never depend on one another, and those in `without_engines` may use only
+the `kernel_crates` among them. `psys-types` and `psys-loop` take no external libraries.
 
 These rules include optional, target-specific, build and dev dependencies.
 Local paths must lead to the listed workspace packages, even under an alias.
@@ -181,6 +158,10 @@ and the exact workspace version on each package it uses. A development dependenc
 its path, because Cargo then leaves it out of the archive. `deny.toml` and
 `scripts/release/about.toml` must accept the AGPL for exactly these packages. `--order` prints the
 [order of an upload](versioning.md#making-a-release).
+
+The script also refuses a library that `psyche-system`, `psys` and `psys-second-core` do not
+reach through normal or build dependencies. Use in tests alone does not count. `UNUSED` in the
+script lists the exceptions with their reasons. Wire a new library instead of adding it there.
 
 ## The second core
 

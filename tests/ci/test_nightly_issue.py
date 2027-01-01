@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
+from ruamel.yaml import YAML
 
 from scripts.ci import nightly_issue
 from scripts.ci.nightly_issue import report
+from tests.ci._gha_expr import condition
 
 
 class Repo:
@@ -44,6 +47,35 @@ class Repo:
         if route.endswith("/jobs"):
             return {"jobs": self.runs[int(route.split("/")[-4])]["jobs"]}
         return self.runs[int(route.split("/")[-1])]
+
+
+@pytest.mark.parametrize(("changes", "reports"), [
+    ({}, True), ({"run_attempt": 2}, True), ({"conclusion": "success"}, True),
+    ({"path": ".github/workflows/ci.yml"}, False), ({"event": "push"}, False),
+    ({"event": "workflow_dispatch"}, False), ({"head_branch": "dev"}, False),
+    ({"conclusion": "cancelled"}, False), ({"conclusion": "skipped"}, False),
+])
+def test_report_follows_the_scheduled_loop_explorer(changes, reports):
+    workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
+    explorer = YAML(typ="safe").load((workflows / "loop-explorer.yml").read_text())
+    workflow = YAML(typ="safe").load((workflows / "nightly-ci.yml").read_text())
+    assert explorer["on"]["schedule"]
+    trigger = workflow["on"]["workflow_run"]
+    assert trigger["workflows"] == [explorer["name"]] and trigger["types"] == ["completed"]
+    run = {"event": "schedule", "path": ".github/workflows/loop-explorer.yml", "head_branch": "main",
+           "conclusion": "failure", "run_attempt": 1, **changes}
+    ctx = {"github": {"event": {"workflow_run": run, "repository": {"default_branch": "main"}}}}
+    assert condition(workflow["jobs"]["report"]["if"], ctx) is reports
+
+
+def test_cancelled_exploration_leaves_the_open_issue_alone():
+    repo = Repo()
+    repo.run(1, "failure", failed=["explore"], workflow="Nightly loop explorer")
+    assert report(repo, "o/r", 1) == "opened #500"
+    assert repo.issues[0]["title"] == "CI: the nightly loop explorer run on main is red"
+    repo.run(2, "cancelled", workflow="Nightly loop explorer")
+    assert report(repo, "o/r", 2) == "no failure or recovery"
+    assert repo.issues[0]["state"] == "open" and not repo.comments
 
 
 def test_red_nights_keep_one_issue_and_a_green_night_closes_it():

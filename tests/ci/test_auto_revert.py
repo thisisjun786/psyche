@@ -65,18 +65,6 @@ def test_only_the_initial_trunk_failure_can_request_a_retry(change, starts):
     assert condition(workflow["jobs"]["investigate"]["if"], ctx) is starts
 
 
-@pytest.mark.parametrize(("changes", "reports"), [
-    ({}, False), ({"run_attempt": 2}, True), ({"conclusion": "success"}, True),
-    ({"path": ".github/workflows/release.yml"}, True), ({"event": "push"}, False),
-    ({"head_branch": "dev"}, True),
-])
-def test_nightly_report_leaves_only_the_first_ci_failure_to_auto_revert(changes, reports):
-    workflow = YAML(typ="safe").load((WORKFLOWS / "nightly-ci.yml").read_text())
-    ctx = {"github": {"event": {"workflow_run": {**RUN, "event": "schedule", **changes},
-                                "repository": {"default_branch": "main"}}}}
-    assert condition(workflow["jobs"]["report"]["if"], ctx) is reports
-
-
 @pytest.mark.parametrize("event", ["push", "schedule"])
 def test_attempts_share_an_issue_and_nightly_recovery_closes_it(event):
     repo = Repo()

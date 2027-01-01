@@ -47,7 +47,7 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | --- | --- | --- |
 | Contracts | `psys-types`, `psys-outlets` | Only a lower contract |
 | Modules of Moirai and Gaia | `psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`, `psys-embed`, `psys-storage`, `psys-method`, `psys-capture` | Contracts, never another of these modules or the runtime |
-| Runtime and adapters | `psys-runtime` with its helper crates, `psys-ledger-pg`, `psys-recall-pg`, `psys-capture-pg` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage. `psys-ledger-pg` also keeps the hub's ledger for `psys-fleet` and the records of `psys-backend` |
+| Runtime and adapters | `psys-runtime` with its helper crates, `psys-ledger-pg`, `psys-recall-pg`, `psys-capture-pg` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage. `psys-ledger-pg` also keeps the hub's ledger for `psys-fleet` and the rows of `psys-backend`, which it knows only by the contract `outlets::rows` |
 | Several computers | `psys-fleet` | No other Psyche package |
 | Hub | `psys-model-relay` | Contracts and Rhea in `psys-model` |
 | Assembly | `psys-kit`, `psys-backend` | Contracts, the runtime and its helper crates. They name no engine. `psys-backend` uses only the contracts and `psys-permission` |

@@ -6,12 +6,9 @@
 //! [`Decision::Ask`], and an answer leaves here as
 //! an [`Answer`] that the same gate checks against the act it is about to run. An
 //! answer to other content, or none at all, therefore allows nothing.
-use crate::{
-    Error, again,
-    channel::sha256,
-    store::{Change, Store, read},
-};
+use crate::Error;
 use hmac::{Hmac, KeyInit, Mac};
+use psys_outlets::rows::{Change, RowError, RowStore as Store, again, list, read, sha256};
 /// What the core's gate gives and takes.
 pub use psys_permission::{Answer, Decision};
 use psys_types::{Act, At, Call, Kind, Owner, RunId, SessionKey};
@@ -345,7 +342,7 @@ impl Relay {
     }
 
     async fn load(&self, id: &str) -> Result<Option<(u64, Card)>, Error> {
-        read(self.store.as_ref(), &format!("{CARDS}{id}")).await
+        Ok(read(self.store.as_ref(), &format!("{CARDS}{id}")).await?)
     }
 
     /// Save a card and keep the list of open ones in step.
@@ -357,7 +354,7 @@ impl Relay {
             (true, false) => changes.push(Change::remove(open, 1)),
             _ => {}
         }
-        self.store.commit(changes).await
+        Ok(self.store.commit(changes).await?)
     }
 
     /// Put a question to the person's surfaces. Asking the same again, for example
@@ -373,7 +370,7 @@ impl Relay {
                 "a question needs an owner and an expiry in the future",
             ));
         }
-        again!(self.ask_once(question, now))
+        again!(Error, self.ask_once(question, now))
     }
 
     async fn ask_once(&self, question: &Question, now: At) -> Result<Card, Error> {
@@ -422,7 +419,7 @@ impl Relay {
     /// Refuses an approver who may not decide, a stale revision, content the
     /// person did not see, a late answer and every answer after the first.
     pub async fn decide(&self, vote: &Vote, now: At) -> Result<Card, Error> {
-        again!(self.decide_once(vote, now))
+        again!(Error, self.decide_once(vote, now))
     }
 
     async fn decide_once(&self, vote: &Vote, now: At) -> Result<Card, Error> {
@@ -487,7 +484,7 @@ impl Relay {
             }
             Ok(())
         };
-        again!(once())
+        again!(Error, once())
     }
 
     /// End every question whose time has passed, and say when the next one does.
@@ -510,7 +507,7 @@ impl Relay {
                 self.end(version, card, Ending::Expired, now).await?;
                 Ok(None)
             };
-            let later: Result<Option<u64>, Error> = again!(once());
+            let later: Result<Option<u64>, Error> = again!(Error, once());
             next = next.into_iter().chain(later?).min();
         }
         Ok(next.map(At))
@@ -586,7 +583,7 @@ impl Relay {
     /// Fails if the store does.
     pub async fn forget(&self, before: At) -> Result<(), Error> {
         let once = async || {
-            let cards = crate::store::list::<Card>(self.store.as_ref(), CARDS).await?;
+            let cards = list::<Card>(self.store.as_ref(), CARDS).await?;
             let old = cards
                 .into_iter()
                 .filter(|(.., card)| card.ending.is_some() && card.changed_ms < before.0);
@@ -598,6 +595,21 @@ impl Relay {
             }
             self.store.commit(changes).await
         };
-        again!(once())
+        Ok(again!(RowError, once())?)
     }
+}
+
+/// After a restore: a yes counted for what the person knew then, so open questions
+/// and given permissions go. Every other ending stays.
+pub(crate) async fn settle_restored(store: &dyn Store) -> Result<(), Error> {
+    let mut changes = Vec::new();
+    for (key, row) in store.scan("approval/").await? {
+        // An open question has a second row without a card.
+        let over = serde_json::from_str::<Card>(&row.body)
+            .is_ok_and(|card| !matches!(card.ending, None | Some(Ending::Allowed)));
+        if !over {
+            changes.push(Change::remove(key, row.version));
+        }
+    }
+    Ok(store.commit(changes).await?)
 }

@@ -11,6 +11,7 @@ extern crate std;
 
 mod calls;
 mod contracts;
+mod door;
 pub mod events;
 mod journal;
 pub mod judgment;
@@ -20,6 +21,7 @@ pub use journal::*;
 mod history;
 pub use calls::*;
 pub use contracts::*;
+pub use door::Door;
 pub use history::*;
 
 use alloc::string::String;

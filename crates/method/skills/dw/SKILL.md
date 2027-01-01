@@ -1,5 +1,5 @@
 ---
-name: fw
+name: dw
 disable-model-invocation: true
 description: "Find out: research a question, a codebase or a design and explain it in plain words, without changing anything."
 ---
@@ -22,7 +22,7 @@ Answer the person's question from the real source and explain it plainly. Change
 
 ## Rules
 
-- Do not edit files, start the implementation or run a command that changes state. When the person wants the change made, they can start it with `/fg`.
+- Do not edit files, start the implementation or run a command that changes state. When the person wants the change made, they can start it with `/dg`.
 - Keep three things apart: what you read, what you infer and what you could not check.
 - When a source cannot be opened, say which one and what it leaves open. Do not fill the gap with a guess.
 

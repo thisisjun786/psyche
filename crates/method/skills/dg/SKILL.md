@@ -1,5 +1,5 @@
 ---
-name: fg
+name: dg
 disable-model-invocation: true
 description: "Finish the goal: carry agreed work through to a checked result with playbooks, small working steps and subagents."
 ---

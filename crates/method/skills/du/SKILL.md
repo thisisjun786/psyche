@@ -1,5 +1,5 @@
 ---
-name: fu
+name: du
 disable-model-invocation: true
 description: "Firm up: turn a rough request into a clear goal, limits and done checks, and surface only the real choices. Changes nothing."
 ---
@@ -20,7 +20,7 @@ Turn what the person said into a goal someone can build and check. Change nothin
 
 ## Rules
 
-- Do not edit files or start the work. The person starts it with `/fg`.
+- Do not edit files or start the work. The person starts it with `/dg`.
 - An unclear answer or a change of subject settles nothing. Explain with an example and ask again.
 - When nothing is open, say so and stop. Do not invent a question.
 

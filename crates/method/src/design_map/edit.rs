@@ -2,7 +2,8 @@
 //! map. The host reviews it, writes both files and commits them.
 use serde_json::{Value, json};
 
-use super::{Checkout, Decision, DecisionKind, DesignMap, Error, Finished, Proof, typed};
+use super::{Checkout, Decision, DecisionKind, DesignMap, Error, Proof, typed};
+use crate::kit::{Check, Evidence};
 
 fn pretty(value: &Value) -> String {
     format!("{value:#}\n")
@@ -163,18 +164,36 @@ impl DesignMap {
         )
     }
 
-    /// Mark a card verified once every `done_when` check passed in this run.
+    /// The checks a work kit must require for this card. A `(file)` line needs
+    /// the bytes of the file it describes, recorded under the whole line. Any
+    /// other line needs a judgment. Neither stands in for the other.
+    pub fn checks(&self, id: &str) -> Result<Vec<Check<'_>>, Error> {
+        let item = self.item(id)?;
+        Ok(item
+            .done_when
+            .iter()
+            .map(|line| match line.ends_with("(file)") {
+                true => Check::NonEmptyArtifact(line),
+                false => Check::KitJudgment(line),
+            })
+            .collect())
+    }
+
+    /// Mark a card verified once the evidence passes every `done_when` check.
+    /// Its `kit_id` is the card's ID, so evidence for one card never completes
+    /// another.
     /// `remaining` states a known limit. Without it the old gap is dropped.
     pub fn verify(
         &self,
         checkout: &dyn Checkout,
         id: &str,
-        run: &dyn Finished,
+        evidence: &Evidence<'_>,
         proof: &Proof,
         remaining: Option<&str>,
     ) -> Result<Self, Error> {
-        let done = &self.aligned(id)?.done_when;
-        if run.card() != id || !done.iter().all(|line| run.passed(line)) {
+        self.aligned(id)?;
+        let passed = |check: Check<'_>| check.passed(evidence) == Some(true);
+        if evidence.kit_id != id || !self.checks(id)?.into_iter().all(passed) {
             return Err(Error::Unverified(id.into()));
         }
         let mut map = self.raw_map.clone();

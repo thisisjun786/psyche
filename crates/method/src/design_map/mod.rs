@@ -34,15 +34,6 @@ pub trait Checkout {
     fn list(&self, path: &str) -> io::Result<Vec<String>>;
 }
 
-/// Work on one card that has ended, whatever checked it. The map asks no more.
-pub trait Finished {
-    /// The card it was for. Evidence for one card never completes another.
-    fn card(&self) -> &str;
-    /// Whether this `done_when` line was checked and passed, with nothing else
-    /// of the work left open.
-    fn passed(&self, line: &str) -> bool;
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("Missing required file: {0}")]

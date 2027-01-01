@@ -2363,6 +2363,7 @@ version = "0.0.1-alpha.1"
 name = "psys-method"
 version = "0.0.1-alpha.1"
 dependencies = [
+ "psys-types",
  "regex",
  "serde",
  "serde_json",

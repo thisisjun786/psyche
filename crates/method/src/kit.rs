@@ -31,11 +31,19 @@ pub enum Check<'a> {
     KitJudgment(&'a str),
 }
 
-impl<'a> Check<'a> {
-    /// Requirements of a kit for one card of a design map. Name the kit after
-    /// the card.
-    pub fn of_card(done_when: &'a [String]) -> Vec<Self> {
-        done_when.iter().map(|c| Self::KitJudgment(c)).collect()
+impl Check<'_> {
+    /// What the evidence says about this check alone, or `None` when it has
+    /// nothing. The caller first matches the evidence to its work.
+    pub(crate) fn passed(self, evidence: &Evidence<'_>) -> Option<bool> {
+        match self {
+            Self::NonEmptyArtifact(name) => {
+                evidence.artifacts.get(name).map(|bytes| !bytes.is_empty())
+            }
+            Self::KitJudgment(name) => evidence
+                .judgments
+                .get(name)
+                .map(|&result| result == Judgment::Passed),
+        }
     }
 }
 
@@ -101,35 +109,14 @@ impl<'a> Assembly<'a> {
     pub fn blockers(&self, evidence: &Evidence<'_>) -> Vec<Blocker<'a>> {
         let mut blockers = Vec::new();
         for &check in self.kit.required {
-            let passed = match check {
-                _ if evidence.scenario != self.scenario || evidence.kit_id != self.kit.id => None,
-                Check::NonEmptyArtifact(name) => {
-                    evidence.artifacts.get(name).map(|bytes| !bytes.is_empty())
-                }
-                Check::KitJudgment(name) => evidence
-                    .judgments
-                    .get(name)
-                    .map(|&result| result == Judgment::Passed),
-            };
-            match passed {
+            let same = evidence.scenario == self.scenario && evidence.kit_id == self.kit.id;
+            match same.then(|| check.passed(evidence)).flatten() {
                 None => blockers.push(Blocker::Missing(check)),
                 Some(false) => blockers.push(Blocker::Failed(check)),
                 Some(true) => {}
             }
         }
         blockers
-    }
-}
-
-/// A run with its evidence, named after the card it was for.
-impl crate::design_map::Finished for (&Assembly<'_>, &Evidence<'_>) {
-    fn card(&self) -> &str {
-        self.0.kit.id
-    }
-
-    fn passed(&self, line: &str) -> bool {
-        self.0.kit.required.contains(&Check::KitJudgment(line))
-            && self.0.blockers(self.1).is_empty()
     }
 }
 

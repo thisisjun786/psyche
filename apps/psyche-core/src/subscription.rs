@@ -466,13 +466,19 @@ fn defaults_over(
     };
     let mut values = defaults_from(own, opening);
     let chosen = |name: &str| !matches!(own(name), Ok(None));
-    // A key for an optional service is enough when nobody is signed in.
+    // A key for an optional service is enough when nobody is signed in. One
+    // that the person selected by name needs only its model.
+    let wanted = own(GATEWAY);
+    let takes = |service: &&crate::cloud::Service| match &wanted {
+        Ok(None) => true,
+        Ok(Some(name)) => name == service.name(),
+        Err(_) => false,
+    };
     if values.is_empty()
         && !["ICARUS_BASE_URL", "ICARUS_API_KEY", "PSYCHE_CALL_KINDS"]
             .iter()
-            .chain([&GATEWAY])
             .any(|name| chosen(name))
-        && let Some(service) = services().first()
+        && let Some(service) = services().iter().find(takes)
     {
         values = vec![
             (GATEWAY, service.name()),
@@ -1460,6 +1466,24 @@ mod tests {
         assert!(found.contains(&("PSYCHE_MODEL", "deepseek/deepseek-v4.1-flash".into())));
         let found = read(empty.path(), &[], &services[1..]);
         assert_eq!(gateway(&found).as_deref(), Some("coralbricks"));
+        // A service chosen by name still needs its model, unless that is set.
+        let both = Both::new();
+        for (name, model) in [
+            ("omp-pass", "deepseek/deepseek-v4.1-flash"),
+            ("coralbricks", "deepseek-v4.1-flash"),
+        ] {
+            for home in [empty.path(), both.0.path()] {
+                let found = read(home, &[(GATEWAY, name)], services);
+                assert_eq!(gateway(&found), None);
+                assert!(found.contains(&("PSYCHE_MODEL", model.into())), "{name}");
+                let set = [(GATEWAY, name), ("PSYCHE_MODEL", "mine")];
+                let found = read(home, &set, services);
+                assert!(found.iter().all(|(name, _)| *name != "PSYCHE_MODEL"));
+            }
+        }
+        for other in ["external", "RIYA", "hub"] {
+            assert!(read(empty.path(), &[(GATEWAY, other)], services).is_empty());
+        }
         // Neither a sign-in nor a choice gives way to a key.
         let signed_in = read(Both::new().0.path(), &[], services);
         assert_eq!(gateway(&signed_in).as_deref(), Some("chatgpt-subscription"));

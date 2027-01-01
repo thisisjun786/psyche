@@ -442,7 +442,9 @@ fn a_conversation_runs_on_each_writing_model_of_the_pass() {
         }
     }
     // Nobody is signed in and nothing is set but the keys.
-    assert_eq!(run(None, &[]), "deepseek/deepseek-v4.1-flash");
+    for gateway in [None, Some("omp-pass")] {
+        assert_eq!(run(gateway, &[]), "deepseek/deepseek-v4.1-flash");
+    }
     assert!(bricks.requests().is_empty());
 }
 

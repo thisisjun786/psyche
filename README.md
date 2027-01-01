@@ -93,7 +93,7 @@ Psyche keeps a session going, and joining several computers is its job too. One 
 | **Psyche Core** | [`apps/psyche-core/`](apps/psyche-core/README.md) provides the `psyche` command. |
 | **Phoebe**, several servers | Partly built. A [hub](crates/fleet/README.md) gives programs to the workers you designate, and a [model relay](crates/model-relay/README.md) lends them your accounts. One command serves both, and one invitation is enough. Automatic placement and approvals from remote workers are planned for `0.0.2`. |
 | **Tethys** | Partly built. [`crates/backend/`](crates/backend/README.md) has the contract for messengers and the delivery ledger, and Psyche Core connects Telegram. Reading messages in without sending is planned. |
-| **Theia** | [Planned](crates/surface/README.md). |
+| **Theia** | Mostly [planned](crates/surface/README.md). [`crates/capture/`](crates/capture/README.md) and its [PostgreSQL store](crates/capture-pg/README.md) can keep what was on a screen or heard, and nothing records into them yet. |
 | **Daedalus** | Planned as a module. Today the [design map](crates/method/README.md#design-map) and the workflows of Psyche Core do parts of its work. |
 | **Terminal** | The [Psyche Terminal guide](terminal/README.md) covers `psyche-terminal`, the full-screen interface for Psyche Core. |
 

@@ -31,6 +31,8 @@ ALLOWED = {
     "psys-seat-pg": {"psys-types", "psys-outlets", "psys-storage", "psys-fleet", "psys-backend"},
     "psys-recall-pg": {"psys-outlets", "psys-cognition", "psys-storage"},
     "psys-embed": {"psys-outlets", "psys-cognition"},
+    "psys-capture": {"psys-types", "psys-outlets"},
+    "psys-capture-pg": {"psys-types", "psys-outlets", "psys-capture", "psys-storage"},
     "psys-masking": set(),
     "psys-contract": set(),
     "psys-method": set(),
@@ -41,7 +43,7 @@ ALLOWED = {
     "psys-kit": {"psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-record", "psys-runtime", "psys-tools"},
     "psys-backend": {"psys-types", "psys-outlets", "psys-permission"},
     "psys-second-core": {"psys-fleet", "psys-types", "psys-outlets", "psys-record", "psys-runtime", "psys-kit", "psys-backend"},
-    "psyche-system": {"psys-fleet", "psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-backend", "psys-kit", "psys-record", "psys-runtime", "psys-behavior", "psys-cognition", "psys-world", "psys-storage", "psys-method", "psys-model"},
+    "psyche-system": {"psys-capture", "psys-fleet", "psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-backend", "psys-kit", "psys-record", "psys-runtime", "psys-behavior", "psys-cognition", "psys-world", "psys-storage", "psys-method", "psys-model"},
     "psys": {"psys-fleet", "psys-backend", "psys-kit", "psys-types", "psys-outlets", "psys-model", "psys-model-relay", "psys-record", "psys-permission", "psys-runtime", "psys-seat-pg", "psys-tools", "psys-cognition", "psys-behavior", "psys-world", "psys-contract", "psys-method", "psys-storage", "psys-embed", "psys-recall-pg"},
 }
 REQUIRED = {"psys-types", "psys-loop", "psys-outlets", "psys-permission", "psys-model", "psys-record"}

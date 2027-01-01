@@ -21,6 +21,7 @@ psyche-system = "=0.0.1-alpha.1"
 | `moirai` | `psys-cognition` | **Atropos** records and recalls memories |
 | `clotho` | `psys-world` | **Clotho** runs the field agents live and work in: spaces that watch for change, a simulated village and a room for advice |
 | `mnemosyne` | `psys-storage` | **Mnemosyne** keeps the database schemas, backups and large files |
+| `theia::capture` | `psys-capture` | **Theia**: the originals of what was on a screen or heard, and the contract of their store |
 | `larnax` | `psys-method` | **Themis** selects reviewed methods and pins their versions |
 | `riya` | `psys-model` | **Rhea** carries model calls to the provider and account the core chose |
 
@@ -31,7 +32,7 @@ and Rhea, and `cradle` is an alias of `clotho`. The new names come with the
 Each module is the whole package under a shorter name, so its own guide applies.
 Depend on a single `psys-*` package instead when you need only that part. Worker
 programs and PostgreSQL adapters stay separate: `psys-tools`, `psys-seat-pg`,
-`psys-recall-pg` and `psys-embed`.
+`psys-recall-pg`, `psys-capture-pg` and `psys-embed`.
 
 ```rust
 use psyche_system::{larnax::Library, pieria::Definition};

@@ -121,12 +121,13 @@ target-specific dependencies. The showroom can depend on the engines it assemble
 | `psys-types`, `psys-masking`, `psys-contract`, `psys-method`, `psys-fleet`, `psys-mock-gateway` | None |
 | `psys-storage` | `psys-contract` |
 | `psys-loop`, `psys-outlets` | `psys-types` |
-| `psys-permission`, `psys-model`, `psys-behavior`, `psys-cognition`, `psys-world` | `psys-types`, `psys-outlets` |
+| `psys-permission`, `psys-model`, `psys-behavior`, `psys-cognition`, `psys-world`, `psys-capture` | `psys-types`, `psys-outlets` |
 | `psys-record` | Also `psys-permission`, `psys-masking` |
 | `psys-runtime` | The contracts, `psys-loop`, `psys-permission`, `psys-record` |
 | `psys-tools` | The contracts, `psys-contract` and `psys-record` |
 | `psys-seat-pg` | The contracts, `psys-storage`, `psys-fleet` and `psys-backend` |
 | `psys-recall-pg`, `psys-embed` | `psys-outlets`, `psys-cognition`. `psys-recall-pg` also uses `psys-storage` |
+| `psys-capture-pg` | The contracts, `psys-capture` and `psys-storage` |
 | `psys-model-relay` | The contracts and `psys-model` |
 | `psys-kit` | The contracts, `psys-contract`, `psys-permission`, `psys-record`, `psys-runtime` and `psys-tools`. Its tests also use `psys-world` |
 | `psys-backend` | The contracts and `psys-permission` |

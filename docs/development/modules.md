@@ -37,7 +37,7 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | Gaia, the foundation engine | **Mnemosyne** | Mnemosyne | Owns every database table and migration, including those of products, with backup, restore, deletion, the bundled PostgreSQL build and large files. |
 | Gaia, the foundation engine | **Themis** | Larnax | Selects reviewed methods and pins a version for each run. Hosts supply the tools and verify results. |
 | Gaia, the foundation engine | **Rhea** | RIYA | The [built-in gateway](../../model-gateway/README.md) in `psys-model` calls OpenAI-compatible providers and signed-in subscriptions. `psys-model-relay` lends them to worker computers. The mock server supplies scripted replies for tests. |
-| Gaia, the foundation engine | **Theia** | None | Planned. [`crates/surface/`](../../crates/surface/README.md) says what will live there. |
+| Gaia, the foundation engine | **Theia** | `theia::capture` | The originals of what was on a screen or heard, in `psys-capture`. Seeing and operating screens is planned, and [`crates/surface/`](../../crates/surface/README.md) says what will live there. |
 | Gaia, the foundation engine | **Phoebe** | `fleet` | A hub, the workers that connect out to it, leases and confirmed stops. |
 | Gaia, the foundation engine | **Tethys** | `channel`, `delivery` | The contract for messengers and the delivery ledger in `psys-backend`. Reading messages in without sending is planned. |
 
@@ -46,8 +46,8 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | Layer | Packages | May use |
 | --- | --- | --- |
 | Contracts | `psys-types`, `psys-outlets` | Only a lower contract |
-| Modules of Moirai and Gaia | `psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`, `psys-storage`, `psys-method` | Contracts, never another of these modules or the runtime |
-| Runtime and adapters | `psys-runtime` with its helper crates, `psys-seat-pg`, `psys-recall-pg`, `psys-embed` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage. `psys-seat-pg` also keeps the hub's ledger for `psys-fleet` and the records of `psys-backend` |
+| Modules of Moirai and Gaia | `psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`, `psys-storage`, `psys-method`, `psys-capture` | Contracts, never another of these modules or the runtime |
+| Runtime and adapters | `psys-runtime` with its helper crates, `psys-seat-pg`, `psys-recall-pg`, `psys-capture-pg`, `psys-embed` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage. `psys-seat-pg` also keeps the hub's ledger for `psys-fleet` and the records of `psys-backend` |
 | Several computers | `psys-fleet` | No other Psyche package |
 | Hub | `psys-model-relay` | Contracts and Rhea in `psys-model` |
 | Assembly | `psys-kit`, `psys-backend` | Contracts, the runtime and its helper crates. They name no engine. `psys-backend` uses only the contracts and `psys-permission` |
@@ -61,12 +61,12 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 - **Kernel, engines, modules.** One kernel, two engines and twelve modules. A group is never a package, and each module can be replaced by itself.
 - **Originals and what is made from them stay apart.** Whatever is derived names its original in `made_from`. It can be dropped and built again. The original cannot.
 - **Icarus is isolated.** It names no module of Moirai or Gaia. They reach it only through Outlets and Plugs.
-- **Mnemosyne keeps three stores of originals of equal rank,** `session`, `ingest` and `capture`, beside the one ledger `psyche_seat`. They are backed up and restored together, and nothing in them expires. The three PostgreSQL schemas are planned for `0.0.1`. Today the session journal is a file.
+- **Mnemosyne keeps three stores of originals of equal rank,** `session`, `ingest` and `capture`, beside the one ledger `psyche_seat`. They are backed up and restored together, and nothing in them expires. The three PostgreSQL schemas are due in `0.0.1`. `psyche_capture` exists, and no program of Psyche records into it yet. Today the session journal is a file.
 - **Mnemosyne has three axes,** all due in `0.0.1`: one PostgreSQL database, an embedded local central Git server, and one store for large files on a local folder or S3. Today `crates/storage/` has the parts for Git repositories and large files, and the running core uses the Git parts only to back up and restore ([0013](../decisions/0013-twelve-modules-three-axes-four-layers.md#mnemosyne-stands-on-three-axes)).
 - **Long research documents live in Git.** Atropos holds short pieces and the search index, with a link to the exact commit. Nothing syncs back.
 - **Tethys delivers safely across a restore.** Talking (`channel`) and reading in (`ingest`) are separate. A delivery is `planned`, `dispatching`, and then `uncertain`, `delivered` or `failed`. A restore never winds this back. The ledger of today has other states, and the card `mnemosyne/restore-safe-delivery` brings it here.
 - **Phoebe's workers only connect out.** No worker needs an open port, commits a record or approves an act.
-- **Theia sees and operates screens without a model,** and gives way at once when the person uses the keyboard or pointer. Planned.
+- **Theia sees and operates screens without a model,** and gives way at once when the person uses the keyboard or pointer. Planned. The store for what was captured exists.
 - **Daedalus runs the steps, Themis supplies the methods.** Neither imports the other, and neither closes a goal.
 - **Plugins from outside run in one shared connector runner,** as programs of their own with a cleared environment, limits and versioned JSON Lines. The owner installs a program and names its path. Planned.
 
@@ -132,6 +132,8 @@ Code that only the runtime uses is a module of `psys-runtime`. Two small package
 | `psys-world` | [`crates/world/`](../../crates/world/README.md) | Clotho | AGPL-3.0-only | Clotho kernel for spaces, rooms, simulation and drawing worker |
 | `psys-storage` | [`crates/storage/`](../../crates/storage/README.md) | Mnemosyne | AGPL-3.0-only | Mnemosyne storage and recovery, large files, moving a job between computers, and Git sync with merge checks |
 | `psys-seat-pg` | [`crates/seat-pg/`](../../crates/seat-pg/README.md) | Mnemosyne | AGPL-3.0-only | PostgreSQL adapter for the canonical ledger, its receipts and withdrawals. Will be `psys-ledger-pg` |
+| `psys-capture` | [`crates/capture/`](../../crates/capture/README.md) | Theia | AGPL-3.0-only | Originals of what was on a screen or heard by a device, the time they cover and the contract of their store |
+| `psys-capture-pg` | [`crates/capture-pg/`](../../crates/capture-pg/README.md) | Mnemosyne, Theia | AGPL-3.0-only | PostgreSQL store for those originals |
 | `psys-method` | [`crates/method/`](../../crates/method/README.md) | Daedalus, Themis | AGPL-3.0-only | Themis method selection, package review, kit checks and the design map |
 | `psys-mock-gateway` | [`crates/mock-gateway/`](../../crates/mock-gateway/README.md) | Rhea | AGPL-3.0-only | Local HTTP server for deterministic model tests |
 

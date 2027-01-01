@@ -22,5 +22,10 @@ pub use psys_world as clotho;
 /// The name of [`clotho`] before Brand v1.1.
 pub use psys_world as cradle;
 
+/// What a device sees and hears.
+pub mod theia {
+    pub use psys_capture as capture;
+}
+
 // Icarus keeps its journal through these stores.
 pub use psys_record as record;

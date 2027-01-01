@@ -37,6 +37,15 @@ const MEMORIES: &str = "psyche_seat.memories";
 /// An installation has them only if a product keeps them in PostgreSQL.
 const BACKEND: [&str; 2] = ["psyche_backend.rows", "psyche_backend.links"];
 
+/// What devices captured, and when. An installation has them only if its owner
+/// turned capture on.
+const CAPTURE: [&str; 2] = ["psyche_capture.originals", "psyche_capture.coverage"];
+
+/// Tables of Psyche that a set holds only if they have rows.
+fn optional(name: &str) -> bool {
+    name == MEMORIES || BACKEND.contains(&name) || CAPTURE.contains(&name)
+}
+
 type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]
@@ -301,7 +310,7 @@ impl Plan {
         // partially populated destination. Keep staging on its filesystem.
         let scratch = Scratch::beside(&dest, log.id())?;
         let staged = scratch.0.join("data");
-        self.restore_files(&tx, set, &staged).await?;
+        restored.restore_files(&tx, set, &staged).await?;
         self.restore_sessions(&tx, &manifest, &staged, &guard)
             .await?;
         crate::links::restore_dependencies(&tx).await?;
@@ -347,13 +356,13 @@ impl Plan {
         )?;
         let manifest = self.inspect(set, &guard.seals, true).await?;
         let trial = empty.transaction().await?;
-        self.restore_target(&trial, &manifest)
-            .await?
+        let restored = self.restore_target(&trial, &manifest).await?;
+        restored
             .load(&trial, set, &manifest, &guard, Some(&live))
             .await?;
         let trial_scratch = Scratch::new(set.parent().ok_or(Error::Occupied)?)?;
         let trial_files = trial_scratch.0.join("data");
-        self.restore_files(&trial, set, &trial_files).await?;
+        restored.restore_files(&trial, set, &trial_files).await?;
         self.restore_sessions(&trial, &manifest, &trial_files, &guard)
             .await?;
         crate::links::restore_dependencies(&trial).await?;

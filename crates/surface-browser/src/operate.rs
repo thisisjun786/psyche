@@ -23,12 +23,16 @@ const COVERED: &str = r"function(hit) {
   return '<' + over.localName + (over.id ? '#' + over.id : '') + [...over.classList].map(c => '.' + c).join('') + '>';
 }";
 
-/// Puts the cursor in a field and tells why it cannot. Without an element it
-/// uses the field that has the focus.
+/// The element with the focus in one document.
+const FOCUSED: &str = r"(() => {
+  let e = document.activeElement;
+  while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
+  return e;
+})()";
+
+/// Puts the cursor in this field or tells why it cannot.
 const PLACE: &str = r"function(replace, text) {
-  let e = this?.nodeType ? this : document.activeElement;
-  if (e?.nodeType === 3) e = e.parentElement;
-  if (!this?.nodeType) while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
+  let e = this.nodeType === 3 ? this.parentElement : this;
   if (!e || (!e.isContentEditable && !/^(INPUT|TEXTAREA)$/.test(e.tagName))) return 'no text field';
   if (e.disabled || e.readOnly) return 'the field is locked';
   if (e.isContentEditable) while (e.parentElement?.isContentEditable) e = e.parentElement;
@@ -43,11 +47,11 @@ const PLACE: &str = r"function(replace, text) {
   }
   if (e.select) {
     if (replace) e.select();
-    else if (this?.nodeType) try { e.setSelectionRange(e.value.length, e.value.length); } catch {}
+    else try { e.setSelectionRange(e.value.length, e.value.length); } catch {}
   } else {
     const range = getSelection();
-    if (replace || this?.nodeType) range.selectAllChildren(e);
-    if (!replace && this?.nodeType) range.collapseToEnd();
+    range.selectAllChildren(e);
+    if (!replace) range.collapseToEnd();
   }
   return '';
 }";
@@ -179,11 +183,11 @@ impl Page {
             }
             Act::Choose { from, option } => {
                 let node = self.node(from).await?;
-                self.may(lease, false)?;
-                match self.call(&node, CHOOSE, json!([{"value": option}])).await {
-                    Ok(Value::String(why)) if !why.is_empty() => Err(Error::Refused(why).into()),
-                    Ok(_) => Ok(()),
-                    Err(fail) => Err(opened(fail)),
+                let list = self.found(&node).await?;
+                let option = json!([{"value": option}]);
+                match self.change(lease, list, CHOOSE, option).await?.as_str() {
+                    None | Some("") => Ok(()),
+                    Some(why) => Err(Error::Refused(why.into()).into()),
                 }
             }
             Act::Answer { .. } => Ok(()),
@@ -217,27 +221,25 @@ impl Page {
         into: Option<&ElementId>,
         replace: bool,
     ) -> Result<(), Outcome> {
-        let arguments = json!([{"value": replace}, {"value": text}]);
-        let place = if let Some(into) = into {
-            let node = self.node(into).await?;
-            self.may(lease, false)?;
-            self.call(&node, PLACE, arguments).await
-        } else if replace {
-            let frames = self.frames().await.map_err(Error::from)?;
-            let top = frames.first().ok_or(Error::Closed)?;
-            let world = self.world(&top.id).await.map_err(Error::from)?;
-            self.may(lease, false)?;
-            let script = format!("({PLACE}).call(null, true, {})", Value::from(text));
-            self.run(world, script).await
-        } else {
-            Ok(Value::Null)
+        let field = match into {
+            Some(into) => Some(self.found(&self.node(into).await?).await?),
+            None if replace => Some(self.focused().await.map_err(Error::from)?),
+            None => None,
         };
-        match place.map_err(opened)?.as_str() {
+        let begun = field.is_some();
+        let place = match field {
+            Some(field) => {
+                let arguments = json!([{"value": replace}, {"value": text}]);
+                self.change(lease, field, PLACE, arguments).await?
+            }
+            None => Value::Null,
+        };
+        match place.as_str() {
             Some("set") => return Ok(()),
             None | Some("") => {}
             Some(why) => return Err(Error::Refused(why.into()).into()),
         }
-        self.may(lease, into.is_some() || replace)?;
+        self.may(lease, begun)?;
         if text.is_empty() {
             let delete = keys::press("Delete", &[]).filter(|_| replace);
             let delete = delete.into_iter().flatten();
@@ -350,11 +352,55 @@ impl Page {
         Ok(answer["object"]["objectId"].take())
     }
 
-    /// Run a function with the element as `this`.
-    async fn call(&self, node: &Node, function: &str, arguments: Value) -> Result<Value, Fail> {
+    /// A handle on the element in the world beside its frame.
+    async fn found(&self, node: &Node) -> Result<Value, Error> {
         let world = self.world(&node.frame).await?;
-        let object = self.object(node.id, world).await?;
-        self.call_on(object, function, arguments).await
+        self.object(node.id, world).await.map_err(about_node)
+    }
+
+    /// A handle on the element that has the focus, in whichever frame it is.
+    async fn focused(&self) -> Result<Value, Fail> {
+        let frames = self.frames().await?;
+        let mut frame = frames.first().ok_or(Fail::Closed)?;
+        loop {
+            let mut params = json!({"expression": FOCUSED});
+            if let Some(world) = self.world(&frame.id).await? {
+                params["contextId"] = world.into();
+            }
+            let mut answer = self.ask("Runtime.evaluate", params).await?;
+            let element = answer["result"]["objectId"].take();
+            if element.is_null() {
+                return Err(Fail::Refused {
+                    code: 0,
+                    message: "nothing has the focus".into(),
+                });
+            }
+            let params = json!({"objectId": element, "depth": 0});
+            let inside = match self.ask("DOM.describeNode", params).await {
+                Ok(node) => node["node"]["frameId"].as_str().map(str::to_owned),
+                Err(Fail::Unsupported(_)) => None,
+                Err(fail) => return Err(fail),
+            };
+            // Only an element that holds a frame names one, and frames never hold each other.
+            match frames.iter().find(|next| inside.as_ref() == Some(&next.id)) {
+                Some(next) if next.id != frame.id => frame = next,
+                _ => return Ok(element),
+            }
+        }
+    }
+
+    /// Run a function that changes the element. Everything is ready by now, so
+    /// nothing comes between the lease and the command.
+    async fn change(
+        &self,
+        lease: &Lease,
+        element: Value,
+        function: &str,
+        arguments: Value,
+    ) -> Result<Value, Outcome> {
+        self.may(lease, false)?;
+        let changed = self.call_on(element, function, arguments).await;
+        changed.map_err(opened)
     }
 
     async fn call_on(

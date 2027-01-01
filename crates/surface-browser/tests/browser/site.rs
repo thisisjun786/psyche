@@ -63,7 +63,7 @@ async fn answer(mut stream: TcpStream, port: u16) {
         "/form" => ("", FORM.into()),
         "/inner" => (
             "",
-            "<p>Inner words</p><button onclick='this.textContent=\"Pressed\"'>Inner</button>"
+            "<p>Inner words</p><button onclick='this.textContent=\"Pressed\"'>Inner</button><input aria-label=Inside value=old>"
                 .into(),
         ),
         "/sign-in" => (

@@ -2,6 +2,7 @@
 //! A light browser with one scripted page. It knows a part of the protocol, as
 //! small DevTools browsers do: no accessibility tree and no world beside the page.
 use futures_util::{SinkExt, StreamExt};
+use psys_surface::Hands;
 use serde_json::{Value, json};
 use std::{
     net::SocketAddr,
@@ -25,6 +26,8 @@ pub struct State {
     pub heard: Vec<String>,
     /// Take this command and end the connection without an answer.
     pub die_at: Option<&'static str>,
+    /// The person starts to type while this command is answered.
+    pub person_at: Option<(&'static str, Hands)>,
 }
 
 pub type Light = Arc<Mutex<State>>;
@@ -72,6 +75,11 @@ async fn answer(mut stream: TcpStream, address: SocketAddr, state: Light) {
             state.heard.push(method.into());
             if state.die_at == Some(method) {
                 return;
+            }
+            if let Some((at, hands)) = &state.person_at
+                && *at == method
+            {
+                hands.person();
             }
             state.reply(method, &command["params"])
         };

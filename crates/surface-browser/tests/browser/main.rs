@@ -203,6 +203,22 @@ async fn a_look_reads_frames_and_shadow_parts_and_names_the_rest() {
         .await
         .unwrap();
 
+    // Without a name the text goes where the cursor is, also inside a frame.
+    page.act(&lease, &click(find(&seen, "textbox", "Inside")))
+        .await
+        .unwrap();
+    let text = Act::Type {
+        text: "new".into(),
+        into: None,
+        replace: true,
+    };
+    page.act(&lease, &text).await.unwrap();
+    let typed = look(&page).await;
+    assert_eq!(
+        find(&typed, "textbox", "Inside").value.as_deref(),
+        Some("new")
+    );
+
     let want = Want {
         elements: Some(2),
         text: Some(3),
@@ -387,6 +403,49 @@ async fn tabs_and_history_can_be_walked() {
     let never = Until::Text("never".into());
     let waited = page.wait(&never, Duration::from_millis(300)).await;
     assert_eq!(waited, Err(Error::Late));
+}
+
+/// The person may take over while the browser still looks for the element.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_changes_once_the_person_takes_over_during_an_act() {
+    let choose = |element: &Element| Act::Choose {
+        from: element.id.clone(),
+        option: "Large".into(),
+    };
+    let types = |element: &Element| enter(element, "Jeju", true);
+    type Make<'a> = &'a dyn Fn(&Element) -> Act;
+    let acts: [(Make, &str); 3] = [
+        (&choose, "DOM.resolveNode"),
+        (&types, "DOM.resolveNode"),
+        (&click, "DOM.getContentQuads"),
+    ];
+    for (act, at) in acts {
+        let (address, light) = light::serve().await;
+        let browser = Browser::connect(&format!("ws://{address}/session"))
+            .await
+            .unwrap();
+        let page = browser.open().await.unwrap();
+        let lease = page.hands().take("Mara").unwrap();
+        let order = visit(&page, &lease, "http://light/order").await;
+        {
+            let mut light = light.lock().unwrap();
+            light.person_at = Some((at, page.hands().clone()));
+            light.heard.clear();
+        }
+        let act = act(find(&order, "textbox", "City"));
+        assert_eq!(
+            page.act(&lease, &act).await.unwrap_err(),
+            Error::Yielded {
+                why: Lost::Person,
+                begun: false
+            }
+        );
+        let heard = &light.lock().unwrap().heard;
+        assert!(heard.iter().any(|command| command == at));
+        let input =
+            |command: &String| command.starts_with("Input.") || command == "Runtime.callFunctionOn";
+        assert!(!heard.iter().any(input), "{heard:?}");
+    }
 }
 
 /// A person signs in once. It holds after a restart and in another browser.

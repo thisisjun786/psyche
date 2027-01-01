@@ -256,8 +256,8 @@ impl Plan {
             names = format!("{names},{}", super::MEMORIES);
         }
         if postgres::has_backend_tables(tx).await? {
-            for table in super::BACKEND.into_iter().chain([postgres::RESTORED]) {
-                if !self.tables.iter().any(|t| t.name == table) {
+            for table in super::BACKEND.iter().chain([&postgres::RESTORED]) {
+                if !self.tables.iter().any(|t| t.name == *table) {
                     names = format!("{names},{table}");
                 }
             }
@@ -269,7 +269,7 @@ impl Plan {
                 }
             }
         }
-        for store in super::OPTIONAL {
+        for store in crate::schema::optional() {
             if !postgres::has_tables(tx, store.tables).await? {
                 continue;
             }

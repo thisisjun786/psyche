@@ -9,6 +9,7 @@ use crate::evidence;
 use psys_outlets::{
     BoxFuture,
     media::{Absent, describe, placeholder},
+    replay,
 };
 use psys_record::{
     Begun, Entries, Sessions, SummaryTrace,
@@ -162,6 +163,8 @@ struct View<'a> {
     trace: SummaryTrace,
     origins: Vec<(u64, SessionKey)>,
     cut: u64,
+    /// Results before the cut that the request repeats all the same.
+    whole: HashSet<u64>,
     /// How the last cut shortened each result.
     views: HashMap<u64, Range<usize>>,
 }
@@ -184,15 +187,20 @@ impl<'a> View<'a> {
             .iter()
             .rev()
             .find_map(|item| match &item.event {
-                Entry::Shortened(s) => Some((s.cut, s.views.iter().cloned().collect())),
+                Entry::Shortened(s) => Some((
+                    s.cut,
+                    s.views.iter().cloned().collect(),
+                    replay::kept(&entries.items, s),
+                )),
                 _ => None,
             });
-        let (cut, views) = last.unwrap_or_default();
+        let (cut, views, whole) = last.unwrap_or_default();
         Self {
             key,
             origins: std::mem::take(&mut entries.origins),
             trace: entries.summary_trace(),
             cut,
+            whole,
             views,
         }
     }
@@ -222,7 +230,10 @@ impl<'a> View<'a> {
             });
         }
         // An earlier result of this tool can hold a file as well.
-        let shown = self.trace.originals().filter(|(at, _)| *at > self.cut);
+        let shown = self
+            .trace
+            .originals()
+            .filter(|(at, item)| *at > self.cut || self.whole.contains(&item.seq));
         let attached = shown
             .flat_map(|(_, item)| match &item.event {
                 Entry::Words(Message { files, .. })

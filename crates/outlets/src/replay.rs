@@ -307,6 +307,13 @@ fn retained(items: &[Item], summary: &Shortened) -> Result<HashSet<u64>, ModelEr
     Ok(keep)
 }
 
+/// Entries at or before the cut of this summary that a request still repeats
+/// in full. None if the summary does not fit the record.
+#[must_use]
+pub fn kept(items: &[Item], summary: &Shortened) -> HashSet<u64> {
+    retained(items, summary).unwrap_or_default()
+}
+
 /// Whether a tool can continue the child that an earlier call to it started. A
 /// session keeps the definitions it opened with, so an older one stays as it was.
 fn continues(tools: &[Tool], name: &str) -> bool {

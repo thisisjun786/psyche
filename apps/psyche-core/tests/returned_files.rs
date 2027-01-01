@@ -394,7 +394,7 @@ fn a_file_too_large_for_a_request_or_the_context_stays_out() {
     let out = command.args(args).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     let sent = gateway.requests();
-    assert!(result(&sent[1]).contains("it would fill the whole context of gpt-6.3-astra"));
+    assert!(result(&sent[1]).contains("would fill the whole context of gpt-6.3-astra"));
 }
 
 #[test]
@@ -413,4 +413,56 @@ fn a_program_is_told_that_it_cannot_look_at_a_file() {
     );
     assert!(!input.contains("base64"));
     assert!(scene.originals().is_empty());
+}
+
+/// One answer with several calls at once.
+fn together(calls: &[(&str, Value)]) -> String {
+    let output: Vec<_> = (calls.iter().enumerate())
+        .map(|(at, (tool, args))| {
+            let id = format!("call-{at}");
+            json!({"type":"function_call","call_id":id,"name":tool,"arguments":args.to_string()})
+        })
+        .collect();
+    let event = json!({"type":"response.completed","response":{"output":output}});
+    format!("data: {event}\n\n")
+}
+
+#[test]
+fn files_of_one_step_count_together() {
+    let scene = Scene::new();
+    for name in ["a.pdf", "b.pdf"] {
+        let path = scene.path("work").join(name);
+        fs::write(&path, PDF).unwrap();
+        let file = fs::File::options().write(true).open(path).unwrap();
+        // Half of the context and a little more.
+        file.set_len(2 << 20).unwrap();
+    }
+    let both = [
+        ("read", json!({"path":"a.pdf"})),
+        ("read", json!({"path":"b.pdf"})),
+    ];
+    let gateway = Gateway::new(vec![together(&both), text("One of them.")]);
+    let mut command = scene.command(&gateway);
+    command.env("PSYCHE_CONTEXT_WINDOW", "140000");
+    let args = ["run", "--session", "work", "--model", MODEL, "Compare."];
+    let out = command.args(args).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let sent = gateway.requests();
+    assert!(result(&sent[1]).contains("b.pdf · PDF: with the other files"));
+    assert_eq!(scene.originals().len(), 1);
+}
+
+#[test]
+fn two_lookups_at_once_bring_one_copy() {
+    let scene = Scene::new();
+    let said = scene.attach();
+    let look = ("look_back", json!({ "seq": said }));
+    let replies = [
+        text("They sent a plan."),
+        together(&[look.clone(), look]),
+        text("Once."),
+    ];
+    let sent = scene.turn("work", MODEL, true, &replies);
+    assert_eq!(count(&sent[2], &plan()), 1);
+    assert!(result(&sent[2]).contains("[plan.pdf · PDF · still attached]"));
 }

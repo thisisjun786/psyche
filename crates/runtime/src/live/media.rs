@@ -5,6 +5,7 @@
 use super::{Error, driver::Driver};
 use psys_outlets::{
     media::{Absent, Reads, admit, describe, estimate, placeholder},
+    replay,
     store::{Files, Hold},
 };
 use psys_types::{
@@ -24,6 +25,10 @@ fn unsaved(files: &[Attachment]) -> Vec<FileRef> {
         name: file.name.clone(),
     });
     named.collect()
+}
+
+fn size(files: &[FileRef]) -> u64 {
+    files.iter().map(|file| file.size).sum()
 }
 
 /// Put each original that this model takes into the request, and a fixed text
@@ -70,7 +75,7 @@ impl Driver {
         }
         let (model, reads) = self.reads()?;
         reads
-            .check(&model, &unsaved(new), self.carried(reads)?)
+            .check(&model, &unsaved(new), size(&self.carried(reads)?))
             .map_err(Error::Files)
     }
 
@@ -103,7 +108,9 @@ impl Driver {
         }
         let (model, reads) = self.reads()?;
         let window = self.app.window(self.session.key(), &model);
-        let mut held = self.carried(reads)?;
+        let carried = self.carried(reads)?;
+        let mut held = size(&carried);
+        let mut group = self.step_cost()?;
         let mut check = |files: &[FileRef]| {
             // The result of a call in a program is text, and only text.
             if self.app.script.is_some() {
@@ -114,18 +121,18 @@ impl Driver {
                 ));
             }
             reads.check_returned(&model, files, held)?;
-            // No summary could make room for it, and a person cannot take back
-            // what a tool returned.
-            if let Some(file) = files
-                .iter()
-                .find(|file| window.is_some_and(|window| estimate(file) >= window))
-            {
+            // No summary can part the results of one answer, and a person
+            // cannot take back what a tool returned.
+            let cost = files.iter().map(estimate).sum::<u64>() + group;
+            if window.is_some_and(|window| cost >= window) {
+                let names: Vec<_> = files.iter().map(describe).collect();
                 return Err(format!(
-                    "{}: it would fill the whole context of {model}. It was not attached. Use a smaller part of it.",
-                    describe(file)
+                    "{}: with the other files of this step it would fill the whole context of {model}. It was not attached. Use fewer files at once or a smaller part.",
+                    names.join(", ")
                 ));
             }
-            held += files.iter().map(|file| file.size).sum::<u64>();
+            group = cost;
+            held += size(files);
             Ok(())
         };
         // All of them in one go, since a store may keep others out meanwhile.
@@ -133,7 +140,17 @@ impl Driver {
         for (_, result) in replies.iter_mut() {
             match result {
                 ActResult::Quoted { text, files, .. } if !files.is_empty() => {
-                    if let Err(why) = check(files) {
+                    // Two lookups at once can find the same file.
+                    files.retain(|file| {
+                        let there = carried.iter().any(|old| old.sha256 == file.sha256);
+                        if there {
+                            text.push_str(&format!("\n[{} · still attached]", describe(file)));
+                        }
+                        !there
+                    });
+                    if !files.is_empty()
+                        && let Err(why) = check(files)
+                    {
                         files.clear();
                         text.push_str(&format!("\n[{why}]"));
                     }
@@ -175,15 +192,30 @@ impl Driver {
         Ok(hold)
     }
 
-    /// Bytes of the originals that the next request carries already. Words
-    /// that wait for their turn count as well.
-    fn carried(&self, reads: Reads) -> Result<u64, Error> {
+    /// Tokens of the files that the calls of the last answer returned so far.
+    fn step_cost(&self) -> Result<u64, Error> {
+        let items = self.session.items()?.iter().rev();
+        let results = items.take_while(|item| !matches!(item.event, Entry::Answer { .. }));
+        let files = results.flat_map(|item| match &item.event {
+            Entry::ToolResult { files, .. } | Entry::LateTool { files, .. } => files.as_slice(),
+            _ => &[],
+        });
+        Ok(files.map(estimate).sum())
+    }
+
+    /// The originals that the next request carries already. Words that wait
+    /// for their turn count as well.
+    fn carried(&self, reads: Reads) -> Result<Vec<FileRef>, Error> {
         let items = self.session.items()?;
         let gone = crate::host::history::known(items);
-        let cut = items.iter().rev().find_map(|item| match &item.event {
-            Entry::Shortened(summary) => Some(summary.cut),
+        let summary = items.iter().rev().find_map(|item| match &item.event {
+            Entry::Shortened(summary) => Some(summary),
             _ => None,
         });
+        let cut = summary.map(|summary| summary.cut);
+        // Open work keeps its whole group of results.
+        let whole = summary.map(|summary| replay::kept(items, summary));
+        let whole = whole.unwrap_or_default();
         let placed: HashMap<_, _> = items
             .iter()
             .filter_map(|item| match item.event {
@@ -203,7 +235,8 @@ impl Driver {
                         files
                     }
                     Entry::ToolResult { from, files, .. } | Entry::LateTool { from, files, .. }
-                        if after(item.seq) && !from.iter().any(|line| gone.contains(line)) =>
+                        if (after(item.seq) || whole.contains(&item.seq))
+                            && !from.iter().any(|line| gone.contains(line)) =>
                     {
                         files
                     }
@@ -220,10 +253,10 @@ impl Driver {
             })
             .collect();
         let kept = admit(&mut messages, reads);
-        let size = |&(at, place): &(usize, usize)| match &messages[at].blocks[place] {
-            Block::Media { file, .. } => file.size,
-            _ => 0,
+        let file = |(at, place): (usize, usize)| match &messages[at].blocks[place] {
+            Block::Media { file, .. } => Some(file.clone()),
+            _ => None,
         };
-        Ok(kept.iter().map(size).sum())
+        Ok(kept.into_iter().filter_map(file).collect())
     }
 }

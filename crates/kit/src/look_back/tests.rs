@@ -510,3 +510,49 @@ async fn a_part_left_out_of_a_recent_result_can_be_searched_and_read_alone() {
     // Nothing was summarized, yet the hidden part is found.
     assert!(text(&db, "work", json!({"query":"사과"})).contains(&format!("seq {}", item.seq)));
 }
+
+#[tokio::test]
+async fn a_file_beside_open_work_stays_attached_through_a_summary() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Sessions::at(dir.path());
+    let mut s = open(&db, "work").await;
+    say(&mut s, 1, "Look at it and send it.").await;
+    let call = |id: &str| Block::Call {
+        id: id.into(),
+        item_id: None,
+        tool: id.into(),
+        args: Json("{}".into()),
+    };
+    let calls = vec![call("read"), call("send")];
+    s.record(answer_of(calls, Stop::Calls)).await.unwrap();
+    let file = FileRef {
+        sha256: "a".repeat(64),
+        size: 5,
+        mime: "image/png".into(),
+        name: "rose.png".into(),
+    };
+    let result = |id: &str, how, files| Entry::ToolResult {
+        id: id.into(),
+        view: 0..usize::MAX,
+        text: format!("{id} ended"),
+        how,
+        from: vec![],
+        gaps: vec![],
+        files,
+    };
+    let read = result("read", How::Done, vec![file]);
+    let seq = s.record(read).await.unwrap().seq;
+    s.record(result("send", How::Unknown, vec![]))
+        .await
+        .unwrap();
+    // The unknown outcome keeps every result of its answer in the request.
+    shorten(&mut s).await;
+    let Ok(ActResult::Quoted { text, files, .. }) = ask(&db, "work", json!({ "seq": seq })) else {
+        panic!("a result to read");
+    };
+    assert!(
+        text.contains("[rose.png · image · still attached]"),
+        "{text}"
+    );
+    assert!(files.is_empty());
+}

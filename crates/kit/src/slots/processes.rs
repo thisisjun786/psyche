@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! End everything that carries the mark of one slot. The mark is in the
 //! environment, so it also finds programs that left their parent, and those
-//! of a worker that crashed.
+//! of a worker that crashed. macOS hides the environment of its own programs,
+//! so there the slot's folder and the descent of a process count as well.
+#[cfg(not(target_os = "macos"))]
 use rustix::process::{Pid, Signal};
 use std::io;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 pub(super) enum Left {
@@ -12,11 +15,12 @@ pub(super) enum Left {
     Unknown(io::Error),
 }
 
-pub(super) fn end(mark: &str) -> Result<(), Left> {
+/// `place` is the folder of the slot, without links.
+pub(super) fn end(mark: &str, place: &Path) -> Result<(), Left> {
     let until = Instant::now() + Duration::from_secs(5);
     let mut quiet = false;
     loop {
-        let found = marked(mark).map_err(Left::Unknown)?;
+        let found = marked(mark, place).map_err(Left::Unknown)?;
         if found.is_empty() {
             // One that started during the first look shows up in the second.
             if quiet {
@@ -27,17 +31,35 @@ pub(super) fn end(mark: &str) -> Result<(), Left> {
         }
         quiet = false;
         if Instant::now() > until {
-            return Err(Left::Running(found));
+            return Err(Left::Running(found.into_iter().map(number).collect()));
         }
-        for pid in found {
-            kill(pid, mark);
+        for process in found {
+            kill(process, mark);
         }
         std::thread::sleep(Duration::from_millis(10));
     }
 }
 
+#[cfg(target_os = "macos")]
+use psys_tools::slot_processes as marked;
+
+#[cfg(target_os = "macos")]
+fn number(process: psys_tools::SlotProcess) -> u32 {
+    process.pid()
+}
+
+#[cfg(target_os = "macos")]
+fn kill(process: psys_tools::SlotProcess, _: &str) {
+    process.kill();
+}
+
+#[cfg(not(target_os = "macos"))]
+fn number(pid: u32) -> u32 {
+    pid
+}
+
 #[cfg(target_os = "linux")]
-fn marked(mark: &str) -> io::Result<Vec<u32>> {
+fn marked(mark: &str, _: &Path) -> io::Result<Vec<u32>> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir("/proc")? {
         let name = entry?.file_name();
@@ -75,8 +97,8 @@ fn kill(pid: u32, mark: &str) {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
-fn marked(mark: &str) -> io::Result<Vec<u32>> {
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn marked(mark: &str, _: &Path) -> io::Result<Vec<u32>> {
     let output = std::process::Command::new("/bin/ps")
         .args(["-Eww", "-axo", "pid=,command="])
         .env_remove("PSYCHE_SLOT")
@@ -92,10 +114,11 @@ fn marked(mark: &str) -> io::Result<Vec<u32>> {
         .collect())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn kill(pid: u32, mark: &str) {
     if let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw)
-        && marked(mark).is_ok_and(|now| now.contains(&pid.as_raw_nonzero().get().cast_unsigned()))
+        && marked(mark, Path::new(""))
+            .is_ok_and(|now| now.contains(&pid.as_raw_nonzero().get().cast_unsigned()))
     {
         let _ = rustix::process::kill_process(pid, Signal::KILL);
     }

@@ -168,7 +168,9 @@ account, and an environment that points there. Bind the session's tools with
   `kept` lists the folders that remain, and `discard` removes one the owner no longer needs.
 - Cleanup never follows a link and never removes anything outside the slot folder.
 - Processes are found by a marker in their environment. A program that clears its
-  environment and detaches can escape the stop. A slot separates jobs that
+  environment and detaches can escape the stop. macOS hides the environment of its own
+  programs, such as `/bin/sleep`. Those are found by their parent, group or session, or by
+  running inside the slot after their parent ended. One that also left the slot's folder can escape. A slot separates jobs that
   cooperate and does not contain hostile code.
 
 Pass an [outbound gate](../tools/README.md#outbound-gate) to `slot_hands` or

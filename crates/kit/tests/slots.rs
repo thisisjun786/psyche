@@ -61,38 +61,31 @@ fn entries(folder: PathBuf) -> usize {
     fs::read_dir(folder).unwrap().count()
 }
 
-/// A program that leaves its parent, as a development server might.
-fn detached(slot: &Slot) -> PathBuf {
+/// A program that leaves its parent, as a development server might. Returns its number.
+fn detached(slot: &Slot) -> u32 {
     let pid = slot.tmp().join("pid");
     let status = slot
         .command("/bin/sh", &Outbound::default())
-        .args(["-c", "(trap '' HUP; echo ready > pid; mv pid \"$TMPDIR/pid\"; exec sleep 300) >/dev/null 2>&1 &"])
+        .args(["-c", r#"sh -c 'trap "" HUP; echo $$ > pid; mv pid "$TMPDIR/pid"; exec /bin/sleep 300' >/dev/null 2>&1 &"#])
         .status()
         .unwrap();
     assert!(status.success());
     for _ in 0..500 {
-        if pid.exists() {
-            return pid;
+        if let Ok(pid) = fs::read_to_string(&pid) {
+            return pid.trim().parse().unwrap();
         }
         std::thread::sleep(Duration::from_millis(10));
     }
     panic!("the program did not start");
 }
 
-fn running(id: &str) -> bool {
+fn running(pid: u32) -> bool {
     let output = Command::new("ps")
-        .args(["-eww", "-o", "command=", "-E"])
-        .output();
-    if cfg!(target_os = "linux") {
-        let mark = format!("PSYCHE_SLOT={id}");
-        return fs::read_dir("/proc").unwrap().flatten().any(|entry| {
-            fs::read(entry.path().join("environ")).is_ok_and(|text| {
-                text.split(|&b| b == 0)
-                    .any(|field| field == mark.as_bytes())
-            })
-        });
-    }
-    String::from_utf8_lossy(&output.unwrap().stdout).contains(id)
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    let state = String::from_utf8(output.stdout).unwrap();
+    !state.trim().is_empty() && !state.trim().starts_with('Z')
 }
 
 #[test]
@@ -106,7 +99,11 @@ fn two_jobs_on_one_repository_never_share_a_file() {
         fs::write(repo.join("log.txt"), slot.job()).unwrap();
         let status = slot
             .command("/bin/sh", &Outbound::default())
-            .args(["-c", "echo $0 > \"$TMPDIR/same-name\"; mktemp", slot.job()])
+            .args([
+                "-c",
+                "echo $0 > \"$TMPDIR/same-name\"; mktemp \"$TMPDIR/made.XXXXXX\"",
+                slot.job(),
+            ])
             .output()
             .unwrap();
         let made = String::from_utf8(status.stdout).unwrap();
@@ -162,10 +159,10 @@ fn finishing_ends_what_the_job_started_and_removes_only_its_place() {
     fs::write(outside.join("precious"), "intact").unwrap();
     let slots = open(&dir.path().join("slots"), 2);
     let neighbour = slots.acquire("neighbour").unwrap();
-    detached(&neighbour);
+    let beside = detached(&neighbour);
     let slot = slots.acquire("job").unwrap();
-    let (id, path) = (slot.id().to_owned(), slot.work());
-    detached(&slot);
+    let path = slot.work();
+    let started = detached(&slot);
     symlink(&outside, slot.work().join("link")).unwrap();
     // Module caches look like this.
     let cache = slot.tmp().join("cache/module");
@@ -174,11 +171,63 @@ fn finishing_ends_what_the_job_started_and_removes_only_its_place() {
     symlink(&outside, cache.join("link")).unwrap();
     fs::set_permissions(&cache, fs::Permissions::from_mode(0o555)).unwrap();
     assert_eq!(slot.finish().unwrap(), Finished::Removed);
-    assert!(!path.exists() && !running(&id));
+    assert!(!path.exists() && !running(started));
     assert_eq!(fs::read(outside.join("precious")).unwrap(), b"intact");
     let mode = fs::metadata(&outside).unwrap().permissions().mode();
     assert_eq!(mode & 0o200, 0o200);
-    assert!(running(neighbour.id()) && neighbour.work().exists());
+    assert!(running(beside) && neighbour.work().exists());
+}
+
+/// macOS hides the environment of its own programs, so what they do counts.
+#[cfg(target_os = "macos")]
+#[test]
+fn system_programs_end_with_their_slot_and_a_visitor_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let slots = open(&dir.path().join("slots"), 1);
+    let slot = slots.acquire("job").unwrap();
+    // This one left the folder, but its parent still runs in it.
+    let mut parent = slot
+        .command("/bin/sh", &Outbound::default())
+        .args([
+            "-c",
+            r#"(cd / && exec /bin/sleep 300) & echo $! > "$TMPDIR/away"; wait"#,
+        ])
+        .spawn()
+        .unwrap();
+    // Someone else's shell, whose own parent lives elsewhere.
+    let mut visitor = Command::new("/bin/sh")
+        .args([
+            "-c",
+            r#"(cd "$0" && exec /bin/sleep 300) & echo $! > visitor; wait"#,
+        ])
+        .arg(slot.work())
+        .current_dir(dir.path())
+        .spawn()
+        .unwrap();
+    let pid = |path: PathBuf| -> u32 {
+        for _ in 0..500 {
+            if let Some(pid) = fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| text.trim().parse().ok())
+            {
+                return pid;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the program did not start");
+    };
+    let away = pid(slot.tmp().join("away"));
+    let guest = pid(dir.path().join("visitor"));
+    // Let both change their folder first.
+    std::thread::sleep(Duration::from_millis(300));
+    let finished = slot.finish();
+    let stayed = running(guest) && visitor.try_wait().unwrap().is_none();
+    let _ = Command::new("kill").arg(guest.to_string()).status();
+    visitor.wait().unwrap();
+    parent.wait().unwrap();
+    assert_eq!(finished.unwrap(), Finished::Removed);
+    assert!(!running(away));
+    assert!(stayed);
 }
 
 #[test]
@@ -527,13 +576,13 @@ fn a_worker_that_crashes() {
     };
     let slots = open(Path::new(&root), 4);
     let plain = slots.acquire("plain").unwrap();
-    detached(&plain);
+    let started = detached(&plain);
     let marked = slots.acquire("marked").unwrap();
     marked.retain("spool").unwrap();
     let edited = slots.acquire("edited").unwrap();
     git(&edited.work(), &["init", "--quiet"]);
     fs::write(edited.work().join("draft"), "half").unwrap();
-    println!("slot:{}:", plain.id());
+    println!("slot:{started}:");
     std::process::abort();
 }
 
@@ -547,12 +596,12 @@ fn the_next_start_clears_what_a_crashed_worker_left_and_nothing_else() {
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
-    let id = text
+    let started: u32 = text
         .split("slot:")
         .nth(1)
-        .and_then(|rest| rest.split(':').next())
+        .and_then(|rest| rest.split(':').next()?.parse().ok())
         .unwrap_or_else(|| panic!("{output:?}"));
-    assert!(running(id), "the program outlived its worker");
+    assert!(running(started), "the program outlived its worker");
 
     // None of these is a slot, whatever it looks like.
     let outside = dir.path().join("outside");
@@ -575,7 +624,7 @@ fn the_next_start_clears_what_a_crashed_worker_left_and_nothing_else() {
     assert_eq!(why(0), Some(Keep::Unsent("uncommitted changes".into())));
     assert_eq!(why(1), Some(Keep::Asked("spool".into())));
     assert_eq!(why(2), None);
-    assert!(!running(id));
+    assert!(!running(started));
     assert_eq!(slots.active(), 0);
     assert_eq!(fs::read(outside.join("precious")).unwrap(), b"intact");
     assert!(root.join("active/notes").exists());

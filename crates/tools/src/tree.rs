@@ -124,6 +124,9 @@ pub(crate) fn cleanup(
 #[cfg(target_os = "macos")]
 #[path = "apple.rs"]
 mod platform;
+#[cfg(target_os = "macos")]
+#[allow(unused_imports)] // The tests that include this file use no slots.
+pub use platform::{SlotProcess, slot_processes};
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod platform {

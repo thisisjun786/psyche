@@ -32,7 +32,7 @@ const RECENCY: f32 = 0.18;
 /// One passage of the conversation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Turn {
-    /// The item, the block in it and the bytes in that.
+    /// The item, the visible block in it and the bytes in that.
     seq: u64,
     block: usize,
     range: Range<usize>,
@@ -192,6 +192,9 @@ fn turns(items: &[Item], cut: u64, source: &dyn Fn(&Item, usize) -> SourceRef) -
                 if matches!(answer.end, Some(Stop::Done | Stop::Calls)) =>
             {
                 answered |= answer.end == Some(Stop::Done);
+                // Count as a withdrawal does, which never sees hidden thinking.
+                let mut answer = answer.clone();
+                psys_record::visible(&mut answer);
                 for (block, part) in answer.blocks.iter().enumerate() {
                     let Block::Text(text) = part else { continue };
                     let mut from = vec![source(item, block)];

@@ -506,3 +506,34 @@ async fn a_long_warning_of_a_log_stays_whole_with_its_explanation() {
         "{short}"
     );
 }
+
+#[tokio::test]
+async fn a_page_about_something_falls_back_to_the_ordinary_one() {
+    let args = r#"{"path":"notes.txt","about":"the port"}"#;
+    let call = ("read", args);
+    // Many short lines go past an ordinary page long before they fill a score.
+    let short = "x\n".repeat(DEFAULT_LIMIT + 50);
+    // Long lines fill more than one score within an ordinary page.
+    let wide = format!("{}\n", "y".repeat(200)).repeat(DEFAULT_LIMIT) + "[next offset: 2001]";
+    assert!(short.len() < SHORT && wide.len() > MOST);
+    for text in [&short, &wide] {
+        let silent = Scorer::new(|_| None);
+        let none = fold(Some(&silent), call, text, &focus(), &Cancel::default()).await;
+        assert_eq!(none, None);
+    }
+    let page = ordinary(args, &short).unwrap();
+    assert_eq!(
+        page,
+        format!("{}[next offset: 2001]", "x\n".repeat(DEFAULT_LIMIT))
+    );
+    assert_eq!(ordinary(args, &wide), None);
+
+    // With scores the far end of a wide page still says where to go on.
+    let scorer = Scorer::new(|count| Some((0..count).map(|n| (n % 50) as f32 / 50.0).collect()));
+    let gaps = fold(Some(&scorer), call, &wide, &focus(), &Cancel::default()).await;
+    let gaps = gaps.unwrap();
+    assert!(valid_gaps(&wide, &(0..wide.len()), &gaps));
+    let last = gaps.last().unwrap();
+    assert_eq!(&wide[last.end..], "[next offset: 2001]");
+    assert_eq!(scorer.count(), 1);
+}

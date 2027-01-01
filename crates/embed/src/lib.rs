@@ -8,12 +8,19 @@ mod inference;
 pub use cache::fetch;
 use catalog::{Kind, lookup};
 use inference::{Engine, Input};
-use psys_cognition::mind::ports::{Embed, Judge, PortError, Use};
+use psys_cognition::mind::{
+    ports::{Embed, Judge, PortError, Use},
+    recall::Passage,
+};
 use psys_outlets::{BoxFuture, Cancel, Ranked, Rerank, rerank::ordered};
 use std::{path::Path, sync::Arc};
 
 const DIMS: usize = 384;
-pub const DEFAULT_EMBED: &str = "sentence-transformers/all-MiniLM-L6-v2";
+/// It reads Korean and English.
+pub const DEFAULT_EMBED: &str = "exp-models/dragonkue-KoEn-E5-Tiny";
+/// The default of earlier releases. A host can go on with its files until the
+/// new ones are fetched. Vectors of the two are never compared.
+pub const PREVIOUS_EMBED: &str = "sentence-transformers/all-MiniLM-L6-v2";
 pub const DEFAULT_JUDGE: &str = "cross-encoder/ms-marco-MiniLM-L6-v2";
 
 pub struct LocalEmbed(Arc<Engine>);
@@ -74,6 +81,28 @@ impl Judge for LocalJudge {
                 .await?;
             Ok(rows.into_iter().flatten().collect())
         })
+    }
+
+    fn reads(&self, question: &str, passages: &[Passage]) -> bool {
+        let mut texts = passages.iter().map(|passage| &*passage.text);
+        !self.0.model.english || !foreign(question) && !texts.any(foreign)
+    }
+}
+
+/// Whether a text has a letter that English and its names do not use, such as
+/// one of Hangul. Accents, signs and emoji are fine.
+fn foreign(text: &str) -> bool {
+    let latin = |c| matches!(c, '\0'..='\u{24f}' | '\u{1e00}'..='\u{1eff}');
+    text.chars().any(|c| c.is_alphabetic() && !latin(c))
+}
+
+#[test]
+fn only_letters_of_another_script_are_foreign() {
+    for text in ["Where is Zoë's café? 🍊 5 µm, 100 €", ""] {
+        assert!(!foreign(text), "{text}");
+    }
+    for text in ["고양이", "the 고양이 sleeps", "ねこ", "кот", "猫"] {
+        assert!(foreign(text), "{text}");
     }
 }
 

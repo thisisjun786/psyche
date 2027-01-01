@@ -4,7 +4,7 @@
 //! can leave an original too many but never a record without its original.
 use crate::{
     Sessions, codec,
-    file::{DirectoryLock, snapshot, sync_parent, tails, unsure},
+    file::{DirectoryLock, settled, sync_parent, tails, unsure},
     sessions::Temporary,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -261,7 +261,11 @@ impl Vault {
         let mut live = HashSet::new();
         for key in db.keys(owner)? {
             let path = db.path(&key);
-            live.extend(named(&snapshot(&path, &key)?)?);
+            // The mark stays, so the opening after its recovery tries again.
+            let Some(lines) = settled(&path, &key)? else {
+                return Ok(());
+            };
+            live.extend(named(&lines)?);
             sweep.spare_tails(&path, &mut live)?;
         }
         sweep.finish(&live)

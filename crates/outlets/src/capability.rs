@@ -514,6 +514,17 @@ impl<T: crate::Embed> crate::Embed for Gate<T> {
             Err(refusal) => Box::pin(async move { Err(crate::PortError(refusal.to_string())) }),
         }
     }
+    fn embed_each<'a>(
+        &'a self,
+        texts: &'a [String],
+        cancel: &'a Cancel,
+        ready: &'a mut (dyn FnMut(usize, Vec<f32>) + Send),
+    ) -> BoxFuture<'a, Result<(), crate::PortError>> {
+        match self.admit(&[Capability::EmbedStored, Capability::Dimensions(self.dims())]) {
+            Ok(inner) => inner.embed_each(texts, cancel, ready),
+            Err(refusal) => Box::pin(async move { Err(crate::PortError(refusal.to_string())) }),
+        }
+    }
 }
 
 impl<T: crate::Rerank> crate::Rerank for Gate<T> {

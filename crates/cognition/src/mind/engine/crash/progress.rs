@@ -809,3 +809,76 @@ fn a_cold_start_past_the_limit_still_returns_what_the_words_find() {
     cx.cancel.cancel();
     assert!(ask(&open()).is_empty());
 }
+
+/// Takes two lines at a time and refuses one part once.
+#[derive(Default)]
+struct Parts(std::sync::Mutex<Vec<Vec<String>>>);
+impl Embed for Parts {
+    fn name(&self) -> &str {
+        "parts"
+    }
+    fn dims(&self) -> usize {
+        2
+    }
+    fn embed<'a>(
+        &'a self,
+        texts: &'a [String],
+        _: Use,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Vec<Vec<f32>>, PortError>> {
+        Box::pin(async { Ok(vec![vec![1., 0.]; texts.len()]) })
+    }
+    fn embed_each<'a>(
+        &'a self,
+        texts: &'a [String],
+        _: &'a Cancel,
+        ready: &'a mut (dyn FnMut(usize, Vec<f32>) + Send),
+    ) -> BoxFuture<'a, Result<(), PortError>> {
+        Box::pin(async move {
+            let mut asked = self.0.lock().unwrap();
+            let first = asked.is_empty();
+            asked.push(texts.to_vec());
+            for place in (0..texts.len()).filter(|place| !first || !(2..4).contains(place)) {
+                ready(place, vec![1., 0.]);
+            }
+            if first {
+                Err(PortError("one part".into()))
+            } else {
+                Ok(())
+            }
+        })
+    }
+}
+
+#[test]
+fn the_next_follow_asks_only_for_the_part_that_failed() {
+    let (_dir, seat) = setup();
+    let embed = Arc::new(Parts::default());
+    let worker = Engine::new(
+        seat,
+        talks(6),
+        Arc::new(MemoryView::default()),
+        "test".into(),
+    )
+    .with_embed(embed.clone());
+    let owner = owner();
+    let follow = || block(worker.follow(&owner, &Cancel::default())).unwrap();
+    let hits = || {
+        let view = worker.read_view(&owner).unwrap();
+        block(view.by_meaning(&owner, &[1., 0.], Scope::default(), 9))
+            .unwrap()
+            .len()
+    };
+    assert_eq!(follow().missing_vectors, 2);
+    assert_eq!(hits(), 4);
+    assert_eq!(follow().missing_vectors, 0);
+    assert_eq!(hits(), 6);
+    follow();
+    let asked = embed.0.lock().unwrap();
+    assert_eq!(asked.len(), 2);
+    let mut again = asked[1].clone();
+    again.sort();
+    let mut failed = asked[0][2..4].to_vec();
+    failed.sort();
+    assert_eq!(again, failed);
+}

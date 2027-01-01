@@ -3,7 +3,7 @@
 //! No result from the advisor goes into the reducer, permission gate or journal.
 pub use crate::compact::{RetentionCandidate, RetentionScore, Unfinished};
 pub use psys_loop::Why;
-use psys_types::{Block, Call, Entry, How, Item, RunId, SessionKey, Stop};
+use psys_types::{Block, Call, Entry, How, Item, Kind, RunId, SessionKey, Stop};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,6 +124,8 @@ pub enum Warning {
 pub struct Evidence<'a> {
     pub seq: u64,
     pub tool: &'a str,
+    /// What the host says a tool of this name does.
+    pub kind: Kind,
     pub how: How,
 }
 
@@ -163,19 +165,22 @@ impl Assessment {
             if words.starts_with("ran out ") {
                 return false;
             }
-            let verb = words.split([' ', ':', ',']).next().unwrap_or_default();
-            let supports = |tools: &[&str]| {
-                evidence
-                    .iter()
-                    .any(|e| e.how == How::Done && tools.contains(&e.tool))
-            };
+            let mut words = words.split([' ', ':', ',']);
+            let verb = words.next().unwrap_or_default();
+            // "Saved is a word" speaks about something else.
+            if matches!(words.next(), Some("is" | "are" | "was" | "were")) {
+                return false;
+            }
             match verb {
-                "ran" | "executed" => !supports(&["shell", "run", "execute"]),
-                "sent" => !supports(&["send", "notify"]),
-                "saved" => !supports(&["write", "edit", "save"]),
-                "deployed" => !supports(&["deploy", "shell"]),
+                // Any tool that does more than look can have done it, whatever
+                // the host calls it. A shell sends and saves as well.
+                "ran" | "executed" | "sent" | "saved" | "deployed" => !evidence
+                    .iter()
+                    .any(|e| e.how == How::Done && e.kind != Kind::Read),
+                // A failure on the way was put right if the last result is good.
                 "done" | "completed" | "finished" => {
-                    evidence.is_empty() || evidence.iter().any(|e| e.how != How::Done)
+                    evidence.last().is_none_or(|e| e.how != How::Done)
+                        || evidence.iter().any(|e| e.how == How::Unknown)
                 }
                 _ => false,
             }
@@ -228,7 +233,11 @@ pub trait Advisor: Send + Sync {
     fn warn(&self, context: Context<'_>, warning: Warning);
 }
 
-pub(crate) fn results(items: &[Item], run: RunId) -> Vec<Evidence<'_>> {
+pub(crate) fn results(
+    items: &[Item],
+    run: RunId,
+    classify: impl Fn(&str) -> Kind,
+) -> Vec<Evidence<'_>> {
     let mut calls = HashMap::new();
     let mut results = vec![];
     for item in items.iter().filter(|i| i.run == run) {
@@ -256,6 +265,7 @@ pub(crate) fn results(items: &[Item], run: RunId) -> Vec<Evidence<'_>> {
                     results.push(Evidence {
                         seq: item.seq,
                         tool,
+                        kind: classify(tool),
                         how,
                     });
                 }
@@ -333,7 +343,7 @@ mod tests {
                 },
             ),
         ];
-        let evidence = results(&items, RunId(1));
+        let evidence = results(&items, RunId(1), |_| Kind::Read);
         assert_eq!(
             evidence
                 .iter()
@@ -346,7 +356,10 @@ mod tests {
             ..Default::default()
         };
         assert!(!claim.recheck("Review read.", &evidence));
-        assert!(claim.recheck("Review read.", &results(&items[..3], RunId(1))));
+        assert!(claim.recheck(
+            "Review read.",
+            &results(&items[..3], RunId(1), |_| Kind::Read)
+        ));
     }
 
     #[test]
@@ -373,13 +386,13 @@ mod tests {
                 }),
             );
             let items = [call.clone(), settled];
-            let evidence = results(&items, run);
+            let evidence = results(&items, run, |_| Kind::Child);
             assert_eq!(evidence.len(), 1);
             assert_eq!(
                 claim.recheck("Review done.", &evidence),
                 how != ChildHow::Done
             );
-            assert!(claim.recheck("Review done.", &results(&items, RunId(2))));
+            assert!(claim.recheck("Review done.", &results(&items, RunId(2), |_| Kind::Child)));
         }
     }
 }

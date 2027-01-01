@@ -326,6 +326,22 @@ async fn finish(
     })
 }
 
+/// Drop what the judge is sure has nothing to do with the question. A question
+/// that no memory fits then gets no note. `evidence.unfit` keeps what was dropped.
+fn leave_out(ranking: &mut Ranking, evidence: &mut Evidence, judged: usize) {
+    let (links, unfit) = (&evidence.links, &mut evidence.unfit);
+    // Everything else ranks behind a whole window without a single match.
+    if judged >= SECURED && unfit.len() == judged {
+        ranking.hits.clear();
+        return;
+    }
+    // One fact on the way to an answer can look unrelated on its own.
+    if links.steps.iter().any(|link| !unfit.contains(&link.item)) {
+        unfit.retain(|item| !links.steps.iter().any(|link| link.item == *item));
+    }
+    ranking.hits.retain(|hit| !unfit.contains(&hit.item));
+}
+
 async fn assemble(
     view: &dyn View,
     query: &Query<'_>,
@@ -385,6 +401,10 @@ async fn assemble(
                 let complete = scores.iter().all(|s| s.score.is_some());
                 let floor = scores[0].floor;
                 for (hit, score) in ranking.hits.iter_mut().zip(scores) {
+                    // One from the period asked about can look unrelated alone.
+                    if score.irrelevant && !hit.inside {
+                        evidence.unfit.insert(hit.item.clone());
+                    }
                     if complete {
                         hit.judged = score.score;
                     }
@@ -416,6 +436,7 @@ async fn assemble(
         if ranking.judge != Some(Status::Complete) {
             ranking.hits.truncate(direct);
         }
+        leave_out(&mut ranking, &mut evidence, passages.len());
     }
     // Usage must not influence what the judge sees or its context.
     if ranking.judge != Some(Status::Complete) {

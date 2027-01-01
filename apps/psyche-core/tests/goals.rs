@@ -75,7 +75,23 @@ impl Scene {
     }
 
     fn open_in(&self, within: &str, gateway: &Gateway, session: &str, asks: bool) -> Rpc {
+        self.start(within, &[], gateway, session, asks)
+    }
+
+    fn open_with(&self, set: &[(&str, &str)], gateway: &Gateway, session: &str, asks: bool) -> Rpc {
+        self.start("", set, gateway, session, asks)
+    }
+
+    fn start(
+        &self,
+        within: &str,
+        set: &[(&str, &str)],
+        gateway: &Gateway,
+        session: &str,
+        asks: bool,
+    ) -> Rpc {
         let mut command = support::binary();
+        command.envs(set.iter().copied());
         if !asks {
             command.env_remove("PSYCHE_PRESET");
         }
@@ -843,6 +859,137 @@ fn a_run_that_was_cut_takes_back_what_the_one_before_it_showed() {
     let (ok, text) = goal(&mut rpc, done);
     assert!(ok, "{text}");
     rpc.finish(0);
+}
+
+/// Answers every question of a batch: yes, and the third of any options.
+fn judge(answers: bool) -> Gateway {
+    Gateway::routed(1000, move |request| {
+        if !answers {
+            return Some("unavailable".into());
+        }
+        let request: Value = serde_json::from_slice(request).unwrap();
+        let questions = request["questions"].as_object().unwrap();
+        let all: serde_json::Map<_, _> = (questions.iter())
+            .map(|(name, question)| {
+                let answer = match question["type"].as_str().unwrap() {
+                    "noul" => json!({"type":"noul","noul":0.95}),
+                    _ => {
+                        let options = question["criteria"].as_object().unwrap();
+                        let share = |at| if at == 2 { 1.0 } else { 0.0 };
+                        let shares: serde_json::Map<_, _> = (options.keys().enumerate())
+                            .map(|(at, name)| (name.clone(), json!(share(at))))
+                            .collect();
+                        let chosen = options.keys().nth(2).unwrap();
+                        json!({"type":"choice","choice":chosen,"confidence":1.0,
+                            "probabilities":shares})
+                    }
+                };
+                (name.clone(), answer)
+            })
+            .collect();
+        let usage = json!({"input_tokens":1,"output_tokens":1,"cost":0.0});
+        Some(json!({"model":"Clef","answers":all,"usage":usage}).to_string())
+    })
+}
+
+#[test]
+fn a_judge_suggests_who_does_a_step_and_neither_starts_nor_permits_it() {
+    const ADVICE: &str = "Suggestion for a child on sweep";
+    for (answers, lines) in [(true, 1), (false, 0)] {
+        let scene = Scene::new();
+        let judge = judge(answers);
+        let gateway = Gateway::new(vec![
+            answer(),
+            child("made", "quay:sweep", "read_only"),
+            answer(),
+            answer(),
+        ]);
+        let url = judge.base_url();
+        let set = [
+            ("PSYCHE_JUDGMENT_URL", url.as_str()),
+            ("PSYCHE_JUDGMENT_MODEL", "Clef"),
+        ];
+        let mut rpc = scene.open_with(&set, &gateway, "job", true);
+        let steps = json!([
+            {"id":"sweep","task":"The secret recipe","done_when":["Tidy (look)"]},
+            {"id":"show","task":"Show it","needs":["sweep"],"done_when":["Seen (look)"]},
+        ]);
+        let open = json!({"open":{"name":"quay","goal":"Tidy","steps":steps}});
+        assert!(goal(&mut rpc, open).0);
+        assert!(judge.requests().is_empty());
+        let (ok, text) = goal(&mut rpc, begin("quay", "sweep"));
+        assert!(ok && text.contains("- sweep: running"), "{text}");
+        assert_eq!(text.matches(ADVICE).count(), lines, "{text}");
+        let sent = judge.requests();
+        assert_eq!(sent.len(), 1);
+        let sent = sent[0].to_string();
+        assert!(sent.contains("sweep") && !sent.contains("secret recipe"));
+        // The model hears it, and nothing runs until the model itself asks.
+        assert_eq!(turn(&mut rpc, "Look at it.").0, 0);
+        assert_eq!(gateway.requests().len(), 1);
+        let told = gateway.requests()[0]["input"].to_string();
+        assert_eq!(told.matches(ADVICE).count(), lines, "{told}");
+        assert_eq!(told.matches("effort high").count(), lines, "{told}");
+        // The call still needs its own permission.
+        let (asked, ended) = turn(&mut rpc, "Go on.");
+        assert_eq!((asked, outcomes(&ended)), (1, vec![("made", "done")]));
+        rpc.finish(0);
+    }
+}
+
+#[test]
+fn a_claim_without_a_result_is_shown_as_advice_and_changes_no_answer() {
+    let said = |text: &str| {
+        let item = json!({"type":"message","role":"assistant",
+            "content":[{"type":"output_text","text":text}]});
+        let event = json!({"type":"response.completed","response":{"output":[item]}});
+        format!("data: {event}\n\n")
+    };
+    let scene = Scene::new();
+    let claim = "I ran the tests.";
+    let gateway = Gateway::new(vec![
+        said(claim),
+        said("The crane has slow gears."),
+        shell("made", "true"),
+        said(claim),
+        shell("one", "false"),
+        shell("two", "false"),
+        shell("three", "false"),
+        said("It fails."),
+    ]);
+    let mut rpc = scene.open(&gateway, "job", false);
+    let mut advised = |text: &str| {
+        rpc.send(json!({"type":"prompt","id":IDS.fetch_add(1, Relaxed),"text":text}));
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let (mut advice, mut ended) = (Vec::new(), 0);
+        loop {
+            let event = rpc.next_event(deadline);
+            match event["type"].as_str().unwrap() {
+                "advice" => advice.push(event["text"].as_str().unwrap().to_owned()),
+                "tool_ended" => ended += 1,
+                "permission" => panic!("{event}"),
+                "done" => return (advice, ended, event["answer"].as_str().unwrap().to_owned()),
+                _ => {}
+            }
+        }
+    };
+    let (advice, _, answer) = advised("Test it.");
+    assert_eq!(answer, claim);
+    assert!(
+        advice.len() == 1 && advice[0].contains("no tool result"),
+        "{advice:?}"
+    );
+    assert_eq!(advised("Why is it slow?").0, Vec::<String>::new());
+    assert_eq!(advised("Test it now.").0, Vec::<String>::new());
+    // The third failure in a row is named, and the call runs all the same.
+    let (advice, ended, _) = advised("Once more.");
+    assert_eq!(ended, 3);
+    assert!(
+        advice.len() == 1 && advice[0].contains("failed twice"),
+        "{advice:?}"
+    );
+    rpc.finish(0);
+    assert_eq!(gateway.requests().len(), 8);
 }
 
 /// Every line that a test has to prove, in a goal with one step.

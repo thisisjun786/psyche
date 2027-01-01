@@ -18,7 +18,8 @@ pub(super) struct Turn {
 }
 
 /// Choose the turns, the scenes of the leading matches first, and add their
-/// originals to the evidence. They pass the same view, period, withdrawal and visible
+/// originals to the evidence. A turn that the judge ruled out does not come back as
+/// context. The others pass the same view, period, withdrawal and visible
 /// range checks as every other line. The note then names each one it shows as
 /// a source, so the final seat check covers them again.
 pub(super) async fn load(
@@ -60,7 +61,12 @@ pub(super) async fn load(
     // A view can lag behind the seat. Never add a withdrawn turn. One that the
     // evidence already holds still fails the final check, so the host follows
     // the journal and asks again.
-    let mut gone = BTreeSet::new();
+    let mut gone: BTreeSet<_> = (evidence.unfit.iter())
+        .filter_map(|item| match item {
+            Item::Said(line) => Some(line.clone()),
+            Item::Claim(_) => None,
+        })
+        .collect();
     if let Some(seat) = query.seat {
         let refs: Vec<_> = lines.iter().map(|l| SourceRef::from(&l.source)).collect();
         let Ok(fallen) = seat.fallen(&refs).await else {

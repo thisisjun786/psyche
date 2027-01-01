@@ -278,6 +278,26 @@ fn full_recall_uses_the_route_and_an_observer_measures_it() {
 }
 
 #[test]
+fn a_memory_that_the_route_rules_out_never_reaches_the_writer() {
+    let dir = folder();
+    told(dir.path());
+    let judge = Gateway::routed(1000, |request| {
+        Some(favorable(request, 0).replace("\"noul\":0.95", "\"noul\":0.02"))
+    });
+    let writer = Gateway::new(vec![answer()]);
+    let mut command = support::binary();
+    settings(&mut command, dir.path(), &writer.base_url(), &judge);
+    let output = command
+        .env("PSYCHE_MIND", "on")
+        .args(run("moirai", "second", "Which centimetres lengths?"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", errors(&output));
+    assert!(judge.requests()[0].to_string().contains(FACT));
+    assert!(!writer.requests()[0].to_string().contains(FACT));
+}
+
+#[test]
 fn a_split_recall_stops_sending_once_its_source_is_withdrawn() {
     for withdraw in [false, true] {
         let dir = folder();

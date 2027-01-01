@@ -223,6 +223,7 @@ async fn one_batch_preserves_host_routes_edges_and_prices_without_file_or_delive
     let advice = advise(&goal, 8, "inspect").await.unwrap();
     assert_eq!(advice.shape, Shape::Parallel);
     assert_eq!(advice.cost, 8);
+    assert!(advice.judged);
     assert_eq!(advice.steps["a"].worker.model, "expert");
     assert_eq!(advice.steps["a"].worker.tier, Tier::Complex);
     assert!(advice.steps["a"].worker.external);
@@ -234,6 +235,7 @@ async fn one_batch_preserves_host_routes_edges_and_prices_without_file_or_delive
 }
 
 fn standard(advice: Advice<'_>) {
+    assert!(!advice.judged);
     assert_eq!(advice.shape, Shape::Sequential);
     assert!(
         advice

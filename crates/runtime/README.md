@@ -283,8 +283,9 @@ Cancellation releases the step for a later wake with a fresh token.
 
 ## Evaluating warnings
 
-Set `Parts::advisor` to a local [Advisor](src/advice.rs) to observe a session.
-The application can install it with `App::with_advisor`. Keep callbacks local
+Set `Parts::advisor` to a local [Advisor](src/advice.rs) before `Icarus::new` to
+observe a session. Psyche Core installs [psys_kit::advisor](../kit/src/advisor.rs), which
+asks no model and shows each warning as an `advice` event. Keep callbacks local
 and nonblocking. Match any prepared judgments to the session, run and journal
 frontier. A child has its own key. The host controls who may see each warning.
 
@@ -293,7 +294,9 @@ frontier. A child has its own key. The host controls who may see each warning.
 - Before publishing the final answer, `assess` receives the text and tool
   result sequences from the current request. Link claims to the specific results
   they require. Report missing support or a conflict with other visible sources.
-  The fallback recognizes simple English execution claims. It cannot establish
+  The fallback recognizes simple English execution claims. A claim stands if a tool
+  that does more than read succeeded, and a later success settles an earlier failure.
+  It cannot establish
   semantic agreement between a command and its output. The warning leaves the
   answer and any streamed previews intact.
 - Terminal failures, exhausted limits and cutoffs produce an interruption

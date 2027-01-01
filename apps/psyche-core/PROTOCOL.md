@@ -217,6 +217,12 @@ the next message arrives in this process, and `shortened` follows. If there is
 nothing to summarize, the message is answered as usual. `Shorten`, or a turn that
 stops before the summary is done, withdraws the request.
 
+`advice` tells the person that something in the run deserves a second look: an answer
+that claims work no tool result shows, a call that fails again unchanged, a turn that
+ended early, or a summary over an action with an unknown outcome. Rules on this computer
+write it. It holds back no call, changes no answer and needs no reply. It is not
+stored, so `Replay` leaves it out.
+
 ### Corrections
 
 `PSYCHE_ADAPTATION=off` turns these requests off. `Correct` saves a one-line `change`
@@ -398,6 +404,7 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"forget_cancelled","id":13}
 {"type":"forgotten","id":14,"seq":2,"scope":"Withdrawn from this journal and linked memories. Independent records and world events remain, and a reply can still describe it in other words. External files, prior deliveries and backup copies are outside this deletion."}
 {"type":"shortened","seq":25,"reason":"requested"}
+{"type":"advice","run":"r1","text":"The model reached its output limit, so the answer is incomplete. Send a message to go on."}
 {"type":"still_running","id":5,"run":"r1","calls":["c3"]}
 {"type":"replayed","id":11}
 {"type":"models","id":35,"routes":[{"name":"ChatGPT subscription","provider":"chatgpt","active":true,"source":"listed","models":[{"id":"example","window":200000,"efforts":["low","medium","high"]}]},{"name":"Claude subscription","provider":"claude","active":false,"state":"limit_reached","resets_ms":1700000000000,"source":"known","models":[{"id":"claude-opus-5-6","window":200000,"efforts":["low","medium","high"]}]}]}

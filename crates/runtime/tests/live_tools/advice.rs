@@ -74,7 +74,17 @@ fn only_suspect_claims_get_a_second_look() {
     let receipt = Evidence {
         seq: 12,
         tool: "read",
+        kind: Kind::Read,
         how: Outcome::Done,
+    };
+    let ran = Evidence {
+        tool: "shell",
+        kind: Kind::Outward,
+        ..receipt
+    };
+    let failed = Evidence {
+        how: Outcome::Failed,
+        ..ran
     };
     for text in ["I ran the tests.", "Done!", "I have finished the review."] {
         assert!(Assessment::default().recheck(text, &[]));
@@ -84,18 +94,18 @@ fn only_suspect_claims_get_a_second_look() {
         "I haven't done that.",
         "If you ran it, paste the output.",
         "The answer is 42.",
+        "Ran is a film by Kurosawa.",
     ] {
         assert!(!Assessment::default().recheck(text, &[]));
     }
     assert!(!Assessment::default().recheck("Done.", &[receipt]));
     assert!(Assessment::default().recheck("I ran the tests.", &[receipt]));
-    assert!(!Assessment::default().recheck(
-        "I ran the tests.",
-        &[Evidence {
-            tool: "shell",
-            ..receipt
-        }]
-    ));
+    for text in ["I ran the tests.", "Saved the report.", "Sent."] {
+        assert!(!Assessment::default().recheck(text, &[ran]));
+    }
+    // A failure that was put right is ordinary work.
+    assert!(!Assessment::default().recheck("Done.", &[failed, ran]));
+    assert!(Assessment::default().recheck("Done.", &[ran, failed]));
     assert!(!Assessment::default().recheck("I ran out of time.", &[]));
     assert!(Assessment::default().recheck(
         "Done.",

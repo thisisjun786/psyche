@@ -2,6 +2,8 @@
 //! The same contract as the files, and what only a database does. Each test makes
 //! a database of its own on the server of `PSYCHE_RECOVERY_TEST_URL`.
 #![cfg(unix)]
+#[path = "../../record/tests/support/library.rs"]
+mod library;
 #[path = "../../record/tests/support/store.rs"]
 mod store;
 
@@ -121,6 +123,16 @@ async fn deletion_and_withdrawal_reach_every_copy() {
 
 #[tokio::test]
 #[ignore = "requires an isolated PostgreSQL test server"]
+async fn large_originals_stay_in_the_folder_or_go_to_the_library() {
+    let (beside, deciding) = (Lab::new().await, Lab::new().await);
+    library::beside(&beside.journals().sessions(), beside.folder.path()).await;
+    library::deciding(&deciding.journals().sessions(), deciding.folder.path()).await;
+    beside.close().await;
+    deciding.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL test server"]
 async fn one_writer_at_a_time_also_after_a_lost_connection() {
     let lab = Lab::new().await;
     let (db, elsewhere) = (lab.journals().sessions(), lab.journals().sessions());
@@ -192,7 +204,7 @@ async fn owners_and_stores_are_kept_apart() {
     drop(create(&db, key("mine")).await);
     let second = PgJournals::open(lab.config.clone(), "two", lab.folder.path(), None).unwrap();
     assert_eq!(second.list(&store::owner()).unwrap(), []);
-    assert!(second.resume(&key("mine")).is_err());
+    assert!(second.resume(&key("mine"), None).is_err());
     let stranger = Owner::new("desk", "someone else", "agent").unwrap();
     assert!(db.keys(&stranger).unwrap().is_empty());
 

@@ -6,7 +6,7 @@ use link::{failed, ours};
 use psys_outlets::{
     BoxFuture, Store,
     media::Attachment,
-    store::{Files, Opened, StoreError, Stored, Writer},
+    store::{Files, Opened, Pieces, StoreError, Stored, Writer},
 };
 use psys_session_journal::Originals;
 use psys_types::{FileRef, Json, SessionKey};
@@ -24,6 +24,7 @@ pub(crate) struct PgStore {
 
 pub(crate) struct State {
     pub key: SessionKey,
+    pub originals: Originals,
     /// Holds the lock while `id` is set.
     pub link: Option<Link>,
     pub id: i64,
@@ -35,9 +36,10 @@ pub(crate) struct State {
 }
 
 impl PgStore {
-    pub fn new(inner: Arc<Inner>, key: SessionKey) -> Self {
+    pub fn new(inner: Arc<Inner>, key: SessionKey, originals: Originals) -> Self {
         let state = State {
             key,
+            originals,
             link: None,
             id: 0,
             fence: None,
@@ -191,9 +193,8 @@ impl Store for PgStore {
                 state: weak.clone(),
             };
             let shelf = Shelf {
-                inner: Arc::downgrade(&inner),
                 state: weak,
-                originals: Arc::new(Originals::of(&inner.folder, &key.owner)),
+                originals: state.originals.clone(),
             };
             let writer = Writer::issue(key, fence)
                 .with_doubtful_tail(tail)
@@ -229,10 +230,10 @@ impl Store for PgStore {
     }
 }
 
+/// The originals of attached files, which only the writer may add to.
 struct Shelf {
-    inner: Weak<Inner>,
     state: Weak<Mutex<State>>,
-    originals: Arc<Originals>,
+    originals: Originals,
 }
 
 impl std::fmt::Debug for Shelf {
@@ -241,31 +242,38 @@ impl std::fmt::Debug for Shelf {
     }
 }
 
+impl Shelf {
+    async fn writes(&self) -> Result<&Originals> {
+        let state = self.state.upgrade().ok_or(StoreError::Taken)?;
+        // A message needs the writer, and so do its files.
+        match state.lock().await.fence {
+            Some(_) => Ok(&self.originals),
+            None => Err(StoreError::Unsure(
+                "The session is not open for writing.".into(),
+            )),
+        }
+    }
+}
+
 impl Files for Shelf {
     fn put(&self, files: Vec<Attachment>) -> BoxFuture<'_, Result<Stored>> {
-        Box::pin(async move {
-            let inner = self.inner.upgrade().ok_or(StoreError::Taken)?;
-            let state = self.state.upgrade().ok_or(StoreError::Taken)?;
-            // A message needs the writer, and so do its files.
-            if state.lock().await.fence.is_none() {
-                return Err(StoreError::Unsure(
-                    "The session is not open for writing.".into(),
-                ));
-            }
-            let originals = self.originals.clone();
-            let work = inner.handle()?.spawn_blocking(move || originals.put(files));
-            work.await.unwrap_or_else(|_| Err(ours()))
-        })
+        Box::pin(async move { self.writes().await?.put(files).await })
+    }
+
+    fn add<'a>(
+        &'a self,
+        name: &'a str,
+        mime: &'a str,
+        bytes: Box<dyn Pieces>,
+    ) -> BoxFuture<'a, Result<Stored>> {
+        Box::pin(async move { self.writes().await?.add(name, mime, bytes).await })
     }
 
     fn load<'a>(&'a self, file: &'a FileRef) -> BoxFuture<'a, Result<Option<Arc<str>>>> {
-        Box::pin(async move {
-            let inner = self.inner.upgrade().ok_or(StoreError::Taken)?;
-            let (originals, file) = (self.originals.clone(), file.clone());
-            let work = inner
-                .handle()?
-                .spawn_blocking(move || originals.load(&file));
-            work.await.unwrap_or_else(|_| Err(ours()))
-        })
+        self.originals.load(file)
+    }
+
+    fn open<'a>(&'a self, file: &'a FileRef) -> BoxFuture<'a, Result<Option<Box<dyn Pieces>>>> {
+        self.originals.open(file)
     }
 }

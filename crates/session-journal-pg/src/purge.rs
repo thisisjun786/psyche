@@ -6,7 +6,7 @@ use psys_outlets::{
     BoxFuture,
     store::{Purge, StoreError, Writer},
 };
-use psys_session_journal::{Originals, sweep};
+use psys_session_journal::sweep;
 use psys_types::{Json, Owner, SessionKey, SourceRef};
 use std::{collections::HashMap, sync::Weak};
 use tokio::{sync::Mutex, task::block_in_place};
@@ -71,7 +71,7 @@ async fn journals(db: &impl GenericClient, store: &str, owner: &Owner) -> Result
 /// Delete the files that an interrupted message or withdrawal left behind. This
 /// session does not depend on it, and the next opening tries again.
 pub(crate) async fn settle(inner: &Inner, state: &mut State) {
-    let originals = Originals::of(&inner.folder, &state.key.owner);
+    let originals = state.originals.clone();
     if !block_in_place(|| originals.unsettled()) {
         return;
     }
@@ -134,7 +134,7 @@ async fn purge(inner: &Inner, state: &mut State, fallen: &[SourceRef]) -> Result
     let owner = state.key.owner.clone();
     // No message can bring a new original from here on, so the journals read
     // below name all that stay.
-    let originals = Originals::of(&inner.folder, &owner);
+    let originals = state.originals.clone();
     let leftovers = block_in_place(|| originals.leftovers())?;
     let (main, after) = (state.id, state.after);
     let link = state.link.as_mut().ok_or_else(ours)?;

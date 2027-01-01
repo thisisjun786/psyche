@@ -6,9 +6,12 @@ mod purge;
 mod writer;
 
 use link::{Link, failed, ours};
-use psys_outlets::{BoxFuture, store::StoreError};
+use psys_outlets::{
+    BoxFuture,
+    store::{Library, StoreError},
+};
 use psys_session_journal::{
-    FileJournal, Journals, SessionStore, Sessions, identity,
+    FileJournal, Journals, Originals, SessionStore, Sessions, identity,
     journals::{Copying, Editing, Edition},
     take_file_journals,
 };
@@ -420,7 +423,11 @@ impl Journals for PgJournals {
         }
     }
 
-    fn create(&self, key: &SessionKey) -> io::Result<SessionStore> {
+    fn create(
+        &self,
+        key: &SessionKey,
+        library: Option<&Arc<dyn Library>>,
+    ) -> io::Result<SessionStore> {
         if nameless(key) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
@@ -432,13 +439,17 @@ impl Journals for PgJournals {
         });
         match made.map_err(full_io)? {
             None => Err(io::ErrorKind::AlreadyExists.into()),
-            Some(_) => Ok(self.store(key)),
+            Some(_) => Ok(self.store(key, library)),
         }
     }
 
-    fn resume(&self, key: &SessionKey) -> io::Result<SessionStore> {
+    fn resume(
+        &self,
+        key: &SessionKey,
+        library: Option<&Arc<dyn Library>>,
+    ) -> io::Result<SessionStore> {
         self.found(key)?;
-        Ok(self.store(key))
+        Ok(self.store(key, library))
     }
 
     fn held(&self, key: &SessionKey) -> io::Result<bool> {
@@ -511,8 +522,9 @@ fn missing() -> StoreError {
 }
 
 impl PgJournals {
-    fn store(&self, key: &SessionKey) -> SessionStore {
-        SessionStore::new(writer::PgStore::new(self.0.clone(), key.clone()))
+    fn store(&self, key: &SessionKey, library: Option<&Arc<dyn Library>>) -> SessionStore {
+        let originals = Originals::of(&self.0.folder, &key.owner, library.cloned());
+        SessionStore::new(writer::PgStore::new(self.0.clone(), key.clone(), originals))
     }
 
     fn found(&self, key: &SessionKey) -> io::Result<i64> {

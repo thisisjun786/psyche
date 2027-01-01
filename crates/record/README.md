@@ -18,7 +18,8 @@ keeps each journal in a file. That is the light mode, which needs no database.
 [`psys-session-journal-pg`](../session-journal-pg/README.md) keeps them in
 PostgreSQL and is what Psyche Core uses for a folder that is bound to it. Both
 pass the same tests. A writer of either is a `SessionStore`, which `create`,
-`resume` and `fork` return. Attached files stay in the folder with both, and
+`resume` and `fork` return. With both, attached files stay in the folder
+unless there is a [library](#files-of-a-conversation) for them.
 `backup_originals` and `restore_originals` carry those of a store that has no
 journal files. `take_file_journals` hands the files of a folder to another store.
 
@@ -100,7 +101,12 @@ conversation and approval decisions survive erasure.
 `files/<sha256>` beside the owner's journals and returns a `Hold`, which the
 writer commits once the message is recorded. The journal keeps only the hash,
 size, type and name of a file. `load` checks the hash and returns `None` for
-a missing or changed original.
+a missing or changed original. `add` and `open` do the same in pieces, for files
+too large to hold in memory.
+
+With `Sessions::with_library` new originals go to the one store of the
+installation instead. Those beside the journals stay readable. The journals still
+decide which originals stay, and the owner's folder keeps the locks for that.
 
 All sessions of an owner share one copy, so a fork needs none of its own. A
 purge clears the files of a withdrawn message with its text in every journal

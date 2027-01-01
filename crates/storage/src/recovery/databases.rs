@@ -269,6 +269,11 @@ impl Plan {
                 }
             }
         }
+        if postgres::has_files_table(tx).await?
+            && !self.tables.iter().any(|t| t.name == super::FILES)
+        {
+            names = format!("{names},{}", super::FILES);
+        }
         if postgres::has_forge_tables(tx).await? {
             for table in super::FORGE {
                 if !self.tables.iter().any(|t| t.name == table) {

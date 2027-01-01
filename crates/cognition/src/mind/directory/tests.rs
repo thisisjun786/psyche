@@ -68,10 +68,14 @@ fn more(entry: u64, accounts: &[&str]) -> Link {
     }
 }
 
-/// Lines are named after the account that wrote them.
-fn account_of(source: &SourceRef) -> Option<String> {
+/// Lines are named after the account that wrote them, or after the record that
+/// a lookup told.
+fn origin_of(source: &SourceRef) -> Option<Origin> {
+    if let Some(told) = source.id.strip_prefix("told ") {
+        return Some(Origin::Records(vec![line(told)]));
+    }
     let (account, _) = source.id.rsplit_once('#')?;
-    Some(account.into())
+    Some(Origin::Account(account.into()))
 }
 
 fn line(id: &str) -> SourceRef {
@@ -153,7 +157,7 @@ impl Fixture {
 
     fn split(&self, entry: u64, accounts: &[&str], name: &str) -> Result<(Entry, usize), Error> {
         let directory = self.directory();
-        let (accounts, conclusions) = (set(accounts), (&[MEMORY][..], &account_of as _));
+        let (accounts, conclusions) = (set(accounts), (&[MEMORY][..], &origin_of as _));
         block(directory.split(entry, &accounts, name, conclusions, NOW))
     }
 }
@@ -239,6 +243,14 @@ fn a_split_takes_back_only_what_rests_on_both_sides() {
     f.conclude("after joint", vec![joint]);
     f.conclude("later joint", vec![here, line("mail:nia#3")]);
     f.conclude("by the first link", first.clone());
+    f.conclude(
+        "told the first link",
+        vec![line(&format!("told {}", first[0].id))],
+    );
+    f.conclude(
+        "told the second link",
+        vec![line(&format!("told {}", second.id))],
+    );
     f.conclude("by the second link", vec![second]);
     f.conclude("elsewhere", vec![line("slack:U7#1"), line("mail:nia#4")]);
 
@@ -253,10 +265,16 @@ fn a_split_takes_back_only_what_rests_on_both_sides() {
         );
     }
     let (niall, gone) = f.split(nia.id, &["mail:nia"], "Niall").unwrap();
-    assert_eq!((niall.name.as_str(), gone), ("Niall", 4));
+    assert_eq!((niall.name.as_str(), gone), ("Niall", 5));
     assert_eq!(
         f.standing(),
-        ["here", "mail", "by the first link", "elsewhere"]
+        [
+            "here",
+            "mail",
+            "by the first link",
+            "told the first link",
+            "elsewhere"
+        ]
     );
     let book = f.book();
     let stays = book.of("slack:U2").unwrap();
@@ -274,6 +292,16 @@ fn a_split_takes_back_only_what_rests_on_both_sides() {
     assert_eq!(f.book().entries.len(), 1);
     f.split(nia.id, &["mail:nia"], "Niall").unwrap();
     assert_eq!(f.book().entries.len(), 2);
+
+    // The same when the one that left takes the other in.
+    let niall = f.book().of("mail:nia").unwrap().id;
+    assert_eq!(f.link(&more(niall, &["slack:U1"])).id, niall);
+    assert_eq!(f.book().entries.len(), 1);
+    let (left, _) = f.split(niall, &["mail:nia"], "Niall").unwrap();
+    assert_eq!(left.accounts, set(&["mail:nia"]));
+    let book = f.book();
+    assert_eq!(book.of("slack:U1").unwrap().id, niall);
+    assert_eq!(book.of("mail:nia"), Some(&left));
 }
 
 #[test]
@@ -325,7 +353,7 @@ fn a_split_that_was_cut_off_finishes_when_asked_again() {
         f.conclude("apart", vec![line("slack:U1#3")]);
         let cut = Directory::new(Arc::new(Cut(f.seat.clone(), after.into())), owner());
         let accounts = set(&["mail:nia"]);
-        let conclusions = (&[MEMORY][..], &account_of as _);
+        let conclusions = (&[MEMORY][..], &origin_of as _);
         let result = block(cut.split(nia.id, &accounts, "Niall", conclusions, NOW));
         assert!(matches!(result, Err(Error::Store(_))), "{result:?}");
         // They are apart from the first moment on.

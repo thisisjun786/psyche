@@ -5,7 +5,7 @@
 //! them in PostgreSQL.
 use psys_outlets::{
     BoxFuture, Store,
-    store::{Opened, StoreError, Writer},
+    store::{Library, Opened, StoreError, Writer},
 };
 use psys_types::{Json, Owner, SessionKey};
 use std::{io, sync::Arc};
@@ -31,10 +31,19 @@ pub trait Journals: Send + Sync {
     fn title(&self, key: &SessionKey) -> Result<Option<String>, StoreError>;
     /// Fails with `NotFound` without the session.
     fn set_title(&self, key: &SessionKey, title: &str) -> io::Result<()>;
-    /// Fails with `AlreadyExists` if the session is there.
-    fn create(&self, key: &SessionKey) -> io::Result<SessionStore>;
+    /// New originals of attached files go to `library` if there is one. Fails with
+    /// `AlreadyExists` if the session is there.
+    fn create(
+        &self,
+        key: &SessionKey,
+        library: Option<&Arc<dyn Library>>,
+    ) -> io::Result<SessionStore>;
     /// Fails with `NotFound` without the session.
-    fn resume(&self, key: &SessionKey) -> io::Result<SessionStore>;
+    fn resume(
+        &self,
+        key: &SessionKey,
+        library: Option<&Arc<dyn Library>>,
+    ) -> io::Result<SessionStore>;
     /// Whether someone has the journal open for writing.
     fn held(&self, key: &SessionKey) -> io::Result<bool>;
     /// Publish a copy at once or not at all. No erasure of the original may

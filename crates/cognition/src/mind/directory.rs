@@ -290,8 +290,16 @@ impl From<Refused> for Error {
     }
 }
 
-/// Tells the account that a source came from, if it came from one.
-pub type AccountOf<'a> = dyn Fn(&SourceRef) -> Option<String> + Send + Sync + 'a;
+/// Where a source outside of these records came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Origin {
+    Account(String),
+    /// It repeats these records, such as an answer of a lookup.
+    Records(Vec<SourceRef>),
+}
+
+/// Tells the origin of a source, if it has one that matters to a split.
+pub type OriginOf<'a> = dyn Fn(&SourceRef) -> Option<Origin> + Send + Sync + 'a;
 
 /// Reads and changes the directory of one owner.
 pub struct Directory {
@@ -533,8 +541,8 @@ impl Directory {
 
     /// Two were taken for one. Give these accounts an entry of their own, and
     /// take back what was concluded from both sides together: the records of
-    /// `engines` that rest on the link, or on sources of an account from each
-    /// side. What rests on one side alone stays. Returns the new entry and how
+    /// `engines` that rest on the link, on an answer that told it, or on sources
+    /// of an account from each side. What rests on one side alone stays. Returns the new entry and how
     /// many conclusions went. Asking again after an error finishes the rest.
     ///
     /// # Errors
@@ -544,19 +552,22 @@ impl Directory {
         entry: u64,
         accounts: &BTreeSet<String>,
         name: &str,
-        (engines, account_of): (&[&str], &AccountOf<'_>),
+        (engines, origin_of): (&[&str], &OriginOf<'_>),
         now: At,
     ) -> Result<(Entry, usize), Error> {
         if !fits(name) {
             return Err(Refused::TooLong.into());
         }
         let book = self.book().await?;
-        // A split that was cut off between its record and the clearing.
+        // A split that was cut off between its record and the clearing. Its two
+        // sides can be one entry again since, whichever of them took the other.
         let made = book.splits.iter().rev().find(|cut| {
             let [stay, left] = &cut.sides;
+            let new = book.entries.get(&cut.step);
             left == accounts
-                && book.entries.contains_key(&cut.step)
-                && (book.entry(entry)).is_some_and(|entry| !entry.accounts.is_disjoint(stay))
+                && new.is_some_and(|new| left.is_subset(&new.accounts))
+                && (book.entry(entry))
+                    .is_some_and(|old| old.id != cut.step && !old.accounts.is_disjoint(stay))
         });
         let cut = match made {
             Some(made) => made.clone(),
@@ -604,11 +615,13 @@ impl Directory {
             }
         };
         let before = self.made_from(engines).await?;
-        for seq in joint(&before, &cut.sides, account_of) {
+        let book = self.book().await?;
+        let ties = cut.ties.iter().filter_map(|tie| book.records.get(tie));
+        let ties: Vec<_> = ties.cloned().collect();
+        for seq in joint(&before, (&cut.sides, &ties), origin_of) {
             self.seat.withdraw_source(&format!("record:{seq}")).await?;
         }
-        let book = self.book().await?;
-        for tie in cut.ties.iter().filter_map(|tie| book.records.get(tie)) {
+        for tie in &ties {
             self.seat.withdraw_source(&tie.id).await?;
         }
         let gone = before.len() - self.made_from(engines).await?.len().min(before.len());
@@ -634,12 +647,12 @@ impl Directory {
     }
 }
 
-/// The first records that rest on both sides. What was made from them falls
+/// The first records that rest on both sides or repeat a tie. What was made from them falls
 /// along with them.
 fn joint(
     rows: &[(u64, Vec<SourceRef>)],
-    sides: &[BTreeSet<String>; 2],
-    account_of: &AccountOf<'_>,
+    (sides, ties): (&[BTreeSet<String>; 2], &[SourceRef]),
+    origin_of: &OriginOf<'_>,
 ) -> Vec<u64> {
     let mut touched = HashMap::<u64, [bool; 2]>::new();
     let mut joint = vec![];
@@ -650,9 +663,17 @@ fn joint(
             if let Some(other) = number(&source.id).and_then(|seq| touched.get(&seq)) {
                 fell |= other[0] && other[1];
                 own = [own[0] || other[0], own[1] || other[1]];
-            } else if let Some(account) = account_of(source) {
-                own[0] |= sides[0].contains(&account);
-                own[1] |= sides[1].contains(&account);
+                continue;
+            }
+            match origin_of(source) {
+                Some(Origin::Account(account)) => {
+                    own[0] |= sides[0].contains(&account);
+                    own[1] |= sides[1].contains(&account);
+                }
+                Some(Origin::Records(told)) if told.iter().any(|one| ties.contains(one)) => {
+                    own = [true; 2];
+                }
+                _ => {}
             }
         }
         if own[0] && own[1] && !fell {

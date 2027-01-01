@@ -321,7 +321,7 @@ impl Sessions {
     /// Delete originals of files that no entry names any more. One that stays
     /// for now goes with the next sweep.
     fn drop_files(&self, owner: &Owner) {
-        let originals = crate::Originals::of(&self.root, owner);
+        let originals = crate::Originals::of(&self.root, owner, self.library.clone());
         let Ok(Some(leftovers)) = originals.leftovers() else {
             return;
         };
@@ -333,6 +333,29 @@ impl Sessions {
         if let Ok(journals) = journals {
             let _ = leftovers.clear(journals.iter().map(|(lines, key)| (key, &lines[..])));
         }
+    }
+
+    /// The results of this owner's conversations that repeat records of the seat,
+    /// by the ID of their line. A journal that cannot be read has none.
+    #[must_use]
+    pub fn told(&self, owner: &Owner) -> HashMap<String, Vec<SourceRef>> {
+        let mut told = HashMap::new();
+        for key in self.keys(owner).unwrap_or_default() {
+            let Ok(journal) = self.journal(&key) else {
+                continue;
+            };
+            for item in journal.items {
+                let (Entry::ToolResult { from, .. } | Entry::LateTool { from, .. }) = item.event
+                else {
+                    continue;
+                };
+                if from.iter().any(|source| source.id.starts_with("record:")) {
+                    let line = crate::past::source_of(&key, &journal.origins, item.seq, 0, 1);
+                    told.insert(line.id, from);
+                }
+            }
+        }
+        told
     }
 
     /// Those of `sources` whose text was deleted since. One lookup answers for

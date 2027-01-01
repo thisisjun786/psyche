@@ -21,7 +21,7 @@ let sessions = journals.sessions();
 
 `open` brings the `psyche_session` tables up to this version. The second
 argument names the installation for good. Several can share a database.
-Attached files stay in the folder, as described for
+Attached files stay in the folder or go to a library, as described for
 [files of a conversation](../record/README.md#files-of-a-conversation). The last
 argument keeps something alive for as long as the store is used, such as a
 database server that the program started. The calls block the calling thread

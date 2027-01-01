@@ -9,10 +9,15 @@ use psys_cognition::mind::{
 use psys_kit::{hands::DIRECTORY, seat::CoreSeat};
 use psys_model::Clock;
 use psys_session_journal::tools::Tools;
-use psys_types::{ActResult, At, Json, Owner, Tool, Unsure};
+use psys_types::{ActResult, At, Json, Owner, SourceRef, Tool, Unsure};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, io::Write, path::PathBuf, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    io::Write,
+    path::PathBuf,
+    sync::Arc,
+};
 
 const USAGE: &str = "expected directory [list], directory confirm N, directory decline N, \
     directory add KIND NAME [ACCOUNT...] or directory split N NAME ACCOUNT..., each with an \
@@ -116,8 +121,15 @@ async fn answer(
             let found: Vec<_> = book.find(&words).collect();
             let entries: Vec<_> = found.iter().take(SHOWN).map(|e| shown(e)).collect();
             let waits: Vec<_> = book.pending.iter().take(SHOWN).map(waiting).collect();
-            json!({"entries":entries,"found":found.len(),"waiting_for_the_person":waits})
-                .to_string()
+            let text =
+                json!({"entries":entries,"found":found.len(),"waiting_for_the_person":waits});
+            // A split finds what was concluded from this answer by these records.
+            let from = found.iter().take(SHOWN).flat_map(|e| book.basis(e));
+            return Ok(ActResult::Quoted {
+                text: text.to_string(),
+                from: from.collect(),
+                files: vec![],
+            });
         }
         _ => {
             return Ok(ActResult::Failed(
@@ -202,8 +214,13 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
         let seat = crate::seat::select(&dir, database.as_deref(), &mut hidden).await?;
         let started = seat.start(book::NAME).await;
         started.map_err(|error| failed(error.into()))?;
-        let directory = Directory::new(seat, owner);
-        run(&directory, request).await.map_err(failed)
+        let directory = Directory::new(seat, owner.clone());
+        let told = || crate::journals::of(&dir).map(|db| db.told(&owner));
+        let told = match request {
+            Request::Split(..) => told()?,
+            _ => HashMap::new(),
+        };
+        run(&directory, request, &told).await.map_err(failed)
     })?;
     for line in lines {
         writeln!(out, "{line}")?;
@@ -211,7 +228,11 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
     Ok(Exit::Success)
 }
 
-async fn run(directory: &Directory, request: Request) -> Result<Vec<Value>, Error> {
+async fn run(
+    directory: &Directory,
+    request: Request,
+    told: &HashMap<String, Vec<SourceRef>>,
+) -> Result<Vec<Value>, Error> {
     Ok(match request {
         Request::List => {
             let book = directory.book().await?;
@@ -226,8 +247,9 @@ async fn run(directory: &Directory, request: Request) -> Result<Vec<Value>, Erro
         Request::Add(link) => vec![shown(&directory.add(&link, now()).await?)],
         Request::Split(id, name, accounts) => {
             // No source names an account before messages are collected.
-            let unknown: &book::AccountOf<'_> = &|_| None;
-            let conclusions = (&ENGINES[..], unknown);
+            let origin_of: &book::OriginOf<'_> =
+                &|source| told.get(&source.id).cloned().map(book::Origin::Records);
+            let conclusions = (&ENGINES[..], origin_of);
             let (entry, gone) = directory
                 .split(id, &accounts, &name, conclusions, now())
                 .await?;

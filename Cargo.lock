@@ -2400,6 +2400,8 @@ dependencies = [
 name = "psys-ledger-pg"
 version = "0.0.1-alpha.1"
 dependencies = [
+ "base64 0.23.1",
+ "futures-util",
  "psys-backend",
  "psys-outlets",
  "psys-storage",
@@ -2632,6 +2634,7 @@ dependencies = [
 name = "psys-session-journal-pg"
 version = "0.0.1-alpha.1"
 dependencies = [
+ "base64 0.23.1",
  "psys-outlets",
  "psys-permission",
  "psys-session-journal",

@@ -8,7 +8,7 @@ use crate::{
     files::{Vault, named},
     sessions::Temporary,
 };
-use psys_outlets::store::Purge;
+use psys_outlets::store::{Library, Purge};
 use psys_types::SourceRef;
 use std::{collections::HashSet, fs, sync::Weak, thread};
 
@@ -76,7 +76,12 @@ impl Purge for Eraser {
 }
 
 impl FileStore {
-    pub(crate) fn in_directory(mut self, key: &SessionKey, guard: Option<DirectoryLock>) -> Self {
+    pub(crate) fn in_directory(
+        mut self,
+        library: Option<&Arc<dyn Library>>,
+        key: &SessionKey,
+        guard: Option<DirectoryLock>,
+    ) -> Self {
         // Bind only Sessions-created handles to their absolute owner root.
         let journal = Arc::get_mut(&mut self.0)
             .expect("unpublished journal")
@@ -84,9 +89,8 @@ impl FileStore {
             .expect("new journal");
         journal.root_guard = guard;
         journal.key = Some(key.clone());
-        journal.directory = Some(Sessions::at(
-            journal.path.ancestors().nth(2).expect("session root"),
-        ));
+        let root = journal.path.ancestors().nth(2).expect("session root");
+        journal.directory = Some(Sessions::at(root).with_library(library.cloned()));
         self
     }
 }
@@ -175,7 +179,10 @@ impl Journal {
     ) -> Result<Vec<Json>, StoreError> {
         // No message can bring a new original from here on, so the journals
         // read below name all that stay.
-        let vault = Vault::beside(&self.path);
+        let vault = match &self.directory {
+            Some(db) => db.vault(&self.path, &key.owner),
+            None => Vault::beside(&self.path),
+        };
         let sweep = match &self.directory {
             Some(_) => vault.sweep()?,
             None => None,

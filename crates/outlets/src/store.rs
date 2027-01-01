@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Session records grow by appending. Only the store can erase withdrawn text.
 use crate::{BoxFuture, Json, media::Attachment};
-use psys_types::{FileRef, SourceRef};
+use psys_types::{FileRef, Owner, SourceRef};
 use std::sync::Arc;
 
 pub use psys_types::SessionKey;
@@ -53,9 +53,43 @@ pub trait Files: std::fmt::Debug + Send + Sync {
     /// Save the originals. Until the returned hold goes, none is deleted.
     /// Commit it once the message that names them is recorded.
     fn put(&self, files: Vec<Attachment>) -> BoxFuture<'_, Result<Stored, StoreError>>;
+    /// Save one original of any size, without holding it in memory. The same
+    /// hold applies as for [`Files::put`].
+    fn add<'a>(
+        &'a self,
+        name: &'a str,
+        mime: &'a str,
+        bytes: Box<dyn Pieces>,
+    ) -> BoxFuture<'a, Result<Stored, StoreError>>;
     /// The unchanged original in Base64. `None` if it is gone or damaged.
     fn load<'a>(&'a self, file: &'a FileRef)
     -> BoxFuture<'a, Result<Option<Arc<str>>, StoreError>>;
+    /// The original, piece by piece. `None` if it is gone. An error instead of
+    /// the last piece means that it is damaged, and then no piece counts.
+    fn open<'a>(
+        &'a self,
+        file: &'a FileRef,
+    ) -> BoxFuture<'a, Result<Option<Box<dyn Pieces>>, StoreError>>;
+}
+/// Bytes on their way, in pieces that fit in memory.
+pub trait Pieces: Send {
+    /// `None` after the last piece.
+    fn next(&mut self) -> BoxFuture<'_, std::io::Result<Option<Vec<u8>>>>;
+}
+/// One store for the originals of every owner. A store of sessions that was
+/// given one keeps new originals there, and still reads those beside its
+/// journals.
+pub trait Library: std::fmt::Debug + Send + Sync {
+    /// What this owner keeps, and nothing of anyone else.
+    fn of(&self, owner: &Owner) -> Arc<dyn Files>;
+    /// Let go of every original of this owner's conversations except `live`.
+    /// It has to finish from any thread, so that a store without a runtime of
+    /// its own can wait for it.
+    fn keep<'a>(
+        &'a self,
+        owner: &'a Owner,
+        live: Vec<String>,
+    ) -> BoxFuture<'a, Result<(), StoreError>>;
 }
 /// Keeps new originals until their message is recorded. Without a commit the
 /// store looks for orphans when a session of this owner opens next.

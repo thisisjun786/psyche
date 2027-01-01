@@ -2,6 +2,10 @@
 //! The model proposes who is who, and only `psyche directory` says so.
 mod support;
 
+use psys_outlets::commit::{Claimed, Commit, Committed, Proposal, Step, StepKey};
+use psys_runtime::drive::seat::FileSeat;
+use psys_session_journal::Sessions;
+use psys_types::{At, Json, Owner, SourceRef};
 use serde_json::{Value, json};
 use std::{path::Path, process::Command};
 use support::Gateway;
@@ -86,6 +90,7 @@ fn a_proposed_link_counts_once_the_person_confirms_it() {
     assert_eq!(nia["accounts"], json!(["mail:nia@example.com", "slack:U1"]));
     let found = told(root, "two", &json!({"find":"slack:U1"}));
     assert!(found.contains("mail:nia@example.com"), "{found}");
+    conclude(root);
 
     let crew = directory(root, &["add", "team", "Crew", "slack:T1"]).unwrap();
     assert_eq!(crew[0]["kind"], "team");
@@ -96,9 +101,46 @@ fn a_proposed_link_counts_once_the_person_confirms_it() {
     let niall = ["split", &id, "Niall", "mail:nia@example.com"];
     let niall = directory(root, &niall).unwrap();
     assert_eq!(niall[0]["accounts"], json!(["mail:nia@example.com"]));
+    assert_eq!(niall[0]["withdrawn_conclusions"], 1);
     let names: Vec<_> = directory(root, &["list"]).unwrap();
     let names: Vec<_> = names.iter().map(|e| e["name"].clone()).collect();
     assert_eq!(names, ["Nia", "Crew", "Niall"]);
+}
+
+/// Conclude something from the lookup that told of the link, and from nothing.
+fn conclude(root: &Path) {
+    let owner = Owner::new("psyche", "local", "core").unwrap();
+    let sessions = root.join("home/sessions");
+    let told = Sessions::at(&sessions).told(&owner);
+    let lines: Vec<_> = told.into_keys().collect();
+    assert_eq!(lines.len(), 1, "only the second lookup found an entry");
+    let (id, revision) = (lines[0].clone(), 1);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let seat = FileSeat::open(sessions.join("engines.json")).unwrap();
+        seat.start("completion").await.unwrap();
+        for (key, made_from) in [("told", vec![SourceRef { id, revision }]), ("own", vec![])] {
+            let step = Step {
+                engine: "completion".into(),
+                owner: owner.clone(),
+                key: StepKey(key.into()),
+                basis: vec![],
+                seen: None,
+            };
+            let claimed = seat.claim(step, At(1), 1000, 1).await.unwrap();
+            let Claimed::Yours(claim) = claimed else {
+                panic!("the step is free");
+            };
+            let row = Proposal {
+                kind: "note".into(),
+                at: At(1),
+                body: Json("{}".into()),
+                made_from,
+            };
+            let written = seat.commit(claim, vec![row]).await.unwrap();
+            assert!(matches!(written, Committed::Written(_)));
+        }
+    });
 }
 
 /// A database of its own on the test server.

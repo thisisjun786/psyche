@@ -3,23 +3,23 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 93 items — 대담 필요 1 · 겉핥기 0 · 구현 중 16 · 구현 전 11 · 검증됨 66
+- **Totals:** 93 items — 대담 필요 1 · 겉핥기 0 · 구현 중 17 · 구현 전 8 · 검증됨 68
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 0 | 4 | 6 | 31 | 41 |
-| P1 | 0 | 10 | 3 | 35 | 48 |
+| P0 | 0 | 5 | 4 | 32 | 41 |
+| P1 | 0 | 10 | 2 | 36 | 48 |
 | P2 | 0 | 2 | 2 | 0 | 4 |
 
 ## Status by Milestone
 
 | Milestone | Verified / Total | Remaining | Note |
 | --- | ---: | ---: | --- |
-| 0.0.1 · First release | 64 / 77 | 13 | 프시케가 단독으로 실행되는 첫 버전 |
+| 0.0.1 · First release | 65 / 77 | 12 | 프시케가 단독으로 실행되는 첫 버전 |
 | 0.0.2 · Second release | 0 / 1 | 1 | 여러 서버의 자동 배치와 원격 승인 전달을 잇는 버전 |
-| 0.1.0 · Next | 2 / 11 | 9 | 0.0.1 다음에 나오는 버전 |
+| 0.1.0 · Next | 3 / 11 | 8 | 0.0.1 다음에 나오는 버전 |
 | Later | 0 / 4 | 4 | 하고 싶지만 아직 버전을 정하지 않은 일 |
 | Rolling | 0 / 0 | 0 | 끝나는 시점 없이 계속하는 유지 관리 |
 
@@ -154,16 +154,16 @@
 | `mnemosyne/product-db-schema-extension` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 제품이 소유하는 PostgreSQL 스키마 | LINA가 자기 저장소에서 채널 테이블을 추가한다. 따로 설정하지 않아도 백업과 복원에 함께 들어간다. |
 | `mnemosyne/local-git-forge` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 내장 로컬 중앙 Git 서버 | 에이전트가 인터넷 없이 이슈를 열고 변경을 올리면 기계 검사를 거쳐 바로 합쳐진다. 긴 연구 보고서도 같은 서버에 판본별로 쌓인다. |
 | `mnemosyne/three-engine-projections` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 정본 원장 하나와 세 엔진의 재구축 스키마 | 백업을 복원하면 기억, 승인한 규칙, 기분, 마을이 같은 시점으로 돌아온다. 이미 보낸 약속 보고는 다시 보내지 않는다. |
-| `mnemosyne/restore-safe-delivery` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 복원해도 두 번 보내지 않는 전달 장부 | 어제 백업으로 되돌려도 이미 보낸 아침 보고는 다시 나가지 않는다. 대화와 승인 카드는 그대로 돌아온다. |
+| `mnemosyne/restore-safe-delivery` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 복원해도 두 번 보내지 않는 전달 장부 | 어제 백업으로 되돌려도 이미 보낸 아침 보고는 다시 나가지 않는다. 대화와 승인 카드는 그대로 돌아온다. |
 | `mnemosyne/learning-corpus` | P1 | 대담 완료 | `planned` | 0.0.1 · First release | 학습용 수집 DB (`psyche_corpus`) | 에이전트와 일한 과정과 내 평가가 학습용 DB에 차곡차곡 쌓인다. 수집이 느려지거나 멈춰도 대화는 그대로 이어진다. |
 | `mnemosyne/original-stores` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 원문 DB 세 곳 (`session`·`ingest`·`capture`) | 몇 년 전 대화, 읽어 온 메일, 그날 화면까지 한 데이터베이스에 원문 그대로 남는다. 기억은 언제든 이 원문으로 거슬러 간다. |
-| `mnemosyne/unified-large-files` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 통합 대용량 파일 저장소 | 대화에 올린 영상, 메일 첨부, 화면 캡처, 저장소의 큰 파일이 모두 한 곳에 한 벌만 쌓인다. 로컬에서 쓰다가 S3로 옮겨도 그대로 열린다. |
+| `mnemosyne/unified-large-files` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 통합 대용량 파일 저장소 | 대화에 올린 영상, 메일 첨부, 화면 캡처, 저장소의 큰 파일이 모두 한 곳에 한 벌만 쌓인다. 로컬에서 쓰다가 S3로 옮겨도 그대로 열린다. |
 
 ### 테미스 (Themis (Gaia · L2 Method)) — `module`
 
 일하는 방법을 담는 모듈(옛 이름 라르낙스). 스킬·작업 키트·시나리오를 검증한 판본으로 고정해 준다. 기본은 비어 있고 단계 실행과 목표 완료는 맡지 않는다
 
-- **Live paths:** `crates/method/`
+- **Live paths:** `crates/method/`, `crates/packs/psys-pack-coding/`, `crates/packs/psys-pack-general/`
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -173,7 +173,7 @@
 | `larnax/skipped-step` | P1 | 대담 완료 | `in_progress` | 0.1.0 · Next | 건너뛴 단계를 숨기지 않기 | 검수 단계를 건너뛴 보고서가 오면 무엇을 왜 건너뛰었는지 먼저 보이고, 꼭 필요한 단계면 수락되지 않는다. |
 | `larnax/handed-output` | P1 | 대담 완료 | `in_progress` | 0.1.0 · Next | 다음 단계가 받을 결과물의 형식 | 조사 단계가 넘긴 표에 출처 칸이 비어 있으면 글쓰기 단계가 시작되기 전에 어느 칸인지 알려 준다. |
 | `larnax/scenario-studio` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | 코드 없이 만드는 시나리오 스튜디오 | "매주 금요일 거래처 메일을 정리해 나에게 보내 줘"를 대화로 만들고, 시험해 본 뒤 켜고 끈다. |
-| `larnax/official-packs` | P1 | 대담 완료 | `planned` | 0.1.0 · Next | 골라 넣는 공식 팩 | 코딩 제품은 코딩 팩만, 생활 비서는 일반 팩만 넣는다. 아무것도 넣지 않으면 방법은 비어 있다. |
+| `larnax/official-packs` | P1 | 대담 완료 | `verified` | 0.1.0 · Next | 골라 넣는 공식 팩 | 코딩 제품은 코딩 팩만, 생활 비서는 일반 팩만 넣는다. 아무것도 넣지 않으면 방법은 비어 있다. |
 
 ### 레아 (Rhea (Gaia · Models)) — `module`
 

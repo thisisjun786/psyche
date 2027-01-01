@@ -9,7 +9,10 @@ use crate::{
     journals::{Copying, Editing, Edition},
     sessions::{Temporary, decode, owner_id},
 };
-use psys_outlets::{BoxFuture, Store, store::StoreError};
+use psys_outlets::{
+    BoxFuture, Store,
+    store::{Library, StoreError},
+};
 use psys_types::{Json, Owner, SessionKey};
 use std::{
     collections::HashMap,
@@ -162,7 +165,11 @@ impl Journals for Folder {
         sync_parent(&path)
     }
 
-    fn create(&self, key: &SessionKey) -> io::Result<SessionStore> {
+    fn create(
+        &self,
+        key: &SessionKey,
+        library: Option<&Arc<dyn Library>>,
+    ) -> io::Result<SessionStore> {
         let path = self.path(key);
         let dir = self.root.join(owner_id(&key.owner));
         let mut folders = fs::DirBuilder::new();
@@ -176,13 +183,17 @@ impl Journals for Folder {
         folders.create(&dir)?;
         sync_parent(&dir)?;
         let store = FileStore::options(&path, true, true)?;
-        Ok(self.keep(key, store.in_directory(key, guard)))
+        Ok(self.keep(key, store.in_directory(library, key, guard)))
     }
 
-    fn resume(&self, key: &SessionKey) -> io::Result<SessionStore> {
+    fn resume(
+        &self,
+        key: &SessionKey,
+        library: Option<&Arc<dyn Library>>,
+    ) -> io::Result<SessionStore> {
         let guard = self.writing()?;
         let store = FileStore::options(&self.path(key), false, false)?;
-        Ok(self.keep(key, store.in_directory(key, guard)))
+        Ok(self.keep(key, store.in_directory(library, key, guard)))
     }
 
     fn held(&self, key: &SessionKey) -> io::Result<bool> {

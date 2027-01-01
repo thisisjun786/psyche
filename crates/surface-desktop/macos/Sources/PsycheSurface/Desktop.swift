@@ -132,13 +132,7 @@ actor Desktop {
             let frame = try window.frame()
             look.view = frame.map { RawView(width: $0.width, height: $0.height) }
             if picture {
-                if let frame {
-                    await take(into: &look) { [title = look.title, pid = window.pid] in
-                        try await Picture.window(pid: pid, title: title, frame: frame)
-                    }
-                } else {
-                    look.unread.append("a picture of a window without a place")
-                }
+                await take(into: &look) { try await shoot(window) }
             }
         } else {
             let all = try windows()
@@ -166,13 +160,30 @@ actor Desktop {
     }
 
     /// A picture that cannot be had is named and spoils nothing else.
-    private func take(into look: inout RawLook, _ shoot: @Sendable () async throws -> Data) async {
+    private func take(into look: inout RawLook, _ shoot: () async throws -> Data) async {
         do {
             look.picture = try outbox.put(try await shoot()).path
         } catch Fail.unsupported(let what), Fail.refused(let what) {
             look.unread.append(what)
         } catch {
             look.unread.append("a picture: \(error.localizedDescription)")
+        }
+    }
+
+    /// A window that has just opened is told before it is in view, and it may
+    /// still change its size.
+    private func shoot(_ window: Node) async throws -> Data {
+        let end = ContinuousClock.now + .seconds(2)
+        while true {
+            guard let frame = try window.frame() else {
+                throw Fail.unsupported("a picture of a window without a place")
+            }
+            let title = try window.text("AXTitle") ?? ""
+            if let picture = try await Picture.window(pid: window.pid, title: title, frame: frame) { return picture }
+            guard try !window.truth("AXMinimized"), ContinuousClock.now < end else {
+                throw Fail.unsupported("a picture of a window that is not in view")
+            }
+            try await Task.sleep(for: .milliseconds(50))
         }
     }
 

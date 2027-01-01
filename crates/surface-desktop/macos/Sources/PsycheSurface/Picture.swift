@@ -6,8 +6,8 @@ import ImageIO
 import UniformTypeIdentifiers
 
 enum Picture {
-    /// A window by itself, even where others cover it.
-    static func window(pid: pid_t, title: String, frame: CGRect) async throws -> Data {
+    /// A window by itself, even where others cover it. `nil` when none is in view there.
+    static func window(pid: pid_t, title: String, frame: CGRect) async throws -> Data? {
         let alike = try await content().windows.filter { window in
             window.owningApplication?.processID == pid && abs(window.frame.minX - frame.minX) < 2
                 && abs(window.frame.minY - frame.minY) < 2 && abs(window.frame.width - frame.width) < 2
@@ -15,7 +15,7 @@ enum Picture {
         }
         let named = alike.filter { ($0.title ?? "") == title }
         let fitting = named.isEmpty ? alike : named
-        guard let window = fitting.first else { throw Fail.unsupported("a picture of a window that is not in view") }
+        guard let window = fitting.first else { return nil }
         // Nothing public tells them apart, and a wrong picture is worse than none.
         guard fitting.count == 1 else {
             throw Fail.unsupported("a picture of one of two windows with the same title and place")

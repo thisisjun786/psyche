@@ -307,7 +307,7 @@ async fn the_pass_and_the_local_model_order_the_same_memories() {
     let offline = bench.run(Some(&*away), true).await;
     report(
         "the pass without a network, then the local model",
-        &cases,
+        cases,
         &offline,
     );
     for (offline, alone) in offline.iter().zip(&alone) {

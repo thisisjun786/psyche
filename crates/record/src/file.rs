@@ -319,6 +319,14 @@ pub(super) fn snapshot(path: &Path, key: &SessionKey) -> Result<Vec<Json>, Store
     Ok(scan(file.take(len), key, None, None)?.0)
 }
 
+/// The first journal line, without reading past the batch that holds it.
+pub(super) fn first_line(path: &Path, key: &SessionKey) -> Result<Option<Json>, StoreError> {
+    let mut batch = Vec::new();
+    let mut reader = BufReader::new(File::open(path).map_err(unsure)?);
+    reader.read_until(b'\n', &mut batch).map_err(unsure)?;
+    Ok(scan(&batch[..], key, None, None)?.0.into_iter().next())
+}
+
 fn scan(
     input: impl Read,
     key: &SessionKey,
@@ -432,7 +440,11 @@ impl Journal {
     }
 }
 
-fn encode_batch(key: &SessionKey, after: u64, lines: &[Json]) -> Result<Vec<u8>, StoreError> {
+pub(super) fn encode_batch(
+    key: &SessionKey,
+    after: u64,
+    lines: &[Json],
+) -> Result<Vec<u8>, StoreError> {
     // One physical line commits the whole batch. Escaped strings preserve
     // every input byte, even line breaks between JSON tokens.
     let batch = json!({

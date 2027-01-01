@@ -2,7 +2,10 @@
 //! The Claude subscription connection against a scripted client. Nothing here
 //! signs in, reads a credential or reaches a provider.
 #![cfg(unix)]
+#[allow(dead_code)]
+mod ahead;
 
+use ahead::{RESET, date};
 use psys_model::{Clock, Gateway, Provider, SignIn, Subscription, subscription_diagnostic};
 use psys_outlets::{
     Cancel,
@@ -21,8 +24,6 @@ use std::{
 };
 
 const MODEL: &str = "claude-opus-5-6";
-/// 2100-01-01 in seconds.
-const FUTURE: u64 = 4_102_444_800;
 
 struct Still;
 impl Clock for Still {
@@ -167,7 +168,7 @@ fn calls(ids: &[(&str, &str)]) -> Value {
 }
 
 fn limited(extra: Value) -> Value {
-    let mut info = json!({"status":"rejected","resetsAt":FUTURE,"rateLimitType":"five_hour",
+    let mut info = json!({"status":"rejected","resetsAt":*RESET,"rateLimitType":"five_hour",
         "overageStatus":"rejected","isUsingOverage":false});
     for (key, value) in extra.as_object().unwrap() {
         info[key] = value.clone();
@@ -405,7 +406,7 @@ async fn a_reached_limit_moves_to_the_next_sign_in_and_then_stops() {
     };
     let stop = subscription_diagnostic(reason).unwrap();
     assert!(stop.text.contains("limit"));
-    assert_eq!(stop.resumes, Some(At(FUTURE * 1000)));
+    assert_eq!(stop.resumes, Some(At(*RESET * 1000)));
     assert!(!reason.contains("label") && !reason.contains("example"));
     // Nothing more is sent, by this process or by the next one.
     let sent = fixture.log("request").len();
@@ -466,7 +467,7 @@ async fn extra_usage_is_never_continued() {
                 text("One")
             };
             first["limits"] = report.clone();
-            first["limits"]["resetsAt"] = json!(FUTURE);
+            first["limits"]["resetsAt"] = json!(*RESET);
             let fixture = Fixture::new(json!({
                 "first": {"replies": [first, text("Two")]},
                 "second": {"replies": [text("Two")]}
@@ -512,8 +513,8 @@ async fn a_limit_on_one_model_family_leaves_the_others_open() {
 #[tokio::test]
 async fn a_new_session_goes_to_the_account_with_the_most_room() {
     let usage = |short: f64, week: f64| {
-        json!({"five_hour":{"utilization":short,"resets_at":"2100-01-01T00:00:00.12+00:00"},
-            "seven_day":{"utilization":week,"resets_at":"2100-01-02T00:00:00+00:00"},
+        json!({"five_hour":{"utilization":short,"resets_at":format!("{}T00:00:00.12+00:00", date(*RESET))},
+            "seven_day":{"utilization":week,"resets_at":format!("{}T00:00:00+00:00", date(*RESET + 86400))},
             "seven_day_opus":null,"extra_usage":{"is_enabled":true}})
     };
     let fixture = Fixture::new(json!({

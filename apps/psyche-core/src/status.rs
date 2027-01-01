@@ -118,7 +118,7 @@ impl Sources {
 
     /// The conversation itself, which is running while it asks.
     fn session(&self) -> Value {
-        let items = self.db.entries(&self.key).map(|entries| entries.items);
+        let items = self.db.current(&self.key).map(|entries| entries.items);
         let items = items.unwrap_or_default();
         let now = crate::live::recorded(&items);
         let mut tally = Tally::default();

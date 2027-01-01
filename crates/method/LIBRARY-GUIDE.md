@@ -211,7 +211,7 @@ In Scenario Studio, natural language, the app, and the SDK address the same defi
 |---|---|---|
 | Timetable only | Scheduled trains for the route, date, and time window, and the timetable's effective dates | Seats, fares, and actual service remain unverified. |
 | Link to the official booking page | The selected train and fields the user must enter again | Opening the page proves only the handoff. Returning leaves the booking unverified. |
-| Verified booking integration only | Check the train, passenger count, adjacent seats, fare, and payment deadline. | After the core obtains required approval, verify acceptance. Payment and ticket issuance each need separate evidence. |
+| Verified booking integration only | Check the train, passenger count, adjacent seats, fare, and payment deadline. | After any approval the product requires, verify acceptance. Payment and ticket issuance each need separate evidence. |
 
 If the train, seats, or price change while approval is pending, show the new terms and obtain approval again. If the response is lost, check the record for that request first. When the user requires adjacent seats, two separate tickets alone cannot prove completion.
 
@@ -221,7 +221,7 @@ If minutes exist, check the source and meeting date. Separate personal assignmen
 
 ### Card 4 · Prepare exhibition materials
 
-Check the narration, video, captions, and screening requirements for this exhibition. Separate what to preserve from what to change. After a correction, rebuild only the results that used the affected version. Check the file list, versions, playback, and audio sync in the final folder. The card ends with a package ready for review. "For publication" describes format and purpose. Publishing requires a separate request and approval.
+Check the narration, video, captions, and screening requirements for this exhibition. Separate what to preserve from what to change. After a correction, rebuild only the results that used the affected version. Check the file list, versions, playback, and audio sync in the final folder. The card ends with a package ready for review. "For publication" describes format and purpose. Publishing is a separate request.
 
 ## Keep a run record that survives corrections and interruptions
 
@@ -247,7 +247,7 @@ Before delivering requested work, account for unanswered questions and remove an
 
 ### Put controls in the core
 
-The core decides permissions, prevents duplicate actions, and verifies results. Direct billed spending, delivery to other people or public channels, and actions a backup cannot undo require owner approval. Immediately before execution, match the action to the explicit response on its approval card. A budget the owner approved covers metered use only within its limit. Purchases and subscriptions require separate approval. Delegated work inherits no wider scope. Stored replies and new scenarios cannot exempt an action. The one exception is a regular delivery or promised report whose recipients and content the owner [agreed to beforehand](README.md#scenario-studio).
+The core decides permissions, prevents duplicate actions, and verifies results. Psyche asks before destroying a whole system and before the outward actions the product names for approval, and adds no approval or spending limit of its own ([0010](../../docs/decisions/0010-protect-the-act-not-the-tool.md)). Where the product asks, match the action to the explicit response on its approval card immediately before execution. Where the product sets a budget, metered use stays within it. Delegated work inherits no wider scope. Stored replies and new scenarios cannot exempt an action from a gate the product switched on. The one exception is a regular delivery or promised report whose recipients and content the owner [agreed to beforehand](README.md#scenario-studio).
 
 Define approval policy once in the host and refer to it across playbooks.
 

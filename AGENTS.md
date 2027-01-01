@@ -116,6 +116,8 @@ The [workflow](.github/workflows/ci.yml) gives the full Checks and Toolbox comma
 - Use the narrowest protection that covers the harm. Never refuse startup, ban a folder, disable all tools
   or block a whole tool when one path, call or value can be protected.
 - Automatic runtime masking is off by default. Only the owner brings back a rule.
+- Add no default spending, token, call or daily limit, subscription cutoff, model-option refusal or arbitrary time or count limit.
+  Keep receipts and the guard against endless consecutive failures. A product switches on the gates it wants ([0010](docs/decisions/0010-protect-the-act-not-the-tool.md#no-built-in-limits-on-spending-options-or-time)).
 - The floor is three items: stop and no automatic repeat of an external act with an unknown outcome, confirmation for
   wiping a whole system and for outward acts a product names, and other people's data kept apart.
 - Add no security, privacy, ethics, terms, expiry, cascading deletion or "non-sensitive only" condition to a

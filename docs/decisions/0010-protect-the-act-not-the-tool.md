@@ -1,6 +1,6 @@
 # 0010. Protect the one harmful act, and leave the tool and ordinary work alone
 
-**Accepted, partly built** · 2026-12-30, extended 2027-01-01 · [Decision index](README.md) · Extends [0002](0002-approve-the-exact-act.md), [0004](0004-check-before-retry.md) and [0006](0006-lina-is-built-on-psyche.md)
+**Accepted, partly built** · 2026-12-30, extended 2027-01-01 and 2027-01-02 · [Decision index](README.md) · Extends [0002](0002-approve-the-exact-act.md), [0004](0004-check-before-retry.md) and [0006](0006-lina-is-built-on-psyche.md)
 
 ## The choice
 
@@ -18,11 +18,26 @@ Only an explicit decision by the owner extends this list. That includes bringing
 
 **Automatic runtime masking is off by default.** Text, code and tool arguments pass through unchanged, and no call is refused because of what a masking rule found in it. This holds until the owner names the exact narrow rules to bring back. Two ordinary habits stay: a child shell does not inherit Psyche's internal environment variables, and secrets are not committed to git.
 
-**Psyche Core's coding preset is open first.** Starting it is the owner's standing decision for coding work. Edits, `/tmp`, web and command-line lookups, subagents, `git push` and deploys run without a prompt. The owner can add gates.
+**Every preset is open first.** Coding, companion, product, external MCP and T3 sessions all start without an approval gate. Starting one is the owner's standing decision for its work. Edits, `/tmp`, web and command-line lookups, subagents, `git push` and deploys run without a prompt. Beyond the floor, only a gate that the product has switched on asks.
+
+### No built-in limits on spending, options or time
+
+Psyche's defaults refuse, delay or stop nothing because of:
+
+- **money or volume:** a spending cap, a daily limit on tokens or calls, or a share of a budget kept for one kind of work
+- **a subscription:** a cutoff at 98% of an allowance, or a refusal of paid extra usage, metered billing, `[1m]` models or fast mode
+- **a model option:** an effort or setting that a capability table calls unsupported or untested. The choice is sent unchanged, and the provider answers for itself
+- **an arbitrary rule:** a fixed lifetime, a count of calls or skills, a block on local web addresses, or a word list that keeps a sentence out of daily life
+
+Two things stay, and neither is a gate. **Receipts** (`model_calls`) record what every call used, including failed and cancelled ones. **A guard in memory** ends an endless loop of consecutive failures. It counts failures in a row, never money or use.
+
+A real limit is still respected. When a provider refuses a call, Psyche says so or moves to the next account that the owner set up. A product such as LINA chooses in its own settings which of these limits it wants.
+
+**A restore keeps approvals as they were.** The ledger of deliveries, which a restore never winds back, already prevents a second send ([0013](0013-twelve-modules-three-axes-four-layers.md#a-restore-never-sends-twice)). So a restore neither withdraws an approval nor holds work until somebody confirms it again. An attempt that the ledger lists as uncertain is still checked first ([0004](0004-check-before-retry.md)).
 
 ### Psyche is open, and a product sets what it needs
 
-Psyche is an engine. It brings **an open default preset**, which is the three items above and nothing more, and **a thin layer of settings** that makes the preset concrete: which outward acts ask first, which folders or sites are left out, which masking rule is on.
+Psyche is an engine. It brings **an open default preset**, which is the three items above and nothing more, and **a thin layer of settings** that makes the preset concrete: which outward acts ask first, which spending or time limits apply, which folders or sites are left out, which masking rule is on.
 
 A product changes only the settings it needs, and they hold for that product. They never tighten Psyche's default. LINA may ask before every message it sends, and a coding agent on the same engines is not asked.
 
@@ -51,6 +66,8 @@ The safety rules in [0006](0006-lina-is-built-on-psyche.md) are how the core kee
 
 **Let each agent add the care it thinks is right.** Every single addition sounds reasonable. Together they turned a memory into a store that forgets and a tool into a form to fill in, and no one had decided that.
 
+**Keep generous default limits on spending.** A high cap looks harmless until it stops a night of work that the owner wanted and had paid for. Only the product knows what its work is worth.
+
 **Ship with no floor.** An erased home folder or a second payment cannot be taken back.
 
 ## Consequences
@@ -59,10 +76,12 @@ Some harmful commands outside the floor will run. Command readers prevent accide
 
 With masking off, a secret that enters a conversation, a file the agent reads or a tool result reaches the model provider and the session journal as written. The person decides what to show the agent until a rule returns.
 
+With no built-in spending limit, paid usage can grow until the provider or the product stops it. The receipts show it, and a product that wants a cap switches one on.
+
 A gate that the owner asks for comes with a test for the harm and a test for the ordinary work it must not touch.
 
 A review finding is declined unless a realistic input breaks one of the three items or the change has an ordinary bug. The reply reads `Declined: <reason>` and names the ordinary use a fix would harm. The [coding ergonomics samples](../../contracts/ergonomics/README.md) hold this in CI: a change that blocks or alters ordinary work fails there.
 
 Parts of today's code are stricter than this record. The design map lists what has to be relaxed.
 
-A later change must not add to the floor without the owner, must not move one product's stricter rule into a shared default, and must not bring back a constraint that the owner has removed.
+A later change must not add to the floor without the owner, must not move one product's stricter rule or limit into a shared default, and must not bring back a constraint that the owner has removed.

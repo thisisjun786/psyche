@@ -164,7 +164,7 @@ async fn a_delegated_task_is_not_something_the_person_said() {
     assert_eq!(db.ended(&key().owner).await.unwrap(), before);
 }
 
-async fn greeting(db: &Sessions) -> Session<FileStore> {
+async fn greeting(db: &Sessions) -> Session<SessionStore> {
     let gate = Gate::new(Box::new(Deny));
     let mut s = Session::open(key(), RunId(1), &gate, db.create(&key()).unwrap())
         .await

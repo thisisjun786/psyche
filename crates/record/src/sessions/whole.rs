@@ -265,6 +265,8 @@ impl Sessions {
         if !withdrawn.is_empty() {
             redact_pending_handoffs(&mut items, &mut withdrawn);
         }
+        // A plain deletion reaches no handoff.
+        withdrawn.append(&mut super::clear::hide(&mut items));
         Ok(RebuildView {
             key: key.clone(),
             through: journal.offsets.len(),

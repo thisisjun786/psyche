@@ -536,9 +536,11 @@ file the agent reads or command output reaches the model and the journal.
 
 ### Engine storage
 
-The file seat is the default. To use PostgreSQL, set `PSYCHE_SEAT_POSTGRES`
-in the process environment and choose a fresh sessions folder. The value is
-one of two things, and neither replaces the other when it fails:
+PostgreSQL keeps the conversations, the engine records and the search index of a
+folder in one database. Set `PSYCHE_SEAT_POSTGRES` in the process environment.
+Without it, Psyche runs in its light mode: conversations are JSON Lines files and
+engine records one file, and nothing has to be installed. The value is one of
+two things, and neither replaces the other when it fails:
 
 - `managed` selects a server that Psyche creates and runs itself, with its
   data in `PSYCHE_HOME/postgres`. Unpack the
@@ -571,6 +573,11 @@ Psyche stops before sending a request whose sources it cannot check.
 
 Psyche does not mask the setting or its password if they appear in a message
 or tool result. Local socket authentication without a password avoids that.
+
+Conversations that earlier versions kept as files beside such a database move into
+it the first time the folder opens. Each file stays with the ending `.imported`.
+Attached files always stay in the sessions folder. Jobs of a T3 worker keep
+their journals as files in its own state folder.
 
 Keep `engines.postgres` with the sessions folder when moving or restoring
 it. A copied folder shares the same memory. Use only one copy.
@@ -1041,6 +1048,29 @@ emptied as a whole, and so are the words the model searched for.
 
 A conversation opened before this tool existed keeps the tools it has. A product
 that names its own `tools` has it only if it includes `look_back`.
+
+### Deleting messages
+
+Say what should go in your own words, such as "drop what I said about the
+audition". The model finds the messages with `delete_messages`, in this and earlier
+conversations, decides which belong to the request and deletes them for good. It
+needs no approval. The text and files leave every fork and every search result
+that quoted them. The order of the conversation stays, with a mark where the
+words were. Memory stops quoting a deleted line at once. A memory or summary in
+other words can remain, and so can an old backup.
+
+"Forget message N" and the exact requests under
+[What withdrawal covers](#what-withdrawal-covers) still work, and go further.
+
+### Who is who
+
+`psyche directory` keeps which accounts belong to one person, team, organization
+or other group, such as `slack:U1` and `mail:nia@example.com`. The model
+can look them up and propose a link with its reason. Nothing is linked until you
+run `psyche directory confirm N`. Names that look alike never link by themselves.
+`psyche directory split N NAME ACCOUNT...` takes two apart again and withdraws what
+was concluded from the link. The entries are records of the engine storage, so
+a backup holds them and rebuilding the memory views leaves them as they are.
 
 ### Programs that call tools
 
@@ -1813,13 +1843,8 @@ by existing rules and cannot change them.
 
 ### When an answer claims a removal
 
-A model cannot remove a message or change a rule. Core reads each answer of the
-conversation and replaces an English or Korean sentence that claims otherwise
-with a `[Core check]` note. The note says what is withdrawn and what is left
-out. After a request to forget, Core checks each sentence before showing it. At
-other times the text streams at once and a correction follows. Sentences about
-ordinary work, such as a removed import, stay as written. An unusual
-wording can escape this check. Only a `forgotten` receipt confirms a removal.
+Core shows an answer as the model wrote it. The result of `delete_messages` names
+what was deleted, and a `forgotten` receipt confirms a withdrawal.
 
 ### When the PostgreSQL store is unavailable
 
@@ -1860,7 +1885,8 @@ without backups, when a conversation opens.
 
 Core captures the default `PSYCHE_HOME/sessions` directory together with
 the PostgreSQL seat, registered tables, published Git repositories and large
-files. It includes journals, titles, the seat binding, do-not-keep rules
+files. It includes the conversations with their titles, which are part of the
+database snapshot, attached files, the seat binding, do-not-keep rules
 and each session's model usage ledger. The restored budget retains spending
 at the snapshot and blocks background calls with an unresolved admission.
 It skips private Git drafts, gateway settings and unrelated files. A busy
@@ -1925,8 +1951,8 @@ and Git. The commands never copy the environment or the settings file.
    force a new set. Rotation checks every set before pruning.
 3. Run `psyche backup list` for IDs in time order. An ID is `set-` followed
    by the capture time in Unix nanoseconds. Select a set and run
-   `psyche verify SET`. Recovery selects a whole snapshot, with every
-   subsequent withdrawal applied. Verification and retention use each set’s
+   `psyche verify SET`. Recovery selects a whole snapshot. Later withdrawals are
+   applied to engine records, and conversations return as they were. Verification and retention use each set’s
    sealed inventory. Keep the corresponding product schema and ordered table
    registration for restoring sets captured before a schema change.
 4. Stop other clients. Set `PSYCHE_TARGET_POSTGRES` to an empty local

@@ -32,10 +32,11 @@ async fn old_snapshot_cannot_revive_a_withdrawn_message() {
         source.index(live.approved()).await;
         source.check(true, &world).await;
 
-        // The CLI journal is outside the PostgreSQL archive. Pair the archive
-        // with the exact same pre-withdrawal files, including the seat binding.
+        // The conversation is in the archive. Pair it with the files beside it,
+        // which include the binding of the seat.
         let restored = Core::new(root.join("restored"), &target.url, root, &log);
         live.snapshot_into(&restored);
+        let before = live.entries("source");
         let archive = root.join("archive");
         let files = LargeFiles::built_in(root.join("files"));
         plan.capture(&mut source.db, &files, &archive, &log)
@@ -65,6 +66,7 @@ async fn old_snapshot_cannot_revive_a_withdrawn_message() {
             .unwrap();
         live.forget(seq);
         live.reopen(seq);
+        source.check_conversations().await;
         source.check(false, &world).await;
         source.check_archive_rows().await;
         source.reject_late_copy().await;
@@ -79,7 +81,11 @@ async fn old_snapshot_cannot_revive_a_withdrawn_message() {
         plan.protect_copies(&mut target.db).await.unwrap();
         target.reject_late_copy().await;
         log.confirm(review).unwrap();
+        // The conversation came back as it was. The ledger still knows what was
+        // withdrawn, and the next opening applies it.
+        assert_eq!(restored.entries("source"), before);
         restored.reopen(seq);
+        target.check_conversations().await;
     })
     .await;
 }

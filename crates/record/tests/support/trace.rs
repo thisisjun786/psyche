@@ -245,7 +245,7 @@ fn reply(blocks: Vec<Block>, end: Stop) -> Entry {
     }
 }
 
-async fn call(s: &mut Session<FileStore>, value: &str) -> Item {
+async fn call(s: &mut Session<SessionStore>, value: &str) -> Item {
     s.record(reply(
         vec![Block::Call {
             id: "call".into(),

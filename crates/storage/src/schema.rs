@@ -27,6 +27,13 @@ pub(crate) const BACKEND: [&str; 2] = [
     include_str!("../migrations/backend/002.sql"),
 ];
 
+/// The conversations. Append only. They have a history of their own, because an
+/// installation keeps them here or as files.
+pub(crate) const SESSION: [&str; 1] = [include_str!("../migrations/session/001.sql")];
+
+/// Held while the tables of conversations are installed, and by an upgrade that found none.
+pub(crate) const SESSION_LOCK: &str = "SELECT pg_advisory_xact_lock(1886615909, 1936028526)";
+
 /// Who holds which large file. Append only.
 pub(crate) const FILES: [&str; 1] = [include_str!("../migrations/files/001.sql")];
 
@@ -68,6 +75,8 @@ pub enum Error {
     Fleet,
     #[error("the PostgreSQL backend schema is newer than this version or incomplete")]
     Backend,
+    #[error("the PostgreSQL session schema is newer than this version or incomplete")]
+    Session,
     #[error("the PostgreSQL records of large files are newer than this version or incomplete")]
     Files,
     #[error("the PostgreSQL capture schema is newer than this version or incomplete")]
@@ -143,6 +152,22 @@ pub async fn install_backend(tx: &Transaction<'_>) -> Result<(), Error> {
     .await?;
     let current = upgrade(tx, "psyche_backend", &BACKEND).await?;
     current.then_some(()).ok_or(Error::Backend)
+}
+
+/// Bring the tables of the conversations up to this version. Concurrent callers
+/// wait for each other. Nothing changes until the caller commits.
+///
+/// # Errors
+/// Fails if a newer version made the tables or PostgreSQL refuses.
+pub async fn install_session(tx: &Transaction<'_>) -> Result<(), Error> {
+    tx.batch_execute(SESSION_LOCK).await?;
+    tx.batch_execute(
+        "CREATE SCHEMA IF NOT EXISTS psyche_session;
+         CREATE TABLE IF NOT EXISTS psyche_session.migrations (version integer PRIMARY KEY)",
+    )
+    .await?;
+    let current = upgrade(tx, "psyche_session", &SESSION).await?;
+    current.then_some(()).ok_or(Error::Session)
 }
 
 /// Bring the records of large files up to this version. Concurrent callers wait

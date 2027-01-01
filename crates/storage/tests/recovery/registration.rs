@@ -8,6 +8,7 @@ async fn install(db: &mut Client) {
     let tx = db.transaction().await.unwrap();
     schema::install_backend(&tx).await.unwrap();
     schema::install_files(&tx).await.unwrap();
+    schema::install_session(&tx).await.unwrap();
     tx.commit().await.unwrap();
 }
 
@@ -18,7 +19,7 @@ async fn refused(db: &mut Client, why: &str) {
 
 #[tokio::test]
 async fn a_table_of_a_later_version_stops_every_backup() {
-    for store in ["psyche_backend", "psyche_files"] {
+    for store in ["psyche_backend", "psyche_files", "psyche_session"] {
         databases(move |mut db, mut target, dir| async move {
             let (log, files, _) = seed(&mut db, &dir).await;
             install(&mut db).await;

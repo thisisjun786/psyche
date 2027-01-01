@@ -296,7 +296,7 @@ pub(crate) fn answered_in(
 }
 
 /// The same for an answer that waits a moment, such as for engine storage.
-pub(crate) fn answered_later(
+pub fn answered_later(
     tools: Arc<dyn Tools>,
     name: &'static str,
     answer: impl Fn(&Call) -> BoxFuture<'static, ActResult> + Send + Sync + 'static,

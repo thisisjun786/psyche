@@ -44,6 +44,9 @@ const BACKEND_LOCAL: [&str; 3] = [
     "psyche_backend.access",
     postgres::RESTORED,
 ];
+/// The conversations of an installation that keeps them in PostgreSQL. They come
+/// back as they were: nothing derived can rebuild them.
+const SESSIONS: [&str; 2] = ["psyche_session.sessions", "psyche_session.lines"];
 /// What the Git server adds to the repositories, in foreign-key order. A backup
 /// has these once the server was opened, and an older one has none.
 const FORGE: [&str; 7] = [
@@ -86,7 +89,14 @@ struct Optional {
     role: Option<Role>,
 }
 
-const OPTIONAL: [Optional; 3] = [
+const OPTIONAL: [Optional; 4] = [
+    Optional {
+        tables: &SESSIONS,
+        local: &["psyche_session.migrations"],
+        versions: crate::schema::SESSION.len(),
+        lock: crate::schema::SESSION_LOCK,
+        role: None,
+    },
     Optional {
         tables: &[FILES],
         local: &["psyche_files.migrations"],

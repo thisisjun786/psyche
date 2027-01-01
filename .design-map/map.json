@@ -120,6 +120,7 @@
       "live_paths": [
         "crates/storage/",
         "crates/seat-pg/",
+        "crates/session-journal-pg/",
         "crates/recall-pg/",
         "crates/capture-pg/",
         "crates/ingest-pg/"
@@ -4919,7 +4920,7 @@
         "유일한 원본을 뷰 스키마에만 적어 복원하며 다시 만들 때 사라지는 구현",
         "스키마만 만들고 실제 대화·수집·캡처가 쓰고 읽는 길을 잇지 않는 구현"
       ],
-      "current_gap": "`psyche_capture`와 `psyche_ingest`는 백업과 복원까지 된다. 코어는 둘 다 아직 열지 않는다. 세션 원문은 `crates/record/`의 파일에 있고 `psyche_session`은 없다.",
+      "current_gap": "`psyche_session`·`psyche_capture`·`psyche_ingest`는 쓰기·읽기·백업·복원까지 되고 `directory`는 원장에 남는다. 코어는 캡처와 수집을 아직 열지 않는다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -4936,6 +4937,8 @@
         "crates/storage/",
         "crates/seat-pg/",
         "crates/record/",
+        "crates/session-journal-pg/",
+        "crates/cognition/src/mind/directory.rs",
         "crates/capture/",
         "crates/capture-pg/",
         "apps/psyche-core/",

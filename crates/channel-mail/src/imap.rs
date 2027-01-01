@@ -149,7 +149,7 @@ impl Session {
             let Some(length) = length else {
                 return Ok(whole);
             };
-            if length + whole.len() > LONGEST {
+            if length.saturating_add(whole.len()) > LONGEST {
                 return Err("the mail server sent too much".into());
             }
             let mut bytes = vec![0; length];
@@ -244,6 +244,18 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_absurd_length_is_an_error() {
+        let (near, mut far) = tokio::io::duplex(256);
+        let mut session = Session {
+            stream: BufReader::new(Box::new(near)),
+            tags: 0,
+        };
+        let line = format!("* LIST (\\Sent) \"/\" {{{}}}\r\n", usize::MAX);
+        far.write_all(line.as_bytes()).await.unwrap();
+        assert!(session.line().await.unwrap_err().contains("too much"));
+    }
 
     #[test]
     fn both_kinds_of_search_answers_are_read() {

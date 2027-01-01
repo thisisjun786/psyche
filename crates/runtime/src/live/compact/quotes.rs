@@ -40,6 +40,8 @@ struct Turn {
     text: String,
     /// Everything that went into it.
     from: Vec<SourceRef>,
+    /// Who wrote it, in a chat of several people.
+    speaker: Option<String>,
 }
 
 /// Scores on their way.
@@ -137,9 +139,10 @@ impl Scored {
 }
 
 fn quotation(turn: &Turn) -> Note {
-    let who = match turn.role {
-        Role::User => "The person wrote earlier, word for word:",
-        Role::Assistant => "You wrote earlier, word for word:",
+    let who = match (turn.role, &turn.speaker) {
+        (Role::User, Some(name)) => format!("{name} wrote earlier, word for word:"),
+        (Role::User, None) => "The person wrote earlier, word for word:".into(),
+        (Role::Assistant, _) => "You wrote earlier, word for word:".to_owned(),
     };
     Note {
         text: format!("{who}\n{}", turn.text),
@@ -154,7 +157,7 @@ fn turns(items: &[Item], cut: u64, source: &dyn Fn(&Item, usize) -> SourceRef) -
     let words: HashMap<_, _> = items
         .iter()
         .filter_map(|item| match &item.event {
-            Entry::Words(message) => Some((message.id, (item, &message.text))),
+            Entry::Words(message) => Some((message.id, (item, message))),
             _ => None,
         })
         .collect();
@@ -172,7 +175,7 @@ fn turns(items: &[Item], cut: u64, source: &dyn Fn(&Item, usize) -> SourceRef) -
     for item in items.iter().take_while(|item| item.seq <= cut) {
         match &item.event {
             Entry::Placed(id) => {
-                let Some((item, text)) = words.get(id) else {
+                let Some((item, message)) = words.get(id) else {
                     continue;
                 };
                 if std::mem::take(&mut answered) {
@@ -181,7 +184,17 @@ fn turns(items: &[Item], cut: u64, source: &dyn Fn(&Item, usize) -> SourceRef) -
                 let from = source(item, 0);
                 read.insert(from.clone());
                 if !gone.contains(&from) {
-                    passages((item.seq, 0), Role::User, text, &[from], &mut turns);
+                    let first = turns.len();
+                    passages(
+                        (item.seq, 0),
+                        Role::User,
+                        &message.text,
+                        &[from],
+                        &mut turns,
+                    );
+                    for turn in &mut turns[first..] {
+                        turn.speaker = message.speaker.as_ref().map(|by| by.label());
+                    }
                 }
             }
             Entry::Note(_, note) => read.extend(note.from.iter().cloned()),
@@ -228,6 +241,7 @@ fn passages(
                 text: part.trim_end().to_owned(),
                 range,
                 from: from.to_vec(),
+                speaker: None,
             });
         }
     };

@@ -55,6 +55,7 @@ fn only_an_accepted_message_lets_withdrawn_words_be_used_again() {
                             delivery: Delivery::Immediate,
                             text: SAID[at].into(),
                             files: vec![],
+                            speaker: None,
                         });
                         assert!(s.record(copy).await.is_err());
                     }

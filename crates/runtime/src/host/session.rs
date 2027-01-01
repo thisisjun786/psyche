@@ -754,6 +754,7 @@ mod selection_tests {
             delivery: Delivery::Immediate,
             text: format!("ask {id}"),
             files: vec![],
+            speaker: None,
         })
     }
 

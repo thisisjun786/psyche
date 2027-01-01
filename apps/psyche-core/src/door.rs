@@ -263,6 +263,7 @@ mod tests {
                     delivery: Delivery::Boundary,
                     text: (*text).into(),
                     files: vec![],
+                    speaker: None,
                 }),
                 name => Entry::Note(
                     name.into(),

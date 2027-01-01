@@ -26,6 +26,7 @@ pub fn command(line: &str, id: u64, run: Option<&str>) -> Result<Request, &'stat
             id,
             text: line.into(),
             files: Vec::new(),
+            speaker: None,
         }));
     }
 
@@ -48,7 +49,7 @@ pub fn command(line: &str, id: u64, run: Option<&str>) -> Result<Request, &'stat
                     When::Follow
                 },
                 text: args.into(),
-files: Vec::new(),
+files: Vec::new(), speaker: None,
             })
         }
         "/yes" | "/no" => {
@@ -317,6 +318,7 @@ fn use_skill(name: &str, text: &str, id: u64) -> Request {
         text: Some(text.trim())
             .filter(|text| !text.is_empty())
             .map(Into::into),
+        speaker: None,
     }
 }
 
@@ -996,7 +998,8 @@ mod tests {
             Request::UseSkill {
                 id: 2,
                 skill,
-                text: None
+                text: None,
+                speaker: None,
             }
         );
         for (line, text) in [
@@ -1007,6 +1010,7 @@ mod tests {
                 id: 2,
                 skill: "tdd".into(),
                 text: Some(text.into()),
+                speaker: None,
             };
             assert_eq!(door(line, 2), Some(request), "{line}");
         }
@@ -1043,6 +1047,7 @@ mod tests {
                 id: 2,
                 skill: skill.into(),
                 text: text.map(Into::into),
+                speaker: None,
             })
         };
         for name in Door::ALL.into_iter().flat_map(|d| [d.name(), d.old_name()]) {
@@ -1180,6 +1185,7 @@ mod tests {
                 id: 2,
                 skill: name.into(),
                 text: text.map(Into::into),
+                speaker: None,
             };
             assert_eq!(slashless(line, 2), Some(expected), "{line}");
         }
@@ -1212,7 +1218,8 @@ mod tests {
             Ok(Request::Prompt {
                 id: 2,
                 text,
-                files: Vec::new()
+                files: Vec::new(),
+                speaker: None,
             })
         );
         // Work that is going on is never sent through a door.
@@ -1338,6 +1345,7 @@ mod tests {
                 id: 1,
                 text: "  hello  ".into(),
                 files: Vec::new(),
+                speaker: None,
             })
         );
         let active = Some("r1");
@@ -1364,6 +1372,7 @@ mod tests {
                     when,
                     text: "do it".into(),
                     files: Vec::new(),
+                    speaker: None,
                 })
             );
         }

@@ -15,6 +15,7 @@ fn said(id: u64, text: &str) -> [Entry; 2] {
         delivery: Delivery::Immediate,
         text: text.into(),
         files: vec![],
+        speaker: None,
     };
     [Entry::Words(words), Entry::Placed(id)]
 }

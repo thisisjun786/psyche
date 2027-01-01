@@ -212,6 +212,7 @@ impl Journal {
             delivery,
             text,
             files: vec![],
+            speaker: None,
         }));
         id
     }

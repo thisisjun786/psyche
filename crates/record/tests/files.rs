@@ -93,6 +93,7 @@ async fn say(session: &mut Session<SessionStore>, text: &str, file: Attachment) 
                 delivery: Delivery::Immediate,
                 text: text.into(),
                 files,
+                speaker: None,
             }),
             Entry::Placed(id),
             Entry::Ended {
@@ -333,6 +334,7 @@ async fn a_path_cannot_stand_in_for_a_hash() {
             mime: "image/png".into(),
             name: "x".into(),
         }],
+        speaker: None,
     });
     let recorded = session.record(words).await;
     assert!(

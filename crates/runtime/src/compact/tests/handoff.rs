@@ -60,6 +60,7 @@ fn say(items: &mut Vec<Item>, id: u64) {
             delivery: Delivery::Immediate,
             text: "go".into(),
             files: vec![],
+            speaker: None,
         }),
     );
     push(items, Entry::Placed(id));

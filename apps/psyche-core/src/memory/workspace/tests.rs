@@ -72,6 +72,7 @@ impl Bench {
                 delivery: Delivery::Immediate,
                 text: (*text).into(),
                 files: vec![],
+                speaker: None,
             };
             items.extend([Entry::Words(words), Entry::Placed(MessageId(id))]);
         }

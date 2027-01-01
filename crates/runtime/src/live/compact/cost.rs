@@ -61,7 +61,7 @@ impl<'a> Costs<'a> {
         let words = items
             .iter()
             .filter_map(|i| match &i.event {
-                Entry::Words(m) => Some((m.id, tokens(&m.text) + files(&m.files) + 8)),
+                Entry::Words(m) => Some((m.id, tokens(&m.shown()) + files(&m.files) + 8)),
                 _ => None,
             })
             .collect();

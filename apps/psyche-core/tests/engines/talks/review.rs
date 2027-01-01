@@ -182,6 +182,7 @@ async fn a_legacy_fork_keeps_the_dependency_without_creating_a_visit() {
             delivery: psys_types::Delivery::Immediate,
             text: "Review the orchard".into(),
             files: vec![],
+            speaker: None,
         }))
         .await
         .unwrap();

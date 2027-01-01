@@ -685,7 +685,7 @@ fn conversation<'a>(
                     .and_then(Option::take)
                     .ok_or_else(|| invalid("placement without unplaced words"))?;
                 if include {
-                    c.words(&words.text, &words.files);
+                    c.words(&words.shown(), &words.files);
                 }
             }
             Entry::Note(_, note) if include => c.note(note, fallen),

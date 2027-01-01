@@ -397,10 +397,16 @@ impl Sessions {
                         ))
                 };
                 match &mut item.event {
-                    Entry::Words(Message { text, files, .. }) => {
+                    Entry::Words(Message {
+                        text,
+                        files,
+                        speaker,
+                        ..
+                    }) => {
                         if lost(0) {
                             *text = crate::WITHDRAWN.into();
                             files.clear();
+                            *speaker = None;
                         }
                     }
                     Entry::ChildSettled(ChildSettled { result: text, .. }) => {

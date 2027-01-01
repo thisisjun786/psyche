@@ -106,7 +106,10 @@ what you can do in `psyche chat`. Everyone else gets no reaction, but members of
 group can read the answers there. Telegram stores the messages of a bot on its
 servers, and they are not end-to-end encrypted.
 
-Every private chat, group and forum topic has its own session. In a group outside a
+Every private chat, group and forum topic has its own session. In a group the agent
+reads each message with the sender's name and user ID, so several allowed users never
+read as one person. Memory keeps what each of them said under that name. It takes the
+words in a group as yours only if you are the only allowed user. In a group outside a
 topic, mention the bot, reply to it or write `/command@your_bot`. The sessions are
 ordinary ones: `psyche resume ID` continues them on the computer. `/resume ID` does
 the reverse and keeps the session's own folder. Only one program can hold a session.

@@ -342,6 +342,7 @@ pub fn execute(
                 id: 1,
                 text,
                 files: Vec::new(),
+                speaker: None,
             }))
             .map_err(|_| Failure::new(Exit::Session, "session disconnected"))?;
         }

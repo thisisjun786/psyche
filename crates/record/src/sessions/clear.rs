@@ -19,9 +19,15 @@ pub(crate) fn cleared(item: &Item) -> bool {
 /// Put `mark` in place of the text. False for an entry without text of its own.
 pub(super) fn blank(event: &mut Entry, mark: &str) -> bool {
     match event {
-        Entry::Words(Message { text, files, .. }) => {
+        Entry::Words(Message {
+            text,
+            files,
+            speaker,
+            ..
+        }) => {
             *text = mark.into();
             files.clear();
+            *speaker = None;
         }
         Entry::Note(_, note) => note.text = mark.into(),
         Entry::ChildSettled(child) => child.result = mark.into(),

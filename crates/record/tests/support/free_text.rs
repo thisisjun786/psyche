@@ -37,6 +37,7 @@ fn events(format: Format, text: &str, grant: &ChildGrant) -> Vec<Entry> {
             text: text.into(),
             delivery: Delivery::Immediate,
             files: vec![],
+            speaker: None,
         }),
         note(text, 3, Seen::Everyone),
         Entry::Answer {

@@ -384,6 +384,7 @@ impl Session {
                 id,
                 text: text.into(),
                 files: Vec::new(),
+                speaker: None,
             },
             Some(run) => Request::Words {
                 id,
@@ -391,6 +392,7 @@ impl Session {
                 text: text.into(),
                 when,
                 files: Vec::new(),
+                speaker: None,
             },
         };
         if !request.fits_line() {
@@ -1275,6 +1277,7 @@ mod tests {
                 when: When::Interrupt,
                 text: "next".into(),
                 files: Vec::new(),
+                speaker: None,
             })
         );
     }

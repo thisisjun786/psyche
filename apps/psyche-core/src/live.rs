@@ -2461,7 +2461,7 @@ impl Backend for App {
                 .map_err(|e| runtime_failure(e, &hidden))?;
         }
         if let Some((words, delivery)) = delayed {
-            rt.block_on(live.say_with(words, attachments, delivery))
+            rt.block_on(live.say_with(words, attachments, delivery, None))
                 .map_err(|e| runtime_failure(e, &hidden))?;
         }
         if let Some(name) = options.name {

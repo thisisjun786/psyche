@@ -14,6 +14,18 @@ pub enum By {
     /// Speaker label supplied by the caller. It confers no role.
     Other(String),
 }
+
+impl By {
+    /// Who said the words of a message. In a shared chat only the person the
+    /// agent belongs to counts as [`Self::Person`].
+    #[must_use]
+    pub fn wrote(message: &psys_types::Message) -> Self {
+        match &message.speaker {
+            Some(speaker) if !speaker.owner => Self::Other(speaker.label()),
+            _ => Self::Person,
+        }
+    }
+}
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum What {
     Said {

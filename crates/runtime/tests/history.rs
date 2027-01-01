@@ -75,6 +75,7 @@ fn words(id: u64, text: &str) -> Entry {
         delivery: Delivery::Immediate,
         text: text.into(),
         files: vec![],
+        speaker: None,
     })
 }
 fn text(s: &str) -> Block {

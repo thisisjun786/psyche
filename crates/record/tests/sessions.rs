@@ -223,6 +223,7 @@ async fn write_conversation(s: &mut Session<SessionStore>, opening: Opening) {
                 text: "original".into(),
                 delivery: Delivery::Immediate,
                 files: vec![],
+                speaker: None,
             }),
             Entry::Placed(MessageId(1)),
             note("private", 1, Seen::ModelOnly),
@@ -923,6 +924,7 @@ async fn say(s: &mut Session<SessionStore>, id: u64, text: &str) -> u64 {
                 delivery: Delivery::Immediate,
                 text: text.into(),
                 files: vec![],
+                speaker: None,
             }),
             Entry::Placed(MessageId(id)),
         ])
@@ -1008,6 +1010,77 @@ async fn nested_forks_keep_each_segments_origin_and_share_withdrawals() {
             }
         }
     }
+}
+
+#[tokio::test]
+async fn people_who_share_a_chat_stay_apart_in_the_past() {
+    let folder = Folder::new("shared-chat");
+    let db = Sessions::at(&folder.0);
+    let mut s = start(&db).await;
+    let by = |name: &str, id: &str, owner| {
+        Some(Speaker {
+            name: name.into(),
+            id: id.into(),
+            owner,
+        })
+    };
+    let wrote = [
+        (by("Mina", "7", false), "I hate pears."),
+        (by("Mina", "8", false), "I like pears."),
+        (by("Jo", "5", true), "I own the place."),
+        (None, "Alone again."),
+    ];
+    let before = s.read().len() as u64;
+    for (n, (speaker, text)) in wrote.iter().enumerate() {
+        let id = MessageId(1000 + n as u64);
+        s.record_batch(vec![
+            Entry::Words(Message {
+                id,
+                delivery: Delivery::Immediate,
+                text: (*text).into(),
+                files: vec![],
+                speaker: speaker.clone(),
+            }),
+            Entry::Placed(id),
+        ])
+        .await
+        .unwrap();
+    }
+    finish(&mut s).await;
+    drop(s);
+
+    // Read back from the disk, each message still names its writer.
+    let kept: Vec<_> = db
+        .history(&key())
+        .unwrap()
+        .into_iter()
+        .filter(|item| item.seq > before)
+        .filter_map(|item| match item.event {
+            Entry::Words(m) => Some((m.speaker, m.text)),
+            _ => None,
+        })
+        .collect();
+    let expected = wrote.clone().map(|(speaker, text)| (speaker, text.to_owned()));
+    assert_eq!(kept, expected);
+
+    // Memory hears others under their own names and only the owner as the person.
+    let lines = past_lines(&db, &key().name).await;
+    let heard: Vec<_> = lines
+        .iter()
+        .filter_map(|line| match &line.what {
+            What::Said { by, text } if wrote.iter().any(|(_, t)| t == text) => Some(by.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        heard,
+        [
+            By::Other("Mina (7)".into()),
+            By::Other("Mina (8)".into()),
+            By::Person,
+            By::Person
+        ]
+    );
 }
 
 async fn past_lines(db: &Sessions, name: &str) -> Vec<psys_outlets::past::Line> {

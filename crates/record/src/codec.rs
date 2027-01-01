@@ -63,6 +63,10 @@ pub(super) fn encode(item: &Item) -> Result<Value, StoreError> {
             if !m.files.is_empty() {
                 data["files"] = m.files.iter().map(encode_file).collect();
             }
+            // Earlier versions ignore it and read the words alone.
+            if let Some(Speaker { name, id, owner }) = &m.speaker {
+                data["speaker"] = json!({"name":name,"id":id,"owner":owner});
+            }
             ("words", data)
         }
         Entry::Placed(id) => ("placed", json!({"id":id.0})),
@@ -188,6 +192,14 @@ pub(super) fn decode(v: &Value) -> Result<Item, StoreError> {
                 _ => return Err(BAD),
             },
             files: files(d)?,
+            speaker: match d.get("speaker") {
+                Some(speaker) => Some(Speaker {
+                    name: get(speaker, "name")?,
+                    id: get(speaker, "id")?,
+                    owner: get(speaker, "owner")?,
+                }),
+                None => None,
+            },
         }),
         "placed" => Entry::Placed(MessageId(get(d, "id")?)),
         "pending" => Entry::Pending { id: get(d, "id")? },

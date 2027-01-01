@@ -68,7 +68,7 @@ pub fn tool() -> Tool {
                 "act":act(&["navigate","back","forward","reload","click","type","press","scroll","choose","answer"]),
                 "until":{"description":"For wait: \"loaded\", {\"text\":T}, {\"no_text\":T} or {\"address\":PART}.",
                     "anyOf":[{"type":"string","enum":["loaded"]},{"type":"object"}]},
-                "seconds":{"type":"integer","minimum":1,"maximum":120}
+                "seconds":{"type":"integer","minimum":1,"description":"For wait: how long at most, 30 if left out."}
             }})
             .to_string(),
         ),

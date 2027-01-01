@@ -34,6 +34,8 @@ serve*)
     rm gone.txt; printf '\0\1\2' > bin; echo 2 >> new.txt; git push -q origin HEAD 2>/dev/null
     echo "$done" | sed 's/OUT/null/' ;;
   Kept*) echo new > kept.txt; echo "$done" | sed 's/OUT/null/' ;;
+  Force*) echo made > done.log; echo made > staged.log; git add -f done.log; git -c user.name=t -c user.email=t@t commit -qm x
+    git add -f staged.log; echo own > own.log; echo "$done" | sed 's/OUT/null/' ;;
   Large*) seq 200000 > large.txt; echo "$done" | sed 's/OUT/null/' ;;
   Idle*) echo "$done" | sed 's/OUT/null/' ;;
   Ask*) exit 2 ;;
@@ -164,6 +166,24 @@ fn a_tracked_file_that_a_rule_ignores_is_in_the_patch() {
         assert!(!patch.contains("secret"), "{patch}");
         git(&project, &["commit", "-qm", "kept", "--allow-empty"]);
     }
+}
+
+#[test]
+fn an_ignored_file_that_t3_code_adds_itself_is_in_the_patch() {
+    let site = Site::new();
+    fs::write(site.at("project").join(".gitignore"), "key\n*.log\n").unwrap();
+    let forced = site.ask("patch", "forced", "Force");
+    assert!(forced.status.success(), "{}", said(&forced));
+    let patch = String::from_utf8(forced.stdout).unwrap();
+    // One is committed and the other only staged. The third stays ignored.
+    assert!(
+        patch.contains("b/done.log") && patch.contains("b/staged.log"),
+        "{patch}"
+    );
+    assert!(
+        !patch.contains("own.log") && !patch.contains("secret"),
+        "{patch}"
+    );
 }
 
 #[test]

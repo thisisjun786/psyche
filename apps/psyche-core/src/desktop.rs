@@ -154,7 +154,7 @@ impl Shared {
                 until,
                 seconds,
             } => {
-                let within = Duration::from_secs(seconds.unwrap_or(30).clamp(1, 120));
+                let within = Duration::from_secs(seconds.unwrap_or(30));
                 let screen = screen(window);
                 screen.wait(&until, within).await.map_err(failed)?;
                 json!({"done":true})

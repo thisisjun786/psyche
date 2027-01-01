@@ -222,7 +222,7 @@ impl Shared {
                     .await
                     .page(tab.as_deref())
                     .map_err(failed)?;
-                let within = Duration::from_secs(seconds.unwrap_or(30).clamp(1, 120));
+                let within = Duration::from_secs(seconds.unwrap_or(30));
                 page.wait(&until, within).await.map_err(failed)?;
                 json!({"done":true})
             }

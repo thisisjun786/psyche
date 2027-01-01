@@ -53,7 +53,7 @@ pub fn tool() -> Tool {
                 "picture":{"type":"boolean","description":"For look: also a picture."},
                 "act":act,
                 "until":{"description":"For wait: {\"text\":T} or {\"no_text\":T}.","type":"object"},
-                "seconds":{"type":"integer","minimum":1,"maximum":120}
+                "seconds":{"type":"integer","minimum":1,"description":"For wait: how long at most, 30 if left out."}
             }})
             .to_string(),
         ),

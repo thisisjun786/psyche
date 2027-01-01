@@ -5,9 +5,11 @@
 //! T3 Code that the person has open is never touched.
 use serde_json::{Value, json};
 use std::{
+    ffi::OsStr,
     fs::{self, File},
     io::{self, Read, Write},
     net::TcpListener,
+    os::unix::ffi::OsStrExt as _,
     path::{Path, PathBuf},
     process::{Child, Command, ExitCode, Stdio},
     thread,
@@ -179,6 +181,21 @@ impl Copy {
         told
     }
 
+    /// The files that the copy itself tracks. The agent can have added one that a rule ignores.
+    fn followed(&self) -> io::Result<Vec<u8>> {
+        let list = ["ls-files", "-z", "--cached", "--deduplicate"];
+        let files = output(git(&self.tree).args(list))?;
+        let mut there = Vec::new();
+        for file in files.split_inclusive(|byte| *byte == 0) {
+            let name = Path::new(OsStr::from_bytes(&file[..file.len() - 1]));
+            // A repository inside stays out, and `git add` sees what was deleted.
+            if fs::symlink_metadata(self.tree.join(name)).is_ok_and(|kind| !kind.is_dir()) {
+                there.extend_from_slice(file);
+            }
+        }
+        Ok(there)
+    }
+
     /// Everything that is tracked or not ignored, by a name that stays. The index
     /// of the copy itself is left as the agent sees it.
     fn files(&self) -> io::Result<String> {
@@ -188,6 +205,7 @@ impl Copy {
 
     /// What is different now, whether the agent committed it or not.
     fn change(&self) -> io::Result<String> {
+        self.track(&self.followed()?)?;
         let after = self.files()?;
         let mut diff = self.git();
         diff.args(["diff", "--binary", "--no-color", "--no-ext-diff"])
@@ -216,9 +234,8 @@ fn clone(top: &Path, tree: &Path) -> io::Result<Vec<u8>> {
         .split(|byte| *byte == 0)
         .filter(|file| !file.is_empty())
     {
-        use std::os::unix::ffi::OsStrExt;
         let name = file;
-        let file = Path::new(std::ffi::OsStr::from_bytes(file));
+        let file = Path::new(OsStr::from_bytes(file));
         let (from, to) = (top.join(file), tree.join(file));
         // A deleted file stays deleted, and a repository inside stays out.
         let Ok(kind) = fs::symlink_metadata(&from) else {

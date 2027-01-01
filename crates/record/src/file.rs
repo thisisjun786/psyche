@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use crate::identity;
+use crate::{files::hex, identity};
 use psys_outlets::{
     BoxFuture, Store,
     store::{Opened, StoreError, Writer},
@@ -70,6 +70,15 @@ pub(crate) fn unsure(error: impl ToString) -> StoreError {
     StoreError::Unsure(error.to_string())
 }
 
+/// A file that this creates is for its owner alone.
+pub(crate) fn private() -> std::fs::OpenOptions {
+    #[allow(unused_mut, reason = "only Unix has a mode")]
+    let mut options = File::options();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+}
+
 pub(crate) fn sync_parent(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -88,18 +97,9 @@ pub(crate) fn sync_parent(path: &Path) -> io::Result<()> {
 // brace. Never parse and reserialize to verify a line.
 const CHECKSUM: &[u8] = b",\"sha256\":\"";
 
-fn checksum(payload: &[u8]) -> [u8; 64] {
-    let digest = Sha256::new()
-        .chain_update(payload)
-        .chain_update(b"}")
-        .finalize();
-    let mut hex = [0; 64];
-    for (pair, byte) in hex.as_chunks_mut::<2>().0.iter_mut().zip(digest) {
-        const DIGITS: &[u8] = b"0123456789abcdef";
-        pair[0] = DIGITS[usize::from(byte >> 4)];
-        pair[1] = DIGITS[usize::from(byte & 15)];
-    }
-    hex
+fn checksum(payload: &[u8]) -> String {
+    let digest = Sha256::new().chain_update(payload).chain_update(b"}");
+    hex(digest.finalize())
 }
 
 fn verified(line: &[u8]) -> bool {
@@ -113,7 +113,7 @@ fn verified(line: &[u8]) -> bool {
     let Some(payload) = prefix.strip_suffix(CHECKSUM) else {
         return false;
     };
-    hex == checksum(payload)
+    hex == checksum(payload).as_bytes()
 }
 
 const MISSING: &str = "Session file was deleted or moved. Saving stopped.";
@@ -136,17 +136,12 @@ impl FileStore {
         Self::options(path.as_ref(), true, false)
     }
     pub(super) fn options(path: &Path, create: bool, exclusive: bool) -> io::Result<Self> {
-        let mut options = File::options();
+        let mut options = private();
         options
             .create(create)
             .create_new(exclusive)
             .read(true)
             .append(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
         let path = std::path::absolute(path)?;
         let file = options.open(&path)?;
         #[cfg(unix)]
@@ -250,13 +245,8 @@ impl Journal {
     }
 
     fn save_tail(&self, tail: &[u8], offset: u64) -> io::Result<()> {
-        let mut options = File::options();
+        let mut options = private();
         options.create_new(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
         let first = match tails(&self.path)?.last() {
             Some((n, _)) => n
                 .checked_add(1)
@@ -286,10 +276,7 @@ impl Journal {
             return Err(StoreError::Taken);
         }
         if !self.locked {
-            self.file.try_lock().map_err(|e| match e {
-                std::fs::TryLockError::WouldBlock => StoreError::Taken,
-                std::fs::TryLockError::Error(e) => unsure(e),
-            })?;
+            purge::lock(&self.file)?;
             self.locked = true;
         }
         self.fence = None;
@@ -320,20 +307,24 @@ impl Journal {
 }
 
 pub(crate) fn snapshot(path: &Path, key: &SessionKey) -> Result<Vec<Json>, StoreError> {
-    Ok(read_only(path, key)?.0)
+    Ok(read_only(path, key, None)?.0)
 }
 
 /// Like [`snapshot`], or `None` while the last line waits for recovery. That
 /// line can be the only record of a message.
 pub(crate) fn settled(path: &Path, key: &SessionKey) -> Result<Option<Vec<Json>>, StoreError> {
-    let (lines, torn) = read_only(path, key)?;
+    let (lines, torn) = read_only(path, key, None)?;
     Ok((!torn).then_some(lines))
 }
 
-fn read_only(path: &Path, key: &SessionKey) -> Result<(Vec<Json>, bool), StoreError> {
+fn read_only(
+    path: &Path,
+    key: &SessionKey,
+    batches: Option<&mut Vec<usize>>,
+) -> Result<(Vec<Json>, bool), StoreError> {
     let file = File::open(path).map_err(unsure)?;
     let len = file.metadata().map_err(unsure)?.len();
-    scan(file.take(len), key, None, None)
+    scan(file.take(len), key, None, batches)
 }
 
 /// The first journal line, without reading past the batch that holds it.
@@ -474,7 +465,7 @@ pub(super) fn encode_batch(
     bytes.pop();
     let digest = checksum(&bytes);
     bytes.extend_from_slice(CHECKSUM);
-    bytes.extend_from_slice(&digest);
+    bytes.extend_from_slice(digest.as_bytes());
     bytes.extend_from_slice(b"\"}\n");
     Ok(bytes)
 }

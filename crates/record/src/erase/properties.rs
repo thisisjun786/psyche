@@ -104,6 +104,11 @@ fn assert_exact(text: &str, spans: &[(usize, usize)], expected: &[bool]) {
     assert_eq!(found, expected, "{spans:?} in {text:?}");
 }
 
+/// Without the words, as the journal stores it.
+fn reopened(copies: &Copies) -> Copies {
+    serde_json::from_value(serde_json::to_value(copies).unwrap()).unwrap()
+}
+
 #[test]
 fn every_overlapping_copy_is_covered_and_nothing_else_is() {
     check(20_000, |from| {
@@ -113,9 +118,14 @@ fn every_overlapping_copy_is_covered_and_nothing_else_is() {
         let direct = quotes(&text, needles.iter().map(String::as_str));
         assert_exact(&text, &direct, &expected);
 
-        // The digests of a reopened journal find the same places.
-        let mut copies = Copies::default();
-        needles.iter().for_each(|needle| copies.remember(needle));
+        // So do the words during a sweep, and the digests of a reopened journal.
+        let mut sweep = Copies::default();
+        needles.iter().for_each(|needle| sweep.remember(needle));
+        let mut copies = reopened(&sweep);
+        assert_eq!(sweep.spans(&text), direct, "{needles:?} in {text:?}");
+        assert_eq!(copies.spans(&text), direct, "{needles:?} in {text:?}");
+        // One sweep can have some of both.
+        copies.remember(&needles.first().cloned().unwrap_or_default());
         assert_eq!(copies.spans(&text), direct, "{needles:?} in {text:?}");
 
         // No copy is left, and a second pass has nothing to do.

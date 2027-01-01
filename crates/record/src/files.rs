@@ -4,17 +4,17 @@
 //! can leave an original too many but never a record without its original.
 use crate::{
     Sessions, codec,
-    file::{DirectoryLock, settled, sync_parent, tails, unsure},
+    file::{DirectoryLock, private, settled, sync_parent, tails, unsure},
     sessions::Temporary,
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
+use base64::{Engine, engine::general_purpose};
 use psys_outlets::store::{Hold, StoreError};
 use psys_types::{Entry, FileRef, Json, Message, Owner};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     fs::{self, File},
-    io::{self, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -34,13 +34,22 @@ pub(crate) fn is_hash(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+pub(crate) fn hex(digest: impl AsRef<[u8]>) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let nibbles = digest.as_ref().iter().flat_map(|b| [b >> 4, b & 15]);
+    nibbles.map(|n| DIGITS[usize::from(n)] as char).collect()
+}
+
 pub(crate) fn hash(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    let digest = Sha256::digest(bytes);
-    digest.iter().fold(String::new(), |mut hex, byte| {
-        write!(hex, "{byte:02x}").expect("writing to a string");
-        hex
-    })
+    hex(Sha256::digest(bytes))
+}
+
+/// The standard alphabet with padding, on whatever this processor offers.
+pub(crate) fn base64() -> impl Engine {
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    return base64::engine::Simd::standard(general_purpose::PAD);
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    general_purpose::STANDARD
 }
 
 /// The originals that these journal lines name.
@@ -85,19 +94,8 @@ impl Hold for Kept {
     }
 }
 
-fn options() -> fs::OpenOptions {
-    let mut options = File::options();
-    options.create_new(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    options
-}
-
 /// A process number can come back after a crash, so the time is part of it.
-fn unique(prefix: &str) -> String {
+pub(crate) fn unique(prefix: &str) -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -110,12 +108,21 @@ fn unique(prefix: &str) -> String {
     )
 }
 
-fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
-    match path.symlink_metadata() {
-        Ok(found) if found.is_file() => fs::read(path).map(Some),
-        Ok(_) => Ok(None),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
+/// Hand over a file part by part and return its hash. Parts fit the cache of a
+/// processor, and each encodes to Base64 without padding, except the last.
+fn read(file: File, mut each: impl FnMut(&[u8])) -> io::Result<String> {
+    const PART: usize = 48 << 10;
+    let mut digest = Sha256::new();
+    let mut part = Vec::with_capacity(PART);
+    loop {
+        part.clear();
+        (&file).take(PART as u64).read_to_end(&mut part)?;
+        digest.update(&part);
+        each(&part);
+        // A file that grows meanwhile gets no second last part.
+        if part.len() < PART {
+            return Ok(hex(digest.finalize()));
+        }
     }
 }
 
@@ -130,13 +137,8 @@ impl Vault {
     }
 
     fn lock(&self, exclusive: bool, patience: Duration) -> Result<DirectoryLock, StoreError> {
-        let mut options = File::options();
+        let mut options = private();
         options.read(true).append(true).create(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
         let file = options.open(self.0.join(LOCK)).map_err(unsure)?;
         let until = Instant::now() + patience;
         loop {
@@ -158,7 +160,9 @@ impl Vault {
 
     fn mark(&self) -> Result<PathBuf, StoreError> {
         let path = self.0.join(unique(MARK));
-        options()
+        private()
+            .create_new(true)
+            .write(true)
             .open(&path)
             .and_then(|file| file.sync_all())
             .and_then(|()| sync_parent(&path))
@@ -193,13 +197,17 @@ impl Vault {
     }
 
     fn write(&self, sha256: &str, bytes: &[u8]) -> io::Result<()> {
-        let path = self.0.join(sha256);
         // The same file again. Replace one that no longer matches its name.
-        if read(&path)?.is_some_and(|old| old == bytes) {
-            return Ok(());
+        if let Some(mut file) = self.open(sha256)? {
+            let mut old = Vec::new();
+            file.read_to_end(&mut old)?;
+            if old == bytes {
+                return Ok(());
+            }
         }
+        let path = self.0.join(sha256);
         let temp = Temporary(self.0.join(unique(".writing")));
-        let mut file = options().open(&temp.0)?;
+        let mut file = private().create_new(true).write(true).open(&temp.0)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         fs::rename(&temp.0, &path)?;
@@ -220,13 +228,30 @@ impl Vault {
         Ok(Box::new(kept))
     }
 
-    /// The original, or `None` if it is gone or no longer matches its hash.
-    pub fn load(&self, sha256: &str) -> Result<Option<Vec<u8>>, StoreError> {
+    fn open(&self, sha256: &str) -> io::Result<Option<File>> {
         if !is_hash(sha256) {
             return Ok(None);
         }
-        let bytes = read(&self.0.join(sha256)).map_err(unsure)?;
-        Ok(bytes.filter(|bytes| hash(bytes) == sha256))
+        let path = self.0.join(sha256);
+        match path.symlink_metadata() {
+            Ok(found) if found.is_file() => File::open(path).map(Some),
+            Ok(_) => Ok(None),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The original in Base64, or `None` if it is gone or no longer matches
+    /// its hash. Encode while reading, so that only one copy is in memory.
+    pub fn encoded(&self, sha256: &str) -> Result<Option<String>, StoreError> {
+        let Some(file) = self.open(sha256).map_err(unsure)? else {
+            return Ok(None);
+        };
+        let size = file.metadata().map_err(unsure)?.len() as usize;
+        let mut text = String::with_capacity(size.div_ceil(3) * 4);
+        let engine = base64();
+        let found = read(file, |part| engine.encode_string(part, &mut text)).map_err(unsure)?;
+        Ok((found == sha256).then_some(text))
     }
 
     /// Whether the original is there. Only loading it checks the contents.
@@ -237,12 +262,6 @@ impl Vault {
                 .join(&file.sha256)
                 .symlink_metadata()
                 .is_ok_and(|found| found.is_file() && found.len() == file.size)
-    }
-
-    pub fn encoded(&self, file: &FileRef) -> Result<Option<Arc<str>>, StoreError> {
-        Ok(self
-            .load(&file.sha256)?
-            .map(|bytes| STANDARD.encode(bytes).into()))
     }
 
     /// Call before reading the journals that decide what stays.
@@ -345,5 +364,43 @@ impl Sweep<'_> {
             sync_parent(&self.vault.0.join(LOCK))
         };
         clear(false).and_then(|()| clear(true)).map_err(unsure)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        /// Around the ends of the parts, against encoding it all at once.
+        #[test]
+        fn a_streamed_original_is_exact_and_one_changed_byte_refuses_it(
+            parts in 0..3usize, around in 0..9usize, seed: u8, at: prop::sample::Index, change in 0..3u8,
+        ) {
+            let size = (parts * (48 << 10) + around).saturating_sub(4);
+            let bytes: Vec<u8> = (0..size).map(|n| (n * 31) as u8 ^ seed).collect();
+            let root = tempfile::tempdir().unwrap();
+            let vault = Vault(root.path().join("files"));
+            let sha256 = hash(&bytes);
+            vault.put(&[(sha256.clone(), bytes.clone().into())]).unwrap().commit();
+            let whole = general_purpose::STANDARD.encode(&bytes);
+            prop_assert_eq!(vault.encoded(&sha256).unwrap(), Some(whole.clone()));
+
+            let mut other = bytes.clone();
+            match change {
+                0 => other.push(seed),
+                _ if bytes.is_empty() => other.push(0),
+                1 => other.truncate(at.index(size)),
+                _ => other[at.index(size)] ^= 1 << (seed % 8),
+            }
+            fs::write(vault.0.join(&sha256), &other).unwrap();
+            prop_assert_eq!(vault.encoded(&sha256).unwrap(), None);
+            // The same file once more repairs it.
+            vault.put(&[(sha256.clone(), bytes.into())]).unwrap().commit();
+            prop_assert_eq!(vault.encoded(&sha256).unwrap(), Some(whole));
+        }
     }
 }

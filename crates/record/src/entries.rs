@@ -526,26 +526,7 @@ impl<S: Store> Session<S> {
             from.iter()
                 .any(|source| self.checked.fallen.contains(source))
         };
-        // Bound the view last, when no filter moves any byte.
-        if let Entry::ToolResult {
-            id,
-            text,
-            how,
-            view,
-            from,
-            gaps,
-            files,
-        }
-        | Entry::LateTool {
-            id,
-            text,
-            how,
-            view,
-            from,
-            gaps,
-            files,
-        } = &mut event
-        {
+        if let Entry::ToolResult { id, from, .. } | Entry::LateTool { id, from, .. } = &event {
             let call = [batch.as_slice(), self.items.as_slice()]
                 .into_iter()
                 .flat_map(|items| items.iter().rev())
@@ -554,14 +535,29 @@ impl<S: Store> Session<S> {
             // No later sweep would find a slice of the text that is gone.
             if !from.is_empty() && (lost(from) || call.is_none_or(|(asked, _)| asked <= self.swept))
             {
-                crate::erase::drop_quote((text, view, gaps, files), from, |s| {
-                    self.checked.fallen.contains(s)
-                });
+                crate::erase::drop_quote(&mut event, |s| self.checked.fallen.contains(s));
             }
-            if unbounded {
-                *view = psys_types::output::view(call.map(|(_, tool)| tool), *how, text);
+            // Bound the view last, when no filter moves any byte.
+            if let Entry::ToolResult {
+                text,
+                how,
+                view,
+                gaps,
+                ..
             }
-            output::fit_gaps(text, view, gaps);
+            | Entry::LateTool {
+                text,
+                how,
+                view,
+                gaps,
+                ..
+            } = &mut event
+            {
+                if unbounded {
+                    *view = psys_types::output::view(call.map(|(_, tool)| tool), *how, text);
+                }
+                output::fit_gaps(text, view, gaps);
+            }
         }
         match &mut event {
             // The model read the text that a sweep has changed since, and can

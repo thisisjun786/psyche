@@ -30,6 +30,7 @@ pub(super) struct Attempt {
     pub stop: Cancel,
 }
 
+#[derive(Default)]
 pub(super) struct Report {
     /// Calls the driver must refuse, by their position among the calls, and
     /// why. The reason never quotes the arguments.
@@ -54,27 +55,10 @@ impl Report {
         }
     }
 
-    fn new() -> Self {
-        Self {
-            refused: vec![],
-            receipt: None,
-            answer: Answer {
-                blocks: vec![],
-                end: None,
-                native_stop: None,
-            },
-            text: String::new(),
-            shown: None,
-            error: None,
-            diagnostic: None,
-            script: None,
-        }
-    }
-
     pub(super) fn of_script(step: ScriptStep) -> Self {
         Self {
             script: Some(step),
-            ..Self::new()
+            ..Self::default()
         }
     }
 }
@@ -88,7 +72,7 @@ pub(super) fn now_ms() -> u64 {
 
 impl Attempt {
     pub async fn send(mut self, cancel: Cancel, mut preview: impl FnMut(String) + Send) -> Report {
-        let mut report = Report::new();
+        let mut report = Report::default();
         if cancel.is_cancelled() || self.stop.is_cancelled() {
             report.error = Some(ModelError::Cancelled);
             return report;

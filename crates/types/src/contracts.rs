@@ -500,7 +500,7 @@ impl Format {
     }
 }
 /// Ordered pieces remain available for diagnosis even if no terminal event arrived.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Answer {
     pub blocks: Vec<Block>,
     pub end: Option<Stop>,

@@ -78,6 +78,21 @@ pub(super) fn line_source(session: &str, seq: u64, part: usize, revision: u64) -
     }
 }
 
+/// The source of one part of an item, under the session that first recorded it.
+pub(super) fn source_of(
+    key: &SessionKey,
+    origins: &[(u64, String)],
+    seq: u64,
+    part: usize,
+    revision: u64,
+) -> SourceRef {
+    let mut key = key.clone();
+    if let Some((_, name)) = origins.iter().find(|(end, _)| seq <= *end) {
+        key.name.clone_from(name);
+    }
+    line_source(&crate::identity(&key).to_string(), seq, part, revision)
+}
+
 /// What the agent wrote or did after seeing a lost line can repeat it in any
 /// wording, so it is lost too, and so is what another session made of that.
 /// A handoff clears a conversation only if no such reply went into it.
@@ -489,11 +504,8 @@ impl Past for Sessions {
         source: &'a SourceRef,
     ) -> BoxFuture<'a, Result<Option<Stretch>, Unsure>> {
         Box::pin(async move {
-            Ok(self
-                .read_past(owner, Some(std::slice::from_ref(source)))?
-                .into_iter()
-                .map(|(s, _)| s.stretch)
-                .find(|s| &s.source == source))
+            let found = self.stretches(owner, std::slice::from_ref(source)).await?;
+            Ok(found.into_iter().next())
         })
     }
     fn stretches<'a>(

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use crate::{Validated, codec, identity, past};
+use crate::{Validated, codec, past};
 use psys_permission::fingerprint;
 use psys_types::output::LOOK_BACK;
 use serde_json::json;
@@ -49,11 +49,9 @@ impl Snapshot {
     ) -> Result<(), StoreError> {
         for item in &self.journal.items {
             let seq = item.seq;
-            let mut origin = self.key.clone();
-            if let Some((_, name)) = self.journal.origins.iter().find(|(end, _)| seq <= *end) {
-                origin.name.clone_from(name);
-            }
-            let line = past::line_source(&identity(&origin).to_string(), seq, 0, item.revision);
+            let origins = &self.journal.origins;
+            let part = |part| past::source_of(&self.key, origins, seq, part, item.revision);
+            let line = part(0);
             let mut mark = |s: &SourceRef| {
                 if fallen.contains(&s.id) || self.markers.contains_key(s) {
                     self.markers.entry(s.clone()).or_insert(u64::MAX);
@@ -81,14 +79,9 @@ impl Snapshot {
                 Entry::Answer { answer, .. } => {
                     let mut visible = answer.clone();
                     past::visible(&mut visible);
-                    for (part, block) in visible.blocks.iter().enumerate() {
+                    for (at, block) in visible.blocks.iter().enumerate() {
                         if let Block::Text(text) = block
-                            && mark(&past::line_source(
-                                &identity(&origin).to_string(),
-                                seq,
-                                part,
-                                item.revision,
-                            ))
+                            && mark(&part(at))
                         {
                             copies.remember(text);
                         }
@@ -210,19 +203,14 @@ impl Snapshot {
         let mut edited = HashSet::new();
         let mut quotes = Quotes::default();
         let mut invalid = BTreeSet::new();
-        let own = |seq, revision| {
-            let mut key = self.key.clone();
-            let origins = &self.journal.origins;
-            if let Some((_, name)) = origins.iter().find(|(end, _)| seq <= *end) {
-                key.name.clone_from(name);
-            }
-            past::line_source(&identity(&key).to_string(), seq, 0, revision)
+        let own = |item: &Item| {
+            past::source_of(&self.key, &self.journal.origins, item.seq, 0, item.revision)
         };
         for (index, line) in self.lines.iter_mut().enumerate() {
             let seq = index as u64 + 1;
             let bad = || StoreError::Damaged { seq };
             let mut data: Value = serde_json::from_str(&line.0).map_err(|_| bad())?;
-            let original = data.clone();
+            let mut rewritten = false;
             if let Some(raw) = data.get_mut("item") {
                 let mut item = codec::decode(raw)?;
                 let old = item.event.clone();
@@ -234,22 +222,10 @@ impl Snapshot {
                 copies.scrub(&mut item.event);
                 quotes.see(&item);
                 if let Entry::ToolResult {
-                    id,
-                    text,
-                    view,
-                    from,
-                    gaps,
-                    files,
-                    ..
+                    id, from, files, ..
                 }
                 | Entry::LateTool {
-                    id,
-                    text,
-                    view,
-                    from,
-                    gaps,
-                    files,
-                    ..
+                    id, from, files, ..
                 } = &mut item.event
                 {
                     // No comparison finds a file, unlike the text of the result.
@@ -262,13 +238,14 @@ impl Snapshot {
                         .iter()
                         .any(|source| gone(source) || edited.contains(line_of(&source.id)))
                     {
-                        super::drop_quote((text, view, gaps, files), from, gone);
-                        quotes.gone.insert(seq);
-                        quotes.arguments.extend(arguments);
                         // Its source only repeated the withdrawn words and stays. A
                         // summary made from the slice cannot, so withdraw the result.
-                        if from.is_empty() {
-                            let source = own(seq, item.revision);
+                        let edited_only = !from.iter().any(gone);
+                        super::drop_quote(&mut item.event, gone);
+                        quotes.gone.insert(seq);
+                        quotes.arguments.extend(arguments);
+                        if edited_only {
+                            let source = own(&item);
                             self.markers.entry(source.clone()).or_insert(u64::MAX);
                             invalid.insert(source);
                         }
@@ -280,7 +257,7 @@ impl Snapshot {
                     results.insert(seq, copies.result_spans(text));
                 }
                 if self.losses.contains_key(&seq) || item.event != old {
-                    edited.insert(line_of(&own(seq, 1).id).to_owned());
+                    edited.insert(line_of(&own(&item).id).to_owned());
                 }
                 match &mut item.event {
                     Entry::Words(m) if self.losses.contains_key(&seq) => {
@@ -319,10 +296,13 @@ impl Snapshot {
                 }
                 if item.event != old {
                     *raw = codec::encode(&item)?;
+                    rewritten = true;
                 }
             }
             if let Some(Value::String(note)) = data.get_mut("note") {
+                let old = note.clone();
                 copies.raw_note(note);
+                rewritten |= *note != old;
             }
             if let Some(Value::Array(batch)) = data.get_mut("allowed") {
                 for act in batch {
@@ -332,10 +312,11 @@ impl Snapshot {
                     };
                     if copies.arguments(&tool, args) {
                         reprint(act).ok_or_else(bad)?;
+                        rewritten = true;
                     }
                 }
             }
-            if data != original {
+            if rewritten {
                 line.0 = data.to_string();
                 changed = true;
             }
@@ -379,7 +360,7 @@ impl Snapshot {
         };
         for token in &copies.tokens {
             let since = match self.locks.get(token) {
-                Some(&since) if !copies.fresh.contains(token) => since,
+                Some(&since) if !copies.fresh.contains_key(token) => since,
                 _ => count,
             };
             locks.insert(token.clone(), since);
@@ -538,7 +519,7 @@ pub(crate) fn scope(journals: &[&Snapshot], copies: &Copies, codes: &Codes) -> V
             let restated = journals[root].restated(&all);
             let fresh = &all.fresh;
             all.tokens
-                .retain(|token| fresh.contains(token) || !restated.contains(token));
+                .retain(|token| fresh.contains_key(token) || !restated.contains(token));
             all
         })
         .collect()

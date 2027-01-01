@@ -9,6 +9,10 @@ fn tokens(text: &str) -> u64 {
     (text.len() as u64).div_ceil(4)
 }
 
+fn files(files: &[FileRef]) -> u64 {
+    files.iter().map(|file| media::estimate(file) + 4).sum()
+}
+
 fn blocks(blocks: &[Block]) -> u64 {
     blocks
         .iter()
@@ -51,10 +55,7 @@ impl<'a> Costs<'a> {
         let words = items
             .iter()
             .filter_map(|i| match &i.event {
-                Entry::Words(m) => {
-                    let files: u64 = m.files.iter().map(|file| media::estimate(file) + 4).sum();
-                    Some((m.id, tokens(&m.text) + files + 8))
-                }
+                Entry::Words(m) => Some((m.id, tokens(&m.text) + files(&m.files) + 8)),
                 _ => None,
             })
             .collect();
@@ -82,10 +83,14 @@ impl<'a> Costs<'a> {
                 blocks(&answer.blocks) + 4
             }
             Entry::Pending { .. } => tokens(PENDING_RESULT) + 8,
-            Entry::ToolResult { text, files, .. } | Entry::LateTool { text, files, .. } => {
+            Entry::ToolResult {
+                text, files: of, ..
+            }
+            | Entry::LateTool {
+                text, files: of, ..
+            } => {
                 let shown = self.display.result(i);
-                let files: u64 = files.iter().map(|file| media::estimate(file) + 4).sum();
-                shown.map_or(tokens(text), |shown| tokens(&shown)) + files + 8
+                shown.map_or(tokens(text), |shown| tokens(&shown)) + files(of) + 8
             }
             Entry::ChildSettled(c) => tokens(&c.result) + 8,
             _ => 0,

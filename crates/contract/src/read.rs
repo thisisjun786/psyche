@@ -58,6 +58,8 @@ struct Product {
     made_for: Version,
     #[serde(default)]
     features: BTreeSet<Feature>,
+    #[serde(default)]
+    packs: Vec<String>,
     core: Option<super::core::CoreDeclaration>,
     #[serde(default, deserialize_with = "read_names")]
     schemas: BTreeMap<String, Vec<String>>,
@@ -156,6 +158,7 @@ impl Reader<'_> {
             name: product.name,
             made_for: product.made_for,
             features: product.features,
+            packs: product.packs,
             core: product.core,
             schemas: product.schemas,
             mcp_servers: product.mcp_servers,
@@ -177,6 +180,13 @@ impl Reader<'_> {
         self.check_version(&product.made_for)?;
         for problem in product.core.iter().flat_map(|core| core.problems()) {
             self.fault(PRODUCT, format!("core: {problem}"));
+        }
+        for (index, name) in product.packs.iter().enumerate() {
+            if !is_id(name) {
+                self.fault(PRODUCT, format!("{name:?} is not the name of a pack"));
+            } else if product.packs[..index].contains(name) {
+                self.fault(PRODUCT, format!("the pack {name:?} stands twice"));
+            }
         }
         for (name, migrations) in &product.schemas {
             if !is_schema_name(name) {

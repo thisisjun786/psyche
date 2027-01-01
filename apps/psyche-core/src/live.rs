@@ -1039,7 +1039,7 @@ impl Backend for App {
             Approvals::Workspace => Reach::Workspace,
             Approvals::Every => Reach::Confined,
         };
-        let contexts = crate::contexts::Contexts::new(&product.agent)?;
+        let contexts = crate::contexts::Contexts::new(&product.packs, &product.agent)?;
         // A client that fixes its own tools gets none of the others.
         let servers = if bridged {
             Vec::new()
@@ -2183,6 +2183,7 @@ impl Backend for App {
             .then(|| crate::workflow::Workflow {
                 plan: planning,
                 folder: work_folder.into(),
+                packs: product.packs.clone(),
             });
         let erase = durable.map(|index| (index, erasing));
         Bridge::new(

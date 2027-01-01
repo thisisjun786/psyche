@@ -121,6 +121,7 @@ target-specific dependencies. The showroom can depend on the engines it assemble
 | `psys-types`, `psys-masking`, `psys-contract`, `psys-fleet`, `psys-git-sync`, `psys-mock-gateway` | None |
 | `psys-storage` | `psys-contract` |
 | `psys-loop`, `psys-outlets`, `psys-method` | `psys-types` |
+| `psys-pack-coding`, `psys-pack-general` | `psys-method` |
 | `psys-permission`, `psys-model`, `psys-behavior`, `psys-cognition`, `psys-world`, `psys-capture`, `psys-harness`, `psys-corpus` | `psys-types`, `psys-outlets` |
 | `psys-session-journal` | Also `psys-permission`, `psys-masking` |
 | `psys-runtime` | The contracts, `psys-loop`, `psys-permission`, `psys-session-journal` |

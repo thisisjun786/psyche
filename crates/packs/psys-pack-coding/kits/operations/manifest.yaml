@@ -1,0 +1,26 @@
+# The operations kit's manifest, in the kit format of crates/method/KITS.md (#524).
+kind: operations
+skills:
+  entry: [operations-change]
+  listed: [operations-health, blast-radius, principle-make-operations-idempotent, principle-prove-it-works]
+  on_request: []
+  never: []
+tools: [read, bash]
+machine: {}
+outbound: []
+secrets: []
+spend_limit: none
+paid_tools: []
+checks:
+  # The rerun runs in the result folder and reads health-before.json and health-after.json there.
+  proof: [artifacts, {rerun: operations-health/scripts/check.mjs}]
+  judged: []
+result: {artifacts: [change.md, health-before.json, health-after.json]}
+origin: {approval: merge, sandbox: true}
+# How a conversation or a dedicated run opens with this kit.
+context:
+  about: Inspect or change a running system or service
+  tools: {needs: [read, shell], also: [write, edit, find, grep, ls]}
+  opening: {budget: 400, include: [working.md]}
+  run: [working.md]
+  tiers: {run: high, background: low}

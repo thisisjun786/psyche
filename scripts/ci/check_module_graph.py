@@ -32,6 +32,7 @@ EXPECTED_MODULES = frozenset({
     "mock-gateway",
     "contracts",
     "method-engine",
+    "packs",
     "umbrella",
     "capture",
 })

@@ -22,6 +22,8 @@ members = [
     "crates/capture",
     "crates/capture-pg",
     "crates/method",
+    "crates/packs/psys-pack-coding",
+    "crates/packs/psys-pack-general",
     "crates/runtime",
     "crates/world",
     "crates/tools",
@@ -75,6 +77,8 @@ psys-ledger-pg = { path = "crates/seat-pg", version = "=0.0.1-alpha.1" }
 psys-corpus = { path = "crates/corpus", version = "=0.0.1-alpha.1" }
 psys-corpus-pg = { path = "crates/corpus-pg", version = "=0.0.1-alpha.1" }
 psys-method = { path = "crates/method", version = "=0.0.1-alpha.1" }
+psys-pack-coding = { path = "crates/packs/psys-pack-coding", version = "=0.0.1-alpha.1" }
+psys-pack-general = { path = "crates/packs/psys-pack-general", version = "=0.0.1-alpha.1" }
 
 # Tests only. The default features would add a process runner that nothing here uses.
 proptest = { version = "1", default-features = false, features = ["std"] }

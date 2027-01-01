@@ -48,6 +48,8 @@ tempfile = "3"
 
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 psys-method.workspace = true
+psys-pack-coding.workspace = true
+psys-pack-general.workspace = true
 psys-fleet = { workspace = true, features = ["full"] }
 psys-backend.workspace = true
 psys-git-sync.workspace = true

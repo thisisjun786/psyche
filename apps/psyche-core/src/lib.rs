@@ -38,6 +38,7 @@ mod memory;
 pub mod models;
 mod note;
 mod opengateway;
+mod packs;
 mod pieria;
 pub mod product;
 pub mod program;

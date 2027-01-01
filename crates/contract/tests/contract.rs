@@ -474,6 +474,26 @@ fn startup_names_the_unknown_word_and_nothing_else() {
 }
 
 #[test]
+fn a_product_names_the_packs_it_uses_in_order() {
+    let read = |packs: &str| {
+        let product = format!("{PRODUCT}{packs}");
+        Folder::new(&[("product.yaml", &product)]).read()
+    };
+    assert!(read("").unwrap().packs.is_empty());
+    assert!(read("packs: []\n").unwrap().packs.is_empty());
+    let both = read("packs: [general, coding]\n").unwrap();
+    assert_eq!(both.packs, ["general", "coding"]);
+    for (packs, problem) in [
+        ("[coding, coding]", "the pack \"coding\" stands twice"),
+        ("[Coding pack]", "\"Coding pack\" is not the name of a pack"),
+        ("coding", "expected a sequence"),
+    ] {
+        let error = read(&format!("packs: {packs}\n")).unwrap_err().to_string();
+        assert!(error.contains(problem), "{error}");
+    }
+}
+
+#[test]
 fn an_agent_can_declare_its_conduct_and_lists_every_tool_it_names() {
     let agent = "conduct: conversation\ntools: [read]\n\
         goal: {how: work-on, what: code, capability: coding, tools: [edit]}\n\

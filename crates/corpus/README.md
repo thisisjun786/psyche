@@ -44,7 +44,7 @@ pass through the queue can be dropped.
   has their address in the session, the ledger or the file store. Only text that is
   stored nowhere else, such as the prompt of a judgment, is kept, once per content.
 - A model call and a judgment always name a `route` and a `model`. A record that lacks
-  one gets `unknown`.
+  one gets `unrecorded`.
 - An episode has `origin`, `generation`, `replay_of`, `root` and `job` from its first
   day. `Lineage::replayed` links another run to the work it repeats.
 

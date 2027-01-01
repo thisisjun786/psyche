@@ -1647,6 +1647,7 @@ async fn check_corpus(mut source: Client, mut target: Client, dir: Temp) {
     let (log, files, _) = seed(&mut source, &dir).await;
     let tx = source.transaction().await.unwrap();
     psys_storage::schema::install_corpus(&tx).await.unwrap();
+    psys_storage::schema::install_ingest(&tx).await.unwrap();
     tx.commit().await.unwrap();
     // An installation that never collected has the same archive as before.
     let before = dir.0.join("before");
@@ -1674,7 +1675,14 @@ async fn check_corpus(mut source: Client, mut target: Client, dir: Temp) {
               VALUES ('rating',1,'talk','feedback',false,'too long',now());
              INSERT INTO psyche_corpus.datasets
               (name,version,criteria,episodes,steps,left_out,fingerprint)
-              VALUES ('set',1,'{}',1,1,'{}',sha256('print'))",
+              VALUES ('set',1,'{}',1,1,'{}',sha256('print'));
+             INSERT INTO psyche_ingest.accounts(holder,connector,account) VALUES ('ann','mail','box');
+             INSERT INTO psyche_ingest.rooms(account,room)
+              SELECT id,'inbox' FROM psyche_ingest.accounts;
+             INSERT INTO psyche_ingest.messages(room,message,sent_ms,latest)
+              SELECT id,'first',10,1 FROM psyche_ingest.rooms;
+             INSERT INTO psyche_ingest.versions(message,version,at_ms,read_ms,deleted,sender,body)
+              SELECT id,1,10,20,false,'bob','hello' FROM psyche_ingest.messages",
         )
         .await
         .unwrap();
@@ -1688,12 +1696,22 @@ async fn check_corpus(mut source: Client, mut target: Client, dir: Temp) {
         .restore(&mut target, &set, &dir.0.join("restored"), &log)
         .await
         .unwrap();
+    // The stores that only some installations have come back together.
     for table in [
-        "scopes", "blobs", "episodes", "steps", "refs", "signals", "datasets",
+        "psyche_corpus.scopes",
+        "psyche_corpus.blobs",
+        "psyche_corpus.episodes",
+        "psyche_corpus.steps",
+        "psyche_corpus.refs",
+        "psyche_corpus.signals",
+        "psyche_corpus.datasets",
+        "psyche_ingest.accounts",
+        "psyche_ingest.rooms",
+        "psyche_ingest.messages",
+        "psyche_ingest.versions",
     ] {
-        let sql = format!(
-            "SELECT count(*), md5(string_agg(t::text,'' ORDER BY t::text)) FROM psyche_corpus.{table} t"
-        );
+        let sql =
+            format!("SELECT count(*), md5(string_agg(t::text,'' ORDER BY t::text)) FROM {table} t");
         let [there, here] = [
             source.query_one(&*sql, &[]).await.unwrap(),
             target.query_one(&*sql, &[]).await.unwrap(),
@@ -1713,4 +1731,15 @@ async fn check_corpus(mut source: Client, mut target: Client, dir: Temp) {
         .restore(&mut target, &set, &dir.0.join("again"), &log)
         .await;
     assert!(again.is_err());
+    // A table that a backup would leave out is an error and no silent gap.
+    plan().check_registration(&mut source).await.unwrap();
+    source
+        .batch_execute("CREATE TABLE psyche_corpus.later (id bigint)")
+        .await
+        .unwrap();
+    let left_out = plan().check_registration(&mut source).await;
+    assert!(
+        matches!(&left_out, Err(Error::Mismatch(why)) if why.contains("psyche_corpus.later")),
+        "{left_out:?}"
+    );
 }

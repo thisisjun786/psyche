@@ -146,7 +146,12 @@ def check_repo(repo: Path) -> list[str]:
     invariants = data.get("invariants", {})
     for rule, names in invariants.items():
         known = modules if rule == "isolated_group" else owners
-        for unknown in sorted(set(names) - known.keys()):
+        named = set(names)
+        if isinstance(names, dict):
+            # The keys of `separate_modules` and the values of `shared_crates` are module names.
+            values = {name for group in names.values() for name in group}
+            named = values if rule == "separate_modules" else named if rule == "shared_crates" else named | values
+        for unknown in sorted(named - known.keys()):
             errors.append(f"{GRAPH_PATH}: invariant '{rule}' names unknown '{unknown}'")
     isolated = list(invariants.get("isolated_group", ()))
     isolated_set = set(isolated)

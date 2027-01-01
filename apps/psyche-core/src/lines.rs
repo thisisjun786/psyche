@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Interactive line input and terminal output for the public protocol.
 use crate::protocol::{
-    Arrives, Event, GoalAction, GoalPlan, MapAction, Outcome, QuestionReason, Request, Role,
-    SkillView, When, WorkMode, WorkPart, provider_title,
+    Arrives, Event, GoalAction, GoalPlan, LeftOut, MapAction, Outcome, QuestionReason, Request,
+    Role, SkillView, When, WorkMode, WorkPart, provider_title,
 };
 use psys_types::Door;
 use std::fmt;
@@ -130,16 +130,8 @@ files: Vec::new(),
             Ok(Request::SetMode { id, mode })
         }
         "/skills" if args.is_empty() => Ok(Request::Skills { id }),
-        "/skill" => {
-            if args.is_empty() || args.contains(char::is_whitespace) {
-                return Err("expected /skill NAME (see /skills)");
-            }
-            Ok(Request::UseSkill {
-                id,
-                skill: args.into(),
-                text: None,
-            })
-        }
+        // With a name it went through `door` above.
+        "/skill" => Err("expected /skill NAME or /skill NAME TEXT (see /skills)"),
         "/map" => Ok(Request::Map {
             id,
             action: map_action(args).ok_or(
@@ -259,11 +251,17 @@ pub(crate) fn door_skills(name: &str) -> Option<(Door, Option<&'static str>)> {
 }
 
 /// `/dw TEXT` loads the door and sends the text, which can span lines.
-/// `/dw` alone only loads it.
+/// `/dw` alone only loads it. `/skill NAME TEXT` does the same with any skill.
 pub fn door(input: &str, id: u64) -> Option<Request> {
     let input = input.trim();
     let (name, text) = input.split_once(char::is_whitespace).unwrap_or((input, ""));
-    open_door(name.strip_prefix('/')?, text, id)
+    let name = name.strip_prefix('/')?;
+    if name == "skill" {
+        let text = text.trim();
+        let (name, text) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+        return (!name.is_empty()).then(|| use_skill(name, text, id));
+    }
+    open_door(name, text, id)
 }
 
 /// A message whose whole first word is a door, in any case: `dwsw TEXT` or `fw`.
@@ -284,13 +282,17 @@ pub fn slashless(input: &str, id: u64) -> Option<Request> {
 
 fn open_door(name: &str, text: &str, id: u64) -> Option<Request> {
     door_skills(name)?;
-    Some(Request::UseSkill {
+    Some(use_skill(name, text, id))
+}
+
+fn use_skill(name: &str, text: &str, id: u64) -> Request {
+    Request::UseSkill {
         id,
         skill: name.into(),
         text: Some(text.trim())
             .filter(|text| !text.is_empty())
             .map(Into::into),
-    })
+    }
 }
 
 fn map_action(args: &str) -> Option<MapAction> {
@@ -457,8 +459,9 @@ pub fn skill_added(skill: &str, project: bool) -> String {
     format!("Skill added: {skill}{from}")
 }
 
-/// One line for each skill. The caller escapes the project's own text.
-pub fn skill_lines(skills: &[SkillView], skipped: u64) -> Vec<String> {
+/// One line for each skill and each folder that holds none. The caller escapes
+/// the project's own text.
+pub fn skill_lines(skills: &[SkillView], skipped: u64, left_out: &[LeftOut]) -> Vec<String> {
     let mut lines: Vec<_> = skills
         .iter()
         .map(|skill| {
@@ -468,6 +471,12 @@ pub fn skill_lines(skills: &[SkillView], skipped: u64) -> Vec<String> {
             format!("{command}{}{from}  {}", skill.name, brief(&skill.about))
         })
         .collect();
+    let named = left_out
+        .iter()
+        .map(|LeftOut { folder, why }| format!("Skipped {folder}: {why}."));
+    lines.extend(named);
+    // An older Core only counts them.
+    let skipped = skipped.saturating_sub(left_out.len() as u64);
     if skipped > 0 {
         lines.push(format!(
             "Skipped {skipped} project folders without a valid SKILL.md."
@@ -744,9 +753,12 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
         }
         Event::Mode { mode, .. } => writeln!(out, "{}", mode_line(*mode))?,
         Event::Skills {
-            skills, skipped, ..
+            skills,
+            skipped,
+            left_out,
+            ..
         } => {
-            for line in skill_lines(skills, *skipped) {
+            for line in skill_lines(skills, *skipped, left_out) {
                 writeln!(out, "{}", Safe(&line))?;
             }
         }
@@ -945,7 +957,18 @@ mod tests {
                 text: None
             }
         );
-        for line in ["/plan on", "/skills all", "/skill", "/skill a b"] {
+        for (line, text) in [
+            ("/skill tdd  Fix the  pump. ", "Fix the  pump."),
+            ("/skill\ttdd\n\nFix it\ntoday.", "Fix it\ntoday."),
+        ] {
+            let request = Request::UseSkill {
+                id: 2,
+                skill: "tdd".into(),
+                text: Some(text.into()),
+            };
+            assert_eq!(door(line, 2), Some(request), "{line}");
+        }
+        for line in ["/plan on", "/skills all", "/skill", "/skill "] {
             assert!(command(line, 2, None).is_err(), "{line}");
         }
         let skills = [SkillView {
@@ -957,12 +980,17 @@ mod tests {
         let event = Event::Skills {
             id: 2,
             skills: skills.into(),
-            skipped: 1,
+            skipped: 2,
+            left_out: vec![LeftOut {
+                folder: ".agents/skills/\u{1b}x".into(),
+                why: "SKILL.md is over 64 KiB".into(),
+            }],
         };
         display(&event, &mut out).unwrap();
         let text = String::from_utf8(out).unwrap();
         assert!(text.starts_with("/skill deploy (project)  Ship"), "{text}");
-        assert!(!text.contains('\u{1b}') && text.contains("Skipped 1"));
+        assert!(!text.contains('\u{1b}') && text.contains("Skipped 1 "));
+        assert!(text.contains("x: SKILL.md is over 64 KiB."), "{text}");
     }
 
     #[test]
@@ -1088,6 +1116,7 @@ mod tests {
                 project: false,
             }],
             0,
+            &[],
         );
         assert!(lines[0].starts_with("/dw  word") && lines[0].ends_with("word..."));
         assert!(lines[0].len() < 140);

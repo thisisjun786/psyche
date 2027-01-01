@@ -5,7 +5,7 @@
 | Job | What it does |
 | --- | --- |
 | **Checks** | The scripts in `scripts/ci/` that can run here, and their tests |
-| **Rust** | Format, Clippy and tests for the root workspace and `tests/icarus-replay/` |
+| **Rust** | Format, Clippy and tests for the root workspace and `tests/icarus-replay/`. `Rust umbrella` boots a core without optional parts and builds [each assembly alone](#the-features-of-the-umbrella) |
 | **PostgreSQL seat** | Storage and recall checks, including conversation order after the memory CLI withdraws a line and restarts. A second job builds the PostgreSQL that Psyche ships and [updates between two versions](#updates-and-archives) |
 | **Toolbox** | Tests of the skills |
 
@@ -128,15 +128,37 @@ Each crate has one entry, under the module that owns it:
 `python3 scripts/ci/check_module_graph.py` derives from the same entries which module may
 use which. It refuses a cycle between modules and a workspace crate without a module.
 
-`invariants` in the same file holds the rules that no entry may break. The crates in
-`separate_crates` never depend on one another, and those in `without_engines` may use only
-the `kernel_crates` among them. `psys-types` and `psys-loop` take no external libraries.
+`invariants` in the same file holds the rules that no entry may break. There, every package has
+one place: a module in `separate_modules`, a PostgreSQL adapter in `adapters`, the Core Slot in
+`core_slot` or `applications`. No entry can
+
+- join two modules, also not in tests. Only Tethys and Theia share `psys-connector-runner`.
+- let an adapter use more than the module it serves, storage and the contracts.
+- turn the kernel around. Use goes one way: the contracts, `psys-permission`, Icarus, `psys-kit`.
+- give a crate in `without_engines` any module but Icarus and Daedalus.
+
+`psys-kit` may use `psys-tools`, and `psys-backend` may use `psys-channel`, only as an optional
+dependency. `psys-types` and `psys-loop` take no external libraries.
 
 These rules include optional, target-specific, build and dev dependencies.
 Local paths must lead to the listed workspace packages, even under an alias.
 Remove forbidden declarations and break any reachable workspace dependency
 cycle. Run `python3 -m pytest tests/ci/test_check_icarus_layers.py` to test
 the check against temporary Cargo workspaces.
+
+## The features of the umbrella
+
+`python3 scripts/ci/check_umbrella.py` reads the features of `psyche-system` and asks
+`cargo tree` what each one links. Without features that is the Core Slot and Icarus and
+nothing else. Every other package has to be optional behind the feature of its role, and
+`full` and `pg` have to name all of theirs. Add a new library package to the umbrella with
+its feature, and a new module to `MODULES` in the script. `Checks` runs this on every change.
+
+With `--build` it also type-checks no features, `tools`, `pg`, `surface-browser`, each
+pack, `full`, and the system without each module in turn. Cargo resolves each of them
+alone, so a part that compiles only beside another one fails here. The job `Rust umbrella`
+runs this and the tests of `psyche-system`, `psys-second-core`, `psys-kit` and `psys-backend`
+without features.
 
 ## Views of the agent engines
 

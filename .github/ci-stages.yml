@@ -10,6 +10,7 @@ jobs:
   changes: {stages: [pull_request, push, workflow_dispatch], minutes: 5}
   checks: {stages: [pull_request, push, workflow_dispatch], minutes: 10}
   rust-workspace: {stages: [pull_request, push, workflow_dispatch], minutes: 20}
+  rust-umbrella: {stages: [pull_request, push, workflow_dispatch], minutes: 20}
   rust-kits-icarus: {stages: [pull_request, push, workflow_dispatch], minutes: 20}
   rust-kits-storage: {stages: [pull_request, push, workflow_dispatch], minutes: 20}
   rust: {stages: [pull_request, push, workflow_dispatch], minutes: 5}

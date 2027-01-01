@@ -2123,9 +2123,9 @@
         377
       ],
       "proof": {
-        "commit": "83869537707344112358785d33074017f014d071",
-        "checked_at": "2026-12-29",
-        "evidence": "58 focused tests passed. Six competing sends, split limits, 25 ms timeout, cancellation, receipts, independent replay, legacy records and recall order at the cap. Layer check passed."
+        "commit": "aafdf4e366241f64f465d2e6ce55e03ca860d13e",
+        "checked_at": "2027-01-02",
+        "evidence": "crates/model/tests/meter.rs holds both permits, the rest after failures and use without a cap. call_kinds runs with spent and torn old ledgers. judgment_route keeps a receipt for each judgment."
       }
     },
     {

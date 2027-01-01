@@ -2,9 +2,7 @@
 //! their text, so a host needs no other files, program or network. A catalog
 //! never lists them, and a model cannot select them.
 
-/// The doors into work: find out, firm up, finish, fact-check. A host can
-/// give each its own command.
-pub const DOORS: [&str; 4] = ["fw", "fu", "fg", "fc"];
+use psys_types::Door;
 
 pub(crate) struct Bundled {
     pub name: &'static str,
@@ -59,13 +57,13 @@ pub(crate) const BUNDLED: &[Bundled] = bundled![
     "cook";
     "debloat";
     "demock";
+    "dc";
     "design-dialogue" from DESIGN_MAP;
     "devkit" with PLAYBOOKS;
+    "dg";
+    "du";
+    "dw";
     "evalcheck";
-    "fc";
-    "fg";
-    "fu";
-    "fw";
     "interrogate" from CODE;
     "readback";
     "redteam";
@@ -76,6 +74,8 @@ pub(crate) const BUNDLED: &[Bundled] = bundled![
     "why";
 ];
 
+/// A door's old name also finds its page.
 pub(crate) fn find(name: &str) -> Option<&'static Bundled> {
+    let name = Door::parse(name).map_or(name, |door| door.name());
     BUNDLED.iter().find(|skill| skill.name == name)
 }

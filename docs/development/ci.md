@@ -118,11 +118,11 @@ target-specific dependencies. The showroom can depend on the engines it assemble
 
 | Package | Allowed direct workspace dependencies |
 | --- | --- |
-| `psys-types`, `psys-masking`, `psys-contract`, `psys-method`, `psys-fleet`, `psys-mock-gateway` | None |
+| `psys-types`, `psys-masking`, `psys-contract`, `psys-fleet`, `psys-mock-gateway` | None |
 | `psys-storage` | `psys-contract` |
 | `psys-surface` | `psys-outlets` |
 | `psys-surface-browser` | `psys-outlets`, `psys-surface` |
-| `psys-loop`, `psys-outlets` | `psys-types` |
+| `psys-loop`, `psys-outlets`, `psys-method` | `psys-types` |
 | `psys-permission`, `psys-model`, `psys-behavior`, `psys-cognition`, `psys-world` | `psys-types`, `psys-outlets` |
 | `psys-session-journal` | Also `psys-permission`, `psys-masking` |
 | `psys-runtime` | The contracts, `psys-loop`, `psys-permission`, `psys-session-journal` |

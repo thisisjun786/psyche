@@ -31,6 +31,22 @@ pub enum Check<'a> {
     KitJudgment(&'a str),
 }
 
+impl Check<'_> {
+    /// What the evidence says about this check alone, or `None` when it has
+    /// nothing. The caller first matches the evidence to its work.
+    pub(crate) fn passed(self, evidence: &Evidence<'_>) -> Option<bool> {
+        match self {
+            Self::NonEmptyArtifact(name) => {
+                evidence.artifacts.get(name).map(|bytes| !bytes.is_empty())
+            }
+            Self::KitJudgment(name) => evidence
+                .judgments
+                .get(name)
+                .map(|&result| result == Judgment::Passed),
+        }
+    }
+}
+
 pub struct Assembly<'a> {
     scenario: Scenario<'a>,
     pub playbook: Playbook<'a>,
@@ -93,17 +109,8 @@ impl<'a> Assembly<'a> {
     pub fn blockers(&self, evidence: &Evidence<'_>) -> Vec<Blocker<'a>> {
         let mut blockers = Vec::new();
         for &check in self.kit.required {
-            let passed = match check {
-                _ if evidence.scenario != self.scenario || evidence.kit_id != self.kit.id => None,
-                Check::NonEmptyArtifact(name) => {
-                    evidence.artifacts.get(name).map(|bytes| !bytes.is_empty())
-                }
-                Check::KitJudgment(name) => evidence
-                    .judgments
-                    .get(name)
-                    .map(|&result| result == Judgment::Passed),
-            };
-            match passed {
+            let same = evidence.scenario == self.scenario && evidence.kit_id == self.kit.id;
+            match same.then(|| check.passed(evidence)).flatten() {
                 None => blockers.push(Blocker::Missing(check)),
                 Some(false) => blockers.push(Blocker::Failed(check)),
                 Some(true) => {}

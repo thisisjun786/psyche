@@ -211,6 +211,14 @@ impl Desk {
             .filter_map(|job| Some((job, Inputs::of(&job.work.payload)?)))
             .collect();
         let named: BTreeSet<_> = jobs.iter().map(|(_, inputs)| &inputs.holder).collect();
+        // A hold without the name of the hub could not be found once its job is gone.
+        let old = catalog.holders(Kind::Run, "").await.map_err(failed)?;
+        let old: BTreeSet<_> = old.into_iter().collect();
+        for (_, inputs) in &jobs {
+            if old.contains(&inputs.holder) {
+                self.name(catalog, inputs).await?;
+            }
+        }
         let mut released = false;
         let holders = catalog.holders(Kind::Run, &self.hub).await;
         for id in holders.map_err(failed)? {
@@ -222,30 +230,50 @@ impl Desk {
         }
         let mut lost = Vec::new();
         for (job, inputs) in jobs.iter().filter(|(job, _)| job.open()) {
-            let mut held = HashMap::new();
-            for holder in self.holders(inputs) {
-                held.extend(catalog.held(holder).await.map_err(failed)?);
-            }
+            let held = catalog.held(self.holder(&inputs.holder)).await;
+            let held: HashMap<_, _> = held.map_err(failed)?.into_iter().collect();
             for file in &inputs.files {
                 let sha256: Sha256 = file.sha256.parse().map_err(failed)?;
                 if held.contains_key(&sha256) {
                     continue;
                 }
-                let about = About {
-                    mime: MIME,
-                    name: &file.name,
-                };
-                let holder = self.holder(&inputs.holder);
-                match catalog.record(holder, about, &[(sha256, file.size)]).await {
-                    Ok(()) => {}
-                    Err(CatalogError::Bytes(StoreError::Missing(_))) => {
-                        lost.push((job.work.id.clone(), file.name.clone()));
-                    }
-                    Err(error) => return Err(failed(error)),
+                if !self.hold(catalog, inputs, file, sha256).await? {
+                    lost.push((job.work.id.clone(), file.name.clone()));
                 }
             }
         }
         Ok((released, lost))
+    }
+
+    /// Hold the files of an earlier version's job in the name of this hub.
+    async fn name(&self, catalog: &Catalog, inputs: &Inputs) -> Result<(), Failure> {
+        for file in &inputs.files {
+            let sha256 = file.sha256.parse().map_err(failed)?;
+            self.hold(catalog, inputs, file, sha256).await?;
+        }
+        let [_, old] = self.holders(inputs);
+        catalog.keep(old, &[]).await.map_err(failed)?;
+        Ok(())
+    }
+
+    /// Whether the store still has the file and now keeps it for the job.
+    async fn hold(
+        &self,
+        catalog: &Catalog,
+        inputs: &Inputs,
+        file: &Given,
+        sha256: Sha256,
+    ) -> Result<bool, Failure> {
+        let about = About {
+            mime: MIME,
+            name: &file.name,
+        };
+        let holder = self.holder(&inputs.holder);
+        match catalog.record(holder, about, &[(sha256, file.size)]).await {
+            Ok(()) => Ok(true),
+            Err(CatalogError::Bytes(StoreError::Missing(_))) => Ok(false),
+            Err(error) => Err(failed(error)),
+        }
     }
 }
 
@@ -469,17 +497,17 @@ mod tests {
         assert_eq!(held(desk.holder("never")).await, 0);
         assert_eq!(held(other).await, 1);
         assert_eq!(held(desk.holder("dropped")).await, 1);
-        assert_eq!(held(old).await, 1);
-        assert_eq!(held(desk.holder("old")).await, 0);
+        assert_eq!(held(old).await, 0);
+        assert_eq!(held(desk.holder("old")).await, 1);
 
         // Forgotten, and the crash came before the files were let go.
-        hub.stop("dropped").await.unwrap();
-        let forget = Command::Forget {
-            job: "dropped".into(),
-        };
-        hub.command(forget).await.unwrap();
-        assert!(desk.settle(&hub, &catalog).await.unwrap().0);
-        assert_eq!(held(desk.holder("dropped")).await, 0);
+        for job in ["dropped", "old"] {
+            hub.stop(job).await.unwrap();
+            let forget = Command::Forget { job: job.into() };
+            hub.command(forget).await.unwrap();
+            assert!(desk.settle(&hub, &catalog).await.unwrap().0);
+            assert_eq!(held(desk.holder(job)).await, 0);
+        }
 
         drop(catalog);
         let sql = format!("DROP DATABASE {name} WITH (FORCE)");

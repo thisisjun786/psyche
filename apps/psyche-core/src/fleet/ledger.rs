@@ -23,7 +23,7 @@ const FILE: &str = "hub.db";
 /// The file as it was when its records went to PostgreSQL.
 const MOVED: &str = "hub.db.moved";
 /// Says that the records are in PostgreSQL, so that a start without the setting
-/// does not begin an empty hub.
+/// neither begins an empty hub nor goes on with an old file.
 const MARK: &str = "hub.postgres";
 /// Shared by everyone who uses the file, and held alone to move the records.
 const LOCK: &str = "ledger.lock";
@@ -56,19 +56,19 @@ fn file(folder: &Path) -> Result<Held<SqliteLedger, File>, Failure> {
     let lock = lock(folder)?;
     lock.try_lock_shared()
         .map_err(|_| failed("the records of this hub are moving to PostgreSQL. Try again"))?;
-    let (path, mark) = (folder.join(FILE), folder.join(MARK));
-    if mark.exists() && !path.exists() {
+    let mark = folder.join(MARK);
+    if mark.exists() {
         return Err(Failure::new(
             Exit::Config,
             format!(
                 "the computers and jobs of this hub are in PostgreSQL. Set {} as before, \
-                 or remove {} to start with an empty hub",
+                 or remove {} to go on without them",
                 database::SETTING,
                 mark.display()
             ),
         ));
     }
-    let ledger = SqliteLedger::open(&path).map_err(failed)?;
+    let ledger = SqliteLedger::open(&folder.join(FILE)).map_err(failed)?;
     Ok(Held(ledger, lock))
 }
 

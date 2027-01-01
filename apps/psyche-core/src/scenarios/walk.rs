@@ -217,6 +217,14 @@ impl Progress {
 }
 
 impl Scenarios {
+    fn effect(&self, progress: &Progress, step: &Step) -> Effect {
+        effect(step, &self.usable(progress.definition()))
+    }
+
+    fn outward(&self, progress: &Progress, step: &Step) -> bool {
+        outward(step, &self.usable(progress.definition()))
+    }
+
     /// Go on with a run until it is over or waits for someone. It is saved before each step and
     /// after it, so a cut leaves no act in doubt without a word.
     pub(super) async fn walk(&self, progress: &mut Progress) -> Result<(), String> {
@@ -224,7 +232,7 @@ impl Scenarios {
         // The lock of the run says that no earlier driver is alive.
         for step in ledger.recover().map_err(failed)? {
             let found = progress.definition().step(&step);
-            if found.is_some_and(|step| effect(step, &self.available) == Effect::Writes) {
+            if found.is_some_and(|step| self.effect(progress, step) == Effect::Writes) {
                 progress.cut = Some(step);
             }
         }
@@ -262,7 +270,7 @@ impl Scenarios {
             let step = progress.definition().step(&id).cloned();
             let step = step.ok_or("the run does not fit its scenario")?;
             // The mail account can look whether it went out.
-            if effect(&step, &self.available) != Effect::Sends {
+            if self.effect(progress, &step) != Effect::Sends {
                 let why = "nobody knows whether it happened. Look, then ask the person whether \
                            to repeat it";
                 return Ok(waits(&id, why));
@@ -321,13 +329,13 @@ impl Scenarios {
                 let reports = reports(
                     &step,
                     &text,
-                    outward(&step, &self.available).then_some(&source),
+                    self.outward(progress, &step).then_some(&source),
                 );
                 progress.results.insert(id.clone(), text);
                 (Ending::Done, reports)
             }
             Ended::Failed(why) => (Ending::Failed, said(why)),
-            Ended::Unknown(why) if effect(&step, &self.available) == Effect::Writes => {
+            Ended::Unknown(why) if self.effect(progress, &step) == Effect::Writes => {
                 progress.cut = Some(id.clone());
                 ledger
                     .end(&id, attempt, Ending::Failed, said(why.clone()))
@@ -355,7 +363,7 @@ impl Scenarios {
         let Some(tool) = step.uses.as_deref() else {
             return Ok(None);
         };
-        if effect(step, &self.available) == Effect::Reads || progress.approved.contains(&step.id) {
+        if self.effect(progress, step) == Effect::Reads || progress.approved.contains(&step.id) {
             return Ok(None);
         }
         let to: Vec<_> = step
@@ -378,7 +386,7 @@ impl Scenarios {
             text: &text,
             from: &from,
         };
-        let clearance = studio.clear(&progress.run, act, &self.available);
+        let clearance = studio.clear(&progress.run, act, &self.usable(progress.definition()));
         Ok(match clearance.map_err(failed)? {
             Clearance::Open | Clearance::Agreed => None,
             Clearance::NeedsApproval(Why::NotAgreed) => Some("the person has not agreed to it"),
@@ -410,10 +418,10 @@ impl Scenarios {
         let (start, tokens) = (Instant::now(), AtomicU64::new(0));
         let ended = {
             let doing = async {
-                if effect(step, &self.available) == Effect::Sends {
+                if self.effect(progress, step) == Effect::Sends {
                     return self.send(progress, step).await;
                 }
-                let acts = effect(step, &self.available) != Effect::Reads;
+                let acts = self.effect(progress, step) != Effect::Reads;
                 let ask = Ask {
                     task: &step.task,
                     tool: step.uses.as_deref(),
@@ -542,9 +550,7 @@ impl Scenarios {
         );
         let most = definition.limits.rounds;
         let first = definition.steps.iter().filter(|step| step.needs.is_empty());
-        let first: Vec<_> = first
-            .filter(|step| !outward(step, &self.available))
-            .collect();
+        let first: Vec<_> = first.filter(|step| !self.outward(progress, step)).collect();
         if (most > 0 && progress.rounds >= most) || progress.missed.1 >= IN_VAIN || first.is_empty()
         {
             let why = format!("every step ran, and this does not hold: {missing}");

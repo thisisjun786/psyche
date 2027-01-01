@@ -336,12 +336,18 @@ async fn a_hub_keeps_its_jobs_in_postgresql_and_takes_those_of_its_file_along() 
         assert_eq!(database::number(&db, held).await, 0);
         hub.end();
 
-        // Without the setting it says where the jobs are instead of losing them.
-        let lost = psyche(&home).args(["fleet", "jobs"]).output().unwrap();
-        assert_eq!(lost.status.code(), Some(3));
-        let said = String::from_utf8(lost.stderr).unwrap();
-        assert!(said.contains("PSYCHE_SEAT_POSTGRES"), "{said}");
-        assert!(home.join("fleet/hub.db.moved").exists());
+        // Without the setting it says where the jobs are instead of losing them, also
+        // if a crash left the file where it was.
+        let (file, moved) = (home.join("fleet/hub.db"), home.join("fleet/hub.db.moved"));
+        for left in [false, true] {
+            if left {
+                fs::copy(&moved, &file).unwrap();
+            }
+            let lost = psyche(&home).args(["fleet", "jobs"]).output().unwrap();
+            assert_eq!(lost.status.code(), Some(3));
+            let said = String::from_utf8(lost.stderr).unwrap();
+            assert!(said.contains("PSYCHE_SEAT_POSTGRES"), "{said}");
+        }
     })
     .await;
 }

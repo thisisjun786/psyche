@@ -488,3 +488,22 @@ fn a_step_that_was_cut_off_while_it_changed_something_waits_for_a_look() {
     assert_eq!(again()["standing"], "finished");
     assert_eq!(counted().lines().count(), 2);
 }
+
+#[test]
+fn a_tool_of_a_connected_server_counts_as_an_act_while_the_scenario_runs() {
+    let here = Here::new(true);
+    let servers = json!({"servers":{"desk":{"command":"no-such-server"}}});
+    fs::write(here.root().join("mcp.json"), servers.to_string()).unwrap();
+    made(
+        &here,
+        json!({"id":"weekly","name":"Booking","connections":["desk"],"tools":["desk__book"],
+            "steps":[{"id":"book","task":"Book it.","uses":"desk__book","gives":["booking"]}],
+            "until":[{"artifact":"booking"}]}),
+        0,
+    );
+    let gateway = gateway(vec![], 1);
+    let mut start = here.scenario(&gateway, &["start", "weekly"]);
+    let ran = start.env("PSYCHE_APPROVALS", "every").output().unwrap();
+    let run: Value = serde_json::from_slice(&ran.stdout).unwrap();
+    assert_eq!(run["standing"]["waiting"]["step"], "book", "{run}");
+}

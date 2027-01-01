@@ -4,14 +4,14 @@
 //! No part holds state of its own beside its store. A product can therefore hand
 //! them a view of its own open database transaction. What they write then
 //! commits or rolls back together with the product's journal.
-use psys_outlets::BoxFuture;
 pub use psys_outlets::rows::{Change, Row, RowError, RowStore as Store};
+use psys_outlets::{BoxFuture, delivery::Attempts};
 use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -212,7 +212,10 @@ impl Store for FileStore {
 /// The same folder for several programs on one computer. Each call opens the log
 /// for itself and lets go of it again, so a commit of one program is there for
 /// the next call of any other.
-pub struct SharedStore(PathBuf);
+pub struct SharedStore {
+    folder: PathBuf,
+    attempts: Option<Arc<dyn Attempts>>,
+}
 
 impl SharedStore {
     /// How long a call waits for the others.
@@ -220,19 +223,30 @@ impl SharedStore {
 
     #[must_use]
     pub fn at(folder: PathBuf) -> Self {
-        Self(folder)
+        Self {
+            folder,
+            attempts: None,
+        }
+    }
+
+    /// Keep every attempt of a delivery in `attempts` too, which stays as it is when
+    /// the folder is lost or an older one comes back.
+    #[must_use]
+    pub fn with_attempts(mut self, attempts: Arc<dyn Attempts>) -> Self {
+        self.attempts = Some(attempts);
+        self
     }
 
     /// Differs once any program has committed something.
     #[must_use]
     pub fn stamp(&self) -> Option<(SystemTime, u64)> {
-        let log = fs::metadata(self.0.join("log.jsonl")).ok()?;
+        let log = fs::metadata(self.folder.join("log.jsonl")).ok()?;
         Some((log.modified().ok()?, log.len()))
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut Log) -> Result<T, RowError>) -> Result<T, RowError> {
         let failed = |error: io::Error| RowError::Unsure(error.to_string());
-        let lock = lock_file(&self.0).map_err(failed)?;
+        let lock = lock_file(&self.folder).map_err(failed)?;
         let start = Instant::now();
         while lock.try_lock().is_err() {
             if start.elapsed() > Self::PATIENCE {
@@ -240,7 +254,7 @@ impl SharedStore {
             }
             std::thread::sleep(Duration::from_millis(2));
         }
-        f(&mut Log::load(&self.0, lock, false).map_err(failed)?)
+        f(&mut Log::load(&self.folder, lock, false).map_err(failed)?)
     }
 }
 
@@ -259,6 +273,10 @@ impl Store for SharedStore {
 
     fn durable(&self) -> bool {
         true
+    }
+
+    fn attempts(&self) -> Option<&dyn Attempts> {
+        self.attempts.as_deref()
     }
 }
 

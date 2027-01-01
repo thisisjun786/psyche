@@ -194,8 +194,14 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
 4. Route notifications and sends through `Ledger::dispatch` with stable action
    IDs. Every restore pauses both until the core shows the restored permissions
    and dates and records the person's confirmation. `Plan::review` compares
-   registered rows and checks the resulting token under locks. Reconcile
-   any previously started action before considering a new one.
+   registered rows and checks the resulting token under locks.
+   The ledger keeps one entry for each attempt, by its number and with a format
+   version: `planned`, `dispatching`, `uncertain`, `delivered` or `failed`. A
+   second attempt never replaces the first one. An attempt without a recorded end
+   is not a delivery, and neither is a `start` line of an earlier version. Look for
+   it and `Ledger::record` the answer before another attempt. Entries in an
+   unknown format stop every send with `Error::Format` and nothing else. Where the
+   act cannot run under the lock, `Ledger::begin` and `Ledger::record` enclose it.
 5. For an upgrade, pass the change to `Plan::upgrade`. It rehearses a new
    backup in a freshly migrated database and runs the change under the source
    locks only after the restored contents match. Keep the rehearsal database

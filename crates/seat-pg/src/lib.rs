@@ -29,7 +29,7 @@ mod projection;
 pub use projection::PgProjection;
 mod read;
 mod receipts;
-pub use receipts::LedgerReceipts;
+pub use receipts::{LedgerAttempts, LedgerReceipts};
 mod sources;
 
 type Result<T> = std::result::Result<T, Unsure>;

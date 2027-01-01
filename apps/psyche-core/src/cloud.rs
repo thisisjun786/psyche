@@ -100,14 +100,6 @@ impl Service {
             Self::Coral(_) => Some(coralbricks::VALUE),
         }
     }
-
-    /// The most output tokens of one answer, if the service says so.
-    pub fn max_output(&self) -> Option<u32> {
-        match self {
-            Self::Pass(_) => None,
-            Self::Coral(_) => Some(coralbricks::MAX_OUTPUT),
-        }
-    }
 }
 
 /// The services with a usable key in this process. The pass comes first, so it

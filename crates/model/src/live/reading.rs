@@ -9,7 +9,7 @@ use super::{
     transport::{Carrier, Http},
 };
 use crate::relay::Reader;
-use psys_outlets::{capability::Capability, media::Reads};
+use psys_outlets::media::Reads;
 use psys_types::Format;
 
 const PICTURES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];
@@ -111,29 +111,13 @@ impl Gateway {
                 Reader::Client | Reader::Chat(_) => Reads::NOTHING,
             },
         };
-        let reads = if matches!(self.carrier, Carrier::Hub(_)) && self.format == Format::Messages {
+        if matches!(self.carrier, Carrier::Hub(_)) && self.format == Format::Messages {
             Reads {
                 bytes: reads.bytes.min(TWICE),
                 ..reads
             }
         } else {
             reads
-        };
-        // Records decide where there are any. They prove pictures and nothing
-        // else, and a request with another file would be refused.
-        match &self.verified {
-            None => reads,
-            Some(_) if !self.proves(model, &Capability::Vision) => Reads::NOTHING,
-            Some(_) => Reads {
-                types: if reads.types.contains(&"image/gif") {
-                    PICTURES
-                } else if reads.types.contains(&"image/png") {
-                    XAI
-                } else {
-                    &[]
-                },
-                ..reads
-            },
         }
     }
 }

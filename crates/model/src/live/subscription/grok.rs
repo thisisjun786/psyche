@@ -15,7 +15,7 @@ use super::{
     fatal,
     process::{self, Process},
     slots::{Halt, Report, Slot},
-    turn::{Thinking, Turn},
+    turn::Turn,
 };
 use crate::live::{
     MAX_CALLS, Thought,
@@ -180,7 +180,7 @@ impl Harness for Grok {
 
     fn measure<'a>(&'a self, program: &'a Path, slot: &'a Arc<Slot>) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            let _ = acp::clear(program, slot).await;
+            let _ = acp::measure(program, slot).await;
         })
     }
 
@@ -192,9 +192,13 @@ impl Harness for Grok {
     ) -> BoxFuture<'a, Result<Box<dyn Resident>, Halt>> {
         Box::pin(async move {
             let request = Prepared::new(turn)?;
-            // The person can change the account or its billing at any time, so
-            // an earlier answer does not count.
-            acp::clear(program, slot).await?;
+            // Only an owner's cutoff needs the use before a request. An unknown
+            // use stops nothing.
+            if slot.guarded()
+                && let Err(Halt::SignedOut) = acp::measure(program, slot).await
+            {
+                return Err(Halt::SignedOut);
+            }
             if slot.limited(&turn.model).is_some() {
                 return Err(Halt::Exhausted);
             }
@@ -258,15 +262,9 @@ impl Prepared {
         {
             return Err(refused("Unknown model"));
         }
-        // The client has no switch for either.
-        if !matches!(turn.thinking, Thinking::Unset) {
-            return Err(fatal("The Grok client accepts only thinking effort levels").into());
-        }
-        if let Some(effort) = &turn.effort
-            && !psys_outlets::thinking::EFFORTS.contains(&effort.as_str())
-        {
-            return Err(refused("Invalid model input"));
-        }
+        let level = turn.level();
+        let level =
+            level.map_err(|()| refused("The Grok client accepts only thinking effort levels"))?;
         let (conversation, images) = document::conversation(&turn.messages)?;
         let offered: Vec<_> = turn.tools.iter().map(|tool| tool.name.clone()).collect();
         let document = serde_json::to_string(&Document {
@@ -304,7 +302,7 @@ impl Prepared {
         };
         Ok(Self {
             model: turn.model.clone(),
-            effort: turn.effort.clone(),
+            effort: level.map(Into::into),
             max_output: turn.max_output,
             form,
             schema,
@@ -352,6 +350,7 @@ fn envelope(shape: Option<&str>) -> Result<String, Halt> {
 
 struct Run {
     process: Process,
+    program: PathBuf,
     slot: Arc<Slot>,
     model: String,
     form: Form,
@@ -385,6 +384,7 @@ impl Run {
             Process::spawn(command, scratch, |_| {}).map_err(|_| Halt::from(fatal(CLIENT)))?;
         Ok(Self {
             process: process.with_grace(GRACE),
+            program: program.to_owned(),
             slot: slot.clone(),
             model: request.model,
             form: request.form,
@@ -422,7 +422,10 @@ impl Run {
             "thought" => {
                 self.thought.seen |= event["data"].as_str().is_none_or(|text| !text.is_empty());
             }
-            "error" => return Err(self.failure(event["message"].as_str().unwrap_or_default())),
+            "error" => {
+                let message = event["message"].as_str().unwrap_or_default();
+                return Err(self.failure(message).await);
+            }
             "end" => return self.finish(&event),
             // The client would shorten the conversation by itself.
             kind if kind.starts_with("auto_compact") => return Err(ModelError::TooLong.into()),
@@ -434,7 +437,7 @@ impl Run {
 
     /// The client passes the server's reply on as text, sometimes with JSON.
     /// None of it leaves this function.
-    fn failure(&self, message: &str) -> Halt {
+    async fn failure(&self, message: &str) -> Halt {
         let reply = message
             .find('{')
             .and_then(|at| {
@@ -448,7 +451,14 @@ impl Run {
         let status = status.and_then(|s| u16::try_from(s).ok()).unwrap_or(500);
         let text = reply["message"].as_str().unwrap_or(message);
         let (error, trouble) = classify(status, &json!({"error":text}), None);
-        trouble.map_or(error.into(), |trouble| trouble.stop(&self.slot))
+        let Some(trouble) = trouble else {
+            return error.into();
+        };
+        // The refusal names no reset, so the account's own use has to tell.
+        if trouble == (Trouble::Limit { after_ms: None }) {
+            let _ = acp::measure(&self.program, &self.slot).await;
+        }
+        trouble.stop(&self.slot)
     }
 
     fn finish(&mut self, end: &Value) -> Result<Vec<Piece>, Halt> {

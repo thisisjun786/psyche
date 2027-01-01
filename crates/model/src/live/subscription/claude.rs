@@ -18,7 +18,7 @@ use super::{
 use crate::live::{
     Thought,
     anthropic::Anthropic,
-    failure::{classify, later, malformed},
+    failure::{THINKING, classify, later, malformed},
 };
 use mcp::{Declared, Request};
 use psys_outlets::BoxFuture;
@@ -27,6 +27,7 @@ use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
 use std::{
     collections::HashMap,
+    fs::File,
     path::{Path, PathBuf},
     process::Command,
     sync::{Arc, atomic::Ordering},
@@ -35,8 +36,14 @@ use std::{
 
 /// The client answers through this tool when a schema shapes the answer.
 const STRUCTURED: &str = "StructuredOutput";
-/// `minimal` exists for other providers only.
-const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// A model name with this ending has the long context. Answers leave it out.
+const LONG: &str = "[1m]";
+/// What the client warned about while it started, in its private folder. It
+/// ignores an effort that it does not know and thinks as usual, so the provider
+/// would never hear of the choice.
+const NOTES: &str = "notes.txt";
+const IGNORED: &str = "Unknown --effort value";
 
 const FOLDERS: &[&str] = &[
     "~/.local/bin",
@@ -56,8 +63,8 @@ const SMALLEST_BUDGET: u64 = 1024;
 
 const QUIET: &str = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC";
 
-/// Settings that keep the conversation, its cache and its billing in Psyche's
-/// hands. The client would otherwise add to it, shorten it or switch models.
+/// Settings that keep the conversation and its cache in Psyche's hands. The
+/// client would otherwise add to it, shorten it or switch models.
 const SETTINGS: &[(&str, &str)] = &[
     // Psyche shortens conversations. A changing token reminder would also
     // break the prompt cache on every request.
@@ -79,8 +86,6 @@ const SETTINGS: &[(&str, &str)] = &[
     ("CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK", "1"),
     ("CLAUDE_CODE_NO_MODEL_FALLBACK", "1"),
     ("CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK", "1"),
-    // Fast mode always bills extra usage.
-    ("CLAUDE_CODE_DISABLE_FAST_MODE", "1"),
     // Nothing from this computer or an earlier session joins the request.
     ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
     ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"),
@@ -184,7 +189,7 @@ fn scratch() -> Result<tempfile::TempDir, Halt> {
 }
 
 /// Ask the client who is signed in. It answers without calling a model. Only
-/// a subscription passes, so a console or cloud account is never billed.
+/// a subscription passes, because the person chose one for this connection.
 async fn check_sign_in(program: &Path, slot: &Slot) -> Result<(), Halt> {
     let mut command = command(program, slot.directory.as_deref());
     command.args(["auth", "status", "--json"]);
@@ -274,15 +279,20 @@ fn observe(slot: &Slot, info: &Value) {
     let reset_at = info["resetsAt"].as_u64().map(|s| s.saturating_mul(1000));
     let used = info["utilization"].as_f64();
     let paid = info["isUsingOverage"] == true || info["overageInUse"] == true;
-    // The provider would continue on extra usage past the limit.
-    let payable = matches!(
-        info["overageStatus"].as_str(),
-        Some("allowed" | "allowed_warning")
-    );
-    let unclear = info["status"] == "allowed_warning" && used.is_none();
-    if info["status"] == "rejected" || paid || (payable && unclear) {
+    // The provider continues on extra usage past the limit.
+    let payable = paid
+        || matches!(
+            info["overageStatus"].as_str(),
+            Some("allowed" | "allowed_warning")
+        );
+    let rejected = info["status"] == "rejected";
+    if rejected && !payable {
         slot.report(Report::RateLimit { family, reset_at });
-    } else if let Some(used) = used {
+        return;
+    }
+    // Extra usage begins where the allowance ends. If the provider refuses it
+    // as well, the answer itself says so.
+    if let Some(used) = used.or((rejected || paid).then_some(1.0)) {
         slot.report(Report::Headroom {
             name: name.to_owned(),
             window: Window {
@@ -382,10 +392,6 @@ fn user(blocks: &[&RawValue]) -> Result<String, Halt> {
 
 impl Session {
     async fn start(program: &Path, slot: &Arc<Slot>, turn: &Turn<'_>) -> Result<Self, Halt> {
-        // The long-context variant is billed as extra usage on some plans.
-        if turn.model.ends_with("[1m]") {
-            return Err(fatal(EXTRA_USAGE).into());
-        }
         if turn.model.starts_with('-') || turn.model.contains(char::is_control) {
             return Err(ModelError::Refused("Unknown model".into()).into());
         }
@@ -430,17 +436,19 @@ impl Session {
             Thinking::Budget(tokens) => {
                 // The client would silently move any other budget into range.
                 if tokens < SMALLEST_BUDGET || tokens >= u64::from(turn.max_output) {
-                    return Err(ModelError::Refused("Invalid model input".into()).into());
+                    let why = "The Claude client changes a thinking budget below 1024 or not below the output limit. Choose one in between or an effort";
+                    return Err(ModelError::Refused(why.into()).into());
                 }
                 command.env(BUDGET, tokens.to_string());
                 // Models that offer both would otherwise ignore the budget.
                 command.env("CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING", "1");
             }
+            Thinking::Other => {
+                let why = "The Claude client accepts only a thinking budget, adaptive or off";
+                return Err(ModelError::Refused(why.into()).into());
+            }
         }
         if let Some(effort) = &turn.effort {
-            if !EFFORTS.contains(&effort.as_str()) {
-                return Err(ModelError::Refused("Invalid model input".into()).into());
-            }
             command.args(["--effort", effort]);
         }
         if let Some(schema) = &turn.schema {
@@ -468,7 +476,8 @@ impl Session {
             let blocks: Vec<_> = tail.iter().flat_map(|m| m.blocks.iter().copied()).collect();
             Some(user(&blocks)?)
         };
-        let process = Process::spawn(command, scratch, watch(slot.clone()))
+        let notes = File::create(scratch.path().join(NOTES)).map_err(|_| Halt::from(later()))?;
+        let process = Process::spawn_noting(command, notes.into(), scratch, watch(slot.clone()))
             .map_err(|_| Halt::from(fatal(CLIENT)))?;
         process.send(mcp::HELLO.into());
         let mut session = Self {
@@ -547,6 +556,12 @@ impl Session {
                 if event()?["response"]["subtype"] != "success" {
                     return Err(fatal(CLIENT).into());
                 }
+                // The client reads its arguments before it answers this.
+                let notes = std::fs::read(self.process.folder().join(NOTES));
+                let notes = notes.unwrap_or_default();
+                if String::from_utf8_lossy(&notes).contains(IGNORED) {
+                    return Err(ModelError::Refused(THINKING.into()).into());
+                }
                 self.started = true;
                 if let Some(prompt) = self.prompt.take() {
                     self.process.send(prompt);
@@ -565,8 +580,9 @@ impl Session {
         Ok(vec![])
     }
 
-    /// Whether the client offers exactly the declared tools on the sign-in's
-    /// own billing. It reports this before its first request.
+    /// Whether the client offers exactly the declared tools and answers through
+    /// the chosen sign-in instead of an API key. It reports this before its
+    /// first request.
     fn managed(&self, init: &Value) -> bool {
         let Some(offered) = init["tools"].as_array() else {
             return false;
@@ -601,9 +617,8 @@ impl Session {
             let actual = event.message.as_ref().and_then(|m| m["model"].as_str());
             // Aliases such as `opus` resolve to a full name. A full name may
             // only gain a date.
-            if self.model.starts_with("claude-")
-                && actual.is_some_and(|name| !name.starts_with(&self.model))
-            {
+            let asked = self.model.strip_suffix(LONG).unwrap_or(&self.model);
+            if asked.starts_with("claude-") && actual.is_some_and(|name| !name.starts_with(asked)) {
                 return Err(ModelError::Fatal("RIYA received a different model".into()).into());
             }
             self.decoder = Some(Anthropic::new(self.model.clone()));
@@ -676,12 +691,7 @@ impl Session {
             return Halt::Exhausted;
         }
         if result["api_error"] == "usage_limit_reached" {
-            // Without a scope the limit may cover every model. Trying another
-            // one could be charged as extra usage.
-            self.slot.report(Report::RateLimit {
-                family: None,
-                reset_at: None,
-            });
+            self.slot.refused(&self.model);
             return Halt::Exhausted;
         }
         if text.to_ascii_lowercase().contains("extra usage") {

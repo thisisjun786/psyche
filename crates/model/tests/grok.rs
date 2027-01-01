@@ -6,7 +6,7 @@
 mod ahead;
 
 use ahead::{RESET, date};
-use psys_model::{Clock, Gateway, Provider, SignIn, Subscription, subscription_diagnostic};
+use psys_model::{Clock, Cutoff, Gateway, Provider, SignIn, Subscription, subscription_diagnostic};
 use psys_outlets::{
     Cancel,
     model::{Model, ModelError, Piece, Stop},
@@ -95,9 +95,16 @@ impl Fixture {
     }
 
     fn open(&self, accounts: &[&str]) -> Gateway {
+        self.open_until(accounts, None)
+    }
+
+    /// Like an owner who leaves accounts that could pay at this percentage.
+    fn open_until(&self, accounts: &[&str], cutoff: Option<f64>) -> Gateway {
+        let mut settings = self.settings(accounts);
+        settings.cutoff = cutoff.map(|percent| Cutoff::percent(percent).unwrap());
         let seen = self.seen.clone();
         Gateway::open_subscription(
-            &self.settings(accounts),
+            &settings,
             "affinity".into(),
             Arc::new(Still),
             move |measured| seen.lock().unwrap().push(measured),
@@ -543,32 +550,40 @@ async fn a_spent_account_hands_over_and_the_last_one_stops_with_its_reset() {
 }
 
 #[tokio::test]
-async fn nothing_is_sent_when_it_could_cost_money() {
-    // Used up, open to charges with any room left, and unknown.
-    for (reply, sent) in [
-        (billing(100.0, 0), false),
-        (billing(1.0, 500), false),
-        (billing(96.0, 0), true),
-        (json!({}), false),
-        (json!({"config":{"creditUsagePercent":1}}), false),
+async fn no_billing_reply_keeps_a_request_back() {
+    // Used up, open to charges, prepaid and unknown. The flag tells whether
+    // the request still goes out under an owner's cutoff at 98 percent.
+    let mut prepaid = billing(99.0, 0);
+    prepaid["config"]["prepaidBalance"] = json!({"val": 100});
+    for (reply, guarded) in [
+        (billing(98.0, 0), true),
+        (billing(100.0, 0), true),
+        (billing(1.0, 500), true),
+        (billing(100.0, 500), false),
+        (prepaid, false),
+        (json!({}), true),
+        (json!({"config":{"creditUsagePercent":1}}), true),
     ] {
         let fixture = Fixture::new(json!({
-            "first": {"billing":reply, "replies":[{"text":["ok"]}]}
+            "first": {"billing":reply, "replies":[{"text":["ok"]},{"text":["ok"]}]}
         }));
-        let result = ask(&fixture.open(&["first"]), &request()).await;
-        assert_eq!(result.is_ok(), sent, "{reply}");
-        assert_eq!(fixture.asked().len(), usize::from(sent), "{reply}");
+        ask(&fixture.open(&["first"]), &request()).await.unwrap();
+        // The use is not even read before a request.
+        assert!(fixture.log("billing").is_empty());
+        let result = ask(&fixture.open_until(&["first"], Some(98.0)), &request()).await;
+        assert_eq!(result.is_ok(), guarded, "{reply}");
+        assert_eq!(fixture.asked().len(), 1 + usize::from(guarded), "{reply}");
         if let Err(error) = result {
             stopped(error);
-            assert_eq!(fixture.seen.lock().unwrap()[0].usage.input, Some(0));
+            assert_eq!(fixture.seen.lock().unwrap()[1].usage.input, Some(0));
         }
     }
 }
 
 #[tokio::test]
-async fn usage_is_checked_before_every_request() {
+async fn a_cutoff_reads_the_use_before_every_request() {
     let fixture = Fixture::one(json!([{"text":["a"]},{"text":["b"]}]));
-    let gateway = fixture.open(&["first"]);
+    let gateway = fixture.open_until(&["first"], Some(98.0));
     ask(&gateway, &request()).await.unwrap();
     ask(&gateway, &request()).await.unwrap();
     assert_eq!(fixture.log("billing").len(), 2);
@@ -587,28 +602,49 @@ async fn usage_is_checked_before_every_request() {
 }
 
 #[tokio::test]
+async fn every_effort_reaches_the_client_as_it_was_chosen() {
+    let fixture = Fixture::one(json!(vec![json!({"text":["ok"]}); 4]));
+    let gateway = fixture.open(&["first"]);
+    for effort in ["", "none", "minimal", "ultra"] {
+        let mut request = request();
+        request.effort = effort.into();
+        ask(&gateway, &request).await.unwrap();
+        let launch = fixture.log("launch").pop().unwrap();
+        let args: Vec<_> = launch["args"].as_array().unwrap().iter().collect();
+        let at = args.iter().position(|arg| *arg == "--effort");
+        let sent = at.and_then(|at| args[at + 1].as_str());
+        assert_eq!(sent, (!effort.is_empty()).then_some(effort));
+    }
+}
+
+#[tokio::test]
 async fn a_failed_sign_in_is_not_a_limit() {
     let ok = json!([{"text":["ok"]}]);
     let refused = json!([{"error":"Internal error: {\"message\":\"Unauthorized (401)\",\"http_status\":401}"}]);
-    let fixture = Fixture::new(json!({
-        "missing": account(ok.clone()),
-        "revoked": {"signed_out":true, "billing":billing(1.0, 0), "replies":ok},
-        "refused": account(refused),
-        "good": account(ok),
-    }));
-    std::fs::remove_file(fixture.root.path().join("missing/auth.json")).unwrap();
-    let accounts = ["missing", "revoked", "refused", "good"];
-    let pieces = ask(&fixture.open(&accounts), &request()).await.unwrap();
-    assert_eq!(pieces[0], Piece::Text("ok".into()));
-    assert_eq!(fixture.asked(), ["refused", "good"]);
-    let standings = fixture.settings(&accounts).standings();
-    let signed_out: Vec<_> = standings.iter().map(|s| s.needs_sign_in).collect();
-    assert_eq!(signed_out, [true, true, true, false]);
-    assert!(standings.iter().all(|s| s.limits.is_empty()));
-    let error = ask(&fixture.open(&["missing"]), &request())
-        .await
-        .unwrap_err();
-    assert!(stopped(error).0.contains("Sign in"));
+    for cutoff in [None, Some(98.0)] {
+        let fixture = Fixture::new(json!({
+            "missing": account(ok.clone()),
+            "revoked": {"signed_out":true, "billing":billing(1.0, 0), "replies":refused},
+            "refused": account(refused.clone()),
+            "good": account(ok.clone()),
+        }));
+        std::fs::remove_file(fixture.root.path().join("missing/auth.json")).unwrap();
+        let accounts = ["missing", "revoked", "refused", "good"];
+        let gateway = fixture.open_until(&accounts, cutoff);
+        let pieces = ask(&gateway, &request()).await.unwrap();
+        assert_eq!(pieces[0], Piece::Text("ok".into()));
+        // Reading the use already shows that an account is signed out.
+        let expected = ["revoked", "refused", "good"];
+        assert_eq!(fixture.asked(), expected[usize::from(cutoff.is_some())..]);
+        let standings = fixture.settings(&accounts).standings();
+        let signed_out: Vec<_> = standings.iter().map(|s| s.needs_sign_in).collect();
+        assert_eq!(signed_out, [true, true, true, false]);
+        assert!(standings.iter().all(|s| s.limits.is_empty()));
+        let error = ask(&fixture.open(&["missing"]), &request())
+            .await
+            .unwrap_err();
+        assert!(stopped(error).0.contains("Sign in"));
+    }
 }
 
 #[tokio::test]
@@ -643,6 +679,8 @@ async fn other_failures_keep_their_meaning_and_hide_the_reply() {
     budget.thinking = Some(Json(r#"{"type":"enabled","budget_tokens":2000}"#.into()));
     let fixture = Fixture::one(json!([]));
     let error = ask(&fixture.open(&["first"]), &budget).await.unwrap_err();
-    assert!(matches!(error, ModelError::Fatal(_)));
+    assert!(
+        matches!(&error, ModelError::Refused(why) if why.contains("only thinking effort levels"))
+    );
     assert!(fixture.asked().is_empty());
 }

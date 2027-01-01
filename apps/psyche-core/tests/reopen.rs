@@ -653,12 +653,13 @@ fn model_and_effort_change_together_or_alone_and_last_until_the_session_reopens(
         (&changed["model"], &changed["effort"]),
         (&json!("first"), &json!("high"))
     );
-    let refused = ask(
+    // A level that Psyche has not heard of is for the provider to judge.
+    let changed = ask(
         &mut rpc,
-        json!({"type":"change_model","effort":"hihg"}),
-        "error",
+        json!({"type":"change_model","effort":"ultra"}),
+        "model_changed",
     );
-    assert!(refused["cause"].as_str().unwrap().contains("medium"));
+    assert_eq!(changed["effort"], "ultra");
     rpc.prompt("Hello");
     rpc.until("done");
     // A new model starts with its own default.
@@ -680,7 +681,7 @@ fn model_and_effort_change_together_or_alone_and_last_until_the_session_reopens(
     let sent = f.gateway.requests();
     assert_eq!(
         (&sent[0]["model"], &sent[0]["reasoning"]["effort"]),
-        (&json!("first"), &json!("high"))
+        (&json!("first"), &json!("ultra"))
     );
     assert_eq!(sent[1]["model"], "second");
     assert!(sent[1]["reasoning"]["effort"].is_null());

@@ -221,13 +221,6 @@ pub(super) fn prepare(
             "an account label is at most {LONGEST} characters, without control characters or a leading hyphen"
         ));
     }
-    if let Some(client) = &settings.oauth
-        && !client.stays_free(account)
-    {
-        return Err(
-            "add this account to paid_usage_off in PSYCHE_GROK_OAUTH first, once its pay-as-you-go and prepaid credits are off".into(),
-        );
-    }
     let state = state(lookup)?;
     // The provider's own name means the client's usual sign-in.
     let usual = account == provider.name();

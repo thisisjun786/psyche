@@ -3,9 +3,7 @@
 use super::{Attempt, Fault, Route, decimal};
 use psys_outlets::{
     BoxFuture, Cancel, Embed, PortError, Use,
-    capability::{
-        Capability, InvalidRoute, Lane, Output, RouteKey, Subject, Trial, Trouble, digest,
-    },
+    capability::{InvalidRoute, Lane, Output, RouteKey, Subject, Trial, Trouble, digest},
     receipt::Outcome,
 };
 use serde_json::{Value, json};
@@ -199,14 +197,6 @@ impl RemoteEmbed {
         purpose: Use,
         cancel: &Cancel,
     ) -> Result<Vec<Vec<f32>>, Fault> {
-        let option = match purpose {
-            Use::Stored => Capability::EmbedStored,
-            Use::Asked => Capability::EmbedAsked,
-        };
-        let options = [option, Capability::Dimensions(self.dims)];
-        self.route
-            .permit(Lane::Embed, self.protocol.name(), &options)
-            .map_err(Fault::Unproven)?;
         // Nothing is sent if any text cannot be.
         if !texts.iter().all(|text| self.fits(text)) {
             return Err(Fault::Invalid(
@@ -345,7 +335,6 @@ impl Subject for RemoteEmbed {
                 return Err(Trouble::Refused);
             };
             let mut subject = self.clone();
-            subject.route = self.route.for_trial();
             subject.dims = dimensions.unwrap_or(self.dims);
             let vectors = subject.vectors(texts, *purpose, cancel).await?;
             Ok(Output::Vectors(vectors))

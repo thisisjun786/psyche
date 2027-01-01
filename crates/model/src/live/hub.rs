@@ -357,7 +357,7 @@ fn text(bytes: &[u8]) -> Result<String, ModelError> {
 
 impl Hub {
     /// Names the route too. One hub offers the same model on several, and what
-    /// was verified on one says nothing about another.
+    /// was measured on one says nothing about another.
     pub fn place(&self) -> String {
         let reader = match &self.route.reader {
             relay::Reader::Direct => "direct",
@@ -390,9 +390,6 @@ impl Hub {
         affinity: &str,
         prior: Option<&Receipt>,
     ) -> Result<Wire, ModelError> {
-        if self.route.reader == relay::Reader::ChatGpt {
-            crate::chatgpt::check_effort(&request.model, &request.effort).map_err(fatal)?;
-        }
         self.route.reader.dialect(request, |dialect| {
             wire::encode(request, format, affinity, prior, dialect)
         })

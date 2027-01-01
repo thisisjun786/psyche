@@ -700,8 +700,9 @@ the model name supplied by your gateway. `PSYCHE_FORMAT` selects
 Psyche shortens a long conversation before it reaches the model's context
 size. It knows the size for the exact names of current Claude, GPT-6, DeepSeek
 Flash, Grok and Gemini 4 models, with or without a gateway's provider prefix. GPT-6
-models count as 272,000 tokens, since longer requests cost more, and every model
-of a Claude subscription as 200,000. Set `PSYCHE_CONTEXT_WINDOW` to the total
+models count as 272,000 tokens, since longer requests cost more. A Claude
+subscription has the same sizes as the API, and a name that ends in `[1m]` counts as
+1,000,000. Set `PSYCHE_CONTEXT_WINDOW` to the total
 size in tokens for any other model or to replace a known size. Without either,
 Psyche shortens only after the provider rejects a request for length.
 Lasting memories and the character's day are chosen again at each cut and kept
@@ -784,11 +785,11 @@ call you want to change:
 | `world` | Clotho simulation | `low` | 32768 |
 | `world_meeting` | Held meetings in Clotho | as `world` | as `world` |
 
-On the direct ChatGPT subscription, `gpt-6.2-sol` uses `low` for extraction
-when thinking is unset. Explicit `off` and `minimal` are rejected before
-sending. Choose `default` to leave the effort to the provider. The official
-Antigravity and Grok clients take only thinking levels, so extraction uses
-`low` there too, and an explicit `off` or token budget is rejected at the start.
+While thinking is unset, extraction uses `low` where a model is known to have no
+off: `gpt-6.2-sol` on a ChatGPT subscription, newer Claude models, and the official
+Antigravity and Grok clients, which take only thinking levels. A value that you set
+goes out as it is, also an `off` there. Choose `default` to leave the effort to the
+provider. If a provider or client refuses a value, that call fails and says so.
 
 An extra `background` entry applies to every kind except `chat`. Each empty
 field takes the value from `background`, then the default above. Without the
@@ -821,8 +822,8 @@ export PSYCHE_CALL_KINDS='{
 - `model` overrides `PSYCHE_BACKGROUND_MODEL`. For `chat` it overrides
   `PSYCHE_MODEL`, and `--model` overrides both.
 - `thinking` is `default`, `off`, `minimal`, `low`, `medium`, `high`, `xhigh`,
-  `max` or `{"budget_tokens": N}`. `default` sends no setting. A provider may
-  support only some of the levels.
+  `max`, another level of the provider or `{"budget_tokens": N}`. `default` sends
+  no setting. A provider may support only some of the levels. Psyche sends your choice and reports a refusal.
 - `max_output_tokens` includes thinking. For `chat` it overrides
   `PSYCHE_MAX_OUTPUT`, and `--max-output` overrides both.
 - `world_meeting` takes each empty field from `world` first. Give it a stronger
@@ -848,11 +849,14 @@ export PSYCHE_CALL_KINDS='{
 | --- | --- | --- | --- |
 | `off` | `thinking.type: disabled` | `reasoning.effort: none` | `thinking.type: disabled`, or `reasoning_effort: none` for Google and CoralBricks |
 | level | `output_config.effort` | `reasoning.effort` | `reasoning_effort` |
-| budget | `thinking.budget_tokens`, at least 1024 | refused | `reasoning.max_tokens` |
+| budget | `thinking.budget_tokens` | no field | `reasoning.max_tokens` |
 
-Psyche stops before opening a session if a kind, level or endpoint is unknown,
-or if its connection cannot carry the setting. A budget must be smaller than
-the output limit. `ICARUS_BASE_URL` and `ICARUS_API_KEY` stay required
+Psyche stops before opening a session if the table names an unknown kind or level or
+an incomplete endpoint. It does not judge whether a model takes a setting. A call
+with a token budget fails where nothing can carry one: on `openai-responses`, on
+Google and CoralBricks, and through the `codex`, `grok` and `agy` clients. The
+`claude` client would silently change a budget below 1024 or not below the output
+limit, so that call fails too. `ICARUS_BASE_URL` and `ICARUS_API_KEY` stay required
 unless `PSYCHE_GATEWAY` selects a subscription. `RIYA` can take the key from the
 keychain instead. If
 `chat` has its own endpoint, set `PSYCHE_FORMAT` for `ICARUS_BASE_URL` or give
@@ -1267,9 +1271,12 @@ A new session lists the roles that have a model there. Any other role, and a cal
 without one, stays on the parent's model. A `model` in the call comes before the role.
 With `PSYCHE_GATEWAY` or `ICARUS_BASE_URL` set, roles choose nothing.
 
-If a model is unknown, signed out, at its limit or does not take the requested
-effort, or no model of a role can answer now, the child runs on the parent's model. The result then says what was
-requested, why it was not available and which model ran. If a connection fails
+A model that Psyche does not know goes to the connection that the call names, to a
+subscription of its maker or else to the conversation's own connection. A named
+effort goes out unchanged. If a provider is signed out or every account of it is at its
+limit, or no model of a role can answer now, the child runs on the parent's model. The
+result then says what was requested, why it was not available and which model ran. If
+the provider refuses a model or an effort, or a connection fails
 later, only that child fails. The side panel shows a child's model if it is not
 the conversation's own. The child can use file, web and
 shell tools and starts in its granted directory. It cannot delegate, change

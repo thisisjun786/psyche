@@ -6,7 +6,7 @@
 mod ahead;
 
 use ahead::RESET;
-use psys_model::{Clock, Gateway, Provider, SignIn, Subscription, subscription_diagnostic};
+use psys_model::{Clock, Cutoff, Gateway, Provider, SignIn, Subscription, subscription_diagnostic};
 use psys_outlets::{
     Cancel,
     model::{Model, ModelError, Piece, Stop},
@@ -88,7 +88,13 @@ impl Fixture {
     }
 
     fn open(&self, accounts: &[&str]) -> Gateway {
+        self.open_until(accounts, None)
+    }
+
+    /// Like an owner who leaves accounts that could pay at this percentage.
+    fn open_until(&self, accounts: &[&str], cutoff: Option<f64>) -> Gateway {
         let mut settings = self.settings(accounts);
+        settings.cutoff = cutoff.map(|percent| Cutoff::percent(percent).unwrap());
         // The listed order decides here. Choosing by room has its own tests.
         settings.order = settings
             .sign_ins
@@ -462,75 +468,90 @@ async fn a_reached_limit_moves_to_the_next_sign_in_and_then_stops() {
     assert_eq!(fixture.log("launch").len(), launched);
 }
 
+/// A window next to credits, with which the provider would go on for money.
+fn credits(percent: u64) -> Value {
+    let mut limits = window(percent);
+    limits["credits"] = json!({"hasCredits": true, "unlimited": false});
+    limits
+}
+
 #[tokio::test]
-async fn only_use_that_the_subscription_includes_is_ever_asked_for() {
-    let credits = |percent| {
-        let mut limits = window(percent);
-        limits["credits"] = json!({"hasCredits": true, "unlimited": false});
-        limits
-    };
+async fn no_reading_and_no_kind_of_billing_keeps_a_request_back() {
     let cases = [
-        (json!({"limits": window(100)}), true),
-        // With credits the provider would go on for money past the limit.
-        (json!({"limits": credits(98)}), true),
+        json!({"limits": window(98)}),
+        json!({"limits": window(100)}),
+        json!({"limits": credits(100)}),
         // No window at all: only credits could pay.
-        (json!({"limits": {"limitId": "codex"}}), true),
-        (
-            json!({"limits_extra": {"ordinaryUsageAllowed": false}}),
-            true,
-        ),
-        (json!({"auth": "apiKey"}), false),
-        (json!({"auth": null}), false),
-        (json!({"limits_error": "401 Unauthorized"}), false),
+        json!({"limits": {"limitId": "codex"}}),
+        json!({"limits_extra": {"ordinaryUsageAllowed": false}}),
+        json!({"limits_error": "connection failed"}),
+        // Every request of this plan costs money.
+        json!({"plan": "self_serve_business_usage_based"}),
     ];
-    all(cases.into_iter().map(|(first, reached)| async move {
-        let mut first = first;
-        first["replies"] = json!([{"text": "Paid"}]);
+    all(cases.into_iter().map(|mut first| async move {
+        first["replies"] = json!([{"text": "One"}, {"text": "Two"}]);
         let fixture = Fixture::new(json!({
             "first": first,
+            "second": {"replies": [{"text": "Spare"}]},
+        }));
+        let gateway = fixture.open(&["first", "second"]);
+        for _ in 0..2 {
+            ask(&gateway, &request()).await.unwrap();
+        }
+        assert_eq!(fixture.asked(), ["first", "first"], "{first}");
+        // The use is not even read before a request.
+        assert!(fixture.log("limits").is_empty());
+    }))
+    .await;
+}
+
+#[tokio::test]
+async fn another_kind_of_sign_in_is_not_this_subscription() {
+    let cases = [json!("apiKey"), Value::Null];
+    all(cases.into_iter().map(|auth| async move {
+        let fixture = Fixture::new(json!({
+            "first": {"auth": auth, "replies": [{"text": "Key"}]},
             "second": {"replies": [{"text": "Spare"}]},
         }));
         ask(&fixture.open(&["first", "second"]), &request())
             .await
             .unwrap();
-        assert_eq!(fixture.asked(), ["second"], "{first}");
         let error = ask(&fixture.open(&["first"]), &request()).await;
-        let text = stopped(&error.unwrap_err());
-        assert_eq!(text.contains("reached its limit"), reached, "{text}");
-        assert_eq!(fixture.asked(), ["second"], "{first}");
+        assert!(stopped(&error.unwrap_err()).contains("Sign in"));
+        assert_eq!(fixture.asked(), ["second"]);
     }))
     .await;
-    // Every request of these plans costs money. Limits that cannot be read
-    // could already be reached.
-    let cases = [
-        (json!({"plan": "self_serve_business_usage_based"}), false),
-        (json!({"limits_error": "connection failed"}), true),
-    ];
-    all(cases.into_iter().map(|(first, retry)| async move {
-        let mut first = first;
-        first["replies"] = json!([{"text": "Paid"}]);
-        let fixture = Fixture::new(json!({"first": first}));
-        let error = ask(&fixture.open(&["first"]), &request())
-            .await
-            .unwrap_err();
-        assert_eq!(matches!(error, ModelError::Later { .. }), retry);
-        assert!(fixture.asked().is_empty());
-    }))
-    .await;
-    // Credits alone do not close a sign-in that has room.
-    let fixture =
-        Fixture::new(json!({"first": {"limits": credits(94), "replies": [{"text": "x"}]}}));
-    ask(&fixture.open(&["first"]), &request()).await.unwrap();
 }
 
 #[tokio::test]
-async fn close_to_a_limit_every_request_checks_first() {
-    let mut nearly = window(92);
-    nearly["credits"] = json!({"hasCredits": true});
+async fn a_cutoff_of_the_owner_leaves_an_account_before_credits_pay() {
+    let cases = [
+        (json!({"limits": credits(98)}), "second"),
+        (json!({"limits": credits(97)}), "first"),
+        // Nobody pays past this limit.
+        (json!({"limits": window(99)}), "first"),
+        // An unknown use stops nothing, even then.
+        (json!({"limits_error": "connection failed"}), "first"),
+    ];
+    all(cases.into_iter().map(|(mut first, expected)| async move {
+        first["replies"] = json!([{"text": "One"}]);
+        let fixture = Fixture::new(json!({
+            "first": first,
+            "second": {"replies": [{"text": "Spare"}]},
+        }));
+        let gateway = fixture.open_until(&["first", "second"], Some(98.0));
+        ask(&gateway, &request()).await.unwrap();
+        assert_eq!(fixture.asked(), [expected], "{first}");
+    }))
+    .await;
+}
+
+#[tokio::test]
+async fn a_cutoff_is_checked_before_every_request() {
     let fixture = Fixture::new(json!({
-        "first": {"limits": nearly, "replies": [{"calls": [["a", "read", "{}"]]}, {"text": "x"}]},
+        "first": {"limits": credits(92), "replies": [{"calls": [["a", "read", "{}"]]}, {"text": "x"}]},
     }));
-    let gateway = fixture.open(&["first"]);
+    let gateway = fixture.open_until(&["first"], Some(98.0));
     let mut request = request();
     turn(&gateway, &mut request, results(&[("a", "contents", false)])).await;
     ask(&gateway, &request).await.unwrap();
@@ -541,17 +562,39 @@ async fn close_to_a_limit_every_request_checks_first() {
 
 #[tokio::test]
 async fn a_limit_on_one_model_leaves_the_others_open() {
-    let other = json!({"rateLimitsByLimitId": {"side": {"limitId": "side", "limitName": "GPT-6-Luna",
-        "primary": {"usedPercent": 100, "windowDurationMins": 300, "resetsAt": *RESET}}}});
-    let fixture =
-        Fixture::new(json!({"first": {"limits_extra": other, "replies": [{"text": "x"}]}}));
+    let spent = json!({"limitId": "side", "limitName": "GPT-6-Luna", "rateLimitReachedType": "x",
+        "primary": {"usedPercent": 100, "windowDurationMins": 300, "resetsAt": *RESET}});
+    let fixture = Fixture::one(json!([
+        {"limits": spent, "error": "usageLimitExceeded"}, {"text": "x"}
+    ]));
     let gateway = fixture.open(&["first"]);
-    let mut request = request();
-    ask(&gateway, &request).await.unwrap();
-    request.model = "gpt-6-luna".into();
-    let error = ask(&gateway, &request).await.unwrap_err();
-    assert!(stopped(&error).contains("reached its limit"));
+    let mut other = request();
+    other.model = "gpt-6-luna".into();
+    for _ in 0..2 {
+        let error = ask(&gateway, &other).await.unwrap_err();
+        assert!(stopped(&error).contains("reached its limit"));
+    }
     assert_eq!(fixture.asked().len(), 1);
+    ask(&gateway, &request()).await.unwrap();
+}
+
+#[tokio::test]
+async fn every_effort_reaches_the_client_and_its_refusal_can_be_read() {
+    let info = json!({"error": "badRequest"});
+    let fixture = Fixture::one(json!([{"text": "x"}, {"text": "x"}, {"text": "x"}, info]));
+    let gateway = fixture.open(&["first"]);
+    for effort in ["none", "minimal", "ultra", "ultra"] {
+        let mut request = request();
+        request.effort = effort.into();
+        let answer = ask(&gateway, &request).await;
+        let sent = fixture.log("request").pop().unwrap();
+        assert_eq!(sent["options"]["effort"], effort);
+        if fixture.log("request").len() == 4 {
+            assert!(matches!(answer, Err(ModelError::Refused(_))), "{answer:?}");
+        } else {
+            answer.unwrap();
+        }
+    }
 }
 
 #[tokio::test]

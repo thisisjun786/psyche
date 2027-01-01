@@ -10,7 +10,6 @@ use psys_kit::forget::user_source;
 use psys_model::meter::{Meter, Totals};
 use psys_outlets::budget::Task;
 use psys_outlets::media::Attachment;
-use psys_outlets::thinking::EFFORTS;
 use psys_runtime::{Decision, Error, EventKind, Live, Module, RunHealth, Status, Stopped};
 use psys_session_journal::{Entries, Sessions};
 use psys_types::{
@@ -977,16 +976,8 @@ impl Bridge {
                 let calls = &route.calls;
                 let format = route.format(&model, now.format);
                 let (effort, thinking) = match effort {
-                    Some(level) if level != "default" => {
-                        if level != "none" && !EFFORTS.contains(&level.as_str()) {
-                            let known = EFFORTS.join(", ");
-                            return Ok(vec![refused(
-                                id,
-                                format!("Unknown effort. Use default, none, {known}."),
-                            )]);
-                        }
-                        (level, None)
-                    }
+                    // The provider knows its levels, and says so if it has no such one.
+                    Some(level) if level != "default" => (level, None),
                     _ => calls.chat_thinking().unwrap_or_default(),
                 };
                 // A setting the connection cannot carry would also stop the

@@ -373,10 +373,6 @@ fn an_invalid_table_stops_the_start_before_a_session_or_request_exists() {
             json!({"extract":{"thinking":"extreme"}}),
             "extract.thinking must be",
         ),
-        (
-            json!({"extract":{"thinking":{"budget_tokens":2000}}}),
-            "openai-responses accepts only effort levels",
-        ),
     ] {
         let output = run(dir.path(), &first, &table, |c| {
             c.args(["--session", "never", "--engines", "none", "Hello"]);

@@ -13,8 +13,8 @@ pub(super) struct Reading {
     pub windows: Vec<(String, Window)>,
     /// Whether the account could pay past the plan. Unknown counts as yes.
     pub payable: bool,
-    /// Used-up allowances as model family and reset time. No family covers
-    /// every model.
+    /// Allowances that the provider calls used up, as model family and reset
+    /// time. No family covers every model. Empty if the account could go on.
     pub reached: Vec<(Option<String>, Option<u64>)>,
 }
 
@@ -104,16 +104,16 @@ impl Reading {
         if !closed && windows.is_empty() && rate["allowed"] != true {
             return None;
         }
-        let mut reached = Vec::new();
-        if closed {
-            // Only a full window says when the plan opens again.
-            reached.push((None, reopens(&windows, 1.0)));
-        }
         let credits = &body["credits"];
         let payable = payable(
             credits["has_credits"].as_bool(),
             credits["unlimited"].as_bool(),
         );
+        let mut reached = Vec::new();
+        if closed && !payable {
+            // Only a full window says when the plan opens again.
+            reached.push((None, reopens(&windows, 1.0)));
+        }
         let more = body["additional_rate_limits"].as_array();
         for (at, limit) in more.into_iter().flatten().enumerate() {
             let rate = &limit["rate_limit"];
@@ -121,7 +121,7 @@ impl Reading {
             let name = limit["limit_name"].as_str().unwrap_or_default();
             let name = name.trim().to_ascii_lowercase().replace(['_', ' '], "-");
             if name.starts_with("gpt-") {
-                if self::closed(rate) {
+                if self::closed(rate) && !payable {
                     reached.push((Some(name.clone()), reopens(&own, 1.0)));
                 }
                 for (part, window) in &mut own {
@@ -131,10 +131,7 @@ impl Reading {
                 windows.append(&mut own);
             } else if payable {
                 // Nothing says which model this covers, and credits would pay
-                // for it. Without credits the provider refuses by itself.
-                if self::closed(rate) {
-                    reached.push((None, reopens(&own, 1.0)));
-                }
+                // for it. Without credits no cutoff needs it.
                 let name = if name.is_empty() {
                     at.to_string()
                 } else {
@@ -181,8 +178,8 @@ fn payable(credits: Option<bool>, unlimited: Option<bool>) -> bool {
     unlimited == Some(true) || credits != Some(false)
 }
 
-/// A reply that ends the plan's included use. Anything asking for credits or
-/// an upgrade counts, because paying more is never an option here.
+/// A reply that refuses for a limit. Anything asking for credits or an upgrade
+/// counts, because waiting or another account is all that helps here.
 pub(super) fn spent(body: &Value, headers: &HeaderMap, model: &str) -> Option<Report> {
     let error = body
         .pointer("/response/error")

@@ -5,7 +5,7 @@ use super::{GRACE, Trouble, command, configure, scratch};
 use crate::live::{
     failure::later,
     subscription::{
-        CLIENT, PAID, clock, fatal,
+        CLIENT, clock, fatal,
         process::Process,
         slots::{Halt, Report, Slot, Window},
     },
@@ -14,26 +14,24 @@ use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 
 const WAIT: Duration = Duration::from_secs(20);
+
 struct Allowance {
     window: Window,
     /// Whether the account could continue past its limit for money.
     payable: bool,
 }
 
-/// Confirm that included usage will answer, and report the room left.
-pub(super) async fn clear(program: &Path, slot: &Slot) -> Result<(), Halt> {
+/// Report the room left. An answer that cannot be read reports nothing.
+pub(super) async fn measure(program: &Path, slot: &Slot) -> Result<(), Halt> {
     let asked = tokio::time::timeout(WAIT, ask(program, slot)).await;
     let reply = asked.unwrap_or_else(|_| Err(later().into()))?;
-    let allowance = read(&reply, clock::now()).ok_or_else(|| Halt::from(fatal(PAID)))?;
-    // Even one request can cross a limit, so room left is not enough.
-    if allowance.payable {
-        return Err(fatal(PAID).into());
+    if let Some(allowance) = read(&reply, clock::now()) {
+        slot.report(Report::Headroom {
+            name: "included".into(),
+            window: allowance.window,
+            payable: allowance.payable,
+        });
     }
-    slot.report(Report::Headroom {
-        name: "included".into(),
-        window: allowance.window,
-        payable: false,
-    });
     Ok(())
 }
 
@@ -59,7 +57,7 @@ async fn ask(program: &Path, slot: &Slot) -> Result<Value, Halt> {
         return Err(Trouble::SignIn.stop(slot));
     }
     let reply = call(&mut process, 3, "_x.ai/billing", json!({})).await?;
-    Ok(reply.map_err(|_| fatal(PAID))?)
+    Ok(reply.map_err(|()| later())?)
 }
 
 /// One request. The inner error is the agent's own refusal.

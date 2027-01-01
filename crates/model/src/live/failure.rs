@@ -25,6 +25,8 @@ const CROWDED_MS: u64 = 2_000;
 /// Only the owner of the account can change this, so nothing asks again.
 const NO_CREDITS: &str = "This model service has no credits left. Add credits there, or choose another model. Psyche does not change the model by itself.";
 const LIMITED: &str = "The usage limit of this model service is reached. Choose another model, or wait. Psyche does not change the model by itself.";
+/// The provider's own words stay out of it, so it names the setting instead.
+pub(super) const THINKING: &str = "The provider refused the thinking setting of this request. Choose another effort, or leave it to the provider.";
 /// Between a fixed text and the time when the limit ends.
 const RESET: &str = " It ends: ";
 
@@ -221,7 +223,7 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
             | "invalid_parameter"
             | "unsupported_parameter"
     ) {
-        return ModelError::Refused("Invalid model input".into());
+        return invalid_input(error, &message);
     }
     if matches!(status, 408 | 425 | 429 | 500 | 502..=504 | 529)
         || matches!(
@@ -241,9 +243,30 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
     // A provider-specific code can accompany a definitive request rejection.
     // Prefer the specific diagnoses above, including context and service errors.
     if status == 400 && matches!(kind, "invalid_request_error" | "invalid_request") {
-        return ModelError::Refused("Invalid model input".into());
+        return invalid_input(error, &message);
     }
     unexplained(status)
+}
+
+/// A request that the provider refused for what it asks. Psyche sends every
+/// thinking setting as it was chosen, so this says when that was the reason.
+pub(super) fn invalid_input(error: &Value, message: &str) -> ModelError {
+    let setting = error["param"].as_str().unwrap_or_default();
+    let named = setting.contains("effort")
+        || setting.starts_with("thinking")
+        || setting.starts_with("reasoning")
+        // Thinking blocks of earlier answers are input and no setting.
+        || ["effort", "budget_tokens", "thinking.", "adaptive thinking"]
+            .iter()
+            .any(|sign| message.contains(sign));
+    ModelError::Refused(
+        if named {
+            THINKING
+        } else {
+            "Invalid model input"
+        }
+        .into(),
+    )
 }
 
 /// A failure nobody can place. Repeating the request may not help.

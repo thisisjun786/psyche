@@ -206,35 +206,22 @@ impl Account {
         self.state.lock().await.refused = Some(credential.token.clone());
     }
 
-    /// Ask what is left of the plan. This uses none of it.
-    pub async fn usage(&self, credential: &Credential) -> Result<Reading, UsageError> {
+    /// Ask what is left of the plan. This uses none of it. `None` is unknown.
+    pub async fn usage(&self, credential: &Credential) -> Option<Reading> {
         let mut request = self
             .client
             .get(self.endpoints.usage())
             .header("accept", "application/json");
-        for (name, value) in identity(credential).ok_or(UsageError::Unknown)? {
+        for (name, value) in identity(credential)? {
             request = request.header(name, value);
         }
-        let response = request.send().await.map_err(|_| UsageError::Unknown)?;
-        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-            return Err(UsageError::Refused);
-        }
+        let response = request.send().await.ok()?;
         if !response.status().is_success() {
-            return Err(UsageError::Unknown);
+            return None;
         }
-        body(response)
-            .await
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .and_then(|value| Reading::usage(&value))
-            .ok_or(UsageError::Unknown)
+        let bytes = body(response).await.ok()?;
+        Reading::usage(&serde_json::from_slice(&bytes).ok()?)
     }
-}
-
-pub(super) enum UsageError {
-    /// The token was not accepted.
-    Refused,
-    Unknown,
 }
 
 /// Name the account and Psyche. Never claim to be another client.

@@ -11,13 +11,13 @@ mod home;
 mod limits;
 
 use super::{
-    CLIENT, EXTRA_USAGE, Harness, Provider, Resident, UNMANAGED, fatal,
+    CLIENT, Harness, Provider, Resident, UNMANAGED, fatal,
     process::{self, Process},
     slots::{Halt, Report, Slot},
     turn::{Mark, Role, Turn, mark},
 };
 use crate::live::{
-    failure::{later, malformed},
+    failure::{self, later, malformed},
     responses::Responses,
 };
 use psys_outlets::BoxFuture;
@@ -43,8 +43,6 @@ const FOLDERS: &[&str] = &[
 const STARTUP: Duration = Duration::from_secs(60);
 /// Choosing a sign-in is not worth a longer wait.
 const MEASURE: Duration = Duration::from_secs(5);
-/// Above this use, ask for the current limits before every request.
-const CLOSE: f64 = 0.9;
 
 /// Everything the client may report about an answer. Any other item means
 /// that it used something of its own.
@@ -98,7 +96,7 @@ impl Harness for Codex {
             let read = async {
                 // No conversation starts, so any model describes the client.
                 let mut client = Client::start(program, slot, "gpt").await?;
-                client.included(slot).await
+                client.measure(slot).await
             };
             let _ = tokio::time::timeout(MEASURE, read).await;
         })
@@ -220,26 +218,27 @@ impl Client {
             slot.report(Report::AuthError);
             return Err(Halt::SignedOut);
         }
-        // These plans have no included use. Every request costs money.
-        let plan = account["account"]["planType"].as_str().unwrap_or_default();
-        if plan.ends_with("usage_based") || plan == "hc_consumption" {
-            return Err(fatal(EXTRA_USAGE).into());
-        }
         Ok(client)
     }
 
-    /// Refuse to go on unless the subscription itself covers a request.
-    async fn included(&mut self, slot: &Slot) -> Result<(), Halt> {
+    /// Report the room that the account has left.
+    async fn measure(&mut self, slot: &Slot) -> Result<(), Halt> {
         let answer = self.call("account/rateLimits/read", Value::Null).await?;
         let answer = answer.map_err(|error| refused(slot, &error))?;
-        if limits::included(slot, &answer) {
-            return Ok(());
+        limits::read(slot, &answer);
+        Ok(())
+    }
+
+    /// Whether the account can still answer this model. Its use is read first
+    /// only for an owner's cutoff. An unknown use stops nothing.
+    async fn open(&mut self, slot: &Slot, model: &str) -> Result<(), Halt> {
+        if slot.guarded() {
+            let _ = tokio::time::timeout(MEASURE, self.measure(slot)).await;
         }
-        slot.report(Report::RateLimit {
-            family: None,
-            reset_at: None,
-        });
-        Err(Halt::Exhausted)
+        if slot.limited(model).is_some() {
+            return Err(Halt::Exhausted);
+        }
+        Ok(())
     }
 
     fn send(&mut self, method: &str, params: impl Serialize) -> Result<u64, Halt> {
@@ -290,8 +289,7 @@ impl Client {
     }
 }
 
-/// An account request failed. Without its answer no limit is known, so no
-/// request may follow.
+/// An account request failed.
 fn refused(slot: &Slot, error: &Value) -> Halt {
     let text = error["message"].as_str().unwrap_or_default();
     let text = text.to_ascii_lowercase();
@@ -401,10 +399,7 @@ impl Session {
             return Err(ModelError::Refused("Unknown model".into()).into());
         }
         let mut client = Client::start(program, slot, &turn.model).await?;
-        client.included(slot).await?;
-        if slot.limited(&turn.model).is_some() {
-            return Err(Halt::Exhausted);
-        }
+        client.open(slot, &turn.model).await?;
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Tool<'a> {
@@ -720,7 +715,10 @@ impl Session {
             "unauthorized" => self.signed_out(),
             _ if matches!(status, Some(401 | 403)) => self.signed_out(),
             "modelNotFound" => ModelError::Refused("Unknown model".into()).into(),
-            "badRequest" => ModelError::Refused("Invalid model input".into()).into(),
+            "badRequest" => {
+                let message = error["message"].as_str().unwrap_or_default();
+                failure::invalid_input(&Value::Null, &message.to_ascii_lowercase()).into()
+            }
             "cyberPolicy" | "bioPolicy" | "misalignmentPolicyViolation" => {
                 ModelError::Refused("Content refused".into()).into()
             }
@@ -731,10 +729,7 @@ impl Session {
     fn exhausted(&self) -> Halt {
         // The client usually reports the limit and its reset just before.
         if self.slot.limited(&self.model).is_none() {
-            self.slot.report(Report::RateLimit {
-                family: None,
-                reset_at: None,
-            });
+            self.slot.refused(&self.model);
         }
         Halt::Exhausted
     }
@@ -774,18 +769,7 @@ impl Resident for Session {
 
     fn resume<'a>(&'a mut self, turn: &'a Turn) -> BoxFuture<'a, Result<(), Halt>> {
         Box::pin(async move {
-            // The client reports use after an answer, and only once the tools
-            // are done. Close to a limit that is too late.
-            if self.slot.standing().used.is_some_and(|used| used >= CLOSE) {
-                let read = self.client.included(&self.slot);
-                match tokio::time::timeout(STARTUP, read).await {
-                    Ok(read) => read?,
-                    Err(_) => return Err(later().into()),
-                }
-            }
-            if self.slot.limited(&self.model).is_some() {
-                return Err(Halt::Exhausted);
-            }
+            self.client.open(&self.slot, &self.model).await?;
             let new = &turn.messages[self.known.len()..];
             self.known.extend(new.iter().map(|message| message.mark));
             if let State::Calls(_) = self.state {

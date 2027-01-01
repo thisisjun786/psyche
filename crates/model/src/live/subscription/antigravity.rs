@@ -18,13 +18,13 @@ mod bridge;
 mod quota;
 
 use super::{
-    CLIENT, EXTRA_USAGE, Harness, Resident, UNMANAGED,
+    CLIENT, Harness, Resident, UNMANAGED,
     document::{self, Said},
     fatal,
     grok::oauth,
     process::{self, Process},
     slots::{Halt, Report, Slot},
-    turn::{Answered, Mark, Message, Role, Thinking, Tool, Turn, said},
+    turn::{Answered, Mark, Message, Role, Tool, Turn, said},
 };
 use crate::live::{
     Thought, failure,
@@ -57,10 +57,6 @@ const GRACE: Duration = Duration::from_secs(3);
 /// How long a call may wait for the client's own notice of it, so that text
 /// written before the call comes first.
 const NOTICE: Duration = Duration::from_secs(2);
-/// Above this use, ask for the current limits before every request.
-const CLOSE: f64 = 0.9;
-/// How long a reading of the limits stays good enough.
-const FRESH: Duration = Duration::from_secs(5 * 60);
 
 /// Psyche's agent in the private folder. The client silently uses its default
 /// agent, with every tool, when it cannot load the one it is told to use.
@@ -130,7 +126,7 @@ impl Harness for Antigravity {
             let read = async {
                 let bridge = Bridge::open(&[])?;
                 let mut client = Client::start(program, slot, &bridge, "").await?;
-                client.included(slot).await
+                client.measure(slot).await
             };
             let _ = tokio::time::timeout(MEASURE, read).await;
         })
@@ -181,7 +177,6 @@ struct Client {
     early: VecDeque<Value>,
     /// A session that only ever asks for the limits.
     usage: Option<String>,
-    measured: Option<Instant>,
 }
 
 impl Client {
@@ -204,7 +199,6 @@ impl Client {
             requests: 0,
             early: VecDeque::new(),
             usage: None,
-            measured: None,
         };
         let hello = json!({
             "protocolVersion": 1,
@@ -294,14 +288,14 @@ impl Client {
         Ok(id.ok_or_else(|| Halt::from(fatal(CLIENT)))?.to_owned())
     }
 
-    /// Choose a session option and return all of them as the client reports
-    /// them. The inner error is a value that the client does not offer.
+    /// Choose a session option. The inner error is a value or an option that
+    /// the client does not offer.
     async fn set(
         &mut self,
         session: &str,
         option: &str,
         value: &str,
-    ) -> Result<Result<Value, ()>, Halt> {
+    ) -> Result<Result<(), ()>, Halt> {
         let params = json!({"sessionId": session, "configId": option, "value": value});
         let Ok(mut reply) = self.call("session/set_config_option", params).await? else {
             return Ok(Err(()));
@@ -310,10 +304,10 @@ impl Client {
         if find(&options, option).is_none_or(|found| found["currentValue"] != value) {
             return Err(fatal("RIYA received a different model").into());
         }
-        Ok(Ok(options))
+        Ok(Ok(()))
     }
 
-    /// Ask for the limits. This calls no model.
+    /// Ask for the limits. This calls no model. `false` if none was reported.
     async fn limits(&mut self, slot: &Slot, payable: bool) -> Result<bool, Halt> {
         let session = match &self.usage {
             Some(session) => session.clone(),
@@ -335,21 +329,25 @@ impl Client {
         Ok(asked.is_ok() && quota::observe(slot, &text, payable))
     }
 
-    /// Refuse to go on unless the plan itself covers a request. A client that
-    /// reports no limits could be using an API key or a cloud project.
-    async fn included(&mut self, slot: &Slot) -> Result<(), Halt> {
-        let payable = payable(slot);
+    /// Report the limits. `false` if they stay unknown.
+    async fn measure(&mut self, slot: &Slot) -> Result<bool, Halt> {
+        let folder = folder(slot.directory.as_deref());
+        let payable = folder.is_some_and(|folder| quota::payable(&folder));
         // The report can miss the limits once while the client loads them.
-        if self.limits(slot, payable).await? || self.limits(slot, payable).await? {
-            self.measured = Some(Instant::now());
-            return Ok(());
-        }
-        Err(fatal(if payable { EXTRA_USAGE } else { UNMANAGED }).into())
+        Ok(self.limits(slot, payable).await? || self.limits(slot, payable).await?)
     }
-}
 
-fn payable(slot: &Slot) -> bool {
-    folder(slot.directory.as_deref()).is_some_and(|folder| quota::payable(&folder))
+    /// Whether the account can still answer this model. Its limits are read
+    /// first only for an owner's cutoff. Unknown limits stop nothing.
+    async fn open(&mut self, slot: &Slot, model: &str) -> Result<(), Halt> {
+        if slot.guarded() {
+            let _ = tokio::time::timeout(MEASURE, self.measure(slot)).await;
+        }
+        if slot.limited(model).is_some() {
+            return Err(Halt::Exhausted);
+        }
+        Ok(())
+    }
 }
 
 fn find<'a>(options: &'a Value, id: &str) -> Option<&'a Value> {
@@ -429,9 +427,9 @@ fn prompt(messages: &[Message]) -> Result<Vec<Value>, Halt> {
 impl Session {
     async fn start(program: &Path, slot: &Arc<Slot>, turn: &Turn<'_>) -> Result<Self, Halt> {
         let refused = |why: &str| Halt::from(ModelError::Refused(why.into()));
-        if !matches!(turn.thinking, Thinking::Unset) {
-            return Err(fatal("The Antigravity client accepts only thinking effort levels").into());
-        }
+        let level = turn.level();
+        let level = level
+            .map_err(|()| refused("The Antigravity client accepts only thinking effort levels"))?;
         let blocks = prompt(&turn.messages)?;
         let mut system = turn.system.clone();
         let schema = match &turn.schema {
@@ -444,24 +442,19 @@ impl Session {
         let tools: &[Tool] = &turn.tools;
         let bridge = Bridge::open(tools)?;
         let mut client = Client::start(program, slot, &bridge, &system).await?;
-        client.included(slot).await?;
-        if slot.limited(&turn.model).is_some() {
-            return Err(Halt::Exhausted);
-        }
+        client.open(slot, &turn.model).await?;
         let servers = if tools.is_empty() {
             json!([])
         } else {
             bridge.session()
         };
         let id = client.session(slot, servers).await?;
-        let options = client.set(&id, "model", &turn.model).await?;
-        let options = options.map_err(|()| refused("Unknown model"))?;
-        // A model without levels has nothing to choose.
-        if let Some(effort) = &turn.effort
-            && find(&options, "thought_level").is_some()
-        {
-            let set = client.set(&id, "thought_level", effort).await?;
-            set.map_err(|()| refused("Invalid model input"))?;
+        let set = client.set(&id, "model", &turn.model).await?;
+        set.map_err(|()| refused("Unknown model"))?;
+        // The client knows which levels a model has, and refuses any other.
+        if let Some(level) = level {
+            let set = client.set(&id, "thought_level", level).await?;
+            set.map_err(|()| refused(failure::THINKING))?;
         }
         // The person's own default could approve edits without asking.
         let set = client.set(&id, "mode", "default").await?;
@@ -784,19 +777,19 @@ impl Session {
         ]) {
             // The same words describe a spent plan and a busy server. Only the
             // limits themselves tell them apart.
-            let read = self.client.included(&self.slot);
+            let read = self.client.measure(&self.slot);
             let read = tokio::time::timeout(STARTUP, read).await;
-            if !matches!(read, Ok(Ok(()))) {
+            if !matches!(read, Ok(Ok(true))) {
                 self.slot.report(Report::RateLimit {
                     family: quota::family(&self.model),
                     reset_at: None,
                 });
-            }
-            return if self.slot.limited(&self.model).is_some() {
-                Halt::Exhausted
+            } else if self.slot.spent(&self.model).is_some() {
+                self.slot.refused(&self.model);
             } else {
-                later().into()
-            };
+                return later().into();
+            }
+            return Halt::Exhausted;
         }
         if has(&["content safety", "safety filter"]) {
             return ModelError::Refused("Content refused".into()).into();
@@ -867,18 +860,7 @@ impl Resident for Session {
 
     fn resume<'a>(&'a mut self, turn: &'a Turn) -> BoxFuture<'a, Result<(), Halt>> {
         Box::pin(async move {
-            let stale = self.client.measured.is_none_or(|at| at.elapsed() > FRESH);
-            let used = self.slot.standing().used;
-            if stale || used.is_some_and(|used| used >= CLOSE) || payable(&self.slot) {
-                let read = self.client.included(&self.slot);
-                match tokio::time::timeout(STARTUP, read).await {
-                    Ok(read) => read?,
-                    Err(_) => return Err(later().into()),
-                }
-            }
-            if self.slot.limited(&self.model).is_some() {
-                return Err(Halt::Exhausted);
-            }
+            self.client.open(&self.slot, &self.model).await?;
             let new = &turn.messages[self.known.len()..];
             self.known.extend(new.iter().map(|message| message.mark));
             self.thought = Thought::default();

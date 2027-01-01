@@ -15,9 +15,7 @@ use psys_model::{
 use psys_outlets::{
     At, Cancel, Embed, Owner, Rerank, Use,
     budget::{Allowance, Charge, Completion, Deferred, Settle, Task},
-    capability::{
-        Capability, Failure, Lane, Reason, Record, RouteKey, Seen, Subject, Tried, Verdict,
-    },
+    capability::{Capability, Failure, Lane, RouteKey, Subject, Verdict},
     image::{Frame, ImageError, ImageRequest, Images, Jobs, Mask, Picture, Polarity, Ticket},
     judgment::{
         Judgment, JudgmentProvider, JudgmentQuestion, JudgmentScope, Primitive, ProviderError,
@@ -100,43 +98,12 @@ fn open(url: String, model: &str, book: &Book) -> Route {
 }
 
 /// What a probe would have stored for this route.
-fn record(route: RouteKey, options: Vec<Capability>) -> Arc<Record> {
-    let seen = Seen {
-        route,
-        metadata: None,
-    };
-    let base = seen.route.lane.base();
-    let tried = |option| Tried {
-        option,
-        verdict: Verdict::Verified,
-    };
-    Arc::new(Record {
-        name: "main".into(),
-        probed: seen.clone(),
-        current: seen,
-        runs: 1,
-        options: base.into_iter().chain(options).map(tried).collect(),
-    })
-}
-
 fn embed(route: Route, protocol: EmbedProtocol, dims: usize) -> RemoteEmbed {
-    let key = RemoteEmbed::new(route.clone(), protocol, dims)
-        .route_key()
-        .unwrap();
-    let options = vec![
-        Capability::EmbedStored,
-        Capability::EmbedAsked,
-        Capability::Dimensions(dims),
-    ];
-    RemoteEmbed::new(route.verified(record(key, options)), protocol, dims)
+    RemoteEmbed::new(route, protocol, dims)
 }
 
 fn rerank(route: Route, protocol: RerankProtocol) -> RemoteRerank {
-    let key = RemoteRerank::new(route.clone(), protocol)
-        .route_key()
-        .unwrap();
-    let options = vec![Capability::Top(1)];
-    RemoteRerank::new(route.verified(record(key, options)), protocol)
+    RemoteRerank::new(route, protocol)
 }
 
 fn lines(lines: &[&str]) -> Vec<String> {
@@ -698,64 +665,37 @@ async fn a_box_travels_with_its_picture_and_no_other_protocol_accepts_one() {
 }
 
 #[tokio::test]
-async fn a_decision_route_with_a_record_keeps_to_it() {
-    let server = MockGateway::answering(|request| {
-        mock::decisions(request, "jev-latest", |_, _| Some(vec![0.8, 0.2]))
+async fn a_route_that_nobody_tried_sends_the_chosen_options_unchanged() {
+    let red = plain(RED).bytes().to_vec();
+    let server = MockGateway::answering(move |request| {
+        if request.path.contains("images") {
+            mock::pictures(request, std::slice::from_ref(&red))
+        } else {
+            mock::ranking(request, |_| 0.5)
+        }
     });
-    let book = Book::default();
-    let gateway = decider(&server.base_url(), DecisionProtocol::SystemOne, &book);
-    let known = record(gateway.route_key().unwrap(), vec![Capability::Noul]);
-    let gateway = gateway.verified(known);
-    let cancel = Cancel::default();
-    let grades = vec![0, 1];
-    let score = [question(1, "grade", Primitive::Score { grades })];
-    assert_eq!(
-        gateway.send(&score, &cancel).await.answers,
-        Err(ProviderError::Unsupported)
-    );
-    assert!(server.requests().is_empty());
-    let noul = [question(1, "yes?", Primitive::Noul)];
-    assert!(gateway.send(&noul, &cancel).await.answers.is_ok());
-}
-
-#[tokio::test]
-async fn nothing_leaves_without_a_record_of_this_exact_route() {
-    let server = MockGateway::start(vec![]);
+    server.embeddings_asked(|_, text| Row::Vector(direction(text)));
     let folder = tempfile::tempdir().unwrap();
     let jobs: Arc<dyn Jobs> = Arc::new(FileJobs::new(folder.path().join("jobs")));
-    let book = Book::default();
-    let cancel = Cancel::default();
+    let (book, cancel) = (Book::default(), Cancel::default());
     let route = open(root(&server), "m-1", &book);
     let texts = lines(&["one"]);
-    // The same model on another protocol was never tried.
-    let other = RemoteEmbed::new(route.clone(), EmbedProtocol::Voyage, 2);
-    let options = vec![Capability::EmbedStored, Capability::Dimensions(2)];
-    let foreign = record(other.route_key().unwrap(), options.clone());
-    // Registered here by now, but probed on another server.
-    let here = RemoteEmbed::new(route.clone(), EmbedProtocol::OpenAi, 2);
-    let mut moved = (*record(here.route_key().unwrap(), options)).clone();
-    moved.probed.route.provider_or_endpoint =
-        RouteKey::endpoint("https://elsewhere.example").unwrap();
-    for route in [
-        route.clone(),
-        route.clone().verified(foreign),
-        route.clone().verified(Arc::new(moved)),
-    ] {
-        let embed = RemoteEmbed::new(route.clone(), EmbedProtocol::OpenAi, 2);
-        assert!(embed.embed(&texts, Use::Stored, &cancel).await.is_err());
-        let rerank = RemoteRerank::new(route.clone(), RerankProtocol::Cohere);
-        assert!(rerank.rerank("q", &texts, None, &cancel).await.is_err());
-        let images = ImageGateway::new(route, ImageProtocol::OpenAi, jobs.clone());
-        let answer = images
-            .create(&ImageRequest::new("A circle."), &cancel)
-            .await;
-        assert!(matches!(
-            answer,
-            Err(ImageError::Unproven(refusal)) if refusal.reason == Reason::Unregistered
-        ));
-    }
-    assert!(server.requests().is_empty() && server.embedding_requests().is_empty());
-    assert!(book.all().is_empty() && jobs.open().unwrap().is_empty());
+    let embed = RemoteEmbed::new(route.clone(), EmbedProtocol::OpenAi, 2);
+    embed.embed(&texts, Use::Stored, &cancel).await.unwrap();
+    assert_eq!(server.embedding_requests()[0].body["dimensions"], 2);
+    let rerank = RemoteRerank::new(route.clone(), RerankProtocol::Cohere);
+    rerank.rerank("q", &texts, None, &cancel).await.unwrap();
+
+    let images = ImageGateway::new(route, ImageProtocol::OpenAi, jobs);
+    let mut request = ImageRequest::new("A circle.");
+    request.quality = Some("unheard-of".into());
+    images.create(&request, &cancel).await.unwrap();
+    let sent = server.requests().pop().unwrap();
+    assert!(
+        sent.body.to_string().contains("unheard-of"),
+        "{}",
+        sent.body
+    );
 }
 
 fn plain(color: [u8; 3]) -> Picture {
@@ -764,28 +704,9 @@ fn plain(color: [u8; 3]) -> Picture {
 
 fn images(route: Route, protocol: ImageProtocol, jobs: &Path) -> ImageGateway {
     let jobs: Arc<dyn Jobs> = Arc::new(FileJobs::new(jobs.to_owned()));
-    let build = |route| {
-        ImageGateway::new(route, protocol, jobs.clone())
-            .pausing(Duration::from_millis(5))
-            .waiting(Duration::from_secs(20))
-    };
-    let key = build(route.clone()).route_key().unwrap();
-    let size = |width, height| Capability::Size { width, height };
-    let options = vec![
-        Capability::Edit,
-        Capability::Mask,
-        Capability::References,
-        size(1024, 1024),
-        size(1000, 1000),
-        Capability::Aspect {
-            width: 16,
-            height: 9,
-        },
-        Capability::Quality("high".into()),
-        Capability::Quality("fast".into()),
-        Capability::Count(2),
-    ];
-    build(route.verified(record(key, options)))
+    ImageGateway::new(route, protocol, jobs)
+        .pausing(Duration::from_millis(5))
+        .waiting(Duration::from_secs(20))
 }
 
 /// An edit of the right half with two references.
@@ -1165,10 +1086,13 @@ async fn a_flux_job_is_asked_about_only_by_its_own_connection_and_name() {
     let answer = other.resume(&ticket, &cancel).await;
     assert!(matches!(answer, Err(ImageError::Invalid(_))));
     let store: Arc<dyn Jobs> = Arc::new(FileJobs::new(jobs));
-    let unproven = ImageGateway::new(route, ImageProtocol::Flux, store);
-    let answer = unproven.resume(&ticket, &cancel).await;
-    assert!(matches!(answer, Err(ImageError::Unproven(_))));
     assert_eq!(server.requests().len(), asked);
+    // The same connection may ask again after a restart.
+    let again = ImageGateway::new(route, ImageProtocol::Flux, store)
+        .pausing(Duration::from_millis(5))
+        .waiting(Duration::from_millis(100));
+    let answer = again.resume(&ticket, &cancel).await;
+    assert!(answer.is_err() && server.requests().len() > asked);
 }
 
 #[tokio::test]
@@ -1367,7 +1291,7 @@ async fn a_probe_finds_a_provider_that_reads_the_mask_the_wrong_way() {
         let book = Book::default();
         let jobs: Arc<dyn Jobs> = Arc::new(FileJobs::new(folder.path().join("jobs")));
         let route = open(root(&server), "gpt-image-2.6-flare", &book);
-        let gateway = ImageGateway::new(route.clone(), ImageProtocol::OpenAi, jobs.clone());
+        let gateway = ImageGateway::new(route, ImageProtocol::OpenAi, jobs);
         let registration = Registration {
             name: "main".into(),
             route: gateway.route_key().unwrap(),
@@ -1391,16 +1315,11 @@ async fn a_probe_finds_a_provider_that_reads_the_mask_the_wrong_way() {
         // Each trial leaves a receipt too.
         assert_eq!(book.all().len(), 4);
 
-        let gateway = ImageGateway::new(
-            route.verified(Arc::new(record)),
-            ImageProtocol::OpenAi,
-            jobs,
-        );
+        // What the probe found stops no later request.
         let mut request = full_edit();
         request.references.clear();
-        let answer = gateway.create(&request, &cancel).await;
-        assert_eq!(answer.is_ok(), verdict == Verdict::Verified);
-        assert_eq!(server.requests().len(), if answer.is_ok() { 5 } else { 4 });
+        gateway.create(&request, &cancel).await.unwrap();
+        assert_eq!(server.requests().len(), 5);
     }
 }
 

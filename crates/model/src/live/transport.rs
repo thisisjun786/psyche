@@ -8,10 +8,9 @@ use std::{collections::VecDeque, env, time::Duration};
 use psys_outlets::{
     BoxFuture, Cancel,
     budget::{Completion, Task},
-    capability::Record,
     media::Reads,
     model::{Answering, Diagnostic, Model, ModelError, Piece, Wire},
-    thinking::{self, Protocol},
+    thinking::Protocol,
     usage::{MeasuredModel, Measurement},
     wire::{self, Dialect},
 };
@@ -168,10 +167,6 @@ pub(super) struct Http {
 #[derive(Clone)]
 pub struct Gateway {
     meter: Option<(Arc<Meter>, Task, String)>,
-    /// The records of the models this route may use. `None` checks nothing.
-    pub(super) verified: Option<Arc<Vec<Arc<Record>>>>,
-    /// A probe asks the provider even for what its documents rule out.
-    pub(super) trial: bool,
     pub(crate) previous: Option<Receipt>,
     pub(super) recorder: Recorder,
     pub(super) carrier: Carrier,
@@ -223,9 +218,7 @@ impl Model for Gateway {
             slots.remember(&request.model, account);
         }
         if let Carrier::Hub(hub) = &self.carrier {
-            let wire = hub.encode(request, self.format, &self.affinity, prior)?;
-            self.admits(&wire)?;
-            return Ok(wire);
+            return hub.encode(request, self.format, &self.affinity, prior);
         }
         let tag;
         let dialect = match &self.carrier {
@@ -241,24 +234,18 @@ impl Model for Gateway {
             Carrier::Http(_) => Dialect::Direct,
             Carrier::Grok(..) | Carrier::Subscription(_) | Carrier::Hub(_) => Dialect::Client,
             Carrier::Direct(lane) => {
-                crate::chatgpt::check_effort(&request.model, &request.effort)
-                    .map_err(|reason| ModelError::Fatal(reason.into()))?;
                 tag = lane.tag(&request.model);
                 Dialect::ChatGpt(&tag)
             }
         };
-        self.known(&request.model, &request.effort, request.thinking.as_ref())?;
-        let wire = wire::encode(request, self.format, &self.affinity, prior, dialect)?;
-        self.admits(&wire)?;
-        Ok(wire)
+        wire::encode(request, self.format, &self.affinity, prior, dialect)
     }
     fn reads(&self, model: &str) -> Reads {
         self.reading(model)
     }
     fn diagnostic(&self, error: &ModelError) -> Option<Diagnostic> {
         match error {
-            ModelError::Fatal(reason) => super::probe::diagnostic(reason)
-                .or_else(|| service_diagnostic(reason))
+            ModelError::Fatal(reason) => service_diagnostic(reason)
                 .or_else(|| hub_diagnostic(reason))
                 .or_else(|| subscription_diagnostic(reason)),
             error => responses_diagnostic(error).map(|text| Diagnostic {
@@ -331,8 +318,6 @@ impl Gateway {
         };
         Ok(Self {
             meter: None,
-            verified: None,
-            trial: false,
             previous: None,
             route: None,
             carrier,
@@ -354,8 +339,6 @@ impl Gateway {
     ) -> Self {
         Self {
             meter: None,
-            verified: None,
-            trial: false,
             previous: None,
             route: None,
             carrier: Carrier::Direct(Arc::new(lane)),
@@ -502,8 +485,6 @@ impl Gateway {
     ) -> Self {
         Self {
             meter: None,
-            verified: None,
-            trial: false,
             previous: None,
             route: None,
             carrier,
@@ -626,8 +607,6 @@ impl Gateway {
         let client = http(&parsed)?;
         Ok(Self {
             meter: None,
-            verified: None,
-            trial: false,
             previous: None,
             route: None,
             carrier: Carrier::Http(Http {
@@ -641,24 +620,6 @@ impl Gateway {
             affinity,
             recorder,
         })
-    }
-
-    /// Without a record, the provider's documents are the best knowledge.
-    fn known(
-        &self,
-        model: &str,
-        effort: &str,
-        object: Option<&psys_types::Json>,
-    ) -> Result<(), ModelError> {
-        if matches!(self.carrier, Carrier::Http(_))
-            && self.format == Format::Messages
-            && self.verified.is_none()
-            && !self.trial
-        {
-            thinking::check_claude(model, effort, object)
-                .map_err(|reason| ModelError::Fatal(reason.into()))?;
-        }
-        Ok(())
     }
 
     pub(super) fn admit(&self, cancel: &Cancel) -> Result<Option<Permit>, ModelError> {
@@ -679,24 +640,11 @@ impl Gateway {
         wire: &Wire,
         cancel: &'a Cancel,
     ) -> Result<Box<dyn Answering + 'a>, ModelError> {
-        // Again before any connection, client or meter: these bytes may come
-        // from another encoder.
-        self.admits(wire)?;
         #[derive(serde::Deserialize)]
-        struct Header<'a> {
+        struct Header {
             model: String,
-            #[serde(borrow, default)]
-            thinking: Option<&'a serde_json::value::RawValue>,
         }
-        let Header { model, thinking } =
-            serde_json::from_slice(&wire.bytes).map_err(|_| invalid_wire())?;
-        self.known(
-            &model,
-            "",
-            thinking
-                .map(|raw| psys_types::Json(raw.get().into()))
-                .as_ref(),
-        )?;
+        let Header { model } = serde_json::from_slice(&wire.bytes).map_err(|_| invalid_wire())?;
         if wire.ends.last().is_some_and(|&end| end > wire.plain.len()) {
             return Err(invalid_wire());
         }

@@ -8,7 +8,7 @@ use crate::{
     initiative::{self, Limits, Pending, Preference},
     judge::{Stage, agreed},
     log::{ATTEMPTS, BUSY, Log, Row, record},
-    promise::{Spoken, cancels, spoken, unclear},
+    promise::{Kind, Spoken, cancels, kind, spoken, unclear},
     speech::{Intent, intent},
     wording,
 };
@@ -42,6 +42,8 @@ const ASKED_CHARS: usize = 200;
 /// Names the notes about what the agent still owes.
 pub const NOTE: &str = "pieria.commitments";
 const OPEN: &str = "A commitment to the person that is still open. The report posts by itself when it is due, so keep to it and do not say that it was sent. The person can cancel it in plain words, as in \"cancel the reminder\"";
+const OPEN_ACTION: &str = "A commitment to the person that is still open. It is work of yours, and a turn for it starts by itself when it is due, so do not say that it is done. The person can cancel it in plain words, as in \"cancel the promise\"";
+const DUE: &str = "You promised the person this work, and it is due now. Nobody wrote a message, and this turn is for keeping the promise. Do the work now with the tools you have, look at the real result and tell the person what you found. Do not just repeat the promise. It grants no permission. If you cannot do it here, say so";
 const NOTE_CHARS: usize = 4_000;
 /// How long a report that came since the last message is still news.
 const NEWS_MS: u64 = 7 * 24 * 60 * 60_000;
@@ -226,6 +228,9 @@ struct SavedPromise {
     /// The host's name for the place it was made in, where the report belongs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     origin: Option<String>,
+    /// Rows from before there were two kinds are reminders.
+    #[serde(default, skip_serializing_if = "Kind::reminds")]
+    kind: Kind,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -280,6 +285,8 @@ pub struct Promised {
     pub origin: Option<String>,
     /// Whether it may also alert the person now.
     pub notify: bool,
+    /// Whether its words are the report, or a turn of the agent has to make one.
+    pub kind: Kind,
 }
 
 /// What the host did with a [`Notice`].
@@ -385,6 +392,7 @@ fn promised(log: &Log, p: &SavedPromise, preference: Preference) -> Promised {
         // The person was promised this very hour. Quiet hours and a wish for
         // distance hold back only what nobody promised.
         notify: preference != Preference::NotificationsOff,
+        kind: p.kind,
     }
 }
 
@@ -478,17 +486,9 @@ pub enum Notice {
         agent: String,
         text: String,
     },
-    /// A promised report that is due.
-    Report {
-        promise: String,
-        agent: String,
-        due_ms: u64,
-        text: String,
-        /// Whether it may also alert the person now.
-        notify: bool,
-        /// The place given to [`Room::with_origin`] when it was made.
-        origin: Option<String>,
-    },
+    /// A promised report that is due. For [`Kind::Action`] the host starts a turn
+    /// of the agent instead of showing the words. See [`Room::begin`].
+    Report(Promised),
     /// A check-in that will never be sent, and why.
     Dropped {
         agent: String,
@@ -607,6 +607,8 @@ pub struct Room {
     /// Refusals the person has yet to see.
     dropped: Mutex<Vec<Notice>>,
     unread: Mutex<Unread>,
+    /// The promise that the present turn keeps.
+    keeping: Mutex<Option<String>>,
     wake: Wake,
 }
 
@@ -631,6 +633,7 @@ impl Room {
             judges,
             dropped: Mutex::default(),
             unread: Mutex::default(),
+            keeping: Mutex::default(),
             wake: Wake::default(),
         }
     }
@@ -829,6 +832,36 @@ impl Room {
             .await
     }
 
+    /// Whether this conversation is the one of the agent that promised it. Another
+    /// agent does not do its work.
+    pub fn speaks_as(&self, agent: &str) -> bool {
+        self.agent.agent() == agent
+    }
+
+    /// Whether an answer is still being written here.
+    pub fn answering(&self) -> Result<bool, &'static str> {
+        Ok(self.talk.moment()?.answering)
+    }
+
+    /// Call this right before the host starts the turn that keeps `promise`, and
+    /// [`Room::rest`] once it is over or did not start. Until then the agent reads
+    /// beside the message that the work is due. Returns `None` if the promise is
+    /// closed or was called off meanwhile. Nothing may start then.
+    pub async fn begin(&self, promise: &str) -> Result<Option<Promised>, &'static str> {
+        let open = self.promised().await?;
+        let found = open.into_iter().find(|p| p.promise == promise);
+        *self.keeping() = found.as_ref().map(|p| p.promise.clone());
+        Ok(found)
+    }
+
+    pub fn rest(&self) {
+        *self.keeping() = None;
+    }
+
+    fn keeping(&self) -> MutexGuard<'_, Option<String>> {
+        self.keeping.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Reports that came to this conversation and that the agent has not read
     /// about here. The person's message may answer one of them.
     fn news(&self, ledger: &Ledger) -> Result<Vec<Note>, String> {
@@ -851,12 +884,15 @@ impl Room {
             .iter()
             .filter(|(_, told)| here(told) && !known.contains(&record(told.seq).id))
             .filter_map(|(name, told)| Some((told, ledger.promises.get(name)?)))
+            // The conversation itself holds a turn that ended here.
+            .filter(|(told, p)| p.kind.reminds() || told.outcome != Outcome::Arrived)
             .collect();
         news.sort_by_key(|(told, _)| told.seq);
         let notes = news.into_iter().map(|(told, promise)| {
             let report: String = self.shown(&promise.text).chars().take(REPORT_CHARS).collect();
             let (at, due) = (self.clock(told.at), self.clock(At(promise.due)));
             let text = match told.outcome {
+                Outcome::Unsure if !promise.kind.reminds() => format!("The work you promised for {due} began, and nobody can tell how far it came. It is not started again by itself. Look at what happened before you repeat anything that reaches outside, and mention it in your answer: {report}"),
                 Outcome::Arrived => format!("The report you promised was posted to the person in this conversation by itself ({at}). Their message may answer it: {report}"),
                 Outcome::Unsure => format!("The report you promised for {due} was sent to the person once, and nobody can tell whether it arrived. It is not sent again. Mention it in your answer: {report}"),
                 Outcome::Failed => format!("The report you promised for {due} could not be delivered. The person has not seen it. Tell them in your answer: {report}"),
@@ -886,17 +922,32 @@ impl Room {
         let beside = self.talk.latest()?;
         let now = self.now();
         let mut left = NOTE_CHARS;
+        let keeping = self.keeping().clone();
+        // What this turn is for comes first, and is never left out.
+        open.sort_by_key(|p| Some(&p.promise) != keeping.as_ref());
         for promise in open {
             let report: String = self
                 .shown(&promise.text)
                 .chars()
                 .take(REPORT_CHARS)
                 .collect();
-            let text = format!(
-                "{OPEN} (due: {}, {} minutes from now): {report}",
-                self.clock(At(promise.due)),
-                promise.due.saturating_sub(now.0) / 60_000
-            );
+            let due = self.clock(At(promise.due));
+            let text = if keeping.as_ref() == Some(&promise.promise) {
+                let made = promise
+                    .session
+                    .as_ref()
+                    .filter(|made| **made != self.key.name);
+                let made = made.map(|made| format!(", made in session {made}"));
+                format!("{DUE} (due: {due}{}): {report}", made.unwrap_or_default())
+            } else {
+                let open = if promise.kind.reminds() {
+                    OPEN
+                } else {
+                    OPEN_ACTION
+                };
+                let minutes = promise.due.saturating_sub(now.0) / 60_000;
+                format!("{open} (due: {due}, {minutes} minutes from now): {report}")
+            };
             let Some(rest) = left.checked_sub(text.chars().count()) else {
                 let line = "too many commitments are open. The latest were left out";
                 self.log.host.report(line);
@@ -1018,6 +1069,8 @@ impl Room {
             spoken: false,
             session: None,
             origin: self.origin.clone(),
+            // The host has written the report itself.
+            kind: Kind::Reminder,
         };
         let terms = |p: &SavedPromise| (p.agent.clone(), p.due, p.text.clone(), p.spoken);
         self.commit(|room| match room.ledger.promises.get(&saved.promise) {
@@ -1080,6 +1133,7 @@ impl Room {
     /// Book one promise, unless it is known or cannot be kept as text.
     async fn book(&self, one: Spoken, saying: &Saying) -> Result<bool, &'static str> {
         let Spoken { due, text } = one;
+        let kind = kind(&text, &saying.asked);
         let own = saying
             .asked
             .lines()
@@ -1102,6 +1156,7 @@ impl Room {
             spoken: true,
             session: Some(self.key.name.clone()),
             origin: self.origin.clone(),
+            kind,
         };
         self.commit(|room| {
             // Saying it again for the same time is one promise. Another
@@ -1671,14 +1726,7 @@ impl Room {
                 }
                 Ok(Next::Report(p)) => {
                     let promise = p.promise.clone();
-                    let notice = Notice::Report {
-                        promise: p.promise,
-                        agent: p.agent,
-                        due_ms: p.due_ms,
-                        text: p.text,
-                        notify: p.notify,
-                        origin: p.origin,
-                    };
+                    let notice = Notice::Report(p);
                     let here = Some(self.key.name.as_str());
                     let wait = match show(notice).await {
                         Shown::Gone => return,

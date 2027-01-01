@@ -66,6 +66,24 @@
         "contracts"
       ]
     },
+    "connector-runner": {
+      "path": "crates/connector-runner",
+      "allowed_dependencies": []
+    },
+    "ingest": {
+      "path": "crates/ingest",
+      "allowed_dependencies": [
+        "connector-runner"
+      ]
+    },
+    "postgres-ingest": {
+      "path": "crates/ingest-pg",
+      "allowed_dev_dependencies": ["connector-runner"],
+      "allowed_dependencies": [
+        "ingest",
+        "storage-engine"
+      ]
+    },
     "fleet": {
       "path": "crates/fleet",
       "allowed_dependencies": []
@@ -145,6 +163,8 @@
       "allowed_dependencies": [
         "contracts",
         "capture",
+        "connector-runner",
+        "ingest",
         "storage-engine",
         "behavior-engine",
         "cognition-engine",

@@ -26,6 +26,9 @@ members = [
     "crates/kit",
     "crates/fleet",
     "crates/backend",
+    "crates/connector-runner",
+    "crates/ingest",
+    "crates/ingest-pg",
     "crates/second-core",
     "crates/psyche-system",
     "apps/psyche-core",
@@ -54,6 +57,8 @@ psys-model-relay = { path = "crates/model-relay", version = "=0.0.1-alpha.1" }
 psys-tools = { path = "crates/tools", version = "=0.0.1-alpha.1" }
 psys-runtime = { path = "crates/runtime", version = "=0.0.1-alpha.1" }
 psys-backend = { path = "crates/backend", version = "=0.0.1-alpha.1" }
+psys-connector-runner = { path = "crates/connector-runner", version = "=0.0.1-alpha.1" }
+psys-ingest = { path = "crates/ingest", version = "=0.0.1-alpha.1" }
 psys-kit = { path = "crates/kit", version = "=0.0.1-alpha.1" }
 psys-fleet = { path = "crates/fleet", version = "=0.0.1-alpha.1", default-features = false }
 psys-behavior = { path = "crates/behavior", version = "=0.0.1-alpha.1" }

@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "psys-ingest-pg"
+description = "PostgreSQL store of the messages that Psyche read in, with every version"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "postgres", "messages", "ingest"]
+categories = ["database", "email"]
+publish = true
+
+[dependencies]
+psys-ingest.workspace = true
+psys-storage.workspace = true
+deadpool-postgres = "0.15.0"
+sha2 = "0.11.2"
+tokio = { version = "1", features = ["fs", "io-util"] }
+tokio-postgres = "0.7.18"
+
+[dev-dependencies]
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

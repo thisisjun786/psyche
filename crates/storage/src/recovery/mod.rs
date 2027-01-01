@@ -41,9 +41,43 @@ const BACKEND: [&str; 2] = ["psyche_backend.rows", "psyche_backend.links"];
 /// turned capture on.
 const CAPTURE: [&str; 2] = ["psyche_capture.originals", "psyche_capture.coverage"];
 
+/// The originals of messages that were read in, in foreign-key order. An
+/// installation has them only if it reads messages.
+const INGEST: [&str; 5] = [
+    "psyche_ingest.accounts",
+    "psyche_ingest.rooms",
+    "psyche_ingest.messages",
+    "psyche_ingest.versions",
+    "psyche_ingest.attachments",
+];
+
+/// A store of originals that an installation may not have.
+struct Originals {
+    tables: &'static [&'static str],
+    /// What a target makes for itself: its versions and the grants to its own logins.
+    local: &'static [&'static str],
+    /// Held while the tables are installed.
+    lock: &'static str,
+}
+
+const ORIGINALS: [Originals; 2] = [
+    Originals {
+        tables: &CAPTURE,
+        local: &["psyche_capture.migrations"],
+        lock: crate::schema::CAPTURE_LOCK,
+    },
+    Originals {
+        tables: &INGEST,
+        local: &["psyche_ingest.migrations", "psyche_ingest.access"],
+        lock: crate::schema::INGEST_LOCK,
+    },
+];
+
 /// Tables of Psyche that a set holds only if they have rows.
 fn optional(name: &str) -> bool {
-    name == MEMORIES || BACKEND.contains(&name) || CAPTURE.contains(&name)
+    name == MEMORIES
+        || BACKEND.contains(&name)
+        || ORIGINALS.iter().any(|store| store.tables.contains(&name))
 }
 
 type Result<T> = std::result::Result<T, Error>;
@@ -231,10 +265,17 @@ impl Plan {
         // while it waits for the upgrade to let it write.
         let mode = if freeze { "EXCLUSIVE" } else { "ACCESS SHARE" };
         self.lock_tables(&tx, mode).await?;
-        let captures = postgres::lock_captures(&tx, mode).await?;
+        let mut absent = Vec::new();
+        for store in &ORIGINALS {
+            if !postgres::lock_originals(&tx, store.tables, mode).await? {
+                absent.push(store);
+            }
+        }
         postgres::configure(&tx).await?;
-        if freeze && !captures {
-            postgres::keep_captures_out(&tx).await?;
+        if freeze {
+            for store in absent {
+                postgres::keep_out(&tx, store).await?;
+            }
         }
         let plan = self.registered(&tx, mode, None).await?;
         if self.set_id.is_some() {

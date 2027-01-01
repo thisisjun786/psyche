@@ -119,7 +119,8 @@
         "crates/storage/",
         "crates/seat-pg/",
         "crates/recall-pg/",
-        "crates/capture-pg/"
+        "crates/capture-pg/",
+        "crates/ingest-pg/"
       ],
       "ignore_paths": []
     },
@@ -158,7 +159,8 @@
       "live_paths": [
         "crates/surface/",
         "crates/capture/",
-        "crates/capture-pg/"
+        "crates/capture-pg/",
+        "crates/connector-runner/"
       ],
       "ignore_paths": []
     },
@@ -181,7 +183,10 @@
       "role": "직접 대화하는 채널과 읽기 전용 수집을 나눠 메시지를 들이고 내보내며 전달을 증명한다",
       "live_paths": [
         "crates/backend/src/channel.rs",
-        "crates/backend/src/delivery.rs"
+        "crates/backend/src/delivery.rs",
+        "crates/ingest/",
+        "crates/ingest-pg/",
+        "crates/connector-runner/"
       ],
       "ignore_paths": []
     },
@@ -4855,7 +4860,7 @@
         "유일한 원본을 뷰 스키마에만 적어 복원하며 다시 만들 때 사라지는 구현",
         "스키마만 만들고 실제 대화·수집·캡처가 쓰고 읽는 길을 잇지 않는 구현"
       ],
-      "current_gap": "세션 원문은 `crates/record/`의 파일 저널에 있다. `psyche_capture`는 `crates/capture-pg/`에 있고 백업과 복원까지 된다. 기록하는 프로그램과 나머지 두 스키마는 아직 없다.",
+      "current_gap": "`psyche_capture`와 `psyche_ingest`는 백업과 복원까지 된다. 코어는 둘 다 아직 열지 않는다. 세션 원문은 `crates/record/`의 파일에 있고 `psyche_session`은 없다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -4874,7 +4879,8 @@
         "crates/record/",
         "crates/capture/",
         "crates/capture-pg/",
-        "apps/psyche-core/"
+        "apps/psyche-core/",
+        "crates/ingest-pg/"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -6175,7 +6181,7 @@
         "0010",
         "0013"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "에이전트와는 텔레그램으로 이야기하고, 회사 메일함은 읽기만 한다. 읽는 쪽에서는 답장이 나갈 길이 없다.",
       "must_keep": [
@@ -6191,7 +6197,7 @@
         "플러그인에 프시케의 환경 변수를 통째로 넘기거나 `stderr`를 기록에 남기는 구현",
         "실사용 전에 플러그인 장터·자동 설치·버전 관리부터 만드는 구현"
       ],
-      "current_gap": "`crates/backend`에 메신저 계약과 전달 장부가 있고 텔레그램이 붙어 있다. 읽기 전용 수집과 공통 플러그인 실행기는 없다.",
+      "current_gap": "메신저 계약·전달 장부와 텔레그램, 읽기 전용 수집 계약과 플러그인 실행기가 있다. 서비스별 수집기와 코어 연결은 아직 없다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -6223,7 +6229,10 @@
         "crates/tools/",
         "crates/seat-pg/",
         "crates/storage/",
-        "apps/psyche-core/"
+        "apps/psyche-core/",
+        "crates/ingest/",
+        "crates/ingest-pg/",
+        "crates/connector-runner/"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -6235,7 +6244,9 @@
         "시간이나 용량을 넘긴 플러그인은 하위 프로세스까지 끝나고 대화는 계속된다 (test)",
         "지정하지 않은 프로그램은 실행되지 않고 내려받기 시도는 0건이다 (test)"
       ],
-      "issues": []
+      "issues": [
+        699
+      ]
     },
     {
       "id": "pillar/safety-isolation",

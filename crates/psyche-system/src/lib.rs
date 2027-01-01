@@ -26,6 +26,14 @@ pub mod theia {
     pub use psys_capture as capture;
 }
 
+/// Messages in and out. The half that talks is in [`backend`] for now.
+pub mod tethys {
+    pub use psys_ingest as ingest;
+}
+
+// Runs the programs of Tethys and Theia that come from outside.
+pub use psys_connector_runner as connector_runner;
+
 // The stores: the journal of Icarus and the one ledger in PostgreSQL.
 pub use psys_ledger_pg as ledger_pg;
 pub use psys_session_journal as session_journal;

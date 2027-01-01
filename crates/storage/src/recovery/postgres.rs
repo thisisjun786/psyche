@@ -180,7 +180,7 @@ impl Plan {
     pub(super) async fn check_inventory(&self, db: &Transaction<'_>) -> Result<()> {
         let listed = self.tables.iter().map(|t| t.name.as_str());
         let mut expected: std::collections::BTreeSet<_> = listed
-            .filter(|name| !super::BACKEND.contains(name) && !super::CAPTURE.contains(name))
+            .filter(|name| *name == super::MEMORIES || !super::optional(name))
             .collect();
         // The host reapplies migrations and binds local logins on the target.
         // Registered product data itself must be present in the sealed plan.
@@ -221,7 +221,10 @@ impl Plan {
                 )));
             }
             // `registered` adds these itself when they hold anything.
-            if super::CAPTURE.contains(&name) || name == "psyche_capture.migrations" {
+            let known = |store: &super::Originals| {
+                store.tables.contains(&name) || store.local.contains(&name)
+            };
+            if super::ORIGINALS.iter().any(known) {
                 continue;
             }
             if !expected.remove(name) && !super::DISPOSABLE.contains(&name) {
@@ -337,6 +340,13 @@ impl Plan {
         {
             crate::schema::install_capture(tx).await.map_err(refused)?;
         }
+        if manifest
+            .tables
+            .iter()
+            .any(|t| super::INGEST.contains(&t.name.as_str()))
+        {
+            crate::schema::install_ingest(tx).await.map_err(refused)?;
+        }
         self.registered(tx, "ACCESS EXCLUSIVE", Some(manifest))
             .await
     }
@@ -400,24 +410,22 @@ impl Plan {
                 registered: false,
             }));
         }
-        // Hold writers out of empty tables too. They would fill them during an
-        // upgrade, after the backup left them out.
-        let populated = lock_captures(tx, mode).await? && has_capture_rows(tx).await?;
-        if manifest.is_some() && populated {
-            return Err(Error::Occupied);
-        }
-        if populated
-            || manifest.is_some_and(|m| {
-                m.tables
-                    .iter()
-                    .any(|t| super::CAPTURE.contains(&t.name.as_str()))
-            })
-        {
-            plan.tables.extend(super::CAPTURE.map(|name| Table {
-                name: name.to_owned(),
-                role: None,
-                registered: false,
-            }));
+        for store in super::ORIGINALS {
+            // Hold writers out of empty tables too. They would fill them during an
+            // upgrade, after the backup left them out.
+            let populated =
+                lock_originals(tx, store.tables, mode).await? && has_rows(tx, store.tables).await?;
+            if manifest.is_some() && populated {
+                return Err(Error::Occupied);
+            }
+            let listed = |t: &super::archive::Part| store.tables.contains(&t.name.as_str());
+            if populated || manifest.is_some_and(|m| m.tables.iter().any(listed)) {
+                plan.tables.extend(store.tables.iter().map(|name| Table {
+                    name: (*name).to_owned(),
+                    role: None,
+                    registered: false,
+                }));
+            }
         }
         Ok(plan)
     }
@@ -603,20 +611,21 @@ fn refused(error: crate::schema::Error) -> Error {
     }
 }
 
-pub(super) async fn has_capture_tables(tx: &Transaction<'_>) -> Result<bool> {
-    let sql = "SELECT to_regclass('psyche_capture.originals') IS NOT NULL";
-    Ok(tx.query_one(sql, &[]).await?.get(0))
+pub(super) async fn has_tables(tx: &Transaction<'_>, tables: &[&str]) -> Result<bool> {
+    let sql = "SELECT to_regclass($1::text) IS NOT NULL";
+    Ok(tx.query_one(sql, &[&tables[0]]).await?.get(0))
 }
 
-/// Lock the originals of captures. False if this database has none. A query for
+/// Lock one store of originals. False if this database has none. A query for
 /// the tables would already fix what a repeatable read sees, and a writer could
 /// then commit before the lock. So this tries the lock itself.
-pub(super) async fn lock_captures(tx: &Transaction<'_>, mode: &str) -> Result<bool> {
-    let sql = format!(
-        "LOCK TABLE {} IN {mode} MODE NOWAIT",
-        super::CAPTURE.join(",")
-    );
-    tx.batch_execute("SAVEPOINT captures").await?;
+pub(super) async fn lock_originals(
+    tx: &Transaction<'_>,
+    tables: &[&str],
+    mode: &str,
+) -> Result<bool> {
+    let sql = format!("LOCK TABLE {} IN {mode} MODE NOWAIT", tables.join(","));
+    tx.batch_execute("SAVEPOINT originals").await?;
     let locked = match tx.batch_execute(&sql).await {
         Ok(()) => true,
         Err(error)
@@ -625,29 +634,32 @@ pub(super) async fn lock_captures(tx: &Transaction<'_>, mode: &str) -> Result<bo
                 Some(&SqlState::UNDEFINED_TABLE | &SqlState::INVALID_SCHEMA_NAME)
             ) =>
         {
-            tx.batch_execute("ROLLBACK TO captures").await?;
+            tx.batch_execute("ROLLBACK TO originals").await?;
             false
         }
         Err(error) => return Err(error.into()),
     };
-    tx.batch_execute("RELEASE captures").await?;
+    tx.batch_execute("RELEASE originals").await?;
     Ok(locked)
 }
 
-/// Nobody turns capture on until this transaction ends.
-pub(super) async fn keep_captures_out(tx: &Transaction<'_>) -> Result<()> {
-    tx.batch_execute(crate::schema::CAPTURE_LOCK).await?;
-    if has_capture_tables(tx).await? {
+/// Nobody installs this store until this transaction ends.
+pub(super) async fn keep_out(tx: &Transaction<'_>, store: &super::Originals) -> Result<()> {
+    tx.batch_execute(store.lock).await?;
+    if has_tables(tx, store.tables).await? {
         // Someone did, just before. This transaction cannot see their rows.
         return Err(Error::Busy);
     }
     Ok(())
 }
 
-async fn has_capture_rows(tx: &Transaction<'_>) -> Result<bool> {
-    let sql = "SELECT EXISTS (SELECT FROM psyche_capture.originals)
-                   OR EXISTS (SELECT FROM psyche_capture.coverage)";
-    Ok(tx.query_one(sql, &[]).await?.get(0))
+async fn has_rows(tx: &Transaction<'_>, tables: &[&str]) -> Result<bool> {
+    let any: Vec<_> = tables
+        .iter()
+        .map(|table| format!("EXISTS (SELECT FROM {table})"))
+        .collect();
+    let sql = format!("SELECT {}", any.join(" OR "));
+    Ok(tx.query_one(&*sql, &[]).await?.get(0))
 }
 
 async fn has_memories(tx: &Transaction<'_>) -> Result<bool> {

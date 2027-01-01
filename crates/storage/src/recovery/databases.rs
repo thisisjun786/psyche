@@ -262,9 +262,12 @@ impl Plan {
                 }
             }
         }
-        if postgres::has_capture_tables(tx).await? {
-            for table in super::CAPTURE {
-                if !self.tables.iter().any(|t| t.name == table) {
+        for store in super::ORIGINALS {
+            if !postgres::has_tables(tx, store.tables).await? {
+                continue;
+            }
+            for table in store.tables {
+                if !self.tables.iter().any(|t| t.name == *table) {
                     names = format!("{names},{table}");
                 }
             }

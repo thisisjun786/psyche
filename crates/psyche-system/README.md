@@ -23,6 +23,8 @@ psyche-system = "=0.0.1-alpha.1"
 | `mnemosyne` | `psys-storage` | **Mnemosyne** keeps the database schemas, backups and large files |
 | `theia::capture` | `psys-capture` | **Theia**: the originals of what was on a screen or heard, and the contract of their store |
 | `ledger_pg` | `psys-ledger-pg` | The PostgreSQL adapter for the one ledger, its receipts and withdrawals |
+| `tethys::ingest` | `psys-ingest` | The half of **Tethys** that reads messages in and never sends |
+| `connector_runner` | `psys-connector-runner` | Runs a connector program that the owner installed |
 | `themis` | `psys-method` | **Themis** selects reviewed methods and pins their versions |
 | `rhea` | `psys-model` | **Rhea** carries model calls to the provider and account the core chose |
 
@@ -32,8 +34,9 @@ The names of `0.0.1-alpha.1` still work and go away in `0.1.0`. `pieria`, `moira
 
 Each module is the whole package under a shorter name, so its own guide applies.
 Depend on a single `psys-*` package instead when you need only that part. Worker
-programs, the PostgreSQL store for captures and the parts of memory search stay
-separate: `psys-tools`, `psys-capture-pg`, `psys-recall-pg` and `psys-embed`.
+programs, the PostgreSQL stores for captures and for read messages, and the parts of
+memory search stay separate: `psys-tools`, `psys-capture-pg`, `psys-ingest-pg`,
+`psys-recall-pg` and `psys-embed`.
 
 ```rust
 use psyche_system::{lachesis::Definition, themis::Library};

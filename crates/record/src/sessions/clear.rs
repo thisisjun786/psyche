@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Plain deletion of single messages and results. The entry keeps its place,
+//! time and outcome, and only its text and files go. So the order of events, a
+//! handoff and a resume stay as they were. The raised revision tells every
+//! later reader that a quotation of the earlier one no longer stands.
+use super::*;
+use crate::{
+    MASKED_ARGUMENTS, WITHDRAWN,
+    files::{Vault, named},
+};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+/// Whether the text of this entry was deleted.
+pub(crate) fn cleared(item: &Item) -> bool {
+    item.revision > 1
+}
+
+/// Put `mark` in place of the text. False for an entry without text of its own.
+pub(super) fn blank(event: &mut Entry, mark: &str) -> bool {
+    match event {
+        Entry::Words(Message { text, files, .. }) => {
+            *text = mark.into();
+            files.clear();
+        }
+        Entry::Note(_, note) => note.text = mark.into(),
+        Entry::ChildSettled(child) => child.result = mark.into(),
+        Entry::ToolResult {
+            text,
+            view,
+            from,
+            gaps,
+            files,
+            ..
+        }
+        | Entry::LateTool {
+            text,
+            view,
+            from,
+            gaps,
+            files,
+            ..
+        } => {
+            *text = mark.into();
+            *view = 0..text.len();
+            from.clear();
+            gaps.clear();
+            files.clear();
+        }
+        Entry::Answer { answer, .. } => {
+            for block in &mut answer.blocks {
+                match block {
+                    // A result belongs to this call, so its name and ID stay.
+                    Block::Call { args, .. } => args.0 = MASKED_ARGUMENTS.into(),
+                    Block::Text(text) | Block::Result { text, .. } => *text = mark.into(),
+                    // Signed bytes cannot be edited.
+                    Block::Opaque { .. } | Block::Media { .. } => *block = Block::Text(mark.into()),
+                }
+            }
+            answer.native_stop = None;
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// The entries of one journal to replace so that none of `seqs` has text. A
+/// result that only repeats one of them goes as well, and so does the copy of
+/// an answer that the end of its run holds.
+fn edits(
+    key: &SessionKey,
+    lines: &[Json],
+    seqs: &BTreeSet<u64>,
+) -> Result<Vec<(u64, Json)>, StoreError> {
+    let origins = validate(key, lines)?.origins;
+    let mut changes = Vec::new();
+    let mut gone = HashSet::new();
+    let mut answered: HashMap<RunId, Vec<String>> = HashMap::new();
+    for (index, line) in lines.iter().enumerate() {
+        let seq = index as u64 + 1;
+        let bad = || StoreError::Damaged { seq };
+        let mut data: Value = serde_json::from_str(&line.0).map_err(|_| bad())?;
+        let Some(raw) = data.get_mut("item") else {
+            continue;
+        };
+        let mut item = crate::codec::decode(raw)?;
+        let quoted = match &item.event {
+            Entry::ToolResult { from, .. } | Entry::LateTool { from, .. } => from
+                .iter()
+                .any(|source| gone.contains(crate::past::entry_of(source))),
+            _ => false,
+        };
+        if seqs.contains(&seq) || quoted {
+            if cleared(&item) {
+                continue;
+            }
+            if let Entry::Answer { answer, .. } = &item.event {
+                let mut shown = answer.clone();
+                crate::past::visible(&mut shown);
+                let texts = shown.blocks.into_iter().filter_map(|block| match block {
+                    Block::Text(text) if !text.trim().is_empty() => Some(text),
+                    _ => None,
+                });
+                answered.entry(item.run).or_default().extend(texts);
+            }
+            if !blank(&mut item.event, WITHDRAWN) {
+                continue;
+            }
+            let source = crate::past::source_of(key, &origins, seq, 0, item.revision);
+            gone.insert(crate::past::entry_of(&source).to_owned());
+            item.revision += 1;
+        } else if let Entry::Ended {
+            answer: Some(text), ..
+        } = &mut item.event
+            && let Some(answers) = answered.get(&item.run)
+            && answers.iter().any(|answer| text.contains(answer.as_str()))
+        {
+            *text = WITHDRAWN.into();
+        } else {
+            continue;
+        }
+        *raw = crate::codec::encode(&item)?;
+        changes.push((seq, Json(data.to_string())));
+    }
+    Ok(changes)
+}
+
+impl Sessions {
+    /// Delete the text of these entries for good, and of their copies in every
+    /// fork. Returns the entries of `key` that have no text any more. Structure
+    /// such as a permission or the end of a run is left alone.
+    ///
+    /// # Errors
+    /// Fails if a journal that holds a copy cannot be changed now. Repeating the
+    /// call is safe and finishes the rest.
+    pub fn clear(&self, key: &SessionKey, seqs: &[u64]) -> Result<Vec<u64>, StoreError> {
+        // A fork keeps the number of a copied entry, so its origin and number name it everywhere.
+        let first = |origins: &[(u64, String)], name: &str, seq: u64| {
+            let origin = origins.iter().find(|(end, _)| seq <= *end);
+            origin.map_or_else(|| name.to_owned(), |(_, origin)| origin.clone())
+        };
+        let own = self.origins(key)?;
+        let mut roots = BTreeMap::<String, BTreeSet<u64>>::new();
+        for &seq in seqs {
+            let root = first(&own, &key.name, seq);
+            roots.entry(root).or_default().insert(seq);
+        }
+        let mut others = self.keys(&key.owner)?;
+        others.retain(|other| other != key);
+        for holder in std::iter::once(key.clone()).chain(others) {
+            // A journal that cannot be read shows its text to nobody.
+            let Ok(origins) = self.origins(&holder) else {
+                continue;
+            };
+            let here: BTreeSet<u64> = roots
+                .iter()
+                .flat_map(|(root, seqs)| seqs.iter().map(move |seq| (root, *seq)))
+                .filter(|(root, seq)| first(&origins, &holder.name, *seq) == **root)
+                .map(|(_, seq)| seq)
+                .collect();
+            if here.is_empty() {
+                continue;
+            }
+            let target = holder.clone();
+            self.journals
+                .edit(&holder, Box::new(move |lines| edits(&target, lines, &here)))?;
+        }
+        self.drop_files(&key.owner);
+        let wanted: HashSet<_> = seqs.iter().copied().collect();
+        Ok(self
+            .items(key)?
+            .iter()
+            .filter(|item| cleared(item) && wanted.contains(&item.seq))
+            .map(|item| item.seq)
+            .collect())
+    }
+
+    /// The copied ranges that the first line of a journal names.
+    fn origins(&self, key: &SessionKey) -> Result<Vec<(u64, String)>, StoreError> {
+        let bad = || StoreError::Damaged { seq: 1 };
+        let Some(line) = self.journals.first(key)? else {
+            return Ok(vec![]);
+        };
+        let opening: Value = serde_json::from_str(&line.0).map_err(|_| bad())?;
+        match opening.get("origins") {
+            Some(origins) => serde_json::from_value(origins.clone()).map_err(|_| bad()),
+            None => Ok(vec![]),
+        }
+    }
+
+    /// Delete originals of files that no entry names any more. One that stays
+    /// for now goes with the next sweep.
+    fn drop_files(&self, owner: &Owner) {
+        let beside = self.root.join(owner_id(owner)).join("journal");
+        let vault = Vault::beside(&beside);
+        let Ok(Some(sweep)) = vault.sweep() else {
+            return;
+        };
+        let live = || -> Result<HashSet<String>, StoreError> {
+            let mut live = HashSet::new();
+            for key in self.keys(owner)? {
+                live.extend(named(&self.journals.lines(&key)?)?);
+                sweep.spare_tails(&self.path(&key), &mut live)?;
+            }
+            Ok(live)
+        };
+        if let Ok(live) = live() {
+            let _ = sweep.finish(&live);
+        }
+    }
+
+    /// Those of `sources` whose text was deleted since. One lookup answers for
+    /// all of them. A source of another kind, or of a journal that cannot be
+    /// read, is not among them.
+    pub(crate) fn deleted(
+        &self,
+        owner: &Owner,
+        sources: &[SourceRef],
+    ) -> Result<Vec<SourceRef>, StoreError> {
+        let line = |source: &SourceRef| -> Option<(String, u64)> {
+            let (line, _) = source.id.strip_prefix("line/")?.rsplit_once('/')?;
+            let (session, seq) = line.rsplit_once('/')?;
+            let session: Value = serde_json::from_str(session).ok()?;
+            let name = session["name"].as_str()?.to_owned();
+            let key = SessionKey {
+                owner: owner.clone(),
+                name,
+            };
+            (session == crate::identity(&key)).then_some(())?;
+            Some((key.name, seq.parse().ok()?))
+        };
+        let asked: Vec<_> = sources
+            .iter()
+            .filter_map(|source| Some((source, line(source)?)))
+            .collect();
+        if asked.is_empty() {
+            return Ok(vec![]);
+        }
+        let revisions = self.revisions(owner)?;
+        Ok(asked
+            .into_iter()
+            .filter(|(source, place)| {
+                revisions
+                    .get(place)
+                    .is_some_and(|revision| *revision > source.revision)
+            })
+            .map(|(source, _)| source.clone())
+            .collect())
+    }
+}
+
+/// Mark the entries of a view whose text was deleted, without the placeholder.
+pub(super) fn hide(items: &mut [Item]) -> BTreeSet<u64> {
+    let gone = items.iter_mut().filter(|item| cleared(item));
+    gone.map(|item| {
+        blank(&mut item.event, "");
+        item.seq
+    })
+    .collect()
+}

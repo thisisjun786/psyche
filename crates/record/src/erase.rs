@@ -778,6 +778,47 @@ impl<S: Store> Session<S> {
     }
 }
 
+/// What [`sweep`] changed in one journal.
+pub struct Swept {
+    /// Its place in the list that was given.
+    pub journal: usize,
+    /// All lines. Earlier ones keep their place, and new markers come last.
+    pub lines: Vec<Json>,
+}
+
+/// Apply confirmed withdrawals to every journal of one owner, for a store that
+/// keeps them elsewhere than in files. The first journal asked for it. Write all
+/// of the result in one transaction, in which the journals were read as well.
+///
+/// # Errors
+/// Fails on a journal that cannot be read. Nothing may be written then.
+pub fn sweep(
+    journals: Vec<(SessionKey, Vec<Json>)>,
+    fallen: &[SourceRef],
+) -> Result<Vec<Swept>, StoreError> {
+    let fallen = fallen.iter().map(|source| source.id.clone()).collect();
+    let mut snapshots = Vec::with_capacity(journals.len());
+    for (key, lines) in journals {
+        let batches = vec![lines.len()];
+        snapshots.push(Snapshot::new(key, lines, batches)?);
+    }
+    let mut copies = Copies::default();
+    let mut codes = Codes::new();
+    for snapshot in &mut snapshots {
+        snapshot.collect(&fallen, &mut copies, &mut codes)?;
+    }
+    let all: Vec<_> = snapshots.iter().collect();
+    let scopes = scope(&all, &copies, &codes);
+    let mut swept = Vec::new();
+    for (journal, (mut snapshot, copies)) in snapshots.into_iter().zip(scopes).enumerate() {
+        if snapshot.rewrite(&copies, journal == 0)? {
+            let lines = snapshot.lines;
+            swept.push(Swept { journal, lines });
+        }
+    }
+    Ok(swept)
+}
+
 #[cfg(test)]
 mod properties;
 #[cfg(test)]

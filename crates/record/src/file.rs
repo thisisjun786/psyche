@@ -22,6 +22,7 @@ use std::sync::{
 mod backup;
 #[cfg(unix)]
 pub use backup::JournalBackup;
+pub(crate) mod folder;
 mod originals;
 mod pool;
 mod purge;

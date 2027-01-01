@@ -249,7 +249,7 @@ impl Journal {
         Ok(())
     }
 
-    fn replace(&mut self, snapshot: &Snapshot) -> Result<(), StoreError> {
+    pub(super) fn replace(&mut self, snapshot: &Snapshot) -> Result<(), StoreError> {
         self.check_path()?;
         check_regular(&self.path)?;
         let temp = Temporary::path(&self.path);

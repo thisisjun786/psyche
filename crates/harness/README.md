@@ -143,6 +143,9 @@ again. After a restart call `recover` once, and only when no earlier driver can
 still be alive. `Book::works` lists what an owner has open, and
 `Ledger::assignment` tells a new session what a running step was started with.
 
+To close a goal, take `Book::hold` first. Nobody changes the ledger while the core
+saves how the goal ended, and nobody can after `Hold::end`.
+
 [`psys-second-core`](../second-core/tests/voyage.rs) kills its process in the
 third step and goes on. Psyche Core uses the same machine for the
 [goals of a project](../../apps/psyche-core/README.md#open-a-goal), and for

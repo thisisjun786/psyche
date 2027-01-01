@@ -214,3 +214,33 @@ async fn two_drivers_never_start_the_same_step() {
     assert_eq!(read.ledger().events(), one.ledger().events());
     assert_eq!(read.ledger().halt(), Halt::Stopping);
 }
+
+#[tokio::test]
+async fn a_goal_that_is_being_closed_takes_no_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let seat = seat(dir.path());
+    let plan = voyage(false);
+    let book = Book::begin(seat.clone(), owner(), "voyage", plan, At(1));
+    let book = book.await.unwrap();
+    let step = book.ledger().ready()[0].to_owned();
+    let other = || Book::open(seat.clone(), owner(), "voyage");
+    let start = async |book: &mut Book| {
+        let start = book.change(At(2), |ledger| ledger.start(&step, |_| None));
+        start.await.map(drop)
+    };
+
+    // Whoever went on first wins, and the state that was looked at is old.
+    let hold = book.hold(At(2)).await.unwrap();
+    let mut late = other().await.unwrap();
+    assert_eq!(start(&mut late).await, Err(BookError::Moved));
+    hold.release().await.unwrap();
+    start(&mut late).await.unwrap();
+    assert!(matches!(book.hold(At(3)).await, Err(BookError::Moved)));
+
+    // After the end, a driver that opened the book before changes nothing.
+    late.hold(At(3)).await.unwrap().end().await.unwrap();
+    let again = late.change(At(4), |ledger| Ok(ledger.stop()));
+    assert_eq!(again.await.map(drop), Err(BookError::Moved));
+    let read = other().await.unwrap();
+    assert_eq!(read.ledger().events(), late.ledger().events());
+}

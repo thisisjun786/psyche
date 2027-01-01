@@ -363,6 +363,12 @@ impl Closing {
     }
 }
 
+/// Why the end of a goal has no record.
+enum Unsaved {
+    No(String),
+    Perhaps(String),
+}
+
 impl Desk {
     /// Every worktree of a repository shares its goals.
     fn work(&self, name: &str) -> String {
@@ -744,7 +750,7 @@ impl Desk {
             }
         }
         let body = serde_json::json!({"goal": name});
-        self.record(name, ACCEPTED, body).await
+        self.end(&book, name, ACCEPTED, body).await
     }
 
     /// The person may end a goal at any time. What was never delivered is part
@@ -764,8 +770,35 @@ impl Desk {
                 .collect(),
         };
         let body = serde_json::to_value(&closing).map_err(|e| e.to_string())?;
-        self.record(name, CLOSED, body).await?;
+        self.end(&book, name, CLOSED, body).await?;
         Ok(format!("It was {}.", closing.words()))
+    }
+
+    /// Close the goal in exactly the state that `book` shows. Nobody changes the
+    /// ledger between that and the record.
+    async fn end(
+        &self,
+        book: &Book,
+        name: &str,
+        kind: &'static str,
+        body: serde_json::Value,
+    ) -> Result<(), String> {
+        let hold = book.hold((self.now)()).await.map_err(told)?;
+        match self.record(name, kind, body).await {
+            Ok(()) => {
+                // The goal is closed by now, and every command looks there first.
+                if let Err(cause) = hold.end().await {
+                    eprintln!("psyche: The ledger of {name} was not ended. {cause}");
+                }
+                Ok(())
+            }
+            Err(Unsaved::No(cause)) => {
+                let _ = hold.release().await;
+                Err(cause)
+            }
+            // It may be closed, so the hold stays until it lapses.
+            Err(Unsaved::Perhaps(cause)) => Err(cause),
+        }
     }
 
     /// The core's own record. The ledger does not know of it.
@@ -774,9 +807,11 @@ impl Desk {
         name: &str,
         kind: &'static str,
         body: serde_json::Value,
-    ) -> Result<(), String> {
-        let unsure =
-            |e: psys_types::Unsure| format!("It is not known whether this was saved: {}", e.0);
+    ) -> Result<(), Unsaved> {
+        let unsure = |e: psys_types::Unsure| {
+            Unsaved::Perhaps(format!("It is not known whether this was saved: {}", e.0))
+        };
+        let refused = || Unsaved::No("The core does not let this be recorded.".into());
         let now = (self.now)();
         let step = Seat {
             engine: ENGINE.into(),
@@ -799,8 +834,12 @@ impl Desk {
         {
             Claimed::Yours(claim) | Claimed::GiveUp(claim) => claim,
             Claimed::Already => return Ok(()),
-            Claimed::Held(_) => return Err("Another conversation closes it right now.".into()),
-            Claimed::No(_) => return Err("The core does not let this be recorded.".into()),
+            Claimed::Held(_) => {
+                return Err(Unsaved::No(
+                    "Another conversation closes it right now.".into(),
+                ));
+            }
+            Claimed::No(_) => return Err(refused()),
         };
         let written = claim
             .commit_with(self.seat.as_ref(), |seat, claim| {
@@ -809,7 +848,7 @@ impl Desk {
             .await;
         match written.map_err(unsure)? {
             Committed::Written(_) | Committed::Already(_) => Ok(()),
-            Committed::Refused(_) => Err("The core does not let this be recorded.".into()),
+            Committed::Refused(_) => Err(refused()),
         }
     }
 }

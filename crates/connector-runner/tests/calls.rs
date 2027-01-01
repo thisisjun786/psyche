@@ -45,6 +45,14 @@ async fn a_call_hands_over_its_request_and_returns_the_items_in_order() {
 }
 
 #[tokio::test]
+async fn null_is_an_item_and_a_result_like_any_other() {
+    let script = r#"echo '{"v":1,"item":null}'
+        echo '{"v":1,"done":null}'"#;
+    let reply = run(&shell(script)).await.unwrap();
+    assert_eq!((reply.items, reply.done), (vec![Value::Null], Value::Null));
+}
+
+#[tokio::test]
 async fn the_program_sees_only_the_variables_on_its_list() {
     // `env` is a program of its own, so the shell's variables show as well.
     let script = format!(

@@ -3,7 +3,7 @@
 #![doc = include_str!("../README.md")]
 
 use rustix::process::{Pid, Signal, kill_process_group};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
@@ -123,9 +123,16 @@ struct Request<'a> {
 #[serde(deny_unknown_fields)]
 struct Line {
     v: u32,
+    #[serde(default, deserialize_with = "present")]
     item: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
     done: Option<Value>,
     error: Option<Failure>,
+}
+
+/// A field that is there and holds `null` is not a field that is missing.
+fn present<'de, D: Deserializer<'de>>(field: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(field).map(Some)
 }
 
 impl Connector {

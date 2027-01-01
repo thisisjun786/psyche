@@ -573,7 +573,7 @@ fn skill_instructions(name: &str) -> Result<String, &'static str> {
         |_| "cannot read the product whose packs hold the skill. Leave out --skill to see why",
     )?;
     let folder = std::env::current_dir().map_err(|_| "cannot read the working folder")?;
-    crate::workflow::instructions(&product.packs, &folder, name)
+    crate::workflow::instructions(&product.methods(), &folder, name)
         .map_err(|_| "unknown or unavailable skill. Use /skills in a conversation to list them")
 }
 

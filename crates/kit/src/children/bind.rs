@@ -66,6 +66,20 @@ fn pin_as(dir: &Path, key: &SessionKey, expected: &str) -> io::Result<()> {
     }
 }
 
+/// Whether this child worked in a disposable [copy](copying), now or in an
+/// earlier process.
+///
+/// # Errors
+///
+/// Fails if the record of its folder cannot be read.
+pub fn in_copy(dir: &Path, child: &SessionKey) -> io::Result<bool> {
+    match fs::read_to_string(pin_path(dir, child)) {
+        Ok(pinned) => Ok(pinned == COPY),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// Each child leaves alone what its parent must, even from a folder deeper
 /// down. See [`hands::hands`] for `private`.
 ///

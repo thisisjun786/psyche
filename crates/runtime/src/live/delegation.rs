@@ -308,7 +308,11 @@ impl Driver {
             || spec.narrows()
                 && self.fresh_grant(spec, opening).is_none_or(|asked| {
                     let mut tools = [asked.tools, grant.tools.clone()];
-                    tools.iter_mut().for_each(|tools| tools.sort());
+                    // A child of an earlier release could not look back.
+                    for tools in &mut tools {
+                        tools.retain(|tool| tool != psys_types::output::LOOK_BACK);
+                        tools.sort();
+                    }
                     asked.folder != grant.folder || tools[0] != tools[1]
                 })
         {

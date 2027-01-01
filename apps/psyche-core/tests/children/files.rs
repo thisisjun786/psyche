@@ -453,7 +453,7 @@ fn worker_receives_just_its_kit_and_authorized_tools() {
                 .contains("# Target: code")
         );
         for child in &requests[1..3] {
-            assert_eq!(catalog(child), ["read"]);
+            assert_eq!(catalog(child), ["look_back", "read"]);
             let fixed = child["instructions"].as_str().unwrap();
             assert_eq!(
                 fixed.matches("Consult the original log.").count(),

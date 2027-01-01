@@ -19,7 +19,6 @@ const DUTIES: [&str; 5] = ["define", "provide", "permit", "commit", "stop"];
 const PRODUCT: &str = "product.yaml";
 const WORLD: &str = "world.yaml";
 const EVERY_AGENT: &str = "every-agent.md";
-const APP_WORDS: &str = "app-words.md";
 // The licence line in the example is not part of the product's words. Folders
 // copied from an earlier example still carry the MIT one. Split, so the licence
 // check does not take these for this file's own.
@@ -230,7 +229,6 @@ impl Reader<'_> {
 
     fn agents(&mut self) -> Vec<AgentEntry> {
         let mut agents = Vec::new();
-        let mut defaults: BTreeMap<String, String> = BTreeMap::new();
         for entry in self.list("agents") {
             let file = format!("agents/{entry}");
             let Some(id) = entry.strip_suffix(".yaml").filter(|id| is_id(id)) else {
@@ -255,33 +253,16 @@ impl Reader<'_> {
                     "color must be # and six hexadecimal digits, as #1a2b3c",
                 );
             }
-            let mut areas = BTreeSet::new();
-            for domain in &agent.domains {
-                self.line(&file, "area", &domain.area);
-                self.line(&file, "label", &domain.label);
-                // The core compares areas without regard to case.
-                let area = domain.area.trim().to_lowercase();
-                if !areas.insert(area.clone()) {
-                    self.fault(&file, format!("the area {area:?} stands twice"));
-                } else if domain.default
-                    && let Some(other) = defaults.insert(area.clone(), agent.id.clone())
-                {
-                    self.fault(
-                        &file,
-                        format!("{other} is already the default agent of the area {area:?}"),
-                    );
-                }
-            }
             agents.push(agent);
         }
         agents
     }
 
     fn texts(&mut self) -> Texts {
-        let found = self.entries("texts", &[EVERY_AGENT, APP_WORDS]);
-        let mut text = |name: &str| -> Option<(String, String)> {
-            let file = format!("texts/{name}");
-            let text = found.contains(name).then(|| self.text(&file)).flatten()?;
+        let found = self.entries("texts", &[EVERY_AGENT]);
+        let file = format!("texts/{EVERY_AGENT}");
+        let text = found.contains(EVERY_AGENT).then(|| self.text(&file));
+        let every_agent = text.flatten().map(|text| {
             let body = NOTICES
                 .iter()
                 .find_map(|notice| text.strip_prefix(notice))
@@ -289,26 +270,12 @@ impl Reader<'_> {
                     rest.strip_prefix("\r\n")
                         .or_else(|| rest.strip_prefix('\n'))
                 });
-            let text = match body {
-                Some(body) => body.to_owned(),
-                None => text,
-            };
-            Some((file, text))
-        };
-        let (every_agent, app_words) = (text(EVERY_AGENT), text(APP_WORDS));
-        if let Some((file, text)) = &every_agent {
-            self.filled(file, "the text", text);
+            body.map_or_else(|| text.clone(), ToOwned::to_owned)
+        });
+        if let Some(text) = &every_agent {
+            self.filled(&file, "the text", text);
         }
-        // An editor ends the file with a line break, which is no part of the words.
-        let app_words = app_words.map(|(file, text)| (file, text.trim().to_owned()));
-        if let Some((file, words)) = &app_words {
-            self.filled(file, "the text", words);
-            self.line(file, "the text", words);
-        }
-        Texts {
-            every_agent: every_agent.map(|(_, text)| text),
-            app_words: app_words.map(|(_, words)| words),
-        }
+        Texts { every_agent }
     }
 
     fn methods(&mut self) -> Methods {
@@ -474,9 +441,7 @@ impl Reader<'_> {
             }
             Value::String(text) => match field {
                 "name" | "setting" | "places" | "specialty" | "voice" | "personality" | "model"
-                | "effort" | "timezone" => self.filled(file, field, text),
-                "domains.area" => self.filled(file, "area", text),
-                "domains.label" => self.filled(file, "label", text),
+                | "effort" => self.filled(file, field, text),
                 _ => {}
             },
             Value::Mapping(map) => {

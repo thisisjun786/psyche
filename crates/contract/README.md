@@ -12,11 +12,10 @@ when the product reads the folder again. The host applies those changes.
 | File | Contents |
 | --- | --- |
 | `product.yaml` | `format` (`unstable-1`), `name`, `made_for` and optional `features` (`feelings`, `world`, `code_mode`), `schemas`, [`feedback`](#learn-what-people-think), [`mcp_servers`](#external-tool-servers) and [`core`](#declare-a-core) |
-| `agents/<id>.yaml` | One `AgentEntry` with optional `name`, `specialty`, `voice`, `personality`, `preferences`, `conduct`, `model`, `effort`, `timezone`, `color`, `domains`, `kits` and the procedure fields below |
+| `agents/<id>.yaml` | One `AgentEntry` with optional `name`, `specialty`, `voice`, `personality`, `preferences`, `conduct`, `model`, `effort`, `color`, `kits` and the procedure fields below |
 | `world.yaml` | A `Setting` with `setting` and optional `places`. Psyche Core shows it only while the `world` feature is on and Clotho is selected |
 | [texts/every-agent.md](example/texts/every-agent.md) | Instructions for every agent of the product |
-| [texts/app-words.md](example/texts/app-words.md) | One line of names the product uses on screen |
-| [methods](example/methods/) | Optional `skills`, `kits` and `scenarios` folders. The reader returns their paths and leaves their contents alone. |
+| [methods](example/methods/) | Optional `skills`, `kits` and `scenarios` folders. The reader returns their paths and leaves their contents alone. Psyche Core reads [`skills`](#skills-of-the-product) |
 
 `Contract::read` takes the folder and the running version. It returns a
 whole `Contract` or an `Unreadable` error with a `Fault` for each problem
@@ -35,9 +34,6 @@ It skips the example's leading licence notice in each Markdown text file.
   Declare `conversation` for a companion that also has `capabilities`. A goal
   with a procedure is still work.
 - Use lowercase ASCII letters, digits, `-` and `_` in agent IDs.
-- Each domain has an `area` and a `label`, with optional `keywords` and
-  `default`. Several agents can share an area, but only one can be its
-  default. The reader checks these entries without assigning work.
 
 ## Declare a Core
 
@@ -95,7 +91,8 @@ exist and names it. A known tool that this session lacks only turns the
 procedure off.
 For example, a code procedure requires `coding`, `read`, `edit` and `shell`.
 A product may add `instructions` to a workflow or define a worker kit with
-its own kind and instructions. A worker receives only its kit's tools.
+its own kind and instructions. A worker receives only its kit's tools,
+and `look_back` for its own shortened results.
 If the kit cannot run, delegation stops.
 
 ## Packs of methods
@@ -106,11 +103,25 @@ packs: [coding, general]
 
 `packs` in `product.yaml` names the packs of skills, work kits and scenarios the
 product uses, each once. Leave it out, or write `[]`, for none: the product then
-has no methods, and its conversations work as before. The official packs are
+has only [its own skills](#skills-of-the-product), and its conversations work as before. The official packs are
 [`coding`](../packs/psys-pack-coding/README.md) and
 [`general`](../packs/psys-pack-general/README.md). A core can be built with others,
 so this crate checks only the form of a name. The core refuses to start on a pack
 it does not have and names it. A pack grants no tool and changes no approval.
+
+### Skills of the product
+
+```text
+methods/skills/berth/SKILL.md
+methods/skills/berth/steps.yaml
+```
+
+Each folder holds one skill under its own name. `steps.yaml` is optional and gives
+the steps of a goal that follows the skill. These skills need no pack. One with the
+name of a skill of a pack replaces it, and a skill of the
+[project](../../apps/psyche-core/README.md#use-a-reviewed-skill) replaces both. Psyche Core does not
+read `methods/kits` and `methods/scenarios` yet and says so when it starts. Declare
+kits in the agent's file.
 
 ## Kits for an agent that does several things
 

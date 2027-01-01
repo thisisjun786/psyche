@@ -68,6 +68,8 @@ def test_the_new_names_pass(tmp_path: Path):
     ("The memory engine keeps the pages.", "engine"),
     ('.map_err(|_| "unknown or unavailable Larnax skill")?;', "shown name"),
     ('fatal("RIYA received a different model")', "shown name"),
+    ('format!("Invalid RIYA key: {why}")', "shown name"),
+    ('fatal("Invalid or unsupported RIYA chat request")', "shown name"),
     ("Copy ${HERMES_SKILL_DIR}/templates/notes.md.", "placeholder"),
     ("echo X=1 > $HERMES_HOME/.env", "home"),
     ("cat ~/.hermes/config.yaml", "home"),

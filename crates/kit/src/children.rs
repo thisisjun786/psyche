@@ -5,7 +5,7 @@
 mod bind;
 
 #[cfg(feature = "tools")]
-pub use bind::{copying, factory};
+pub use bind::{copying, factory, in_copy};
 use psys_outlets::BoxFuture;
 use psys_outlets::media::Reads;
 use psys_outlets::model::{

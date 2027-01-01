@@ -844,3 +844,122 @@ fn a_run_that_was_cut_takes_back_what_the_one_before_it_showed() {
     assert!(ok, "{text}");
     rpc.finish(0);
 }
+
+/// Every line that a test has to prove, in a goal with one step.
+fn tested(rpc: &mut Rpc) {
+    let step = json!({"id":"sweep","task":"Sweep","done_when":["It works (test)"]});
+    let open = json!({"open":{"name":"quay","goal":"Berths","steps":[step]}});
+    assert!(goal(rpc, open).0);
+    assert!(goal(rpc, begin("quay", "sweep")).0);
+}
+
+fn ran(command: &str) -> Value {
+    json!({"done":{"goal":"quay","step":"sweep","run":command}})
+}
+
+#[test]
+fn a_command_that_the_child_of_a_step_ran_proves_it_and_its_word_does_not() {
+    let scene = Scene::new();
+    let command = "test -e crane.txt";
+    let gateway = Gateway::new(vec![
+        // One child only says so.
+        child("talks", "quay:sweep", "edit"),
+        answer(),
+        answer(),
+        // Another one runs it for something else.
+        child("other", "polish", "edit"),
+        shell("elsewhere", command),
+        answer(),
+        answer(),
+        child("works", "sweep", "edit"),
+        shell("within", command),
+        answer(),
+        answer(),
+    ]);
+    let mut rpc = scene.open(&gateway, "job", false);
+    tested(&mut rpc);
+    for words in ["Split it.", "Polish it."] {
+        turn(&mut rpc, words);
+        let (ok, text) = goal(&mut rpc, ran(command));
+        assert!(!ok && text.contains("No run of"), "{words}: {text}");
+    }
+    turn(&mut rpc, "Split it again.");
+    let (ok, text) = goal(&mut rpc, ran(command));
+    assert!(ok && text.contains("until you accept it"), "{text}");
+    rpc.finish(0);
+}
+
+#[test]
+fn the_newest_run_counts_whether_the_conversation_or_the_child_made_it() {
+    let scene = Scene::new();
+    let command = "test ! -e spoiled";
+    let gateway = Gateway::new(vec![
+        shell("first", command),
+        answer(),
+        child("works", "sweep", "edit"),
+        shell("within", command),
+        answer(),
+        answer(),
+    ]);
+    let mut rpc = scene.open(&gateway, "job", false);
+    tested(&mut rpc);
+    turn(&mut rpc, "Check it.");
+    fs::write(scene.work.join("spoiled"), "").unwrap();
+    turn(&mut rpc, "Let a child check it.");
+    let (ok, text) = goal(&mut rpc, ran(command));
+    assert!(ok && text.contains("sweep: failed"), "{text}");
+    rpc.finish(0);
+}
+
+#[test]
+fn what_a_child_tried_in_a_copy_proves_nothing_about_the_project() {
+    let scene = Scene::new();
+    let gateway = Gateway::new(vec![
+        child("tries", "sweep", "edit"),
+        shell("makes", "touch made && test -e made"),
+        answer(),
+        answer(),
+    ]);
+    let mut rpc = scene.open(&gateway, "job", false);
+    tested(&mut rpc);
+    door(&mut rpc, "dc");
+    turn(&mut rpc, "Try it.");
+    let (ok, text) = goal(&mut rpc, ran("touch made && test -e made"));
+    assert!(!ok && text.contains("disposable copy"), "{text}");
+    assert!(!scene.work.join("made").exists());
+    rpc.finish(0);
+}
+
+#[test]
+fn a_child_folds_a_long_log_and_reads_back_its_own_journal_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let scene = Scene::new();
+    let make = scene.work.join("make");
+    let script =
+        "#!/bin/sh\ni=0\nwhile [ $i -lt 400 ]; do i=$((i+1)); echo \"  CC berth-$i.o\"; done\n";
+    fs::write(&make, script).unwrap();
+    fs::set_permissions(&make, fs::Permissions::from_mode(0o755)).unwrap();
+    let look = |id: &str, query: &str| call(id, "look_back", json!({"query":query}));
+    let gateway = Gateway::new(vec![
+        child("split", "builder", "edit"),
+        shell("build", "./make all"),
+        look("own", "berth-200.o"),
+        look("parents", "harbourmaster"),
+        answer(),
+        answer(),
+    ]);
+    let mut rpc = scene.open(&gateway, "job", false);
+    let (asked, _) = turn(&mut rpc, "Only the harbourmaster knows this.");
+    assert_eq!(asked, 0);
+    rpc.finish(0);
+    let requests = gateway.requests();
+    let tools = requests[1]["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|tool| tool["name"] == "look_back"));
+    assert!(!tools.iter().any(|tool| tool["name"] == "delete_messages"));
+    let log = result(&requests[2], "build");
+    assert!(!log.contains("berth-200.o") && log.contains("berth-400.o"));
+    assert!(log.contains("look_back"), "{log}");
+    assert!(result(&requests[3], "own").contains("CC berth-200.o"));
+    let other = result(&requests[4], "parents");
+    assert!(other.contains("No match"), "{other}");
+}

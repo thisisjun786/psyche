@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The kits an agent moves between. Larnax supplies their text, the kit crate
+//! The kits an agent moves between. Themis supplies their text, the kit crate
 //! the tool that opens one, and this file joins them to a session.
 use crate::{cli::Exit, external, hands, memory, pieria::Product, program::Failure};
 use psys_contract::{AgentEntry, Conduct, Contract, ToolServer, WorkKit as Dedicated};
@@ -75,6 +75,13 @@ fn check(
     Ok(())
 }
 
+/// The folders of a product's methods that hold something nobody here reads yet.
+fn idle(methods: &psys_contract::Methods) -> impl Iterator<Item = &'static str> {
+    [("kits", &methods.kits), ("scenarios", &methods.scenarios)]
+        .into_iter()
+        .filter_map(|(name, folder)| folder.as_ref().map(|_| name))
+}
+
 /// Load the selected product and check the kits of all its agents, as startup
 /// does for their tools and methods.
 pub(crate) fn product() -> Result<Product, Failure> {
@@ -86,6 +93,12 @@ pub(crate) fn product() -> Result<Product, Failure> {
     let version = env!("CARGO_PKG_VERSION").parse().expect("Cargo version");
     let contract = Contract::for_startup(Path::new(&folder), &version)
         .map_err(|error| config(error.to_string()))?;
+    for name in idle(&contract.methods) {
+        eprintln!(
+            "psyche: The product's methods/{name} is not used. Psyche Core reads only \
+             methods/skills. Declare kits in the agent's file."
+        );
+    }
     let servers = &contract.mcp_servers;
     let mut agents = contract.agents.iter();
     agents.try_for_each(|agent| check(&product.packs, agent, servers))?;
@@ -104,7 +117,7 @@ enum Shape {
 
 pub(crate) struct Contexts {
     kits: Kits,
-    /// Larnax's hint of how hard a dedicated run thinks, by kind.
+    /// Themis's hint of how hard a dedicated run thinks, by kind.
     efforts: BTreeMap<String, &'static str>,
 }
 

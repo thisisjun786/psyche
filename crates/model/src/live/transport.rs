@@ -469,7 +469,7 @@ impl Gateway {
 
     fn chat_route(base: &str, account: String, key: &str) -> Result<Riya, ModelError> {
         if key.is_empty() {
-            return Err(ModelError::Fatal("Invalid RIYA route".into()));
+            return Err(ModelError::Fatal("Invalid Rhea route".into()));
         }
         Ok(Riya::new(base, account))
     }
@@ -535,7 +535,7 @@ impl Gateway {
         // Only an unset key falls back to the account's own keychain entry.
         let credential = if built_in && lookup("ICARUS_API_KEY").is_none() {
             riya::keychain::Entry::for_account(&read("RIYA_ACCOUNT")?)
-                .map_err(|why| ModelError::Fatal(format!("Invalid RIYA key: {why}")))?
+                .map_err(|why| ModelError::Fatal(format!("Invalid Rhea key: {why}")))?
                 .reference()
         } else {
             read("ICARUS_API_KEY")?
@@ -561,7 +561,7 @@ impl Gateway {
                          `psyche key set ACCOUNT`, set RIYA_ACCOUNT=ACCOUNT and unset ICARUS_API_KEY"
                     }
                     (Some("external"), true) => {
-                        "ICARUS_API_KEY is a RIYA key reference. Set PSYCHE_GATEWAY=RIYA to use \
+                        "ICARUS_API_KEY is a Rhea key reference. Set PSYCHE_GATEWAY=RIYA to use \
                          it, or give the external gateway its own key"
                     }
                     _ => "PSYCHE_GATEWAY must be external, RIYA, hub or a supported subscription",
@@ -739,7 +739,7 @@ impl Gateway {
         let (request, decoder) = match (&http.riya, self.format) {
             (Some(route), _) => {
                 if model.contains(char::is_control) {
-                    return Err(ModelError::Fatal("Invalid RIYA request".into()));
+                    return Err(ModelError::Fatal("Invalid Rhea request".into()));
                 }
                 let body = match route.effort_only {
                     true => effort_body(wire)?,

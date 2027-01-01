@@ -60,13 +60,10 @@ fn reads_every_part_of_the_example() {
         panic!("two agents: {:?}", contract.agents)
     };
     assert_eq!((mara.id.as_str(), oskar.id.as_str()), ("mara", "oskar"));
-    assert_eq!(mara.domains[0].keywords, ["mooring", "tide"]);
-    assert!(mara.domains[0].default && !oskar.domains[1].default);
     assert_eq!(contract.world.unwrap().places.len(), 3);
     let instructions = contract.texts.every_agent.unwrap();
     assert!(instructions.contains("one town"));
     assert!(instructions.starts_with("Harbor works"));
-    assert!(contract.texts.app_words.unwrap().ends_with("for the notes"));
     assert!(
         contract
             .methods
@@ -87,11 +84,9 @@ fn crlf_notice_leaves_the_product_text_intact() {
         let folder = Folder::new(&[
             ("product.yaml", PRODUCT),
             ("texts/every-agent.md", &format!("{notice}{instructions}")),
-            ("texts/app-words.md", &format!("{notice}the quay\r\n")),
         ]);
         let texts = folder.read().unwrap().texts;
         assert_eq!(texts.every_agent.unwrap(), instructions);
-        assert_eq!(texts.app_words.as_deref(), Some("the quay"));
     }
 }
 
@@ -149,7 +144,7 @@ fn one_refusal_names_every_wrong_file() {
         ("agents/Mara.yaml", "name: Mara\n"),
         ("agents/oskar.yaml", "name: Oskar\ncolor: blue\n"),
         ("texts/every-agent.md", ""),
-        ("texts/app-words.md", "one\ntwo\n"),
+        ("texts/app-words.md", "the quay\n"),
         ("methods/spells/one.md", "x"),
         ("notes.txt", "x"),
     ]);
@@ -161,8 +156,8 @@ fn one_refusal_names_every_wrong_file() {
             "world.yaml",
             "agents/Mara.yaml",
             "agents/oskar.yaml",
-            "texts/every-agent.md",
             "texts/app-words.md",
+            "texts/every-agent.md",
             "methods/spells/",
         ]
     );
@@ -178,10 +173,7 @@ fn a_field_that_is_written_has_a_value() {
             "setting: A harbor.\nplaces:\n  - # the quay\n",
         ),
         ("agents/mara.yaml", "name: Mara\ncolor: #1a6b8c\n"),
-        (
-            "agents/oskar.yaml",
-            "name: Oskar\ndomains:\n  - {area: berths, label: }\n",
-        ),
+        ("agents/oskar.yaml", "name: Oskar\neffort:\n"),
     ]);
     assert_eq!(
         files,
@@ -195,7 +187,7 @@ fn a_field_that_is_written_has_a_value() {
     for part in [
         "features has no value",
         "places has no value",
-        "domains.label has no value",
+        "effort has no value",
     ] {
         assert!(text.contains(part), "{part}: {text}");
     }
@@ -211,7 +203,7 @@ fn optional_agent_fields_may_be_omitted_but_not_blank() {
         ("agents/mara.yaml", "name: Mara\n"),
         (
             "agents/oskar.yaml",
-            "name: Oskar\nmodel: local\neffort: high\ntimezone: UTC\n",
+            "name: Oskar\nmodel: local\neffort: high\n",
         ),
     ]);
     let contract = folder.read().unwrap();
@@ -220,13 +212,11 @@ fn optional_agent_fields_may_be_omitted_but_not_blank() {
     };
     assert_eq!(mara.model, None);
     assert_eq!(mara.effort, None);
-    assert_eq!(mara.timezone, None);
     assert!(mara.specialty.is_empty() && mara.voice.is_empty());
     assert_eq!(oskar.model.as_deref(), Some("local"));
     assert_eq!(oskar.effort.as_deref(), Some("high"));
-    assert_eq!(oskar.timezone.as_deref(), Some("UTC"));
 
-    for field in ["model", "effort", "timezone", "specialty", "voice"] {
+    for field in ["model", "effort", "specialty", "voice"] {
         for blank in ["''", "'  '"] {
             let agent = format!("name: Mara\n{field}: {blank}\n");
             let (files, text) = refused(&[("product.yaml", PRODUCT), ("agents/mara.yaml", &agent)]);
@@ -260,16 +250,13 @@ fn a_character_may_leave_its_name_out() {
 }
 
 #[test]
-fn an_area_has_one_default_agent() {
-    let agent = "name: A\ndomains:\n  - {area: Berths, label: Berths, default: true}\n";
-    let other = agent.replace("Berths,", "berths,");
-    let (files, text) = refused(&[
-        ("product.yaml", PRODUCT),
-        ("agents/mara.yaml", agent),
-        ("agents/oskar.yaml", &other),
-    ]);
-    assert_eq!(files, ["agents/oskar.yaml"]);
-    assert!(text.contains("mara is already the default agent"), "{text}");
+fn a_field_that_no_core_reads_is_not_part_of_an_agent() {
+    for field in ["timezone: UTC", "domains: []"] {
+        let agent = format!("name: Mara\n{field}\n");
+        let (files, text) = refused(&[("product.yaml", PRODUCT), ("agents/mara.yaml", &agent)]);
+        assert_eq!(files, ["agents/mara.yaml"]);
+        assert!(text.contains("unknown field"), "{text}");
+    }
 }
 
 #[test]

@@ -64,11 +64,17 @@ fn command_to(root: &Path, writer: &str) -> Command {
     command
 }
 
-/// Whether a judge is asked what a message meant. That follows every message,
-/// so tests of other judgments leave it out.
+/// Whether a judge is asked what a message meant or whether an answer claims too
+/// much. That follows every turn, so tests of other judgments leave it out.
 fn reading(body: &Value) -> bool {
     body.to_string()
         .contains("What does this sentence ask about the agent's own")
+        || reviewing(body)
+}
+
+/// Whether a judge is asked about an answer that is out.
+fn reviewing(body: &Value) -> bool {
+    body.to_string().contains("An AI agent ended its turn")
 }
 
 /// The reply to such a request in which the message meant nothing for later,

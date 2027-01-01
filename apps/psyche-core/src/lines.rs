@@ -745,6 +745,7 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
             }
         }
         Event::Shortened { reason, .. } => writeln!(out, "Shortened: {}", Safe(reason))?,
+        Event::Advice { text, .. } => writeln!(out, "Note: {}", Safe(text))?,
         Event::StillRunning { run, calls, .. } => {
             write!(out, "Still running: {}", Safe(run))?;
             for call in calls {

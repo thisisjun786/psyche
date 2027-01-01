@@ -434,8 +434,10 @@ fn a_conversation_runs_on_each_writing_model_of_the_pass() {
         let output = output.unwrap();
         assert!(output.status.success(), "{output:?}");
         assert!(String::from_utf8_lossy(&output.stdout).contains("From the pass."));
-        let asked = pass.requests().pop().unwrap();
-        assert!(asked.path.ends_with("/v1/chat/completions"));
+        // The pass also reads the answer once it is out.
+        let mut asked = pass.requests();
+        asked.retain(|request| request.path.ends_with("/v1/chat/completions"));
+        let asked = asked.pop().unwrap();
         assert_eq!(asked.headers["authorization"], format!("Bearer {PASS}"));
         asked.body["model"].as_str().unwrap().to_owned()
     };

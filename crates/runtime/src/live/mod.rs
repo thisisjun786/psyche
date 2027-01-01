@@ -19,6 +19,7 @@ pub use forget::{SessionSeat, forget_message};
 use journal::Journal;
 mod model;
 mod opening;
+pub use opening::current as current_opening;
 mod outline;
 pub use outline::{Earlier, Outline, Printed, Shown};
 mod progress;

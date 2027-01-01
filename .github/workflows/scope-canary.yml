@@ -28,6 +28,7 @@ jobs:
       rust_workspace: ${{ steps.inspect.outputs.rust_workspace }}
       toolbox: ${{ steps.inspect.outputs.toolbox }}
       postgres: ${{ steps.inspect.outputs.postgres }}
+      postgres_update: ${{ steps.inspect.outputs.postgres_update }}
     steps:
       - id: inspect
         name: Inspect failed jobs in main CI run
@@ -52,11 +53,15 @@ jobs:
           rust_workspace="false"
           toolbox="false"
           postgres="false"
+          postgres_update="false"
           if has_failure "Rust kits (icarus)"; then icarus="true"; fi
           if has_failure "Rust kits (storage)"; then storage="true"; fi
           if has_failure "Rust workspace" || has_failure "Rust umbrella"; then rust_workspace="true"; fi
           if has_failure "Toolbox"; then toolbox="true"; fi
-          if has_failure "PostgreSQL seat run" || has_failure "PostgreSQL update run" || has_failure "PostgreSQL seat"; then postgres="true"; fi
+          if has_failure "PostgreSQL update run"; then postgres_update="true"; fi
+          if has_failure "PostgreSQL seat run" || { [[ $postgres_update == false ]] && has_failure "PostgreSQL seat"; }; then
+            postgres="true"
+          fi
           {
             echo "run_id=${RUN_ID}"
             echo "rust_kits_icarus=${icarus}"
@@ -64,6 +69,7 @@ jobs:
             echo "rust_workspace=${rust_workspace}"
             echo "toolbox=${toolbox}"
             echo "postgres=${postgres}"
+            echo "postgres_update=${postgres_update}"
           } >> "$GITHUB_OUTPUT"
 
   canary-rust-kits-icarus:
@@ -135,3 +141,17 @@ jobs:
     with:
       failed_run_id: ${{ needs.detect.outputs.run_id }}
       failed_lane: postgres
+
+  canary-postgres-update:
+    name: Scope Canary (postgres_update)
+    needs: [detect]
+    if: needs.detect.outputs.postgres_update == 'true'
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+      pull-requests: write
+    uses: ./.github/workflows/report-scope-canary.yml
+    with:
+      failed_run_id: ${{ needs.detect.outputs.run_id }}
+      failed_lane: postgres_update

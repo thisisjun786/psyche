@@ -1104,6 +1104,12 @@ pub enum Event {
         seq: u64,
         reason: String,
     },
+    /// Something in this run deserves a second look. It only tells. The run
+    /// goes on or ends as it would have, and it is not stored.
+    Advice {
+        run: String,
+        text: String,
+    },
     StillRunning {
         id: u64,
         run: String,

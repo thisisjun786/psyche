@@ -48,6 +48,8 @@ pub(crate) struct Desk {
     pub pages: Box<Pages>,
     /// This conversation's journal, for the runs that prove something.
     pub journal: Box<Read>,
+    /// Suggests who could do a step, if a judge answers here.
+    pub placer: Option<crate::live::placing::Placer>,
     /// The journal of a child of this conversation. `None` for one that worked in
     /// a disposable copy, because what ran there shows nothing about the project.
     pub worker: Box<Worker>,
@@ -349,6 +351,7 @@ impl Goals {
         desk: &Desk,
         action: GoalAction,
     ) -> Result<(String, Option<String>), String> {
+        let mut suggestion = None;
         let (name, said) = match action {
             GoalAction::Status => return Ok((self.status(desk).await?, None)),
             GoalAction::Open(plan) => {
@@ -358,7 +361,13 @@ impl Goals {
             }
             GoalAction::Begin { goal, step } => {
                 let text = desk.begin(&goal, &step).await?;
-                (goal, format!("started the step {step}:\n\n{text}"))
+                let mut said = format!("started the step {step}:\n\n{text}");
+                // The step runs by now. Advice cannot undo or change that.
+                suggestion = desk.suggest(&goal, &step).await;
+                if let Some(line) = &suggestion {
+                    let _ = write!(said, "\n\n{line}");
+                }
+                (goal, said)
             }
             GoalAction::Done {
                 goal,
@@ -410,7 +419,10 @@ impl Goals {
         };
         let (open, _) = self.read(desk).await?;
         let ledger = open.get(&name).ok_or("The goal is no longer open.")?;
-        let text = board(&name, ledger.ledger(), desk.map()?.as_ref());
+        let mut text = board(&name, ledger.ledger(), desk.map()?.as_ref());
+        if let Some(line) = suggestion {
+            let _ = writeln!(text, "{line}");
+        }
         let note = format!(
             "The person {said}\n\nTo prove a line of {name}, run its command with `shell`, \
              then tell them that exact command or the file. A child you delegate to under the \
@@ -674,6 +686,13 @@ impl Desk {
         // A kit is not repeated here. This conversation opens its own.
         let slice = ledger.slice(&assignment, ask).map_err(|e| e.to_string())?;
         Ok(slice.with(None, skills).text())
+    }
+
+    async fn suggest(&self, name: &str, step: &str) -> Option<String> {
+        let placer = self.placer.as_ref()?;
+        let book = self.live(name).await.ok()?;
+        let items = (self.journal)().ok()?;
+        placer.suggest(name, book.ledger(), step, &items).await
     }
 
     /// Nothing is recorded while something is missing, so the step goes on.

@@ -121,6 +121,9 @@ pub(super) struct Evidence {
     pub stale: BTreeSet<u64>,
     /// Originals cited by those predecessors alone.
     pub dropped: BTreeSet<Ref>,
+    /// What the judge is sure has nothing to do with the question. It does not
+    /// come back as the context of another match.
+    pub unfit: BTreeSet<super::Item>,
     /// Facts that lead to the answer together. The note keeps room for them.
     pub links: super::chain::Links,
     /// Only filled for a judge, before any visible range is cut out of a line.

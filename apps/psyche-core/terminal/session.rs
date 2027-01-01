@@ -118,6 +118,8 @@ pub struct Session {
     looked: Option<Duration>,
     /// The settings still have to be asked for.
     unsettled: bool,
+    /// The question for them, which also tells whether a run goes on.
+    settling: Option<u64>,
     pub run: Option<String>,
     pub stopping: Option<u64>,
     pub close: Close,
@@ -148,10 +150,23 @@ impl Session {
     }
 
     pub fn waiting(&self) -> bool {
-        self.name.is_empty()
-            || self.history.is_some()
-            || self.sending.is_some()
-            || !matches!(self.close, Close::Idle)
+        self.starting() || self.sending.is_some() || !matches!(self.close, Close::Idle)
+    }
+
+    /// The core has not greeted the screen yet, or has not sent the earlier
+    /// messages. Nothing can be sent until then.
+    pub fn starting(&self) -> bool {
+        self.name.is_empty() || self.history.is_some()
+    }
+
+    /// Whether the core has told everything about the conversation it opened.
+    pub fn settled(&self) -> bool {
+        !self.starting() && !self.unsettled && self.settling.is_none()
+    }
+
+    /// Whether a line can go out now.
+    pub fn accepts(&self) -> bool {
+        !self.waiting() && self.stopping.is_none() && self.queue.is_empty()
     }
 
     pub fn question(&mut self) -> Option<&mut Question> {
@@ -232,6 +247,7 @@ impl Session {
         }
         if std::mem::take(&mut self.unsettled) {
             let id = self.id();
+            self.settling = Some(id);
             self.asked.push((id, Reply::Quiet));
             return Some(Request::Status { id });
         }
@@ -371,11 +387,7 @@ impl Session {
 
     /// `when` matters only while a run goes on.
     pub fn submit(&mut self, text: &str, when: When) -> Option<Request> {
-        if self.waiting()
-            || self.stopping.is_some()
-            || !self.queue.is_empty()
-            || text.trim().is_empty()
-        {
+        if !self.accepts() || text.trim().is_empty() {
             return None;
         }
         let id = self.id();
@@ -500,6 +512,7 @@ impl Session {
                 window,
                 tally,
             } => {
+                self.settling.take_if(|asked| *asked == id);
                 if let Some(run) = run.filter(|_| self.run.is_none()) {
                     self.begin(run);
                 }
@@ -568,6 +581,7 @@ impl Session {
             Event::CompactPlanned { .. } => self.log.notice(COMPACT_LINE),
             Event::TaskEnded { task, outcome } => self.log.notice(task_line(&task, outcome)),
             Event::Shortened { .. } => self.log.notice("Earlier messages summarized."),
+            Event::Advice { text, .. } => self.log.notice(text),
             Event::PrivacyNotice { id, scope } => {
                 // The composer contains the raw input. Never echo it into the transcript.
                 self.sending.take_if(|sent| sent.id == id);
@@ -818,6 +832,7 @@ impl Session {
                     self.fatal = Some(cause.clone());
                 }
                 if let Some(id) = id {
+                    self.settling.take_if(|asked| *asked == id);
                     if self.history == Some(id) {
                         self.history = None;
                     }

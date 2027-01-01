@@ -49,7 +49,7 @@ def test_scope_canary_reports_only_missed_merges(green):
             for detail in (run, "PR #17", path, f"{lane}=false", f"design-map-scope-canary:{missed}:{lane}"):
                 assert detail in report
             assert covered not in report
-    assert len(comments) == 5
+    assert len(comments) == 6
 
 
 def test_previous_green_can_be_beyond_the_first_page(green):

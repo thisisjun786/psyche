@@ -28,7 +28,7 @@ actor Desktop {
         case .hello:
             return Hello()
         case .windows:
-            return try windows().map(\.info)
+            return try windows().found.map(\.info)
         case .look:
             return try await look(at: request.window, picture: request.picture == true)
         case .act:
@@ -50,8 +50,9 @@ actor Desktop {
         var info: WindowInfo
     }
 
-    /// The windows of every app, those in front first.
-    func windows() throws -> [Window] {
+    /// The windows of every app, those in front first, and the apps that did not
+    /// say which windows they have.
+    func windows() throws -> (found: [Window], silent: [pid_t]) {
         guard AXIsProcessTrusted() else { throw notAllowed }
         var order: [pid_t] = []
         let shown = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
@@ -64,14 +65,28 @@ actor Desktop {
         }
         var found: [Window] = []
         var open: Set<Node> = []
+        var silent: [pid_t] = []
         for pid in order {
             let app = NSRunningApplication(processIdentifier: pid)
             let node = Node.app(pid)
-            guard let values = try? node.get(["AXWindows", "AXFocusedWindow", "AXFrontmost"]) else { continue }
+            let values: [String: CFTypeRef]
+            do throws(Fail) {
+                values = try node.get(["AXWindows", "AXFocusedWindow", "AXFrontmost"])
+            } catch {
+                if error != .gone { silent.append(pid) }
+                continue
+            }
             let front = values["AXFrontmost"] as? Bool == true
             let focused = Node(values["AXFocusedWindow"])
             // The desktop itself is a window of the Finder without this role.
-            for window in list(values["AXWindows"]) where (try? window.text("AXRole")) == "AXWindow" {
+            for window in list(values["AXWindows"]) {
+                do throws(Fail) {
+                    guard try window.text("AXRole") == "AXWindow" else { continue }
+                } catch {
+                    if error == .gone { continue }
+                    silent.append(pid)
+                    break
+                }
                 guard open.insert(window).inserted else { continue }
                 let info = WindowInfo(
                     id: names.window(window), app: app?.bundleIdentifier ?? "", app_name: app?.localizedName ?? "",
@@ -80,8 +95,8 @@ actor Desktop {
                 found.append(Window(node: window, info: info))
             }
         }
-        names.keep(open)
-        return found
+        names.keep(open, and: Set(silent))
+        return (found, silent)
     }
 
     /// A window that is still there.
@@ -126,8 +141,9 @@ actor Desktop {
                 }
             }
         } else {
-            let all = try windows().filter { !$0.info.minimized }
-            for window in all {
+            let all = try windows()
+            for pid in all.silent { walk.silent(name(pid)) }
+            for window in all.found where !window.info.minimized {
                 try await openUp(window.info.pid)
                 walk.add([window.node], of: window.info.app_name)
             }

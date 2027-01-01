@@ -14,6 +14,12 @@ struct Walk {
     private(set) var unread: [String] = []
     private var seen: Set<Node> = []
 
+    /// Names an app once whose contents are missing.
+    mutating func silent(_ app: String) {
+        let what = "\(app), which does not answer"
+        if !unread.contains(what) { unread.append(what) }
+    }
+
     /// One app that stops answering ends its own part and not the whole look.
     mutating func add(_ roots: [Node], of app: String) {
         var next = roots.reversed().map { ($0, 0) }
@@ -31,7 +37,7 @@ struct Walk {
             } catch Fail.gone {
                 // It went away during the look, so it is not on the screen.
             } catch {
-                unread.append("\(app), which does not answer")
+                silent(app)
                 return
             }
         }

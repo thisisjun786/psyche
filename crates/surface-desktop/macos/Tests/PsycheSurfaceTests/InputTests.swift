@@ -68,6 +68,22 @@ import Testing
         #expect(throws: Fail.gone) { try later.find(first[1], in: 7) }
     }
 
+    @Test func aWindowKeepsItsNumberWhileItsAppDoesNotAnswer() {
+        var names = Names()
+        let (hung, closed) = (Node.app(1), Node.app(2))
+        let (first, second) = (names.window(hung), names.window(closed))
+        names.keep([], and: [1])
+        #expect(names.window(first) == hung)
+        #expect(names.window(second) == nil)
+    }
+
+    @Test func anAppThatDoesNotAnswerIsNamedOnce() {
+        var walk = Walk()
+        walk.silent("Mail")
+        walk.silent("Mail")
+        #expect(walk.unread == ["Mail, which does not answer"])
+    }
+
     @Test func actsAreReadAsTheOtherSideWritesThem() throws {
         func read(_ text: String) throws -> Act { try JSONDecoder().decode(Act.self, from: Data(text.utf8)) }
         guard case .click(.element("a.1.2"), .right, 2) = try read(

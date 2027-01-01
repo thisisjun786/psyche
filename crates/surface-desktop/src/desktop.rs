@@ -114,6 +114,8 @@ impl Desktop {
 
     /// The windows of every app, those in front first.
     ///
+    /// An app that does not answer is left out. A look at the whole desktop names it.
+    ///
     /// # Errors
     /// The app is gone or may not use Accessibility.
     pub async fn windows(&self) -> Result<Vec<Window>, Error> {

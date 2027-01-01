@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import Darwin
 
 /// Gives elements names that last from one look to the next. A name is never
 /// given twice, and those of an earlier run of the app are refused.
@@ -20,9 +21,10 @@ struct Names {
         windows.first { $0.value == number }?.key
     }
 
-    /// Forgets the windows that are no longer there.
-    mutating func keep(_ open: Set<Node>) {
-        for (node, number) in windows where !open.contains(node) {
+    /// Forgets the windows that are no longer there. Those of an app that did not
+    /// answer may still be.
+    mutating func keep(_ open: Set<Node>, and silent: Set<pid_t>) {
+        for (node, number) in windows where !open.contains(node) && !silent.contains(node.pid) {
             windows[node] = nil
             seen[number] = nil
         }

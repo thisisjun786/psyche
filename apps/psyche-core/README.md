@@ -242,7 +242,15 @@ says why.
 
 ```text
 .agents/skills/deploy/SKILL.md
+.agents/skills/deploy/steps.yaml
 ```
+
+A product can bring skills in the same form, in its
+[`methods/skills`](../../crates/contract/README.md#skills-of-the-product), with or
+without a pack. Of several skills with one name, the project's wins, then the
+product's, then the pack's. This holds for `/skills`, `/skill`, `--skill`, the steps of
+a goal and the page that a worker gets. With a `steps.yaml` beside its page, a skill
+of the project or the product gives a [goal](#open-a-goal) its steps.
 
 The host records the name, layer, revision hash and body of each requested
 skill after the fixed instructions and tools. Only an explicit request loads
@@ -448,13 +456,16 @@ a card needs its own kind of evidence:
 
 | Line ends in | Prove it with |
 |---|---|
-| `(test)`, `(check)` | `--run COMMAND`, which the agent ran here since the step began. It must come last |
+| `(test)`, `(check)` | `--run COMMAND`, which the agent or a child of the step ran since the step began. It must come last |
 | `(file)` | `--file PATH`. For a named output of a step, use `--file NAME=PATH` |
 | `(receipt)` | `--receipt ID` |
 | nothing | `--seen`, once you looked yourself |
 
 Psyche looks up the run and the file itself, and records nothing while something
-is missing. Name a file from the folder of the conversation or from the top of
+is missing. A child belongs to a step when it has the name of the step, such as `sweep`
+or `quay:sweep`. Its command counts with the result it really had, and the newest run
+decides. What a child only says proves nothing, and neither does a run in a disposable
+copy of the folder. Name a file from the folder of the conversation or from the top of
 the repository. A run that was cut off proves nothing, even after one that passed. A goal with all its evidence stays open until you accept it. The
 state of a card is the one in the map, and `/goal` shows the same.
 
@@ -979,7 +990,8 @@ below also compares corrections that look alike and joins those that ask for the
 same thing. `/rules` shows the latest wording.
 
 Psyche repeats every correction that applies beside each new message, also after
-reopening, until it is changed or withdrawn. If two disagree, the later one wins.
+reopening, until it is changed or withdrawn. A child gets those about the work with
+its task, and none about how the agent speaks. If two disagree, the later one wins.
 The wording stays the same from message to message, and the fixed instructions
 never change. While corrections are on, openings from Atropos leave out the requests
 that Psyche keeps this way, so none reaches the model twice there, and one that you
@@ -1195,6 +1207,9 @@ emptied as a whole, and so are the words the model searched for.
 
 A conversation opened before this tool existed keeps the tools it has. A product
 that names its own `tools` has it only if it includes `look_back`.
+
+A child has it too, for its own conversation alone, so its long results are shown in
+part as well. A `delegate` call that lists `tools` gives the child only those.
 
 ### Deleting messages
 

@@ -80,7 +80,7 @@ struct Chat {
 }
 
 fn invalid() -> ModelError {
-    ModelError::Fatal("Invalid or unsupported RIYA chat request".into())
+    ModelError::Fatal("Invalid or unsupported Rhea chat request".into())
 }
 
 fn string(value: &Value) -> Result<&str, ModelError> {

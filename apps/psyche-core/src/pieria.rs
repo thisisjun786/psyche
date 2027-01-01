@@ -149,6 +149,8 @@ pub(crate) struct Product {
     pub agent: AgentEntry,
     /// Where its methods come from.
     pub packs: Packs,
+    /// Its folder, if it brings skills of its own.
+    own_methods: Option<std::path::PathBuf>,
     /// Its way of speaking with its personality and first preferences.
     voice: String,
     /// What the product declares for the core that runs it.
@@ -348,6 +350,11 @@ impl Product {
         let feelings = enabled("PSYCHE_FEELINGS")?
             && on(Part::MoodAndCloseness)
                 .unwrap_or_else(|| contract.features.contains(&Feature::Feelings));
+        // A later change of the working folder must not lose them.
+        let own_methods = (contract.methods.skills.as_ref())
+            .map(|_| folder.canonicalize())
+            .transpose()
+            .map_err(|_| config("cannot read the product's own skills"))?;
         let code_mode = psys_kit::code_mode::wanted(contract.features.contains(&Feature::CodeMode))
             .map_err(|cause| config(&cause))?;
         let product = Self {
@@ -355,6 +362,7 @@ impl Product {
             voice: start(&agent),
             agent,
             packs,
+            own_methods,
             core,
             world,
             feelings,
@@ -381,6 +389,14 @@ impl Product {
                 .map_err(|error| product.invalid(&error))?;
         }
         Ok(product)
+    }
+
+    /// Where the skills come from that a person can name in any project.
+    pub fn methods(&self) -> crate::workflow::Methods {
+        crate::workflow::Methods {
+            packs: self.packs.clone(),
+            product: self.own_methods.clone(),
+        }
     }
 
     /// Whether this product's agent opened the conversation. Both presets

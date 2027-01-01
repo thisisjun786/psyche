@@ -8,10 +8,10 @@ See the [Themis guide](LIBRARY-GUIDE.md) ([한국어](LIBRARY-GUIDE.ko.md)) to d
 
 ## Standalone library
 
-[`psys-method`](src/lib.rs) selects methods without a model or an application dependency. Start with one `Library` per agent and authorized scope. `Library::default()` is empty. `Library::new` takes its reviewed release from the [packs](#packs) a product chose. The host supplies any additional user or team packages. It controls file access, runs tests and tools, records the selected name, layer and hash with the run, and decides completion.
+[`psys-method`](src/lib.rs) selects methods without a model or an application dependency. Start with one `Library` per agent and authorized scope. `Library::default()` is empty. `Library::new` takes its reviewed release from the [packs](#packs) a product chose. The host supplies any additional user, team or product packages. It controls file access, runs tests and tools, records the selected name, layer and hash with the run, and decides completion.
 
 - [`Package::index`](src/package.rs) reads only the header of `SKILL.md` (or `skill.md` if absent). Give `Asset::deferred` a digest from the host manifest and a reader for that exact version. The catalog exposes only names and descriptions. The host can call `locate` for the layer, folder and filename. Selection reads the procedure. A resource opens on request and fails if its contents changed.
-- User, team, official and agent methods share that format. This is also their priority. User overrides always win and learning cannot shadow a release. A second normalized name in one published layer is an error.
+- User, team, product, official and agent methods share that format. This is also their priority. User overrides always win and learning cannot shadow a release. A second normalized name in one published layer is an error.
 - `Package::draft` freezes a candidate for testing. The host submits case results for its hash and domain through `Library::review`. Keep the results and replay them when restoring the library. Failures become required regression cases. `withdraw` rolls back that domain only. A permanent handoff exports just the requested agent files for independent review by the next owner.
 - A [kit](src/kit.rs) assembles a pinned skill with a scenario in the same domain, advice, tools and required checks. Only failed or missing requirements create blockers. Evidence must match the scenario and kit.
 
@@ -61,7 +61,7 @@ The [coding pack](../packs/psys-pack-coding/README.md) brings these:
   [code manifest](../packs/psys-pack-coding/kits/code/manifest.yaml), and `design-dialogue`, checked
   against the [design map kit](../packs/psys-pack-coding/kits/design-map/manifest.yaml).
 
-A user or team skill replaces a pack's skill of its name.
+A user, team or product skill replaces a pack's skill of its name.
 Append the requested revision to the turn history after the opening.
 
 ## Several kinds of work in one agent

@@ -2,6 +2,7 @@
 //! Compare a worker's claims to the approved output list and the files left
 //! in its fresh private directory. The caller must first reap the entire tree.
 use psys_outlets::worker::Artifact;
+use psys_types::output::LOOK_BACK;
 use std::{fs, path::Path};
 
 /// Trusted instructions for a fresh worker. A kit can narrow a grant,
@@ -12,17 +13,24 @@ pub struct Worker {
 }
 
 impl Worker {
+    /// Reading back its own results is no tool of the work, so no kit has to
+    /// name it.
     pub fn permits(&self, tool: &str) -> bool {
-        self.kit_tools
-            .as_ref()
-            .is_none_or(|tools| tools.iter().any(|name| name == tool))
+        tool == LOOK_BACK
+            || self
+                .kit_tools
+                .as_ref()
+                .is_none_or(|tools| tools.iter().any(|name| name == tool))
     }
 
     pub fn compatible(&self, grant: &psys_types::ChildGrant) -> bool {
+        let count = |tools: &[String]| tools.iter().filter(|t| *t != LOOK_BACK).count();
         self.kit_tools.as_ref().is_none_or(|tools| {
             !tools.is_empty()
-                && tools.len() == grant.tools.len()
-                && tools.iter().all(|t| grant.tools.contains(t))
+                && count(tools) == count(&grant.tools)
+                && tools
+                    .iter()
+                    .all(|t| t == LOOK_BACK || grant.tools.contains(t))
         })
     }
 }
@@ -88,5 +96,36 @@ pub fn settlement(items: &[psys_types::Item]) -> (&'static str, Option<String>) 
         ("failed", None)
     } else {
         ("done", Some(receipts.join("\n")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn looking_back_fits_every_kit_and_every_saved_child() {
+        let names = |tools: &[&str]| tools.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>();
+        let worker = Worker {
+            fixed: String::new(),
+            kit_tools: Some(names(&["read", "grep"])),
+        };
+        assert!(worker.permits(LOOK_BACK) && worker.permits("read"));
+        assert!(!worker.permits("shell"));
+        let fits = |tools: &[&str]| {
+            worker.compatible(&psys_types::ChildGrant {
+                tools: names(tools),
+                folder: String::new(),
+                limits: psys_types::Limits {
+                    turns: 1,
+                    retries: 1,
+                    deaths: 1,
+                    all_deaths: 1,
+                    ms: 1,
+                },
+            })
+        };
+        assert!(fits(&["grep", "read"]) && fits(&["grep", LOOK_BACK, "read"]));
+        assert!(!fits(&["read", LOOK_BACK]) && !fits(&["grep", "read", "shell"]));
     }
 }

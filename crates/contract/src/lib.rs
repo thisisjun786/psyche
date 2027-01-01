@@ -180,11 +180,8 @@ pub struct AgentEntry {
     pub model: Option<String>,
     /// How hard the model thinks, in a word the model takes.
     pub effort: Option<String>,
-    pub timezone: Option<String>,
     /// `#` and six hexadecimal digits.
     pub color: Option<String>,
-    #[serde(default)]
-    pub domains: Vec<Domain>,
     /// Declared capabilities never grant tools or authorize actions.
     #[serde(default)]
     pub capabilities: Vec<String>,
@@ -313,19 +310,6 @@ impl<'de> Deserialize<'de> for KitEntry {
     }
 }
 
-/// An area an agent handles.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Domain {
-    pub area: String,
-    pub label: String,
-    #[serde(default)]
-    pub keywords: Vec<String>,
-    /// At most one agent can be the product's default for an area.
-    #[serde(default)]
-    pub default: bool,
-}
-
 /// The product's description of its world in `world.yaml`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -339,9 +323,6 @@ pub struct Setting {
 pub struct Texts {
     /// Instructions every agent of the product gets, after those of the core.
     pub every_agent: Option<String>,
-    /// The words the product's screen uses for its places, as part of one sentence. The core's rule on naming them takes
-    /// it as an example, and has none without it.
-    pub app_words: Option<String>,
 }
 
 /// Folders with the product's own methods. The method engine reads and checks what is inside.

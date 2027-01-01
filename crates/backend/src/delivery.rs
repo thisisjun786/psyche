@@ -332,8 +332,13 @@ impl<'a> Deliveries<'a> {
                     let reason = "the ledger has an attempt that this record lacks".into();
                     (Some(State::Uncertain { reason }), at)
                 }
-                Stage::Failed if uncertain && at >= had => (Some(State::Planned), at),
-                Stage::Failed => (None, at.max(had)),
+                Stage::Failed { .. } if at < had || (at == had && !uncertain) => (None, had),
+                // It sets no time, so a time that the row has stays.
+                Stage::Failed { retry_ms: Some(0) } => (uncertain.then_some(State::Planned), at),
+                Stage::Failed { retry_ms } => {
+                    let reason = "the ledger has a refusal that this record lacks".into();
+                    (Some(State::Failed { reason, retry_ms }), at)
+                }
                 // Allowed, and not begun.
                 Stage::Planned if uncertain && at >= had => (Some(State::Planned), at - 1),
                 Stage::Planned => (None, had.max(at - 1)),
@@ -438,11 +443,15 @@ impl<'a> Deliveries<'a> {
         sent: Sent,
         now: At,
     ) -> Result<Delivery, Error> {
+        // The ledger and the row get the same time, whenever somebody reads them.
+        let retry = |after: Option<u64>| after.map(|after| now.0.saturating_add(after));
         let stage = match &sent {
             Sent::Delivered(receipt) => {
                 Stage::Delivered(serde_json::to_string(receipt).unwrap_or_default())
             }
-            Sent::Refused { .. } => Stage::Failed,
+            Sent::Refused { retry_after_ms, .. } => Stage::Failed {
+                retry_ms: retry(*retry_after_ms),
+            },
             Sent::Unknown { .. } => Stage::Uncertain,
         };
         let logged = self.log(id, attempt, stage, |state| *state == State::Dispatching);
@@ -465,7 +474,7 @@ impl<'a> Deliveries<'a> {
                     retry_after_ms,
                 } => Some(State::Failed {
                     reason: reason.clone(),
-                    retry_ms: retry_after_ms.map(|after| now.0.saturating_add(after)),
+                    retry_ms: retry(*retry_after_ms),
                 }),
                 Sent::Unknown { reason } => Some(State::Uncertain {
                     reason: reason.clone(),
@@ -528,7 +537,8 @@ impl<'a> Deliveries<'a> {
                 };
                 let uncertain = |state: &State| matches!(state, State::Uncertain { .. });
                 let logged = if found == Found::Absent {
-                    self.log(id, attempt, Stage::Failed, uncertain).await?
+                    let absent = Stage::Failed { retry_ms: Some(0) };
+                    self.log(id, attempt, absent, uncertain).await?
                 } else {
                     Ok(())
                 };
@@ -705,7 +715,8 @@ impl<'a> Deliveries<'a> {
 
     /// Drop deliveries that ended before `before` and are in the journal. Their
     /// IDs are then free, so keep them for as long as the product might repeat one.
-    /// An ID that arrived according to a ledger of attempts is never free again.
+    /// An ID that arrived or was refused for good according to a ledger of attempts
+    /// is never free again.
     ///
     /// # Errors
     /// Fails if the store does.

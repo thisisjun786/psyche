@@ -146,10 +146,11 @@ let store = PgStore::open_with_ledger(app, "harbor", &psys_backend::Restored, le
 ```
 
 Each attempt is then in that ledger too, before it goes out. After a restore, a
-message that went out since the backup is `Delivered`, one that certainly failed can
-go out, and only the rest is `Uncertain`. This also holds for a delivery that the
+successful send since the backup stays `Delivered`. A permanent refusal stays
+final and a temporary one keeps its original retry time. A send without a known
+outcome stays `Uncertain`. This also holds for a delivery that the
 backup does not know and the product's restored journal asks for again, or that a
-person approves again on a card that came back. An ID that arrived stays taken for good.
+person approves again on a card that came back. IDs of successful sends and permanent refusals stay taken for good.
 
 ## Product source references
 

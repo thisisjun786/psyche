@@ -563,7 +563,7 @@ fn a_goal_pins_one_specialist_and_only_requested_skills_follow_the_prefix() {
     for (bytes, request) in raw.iter().zip(&requests) {
         assert_eq!(&bytes[..boundary], &raw[0][..boundary]);
         assert_eq!(request["prompt_cache_key"], requests[0]["prompt_cache_key"]);
-        assert!(!request.to_string().contains("Larnax skill tdd"));
+        assert!(!request.to_string().contains("Themis skill tdd"));
     }
 }
 

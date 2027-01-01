@@ -409,7 +409,7 @@ async fn only_authenticated_manifests_report_unsupported_versions() {
         );
         log.lock()
             .unwrap()
-            .seal(Seal {
+            .seal(&Seal {
                 hash: digest(header.as_bytes()),
                 cursors: vec![],
             })

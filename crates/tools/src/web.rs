@@ -160,7 +160,14 @@ const HEAD: usize = 4096;
 /// A byte order mark wins, then the header, then what the page says about
 /// itself. Bytes that do not fit an encoding never make a whole reply fail.
 fn decode(bytes: &[u8], charset: Option<&str>, kind: &str) -> String {
-    let named = |label: &str| Encoding::for_label(label.as_bytes());
+    let named = |label: &str| {
+        let label = label.trim_matches(['"', '\'', ' ']);
+        // Korean servers also use names that the web standard does not list.
+        let korean = ["cp949", "ms949", "uhc"]
+            .iter()
+            .any(|name| label.eq_ignore_ascii_case(name));
+        Encoding::for_label(if korean { b"euc-kr" } else { label.as_bytes() })
+    };
     let encoding = charset
         .and_then(named)
         .or_else(|| {
@@ -370,7 +377,10 @@ mod tests {
         let xml = format!(r#"<?xml version="1.0" encoding="EUC-KR"?><a>{words}</a>"#);
         for (kind, text, korean) in [
             ("text/html; charset=EUC-KR", page(""), true),
-            ("text/html;charset=\"cp949\"", page(""), false),
+            ("text/html;charset=\"euc-kr\"", page(""), true),
+            ("text/html;charset=\"cp949\"", page(""), true),
+            ("text/html; charset=MS949", page(""), true),
+            ("text/html", page("<meta charset='cp949'>"), true),
             ("text/plain; charset=ks_c_5601-1987", words.into(), true),
             ("text/html", meta, true),
             ("text/html", older, true),

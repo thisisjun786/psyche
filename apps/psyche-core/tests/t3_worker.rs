@@ -317,7 +317,87 @@ async fn coding_returns_a_verified_patch_without_applying_it_to_the_project() {
         fixture.worker().recover(key("coding")).await,
         Err(Error::Setting("tools"))
     ));
-    assert!(!fixture.0.path().join("project/change.diff").exists());
+    let project = fixture.0.path().join("project");
+    assert!(!project.join("change.diff").exists());
+    // The host applies what came back as an act of its own.
+    fs::write(project.join("file"), "before\n").unwrap();
+    let Outcome::Verified { text, .. } = outcome else {
+        unreachable!()
+    };
+    let patch = fixture.0.path().join("returned.diff");
+    fs::write(&patch, text).unwrap();
+    let applied = std::process::Command::new("git")
+        .current_dir(&project)
+        .arg("apply")
+        .arg(&patch)
+        .status()
+        .unwrap();
+    assert!(applied.success());
+    assert_eq!(fs::read_to_string(project.join("file")).unwrap(), "after\n");
+}
+
+#[tokio::test]
+async fn a_patch_whose_receipt_does_not_match_is_never_accepted() {
+    let fixture = Fixture::new();
+    let worker = fixture.worker().for_patch();
+    // Another launch, other bytes, no file, and the name of a report.
+    let tasks = [
+        "patch-wrong",
+        "patch-changed",
+        "patch-missing",
+        "patch-report",
+    ];
+    for task in tasks {
+        let (job, _) = worker
+            .dispatch(key(task), task, move |_, text| text == task)
+            .await
+            .unwrap();
+        assert_eq!(job.finish().await.unwrap(), Outcome::Unknown, "{task}");
+        assert_eq!(worker.recover(key(task)).await.unwrap(), Outcome::Unknown);
+    }
+    assert_eq!(fixture.launches().len(), tasks.len());
+}
+
+#[tokio::test]
+async fn stopping_a_patch_ends_a_helper_that_left_its_session() {
+    let fixture = Fixture::new();
+    let worker = fixture.worker().for_patch();
+    let (job, mut updates) = worker
+        .dispatch(key("patch"), "patch-wait", |_, text| text == "patch-wait")
+        .await
+        .unwrap();
+    let progress = timeout(Duration::from_secs(5), updates.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let state = fixture.0.path().join("state").join(progress.id);
+    let work = state.join("work");
+    timeout(Duration::from_secs(5), async {
+        while !work.join("sent").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let pids = ["pids", "detached"].map(|name| fs::read_to_string(work.join(name)).unwrap());
+    let alive = || {
+        pids.iter()
+            .flat_map(|pids| pids.split_whitespace())
+            .filter(|pid| Path::new("/proc").join(pid).exists())
+            .count()
+    };
+    assert_eq!(alive(), 3);
+    assert_eq!(
+        timeout(Duration::from_secs(5), job.cancel())
+            .await
+            .unwrap()
+            .unwrap(),
+        Stopped::Stopped
+    );
+    // The stop is confirmed only after the last of them is gone.
+    assert_eq!(alive(), 0);
+    assert!(state.join("gone").is_file());
+    assert_eq!(job.finish().await.unwrap(), Outcome::Unknown);
 }
 
 #[tokio::test]

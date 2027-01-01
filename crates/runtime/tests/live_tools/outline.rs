@@ -198,12 +198,9 @@ async fn a_result_is_shortened_once_and_no_sent_byte_changes() {
         body["messages"][at]["content"][0]["content"].to_string()
     };
     let first = result(&sent[1], 2);
-    let marks = format!(
-        "Use look_back with seq {} and offset 6 to read them.",
-        saved[0].0
-    );
+    let marks = format!("with seq {} and offset 6.]", saved[0].0);
     assert!(
-        first.contains(&marks) && first.contains("offset 120 "),
+        first.contains(&marks) && first.contains("from offset 120.]"),
         "{first}"
     );
     assert_eq!(result(&sent[2], 2), first);

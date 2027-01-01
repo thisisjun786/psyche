@@ -48,6 +48,45 @@ pub(super) fn service_diagnostic(reason: &str) -> Option<Diagnostic> {
     })
 }
 
+const UNKNOWN_MODEL: &str = "Unknown model";
+const CONTENT: &str = "Content refused";
+const INPUT: &str = "Invalid model input";
+
+/// What an official client cannot be asked at all.
+pub(super) const BUDGET_RANGE: &str = "The Claude client changes a thinking budget below 1024 or not below the output limit. Choose one in between or an effort";
+pub(super) const CLAUDE_THINKING: &str =
+    "The Claude client accepts only a thinking budget, adaptive or off";
+pub(super) const ANTIGRAVITY_LEVELS: &str =
+    "The Antigravity client accepts only thinking effort levels";
+pub(super) const GROK_LEVELS: &str = "The Grok client accepts only thinking effort levels";
+
+/// Reasons of Psyche's own. They already say what to change.
+const OWN: [&str; 5] = [
+    THINKING,
+    BUDGET_RANGE,
+    CLAUDE_THINKING,
+    ANTIGRAVITY_LEVELS,
+    GROK_LEVELS,
+];
+
+/// What a person is told about a request that the service turned down.
+pub(super) fn refusal(reason: &str) -> Diagnostic {
+    let own = OWN.into_iter().find(|known| *known == reason);
+    let text = own.unwrap_or(match reason {
+        UNKNOWN_MODEL => {
+            "The model service does not have this model. Check the model name, or choose another model."
+        }
+        INPUT => {
+            "The model service did not accept the form of this request. The model may not support a setting or an attachment."
+        }
+        _ => "The model service declined to answer this request.",
+    });
+    Diagnostic {
+        text,
+        resumes: None,
+    }
+}
+
 /// What the server asked for, in milliseconds.
 fn retry_after(value: &str) -> Option<u64> {
     if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
@@ -116,7 +155,8 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
     let code = flat.or_else(|| error["code"].as_str()).unwrap_or(kind);
     let message = flat.map_or(&error["message"], |_| &body["message"]);
     let message = message.as_str().unwrap_or_default().to_ascii_lowercase();
-    if code == "insufficient_credits" {
+    // Some services name an empty balance an invalid request or nothing at all.
+    if status == 402 || code == "insufficient_credits" {
         return ModelError::Fatal(NO_CREDITS.into());
     }
     if code == "concurrency_limit" {
@@ -193,7 +233,7 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
         || message.contains("unknown model")
         || message.contains("model not found")
     {
-        return ModelError::Refused("Unknown model".into());
+        return ModelError::Refused(UNKNOWN_MODEL.into());
     }
     if matches!(
         code,
@@ -203,7 +243,11 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
             | "refusal"
             | "content_blocked"
     ) {
-        return ModelError::Refused("Content refused".into());
+        return ModelError::Refused(CONTENT.into());
+    }
+    // Some services call a wrong address an invalid request. Its input is fine.
+    if status == 404 {
+        return unexplained(status);
     }
     if matches!(
         code,
@@ -259,14 +303,7 @@ pub(super) fn invalid_input(error: &Value, message: &str) -> ModelError {
         || ["effort", "budget_tokens", "thinking.", "adaptive thinking"]
             .iter()
             .any(|sign| message.contains(sign));
-    ModelError::Refused(
-        if named {
-            THINKING
-        } else {
-            "Invalid model input"
-        }
-        .into(),
-    )
+    ModelError::Refused(if named { THINKING } else { INPUT }.into())
 }
 
 /// A failure nobody can place. Repeating the request may not help.
@@ -316,6 +353,16 @@ mod tests {
         let wait = |after_ms| ModelError::Later { after_ms };
         let spent = of(429, "insufficient_credits", Some("2"));
         assert_eq!(spent, ModelError::Fatal(NO_CREDITS.into()));
+        // The status alone is enough, whatever the service calls it.
+        for error in [
+            Value::Null,
+            json!({"code":"invalid_request_error","type":"unknown_error","message":"Insufficient Balance"}),
+            json!({"code":402,"message":"Insufficient credits"}),
+            json!({"type":"billing_error"}),
+        ] {
+            let spent = classify(402, &json!({"error":error}), None);
+            assert_eq!(spent, ModelError::Fatal(NO_CREDITS.into()), "{error}");
+        }
         assert_eq!(of(429, "concurrency_limit", None), wait(Some(CROWDED_MS)));
         assert_eq!(of(429, "concurrency_limit", Some("5")), wait(Some(5000)));
         assert_eq!(of(503, "overloaded", None), wait(None));
@@ -330,6 +377,30 @@ mod tests {
         assert_eq!(told.text, LIMITED);
         assert_eq!(told.resumes, Some(psys_types::At(MAX_RETRY_MS + 1001)));
         assert!(service_diagnostic("provider text").is_none());
+    }
+
+    #[test]
+    fn a_wrong_model_or_address_is_told_apart_from_a_wrong_request() {
+        for error in [
+            json!({"code":"model_not_found"}),
+            json!({"type":"invalid_request_error","message":"Unknown model: x"}),
+        ] {
+            let ModelError::Refused(why) = classify(404, &json!({"error":error}), None) else {
+                panic!("{error}");
+            };
+            assert!(refusal(&why).text.contains("does not have this model"));
+        }
+        let address = json!({"error":{"type":"invalid_request_error","message":"Invalid URL"}});
+        assert_eq!(classify(404, &address, None), unexplained(404));
+        // A refused setting is named, and a reason of our own stays as it is.
+        let effort = json!({"error":{"type":"invalid_request_error","param":"reasoning.effort"}});
+        let ModelError::Refused(why) = classify(400, &effort, None) else {
+            panic!("the request was refused");
+        };
+        assert!(refusal(&why).text.contains("thinking setting"));
+        assert_eq!(refusal(GROK_LEVELS).text, GROK_LEVELS);
+        // No words of a provider get through.
+        assert!(!refusal("private words").text.contains("private"));
     }
 
     #[test]

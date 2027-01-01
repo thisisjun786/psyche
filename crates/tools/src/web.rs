@@ -4,8 +4,11 @@
 //! key: its own address may hold one, and Stencil Cloud takes one in a header.
 //! No key reaches a page, a result or an error. A failure is an ordinary
 //! failed result that tells the model to go on without the web.
+use encoding_rs::{Encoding, UTF_8};
+use regex::Regex;
 use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::LazyLock;
 use std::time::Duration;
 use ureq::{
     Agent, Error, Proxy,
@@ -134,6 +137,7 @@ fn get(agent: &Agent, url: &str) -> Result<Reply, String> {
     if !textual {
         return Err("the reply is not text".into());
     }
+    let charset = response.body().charset().map(str::to_owned);
     let mut bytes = Vec::new();
     response
         .body_mut()
@@ -144,10 +148,46 @@ fn get(agent: &Agent, url: &str) -> Result<Reply, String> {
     let cut = bytes.len() as u64 > MAX_BODY;
     bytes.truncate(MAX_BODY as usize);
     Ok(Reply {
+        text: decode(&bytes, charset.as_deref(), &kind),
         kind,
-        text: String::from_utf8_lossy(&bytes).into_owned(),
         cut,
     })
+}
+
+/// How much of a page may come before it names its own encoding.
+const HEAD: usize = 4096;
+
+/// A byte order mark wins, then the header, then what the page says about
+/// itself. Bytes that do not fit an encoding never make a whole reply fail.
+fn decode(bytes: &[u8], charset: Option<&str>, kind: &str) -> String {
+    let named = |label: &str| {
+        let label = label.trim_matches(['"', '\'', ' ']);
+        // Korean servers also use names that the web standard does not list.
+        let korean = ["cp949", "ms949", "uhc"]
+            .iter()
+            .any(|name| label.eq_ignore_ascii_case(name));
+        Encoding::for_label(if korean { b"euc-kr" } else { label.as_bytes() })
+    };
+    let encoding = charset
+        .and_then(named)
+        .or_else(|| {
+            let markup = kind.contains("html") || kind.contains("xml");
+            named(&declared(&bytes[..bytes.len().min(HEAD)]).filter(|_| markup)?)
+        })
+        .unwrap_or(UTF_8);
+    encoding.decode(bytes).0.into_owned()
+}
+
+/// `charset=` of a meta tag, or `encoding=` of an XML declaration. A page that
+/// could be read this far as single bytes is not UTF-16, whatever it says.
+fn declared(head: &[u8]) -> Option<String> {
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)(?:<meta\s[^>]*?\bcharset|^\s*<\?xml\s[^>]*?\bencoding)\s*=\s*["']?\s*([\w:.-]+)"#)
+            .expect("a valid pattern")
+    });
+    let head = String::from_utf8_lossy(head);
+    let name = NAMED.captures(&head)?.get(1)?.as_str().to_owned();
+    (!name.to_ascii_lowercase().starts_with("utf-16")).then_some(name)
 }
 
 /// Never repeat an address. A configured one can hold a key.
@@ -304,7 +344,8 @@ mod tests {
     use std::io::Write;
     use std::net::TcpListener;
 
-    fn serve(kind: &str, body: String) -> String {
+    fn serve(kind: &str, body: impl Into<Vec<u8>>) -> String {
+        let body = body.into();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/doc", listener.local_addr().unwrap());
         let head = format!(
@@ -318,10 +359,58 @@ mod tests {
                 let read = stream.read(&mut request).unwrap();
                 assert!(request[..read].starts_with(b"GET "));
                 let _ = stream.write_all(head.as_bytes());
-                let _ = stream.write_all(body.as_bytes());
+                let _ = stream.write_all(&body);
             }
         });
         url
+    }
+
+    #[test]
+    fn a_page_in_an_older_encoding_is_read_as_it_was_written() {
+        let agent = config().build().new_agent();
+        let words = "한글 문서, 똠방각하";
+        let page = |head: &str| format!("<html><head>{head}</head><body><p>{words}</p></body>");
+        let meta = page(r#"<meta charset="euc-kr">"#);
+        let older =
+            page(r#"<META http-equiv="Content-Type" content="text/html; charset=ks_c_5601-1987">"#);
+        let wrong = page(r#"<meta charset="euc-kr">"#);
+        let xml = format!(r#"<?xml version="1.0" encoding="EUC-KR"?><a>{words}</a>"#);
+        for (kind, text, korean) in [
+            ("text/html; charset=EUC-KR", page(""), true),
+            ("text/html;charset=\"euc-kr\"", page(""), true),
+            ("text/html;charset=\"cp949\"", page(""), true),
+            ("text/html; charset=MS949", page(""), true),
+            ("text/html", page("<meta charset='cp949'>"), true),
+            ("text/plain; charset=ks_c_5601-1987", words.into(), true),
+            ("text/html", meta, true),
+            ("text/html", older, true),
+            ("application/xml", xml, true),
+            // The header knows better than the page, and UTF-8 is the usual case.
+            ("text/html; charset=utf-8", wrong, false),
+            ("text/html", page(""), false),
+            ("text/html; charset=unheard-of", page(""), false),
+            // Plain text that only talks about a meta tag.
+            (
+                "text/plain",
+                format!("<meta charset=euc-kr> {words}"),
+                false,
+            ),
+        ] {
+            let bytes = match korean {
+                true => encoding_rs::EUC_KR.encode(&text).0.into_owned(),
+                false => text.into_bytes(),
+            };
+            let found = document(&agent, &serve(kind, bytes), 1, false).unwrap().0;
+            assert!(found.contains(words), "{kind}: {found}");
+        }
+        // An emoji is beyond both bytes of EUC-KR, and a mark decides over a header.
+        assert_eq!(
+            decode("\u{feff}가".as_bytes(), Some("euc-kr"), "text/plain"),
+            "가"
+        );
+        assert_eq!(decode(b"a\xffb", None, "text/plain"), "a\u{fffd}b");
+        let shift = encoding_rs::SHIFT_JIS.encode("日本語").0;
+        assert_eq!(decode(&shift, Some("shift_jis"), "text/plain"), "日本語");
     }
 
     #[test]
@@ -392,7 +481,7 @@ mod tests {
         let line = serve("text/plain", "한".repeat(excerpt::PAGE));
         let (cut, _) = document(&agent, &line, 1, false).unwrap();
         assert!(cut.contains("[Line cut.]"));
-        let binary = document(&agent, &serve("image/png", "x".into()), 1, false);
+        let binary = document(&agent, &serve("image/png", "x"), 1, false);
         assert_eq!(binary.unwrap_err(), "the reply is not text");
     }
 
@@ -585,7 +674,7 @@ mod tests {
 
     #[test]
     fn the_hosts_own_service_comes_before_stencil() {
-        let own = serve("application/json", r#"{"results":[]}"#.into());
+        let own = serve("application/json", r#"{"results":[]}"#);
         let cloud = Some(("http://127.0.0.1:1/", "pass-1234"));
         let (found, pause) = search_or("rust", Some(&own), cloud, stand_in);
         assert_eq!((found.unwrap().as_str(), pause), ("No results.", None));

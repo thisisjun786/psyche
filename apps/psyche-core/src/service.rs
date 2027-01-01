@@ -70,7 +70,9 @@ pub fn execute(args: &[String]) -> Result<Exit, Failure> {
         }
         "start" => {
             if managed {
-                database::server()?.start().map_err(failed)?;
+                database::server()?
+                    .start()
+                    .map_err(|error| database::unavailable(&error))?;
                 say("database ready")?;
             } else {
                 runtime.block_on(reach(&setting))?;

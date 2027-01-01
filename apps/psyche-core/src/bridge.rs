@@ -443,6 +443,10 @@ impl Projection {
                 self.outage = Some((event.run, outage_text(reason, resumes)));
                 return Ok(None);
             }
+            EventKind::ModelRefused(reason) => {
+                self.outage = Some((event.run, reason.into()));
+                return Ok(None);
+            }
             EventKind::WaitingForStorage => {
                 eprintln!("{}", crate::seat::WAITING);
                 return Ok(None);

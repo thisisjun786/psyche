@@ -18,7 +18,7 @@ use super::{
 use crate::live::{
     Thought,
     anthropic::Anthropic,
-    failure::{THINKING, classify, later, malformed},
+    failure::{BUDGET_RANGE, CLAUDE_THINKING, THINKING, classify, later, malformed},
 };
 use mcp::{Declared, Request};
 use psys_outlets::BoxFuture;
@@ -436,16 +436,14 @@ impl Session {
             Thinking::Budget(tokens) => {
                 // The client would silently move any other budget into range.
                 if tokens < SMALLEST_BUDGET || tokens >= u64::from(turn.max_output) {
-                    let why = "The Claude client changes a thinking budget below 1024 or not below the output limit. Choose one in between or an effort";
-                    return Err(ModelError::Refused(why.into()).into());
+                    return Err(ModelError::Refused(BUDGET_RANGE.into()).into());
                 }
                 command.env(BUDGET, tokens.to_string());
                 // Models that offer both would otherwise ignore the budget.
                 command.env("CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING", "1");
             }
             Thinking::Other => {
-                let why = "The Claude client accepts only a thinking budget, adaptive or off";
-                return Err(ModelError::Refused(why.into()).into());
+                return Err(ModelError::Refused(CLAUDE_THINKING.into()).into());
             }
         }
         if let Some(effort) = &turn.effort {

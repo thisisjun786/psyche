@@ -303,21 +303,143 @@ fn stop_preserves_output_and_reaps_attached_and_detached_descendants() {
 }
 
 #[test]
-fn excessive_output_stops_the_producer_and_reports_the_limit() {
+fn a_flood_keeps_both_ends_and_lets_the_command_finish() {
+    use psys_tools::output::MAX_BYTES;
+    let flood = [
+        // Short lines are cut between lines.
+        (
+            "yes 가나다라마바 | head -n 450000",
+            450_000 * 19,
+            "가나다라마바\n",
+        ),
+        // One long line is cut between characters.
+        ("yes 가 | head -n 4000000 | tr -d '\\n'", 12_000_000, "가"),
+    ];
+    for access in [Access::Session, Access::Full] {
+        for (command, size, unit) in flood {
+            let session = Session::new();
+            let command = format!("printf begin; {command}; echo DONE > marker; echo end");
+            let mut worker = session.with(access, "shell", json!({"command": command}));
+            worker.release().unwrap();
+            let text = finish(&mut worker);
+            assert!(!worker.interrupted && !worker.failed());
+            assert_eq!(fs::read(session.0.join("marker")).unwrap(), b"DONE\n");
+            let total = size + "beginend\n".len();
+            let end = format!(
+                "end\n\n[The command printed {total} bytes. Only the start and the end were kept.]\n[exit status: 0]"
+            );
+            assert!(text.starts_with(&format!("begin{unit}")) && text.ends_with(&end));
+            let (start, rest) = text.split_once("\n[psyche: ").unwrap();
+            let (left, rest) = rest
+                .split_once(" bytes of output left out here]\n")
+                .unwrap();
+            let rest = &rest[..rest.len() - end.len() + "end\n".len()];
+            assert_eq!(
+                start.len() + left.parse::<usize>().unwrap() + rest.len(),
+                total
+            );
+            assert!(start.len() + rest.len() > MAX_BYTES - 10_000);
+            assert!(text.len() < MAX_BYTES + 200 && !text.contains('\u{fffd}'));
+            assert!(rest.starts_with(unit), "{}", &rest[..30]);
+        }
+    }
+}
+
+#[test]
+fn a_flood_without_end_stops_at_the_time_limit() {
     let session = Session::new();
-    let mut worker = session.gate(
-        "shell",
-        json!({
-            "command":"while :; do printf '%4096s' x; done",
-            "timeout":30
-        }),
-    );
+    let mut worker = session.gate("shell", json!({"command":"yes", "timeout":1}));
     worker.release().unwrap();
-    let result = finish(&mut worker);
-    let (data, notice) = result.split_once('\n').unwrap();
-    assert_eq!(data.len(), psys_tools::output::MAX_BYTES);
-    assert_eq!(notice, "Output limit exceeded. Effects may be partial.");
+    let text = finish(&mut worker);
+    assert!(text.ends_with("y\n\nTime limit exceeded. Effects may be partial."));
+    assert!(text.contains(" bytes of output left out here]\n"));
     assert!(!tree::inspect(worker.pid(), worker.start, &worker.nonce).unwrap());
+}
+
+#[test]
+fn a_wait_for_the_folder_is_told_and_takes_no_time_from_the_command() {
+    let session = Session::new();
+    let folder = fs::File::open(&session.0).unwrap();
+    folder.lock().unwrap();
+    let calls = [
+        (
+            "shell",
+            json!({"command":"sleep 0.5; echo ran", "timeout":1}),
+        ),
+        ("write", json!({"path":"a","content":"b"})),
+    ];
+    let mut workers = calls.map(|(tool, args)| session.gate(tool, args));
+    for worker in &mut workers {
+        worker.quiet_limit(Duration::from_millis(300));
+        worker.release().unwrap();
+    }
+    let end = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < end {
+        for worker in &mut workers {
+            assert_eq!(worker.poll().unwrap(), None);
+        }
+    }
+    for worker in &workers {
+        assert_eq!(worker.live.text(99), format!("{}\n", catalog::WAITING));
+    }
+    folder.unlock().unwrap();
+    assert_eq!(finish(&mut workers[0]), "ran\n\n[exit status: 0]");
+    assert_eq!(finish(&mut workers[1]), "Wrote 1 bytes to a");
+}
+
+#[test]
+fn a_call_stopped_while_it_waits_for_the_folder_did_nothing() {
+    let session = Session::new();
+    let folder = fs::File::open(&session.0).unwrap();
+    folder.lock().unwrap();
+    let mut worker = session.gate("shell", json!({"command":"touch made"}));
+    worker.release().unwrap();
+    let end = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < end {
+        assert_eq!(worker.poll().unwrap(), None);
+    }
+    worker.interrupt("Stopped by user").unwrap();
+    folder.unlock().unwrap();
+    assert!(!tree::inspect(worker.pid(), worker.start, &worker.nonce).unwrap());
+    assert!(!session.0.join("made").exists());
+}
+
+#[test]
+fn a_host_that_dies_frees_the_folder_while_its_command_goes_on() {
+    const FOLDER: &str = "PSYCHE_TEST_DYING_HOST";
+    if let Some(folder) = std::env::var_os(FOLDER) {
+        // The host, in a process of its own. It ends without stopping anything.
+        let session = Session(folder.into());
+        let command = "touch ready; while [ ! -e finish ]; do sleep 0.02; done; touch effect";
+        let mut worker = session.gate("shell", json!({"command":command}));
+        worker.release().unwrap();
+        while !session.0.join("ready").exists() {
+            assert_eq!(worker.poll().unwrap(), None);
+        }
+        std::process::exit(0);
+    }
+    let session = Session::new();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "a_host_that_dies_frees_the_folder_while_its_command_goes_on",
+        ])
+        .env(FOLDER, &session.0)
+        .status()
+        .unwrap();
+    assert!(status.success() && session.0.join("ready").exists());
+    let end = Instant::now() + Duration::from_secs(5);
+    let folder = fs::File::open(&session.0).unwrap();
+    while folder.try_lock().is_err() {
+        assert!(Instant::now() < end, "the folder stays locked");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!session.0.join("effect").exists());
+    fs::write(session.0.join("finish"), "").unwrap();
+    while !session.0.join("effect").exists() {
+        assert!(Instant::now() < end, "the command ended with its host");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[test]
@@ -983,38 +1105,6 @@ fn a_job_that_detaches_after_its_shell_exits_is_kept() {
     );
     let pid = fs::read_to_string(session.0.join("pid")).unwrap();
     assert!(Daemon(pid.parse().unwrap()).alive());
-}
-
-#[test]
-fn output_dropped_after_a_full_access_command_exits_is_reported() {
-    use psys_tools::output::MAX_BYTES;
-    let session = Session::new();
-    let early = MAX_BYTES - 20_000;
-    let command = format!(
-        "head -c {early} /dev/zero | tr '\\0' x; while [ ! -e go ]; do sleep 0.01; done; \
-         head -c 30000 /dev/zero | tr '\\0' y"
-    );
-    let mut worker = session.with(Access::Full, "shell", json!({"command": command}));
-    worker.release().unwrap();
-    let until = Instant::now() + Duration::from_secs(10);
-    while worker.partial().len() < early {
-        assert!(Instant::now() < until);
-        assert!(worker.poll().unwrap().is_none());
-    }
-    // Let the rest wait in the pipe until the worker is gone.
-    fs::write(session.0.join("go"), "").unwrap();
-    while worker.child.try_wait().unwrap().is_none() {
-        assert!(Instant::now() < until);
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    let text = finish(&mut worker);
-    assert!(worker.interrupted);
-    assert!(
-        text.starts_with("[stopped: output limit of"),
-        "{}",
-        &text[..80]
-    );
-    assert!(text.ends_with('y'));
 }
 
 #[test]

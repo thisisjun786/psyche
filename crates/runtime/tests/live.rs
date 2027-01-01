@@ -2037,6 +2037,52 @@ async fn a_session_that_outlives_an_outage_ends_the_run_and_takes_the_next_messa
 }
 
 #[tokio::test]
+async fn an_http_status_explains_what_the_model_itself_cannot() {
+    fn failing<const STATUS: u16>(_: usize) -> Vec<Result<Piece, ModelError>> {
+        let failure = psys_types::HttpFailure {
+            status: STATUS,
+            retry_after_ms: None,
+            declined: true,
+        };
+        let usage = Usage {
+            failure: Some(failure),
+            ..Usage::default()
+        };
+        let error = match STATUS {
+            429 | 500.. => ModelError::Later { after_ms: Some(1) },
+            _ => ModelError::Fatal("private diagnostic".into()),
+        };
+        vec![Ok(Piece::Usage(usage)), Err(error)]
+    }
+    let cases: [(Responses, &str); 6] = [
+        (failing::<401>, "did not accept the key"),
+        (failing::<402>, "no credits or balance left"),
+        (failing::<403>, "does not allow this account"),
+        (failing::<404>, "does not know this address or model"),
+        (failing::<429>, "usage or rate limit"),
+        (failing::<503>, "a problem of its own"),
+    ];
+    for (responses, told) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let first = Some(("go".into(), Delivery::Immediate));
+        let live = runtime(&dir, automatic(responses))
+            .open(key(), opening(), How::Create, first)
+            .await
+            .unwrap();
+        let mut events = live.events();
+        while timeout(Duration::from_secs(3), events.recv())
+            .await
+            .unwrap()
+            .is_some()
+        {}
+        let health = live.health();
+        assert!(live.close().await.is_err());
+        let why = health.gateway_diagnostic().unwrap();
+        assert!(why.contains(told) && !why.contains("private"), "{why}");
+    }
+}
+
+#[tokio::test]
 async fn an_exhausted_gateway_gets_only_one_repair_probe_after_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let model = automatic(|_| vec![Err(ModelError::Later { after_ms: Some(1) })]);

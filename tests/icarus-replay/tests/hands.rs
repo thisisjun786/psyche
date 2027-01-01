@@ -138,21 +138,17 @@ fn silent_timeout_still_explains_the_limit() {
 }
 
 #[test]
-fn output_limit_names_the_byte_count_and_keeps_every_retained_byte() {
-    let text = stopped(r#"{"command":"while :; do printf '%4096s' x; done"}"#);
-    let (reason, raw) = text.split_once('\n').expect("missing limit reason");
-    assert_eq!(
-        reason,
-        format!("[stopped: output limit of {MAX_BYTES} bytes; effects may be partial]")
-    );
-    assert_eq!(raw.len(), MAX_BYTES);
-    assert!(
-        raw.as_bytes()
-            .as_chunks::<4096>()
-            .0
-            .iter()
-            .all(|chunk| chunk[4095] == b'x' && chunk[..4095].iter().all(|&b| b == b' '))
-    );
+fn a_flood_is_shortened_and_the_command_completes() {
+    let f = Fixture::new();
+    let args = r#"{"command":"yes line | head -n 2000000; : > after"}"#;
+    let (_, mut worker) = f.launch(&mut f.open(), args);
+    let ActResult::Completed(text) = block(worker.finish()) else {
+        panic!("expected a completed command")
+    };
+    assert!(f.dir.join("work/after").exists());
+    assert!(text.starts_with("line\nline\n") && text.len() < MAX_BYTES + 200);
+    let note = "[The command printed 10000000 bytes. Only the start and the end were kept.]";
+    assert!(text.ends_with(&format!("line\n\n{note}\n[exit status: 0]")));
 }
 
 #[test]

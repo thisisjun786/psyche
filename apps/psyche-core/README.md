@@ -1098,7 +1098,7 @@ include the displayed run, act, revision and permission ID.
 An approval belongs to one run, act and revision. `/stop` requests a stop.
 Wait for confirmation. When idle, `/model NAME` and `/effort LEVEL` change the next
 answers, `/compact` has the model summarize the conversation before the next one,
-and `/exit` leaves. The [full screen](../../terminal/README.md#commands) has more
+and `/exit` leaves. `/help` lists the commands. The [full screen](../../terminal/README.md#commands) has more
 commands and a menu for them.
 
 ```sh
@@ -1107,6 +1107,10 @@ psyche resume first
 psyche run --session first "Summarize the last answer."
 psyche cache --session first --jsonl
 ```
+
+`psyche sessions` shows the name of each conversation, or its first line in quotes,
+with the local times of its start and last entry and its folder. With `--jsonl` the
+times are Unix milliseconds.
 
 ### What runs without a question
 
@@ -1536,7 +1540,8 @@ After a summary the model can attach a file again with `look_back`. Forgetting t
 message removes that copy too.
 
 Reads in the folder need no approval. `--allow write,shell` permits those tools to pass
-the caller's permission check. `--allow all` covers every tool. Both grants
+the caller's permission check. A name that no tool has exits 2 before the model is
+asked. `--allow all` covers every tool. Both grants
 expire when this invocation ends. They cover new acts and one recovery
 case. An earlier command or write can proceed if it was already approved,
 recovery confirms it never started and this invocation grants it again.
@@ -1783,8 +1788,9 @@ the room declines and suggests one model instead. Each point cites its evidence,
 `grounded` says whether the quote really stands there.
 
 Asking the same question again prints the earlier advice without another call. A run
-that was stopped goes on from its last record. `forget` takes the `matter` of the
-printed line and withdraws the question with everything made from it, also while the
+that was stopped goes on from its last record. If the model gave no usable answer, asking
+again starts a new attempt, and its `matter` ends with `~2`, `~3` and so on. `forget` takes the `matter` of the
+printed line and withdraws the question with everything made from it in every attempt, also while the
 room is switched off. Village events stay as they are. The room uses the `chat` model.
 `PSYCHE_ADVISORY=off` switches it off and nothing else.
 

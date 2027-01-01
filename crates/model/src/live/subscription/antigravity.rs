@@ -428,8 +428,7 @@ impl Session {
     async fn start(program: &Path, slot: &Arc<Slot>, turn: &Turn<'_>) -> Result<Self, Halt> {
         let refused = |why: &str| Halt::from(ModelError::Refused(why.into()));
         let level = turn.level();
-        let level = level
-            .map_err(|()| refused("The Antigravity client accepts only thinking effort levels"))?;
+        let level = level.map_err(|()| refused(failure::ANTIGRAVITY_LEVELS))?;
         let blocks = prompt(&turn.messages)?;
         let mut system = turn.system.clone();
         let schema = match &turn.schema {

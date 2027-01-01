@@ -263,8 +263,7 @@ impl Prepared {
             return Err(refused("Unknown model"));
         }
         let level = turn.level();
-        let level =
-            level.map_err(|()| refused("The Grok client accepts only thinking effort levels"))?;
+        let level = level.map_err(|()| refused(failure::GROK_LEVELS))?;
         let (conversation, images) = document::conversation(&turn.messages)?;
         let offered: Vec<_> = turn.tools.iter().map(|tool| tool.name.clone()).collect();
         let document = serde_json::to_string(&Document {

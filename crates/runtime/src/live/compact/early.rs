@@ -142,7 +142,7 @@ impl Driver {
         let send = self.attempt(
             items,
             Call {
-                summary: true,
+                summary: self.app.parts.summary_for(self.session.key()),
                 format,
                 used: Costs::new(items).used(items, &request),
                 request,

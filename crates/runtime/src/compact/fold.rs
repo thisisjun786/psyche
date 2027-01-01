@@ -42,7 +42,7 @@ pub fn surviving_groups(
 
 pub struct Fold<'log> {
     original: &'log [Item],
-    cost: Box<dyn Fn(&Item) -> u64 + 'log>,
+    cost: Box<dyn Fn(&Item) -> u64 + Send + Sync + 'log>,
     target: u64,
     groups: Vec<Batch>,
     cut: u64,
@@ -87,7 +87,7 @@ impl<'log> Fold<'log> {
     pub fn new(
         items: &'log [Item],
         fallen: &[SourceRef],
-        cost: impl Fn(&Item) -> u64 + 'log,
+        cost: impl Fn(&Item) -> u64 + Send + Sync + 'log,
     ) -> Result<Self, FoldError> {
         let (target, old) = super::replay::latest(items)
             .map_err(FoldError::Policy)?
@@ -123,6 +123,27 @@ impl<'log> Fold<'log> {
             anchors,
             notes,
         })
+    }
+
+    /// Estimates can overcharge an indivisible group, particularly a file
+    /// the model reads only by name. Let the provider decide for that group
+    /// alone before falling back to an excerpt.
+    pub(crate) fn estimated<'a>(
+        &'a self,
+        saved: Option<&'a Entry>,
+        available: u64,
+        measure: impl Fn(&str) -> u64,
+    ) -> Result<Step<'a>, FoldError> {
+        match self.resume(saved, available, &measure) {
+            Err(FoldError::TooLong { .. }) => {
+                let mut step = self.resume(saved, u64::MAX, measure)?;
+                if let Step::Ask(piece) = &mut step {
+                    piece.groups = &piece.groups[..1];
+                }
+                Ok(step)
+            }
+            other => other,
+        }
     }
 
     /// Available tokens exclude fixed settings, instructions and response

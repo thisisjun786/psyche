@@ -268,6 +268,14 @@ impl Engine {
             .map_or(owner.person(), |(_, label)| label.as_str())
     }
 
+    /// Statements written before the host knew a label hold the permanent
+    /// identity. Read them under the label, so that they compare with new ones.
+    fn relabel(&self, owner: &Owner, claim: &mut super::claim::Claim) {
+        if claim.holder == owner.person() {
+            claim.holder = self.person_label(owner).to_owned();
+        }
+    }
+
     /// Keep the editable locations used by hosts with remember and correct tools.
     pub fn with_short_facts(mut self) -> Self {
         let mut facts = crate::moirai::Recall::new(self.seat.clone()).with_past(self.past.clone());

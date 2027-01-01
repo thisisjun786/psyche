@@ -302,7 +302,7 @@ fn pre_epoch_replacement_is_new_only_after_the_last_conversation() {
     let ledger = [source, change];
     for (last, expected) in [(-3, true), (-2, false), (-1, false)] {
         let candidates = opening::candidates(
-            (owner().agent(), owner().person()),
+            (owner().agent(), [owner().person(); 2]),
             Some(Moment(last)),
             std::slice::from_ref(&row),
             &ledger,
@@ -319,7 +319,7 @@ fn opening_keeps_record_and_support_without_hiding_the_paraphrased_line() {
     let (row, source) = opening_row(&original, Kind::Reading, Moment(6));
     let (rows, ledger) = ([row], [source]);
     let who = (owner().agent().to_owned(), owner().person().to_owned());
-    let candidates = opening::candidates((&who.0, &who.1), None, &rows, &ledger).unwrap();
+    let candidates = opening::candidates((&who.0, [&who.1, &who.1]), None, &rows, &ledger).unwrap();
     let (note, _) = opening::select(candidates, &HashMap::new(), &[], Heard::MAX_CHARS)
         .unwrap()
         .unwrap();

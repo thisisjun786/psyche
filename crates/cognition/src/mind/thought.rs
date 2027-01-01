@@ -6,6 +6,7 @@ use super::{
     ports::{Item, Kept, Said},
 };
 use psys_outlets::Json;
+use std::sync::Arc;
 
 /// What one thought may see. The host collects it, so a thought never reads a store and never reads a clock.
 #[derive(Clone, Debug, Default)]
@@ -59,4 +60,16 @@ pub trait Thought: Send + Sync {
         answer: &Json,
         now: Moment,
     ) -> Result<Offer, String>;
+}
+
+/// What the mind builds on settled statements, in the order that one rests on the other: which
+/// names mean the same, what the statements suggest, and the account of each subject. A host
+/// and its evaluation register the same ones. [`Period`](super::period::Period) is not among
+/// them, because it asks a model about every new statement.
+pub fn reflections() -> [Arc<dyn Thought>; 3] {
+    [
+        Arc::new(super::concept::Concept::default()),
+        Arc::new(super::reading::Reading),
+        Arc::new(super::page::Page),
+    ]
 }

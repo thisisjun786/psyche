@@ -205,7 +205,8 @@ fn recalls<M, H>(
 /// Core and the evaluation use the same Moirai configuration. Storing a
 /// conversation asks the model only to extract statements. Repeated ones are
 /// linked by code. A recall that shows two possible states of one thing has
-/// that pair compared once, by the background worker.
+/// that pair compared once, by the background worker. What is built on the
+/// statements waits for a rest, see [`crate::hygiene::Tended`].
 pub fn memory_engine(
     seat: Arc<dyn Commit>,
     past: Arc<dyn psys_outlets::past::Past>,
@@ -1736,6 +1737,14 @@ impl Backend for App {
             // Nothing else fills it.
             let _ = standing.set(rules.clone());
         }
+        // What the person asked to be called, and not the fixed owner of the records.
+        let called = match engine.as_ref().and_then(|engine| engine.persona.clone()) {
+            Some(persona) => {
+                let state = rt.block_on(crate::seat::announced(persona.state(Wall.now())));
+                state.map_err(pieria_error)?.name
+            }
+            None => None,
+        };
         let contacts = match engine.as_ref().and_then(|engine| engine.room.clone()) {
             Some(room) => Some(Arc::new(crate::pieria::contacts::Contacts {
                 room,
@@ -1796,10 +1805,10 @@ impl Backend for App {
         let talks: Arc<dyn psys_outlets::past::Past> = Arc::new(db.clone());
         let past = match &originals {
             Some(originals) => Arc::new(psys_cognition::mind::external::WithOriginals {
-                talks,
+                talks: talks.clone(),
                 originals: originals.clone(),
             }),
-            None => talks,
+            None => talks.clone(),
         };
         let mut hygiene = None;
         let mut short_facts = None;
@@ -1876,6 +1885,9 @@ impl Backend for App {
                 )
                 .with_extract_sources(extract_sources)
                 .with_workspace(workspace);
+                if let Some(name) = called {
+                    engine = engine.with_person_label(key.owner.clone(), name);
+                }
                 if let Some(rules) = adaptation.clone() {
                     // A rule that the person took back stays out of recall.
                     engine = engine.with_withdrawn(move |line| rules.withdrew(line));
@@ -2281,7 +2293,8 @@ impl Backend for App {
                     )
                 })
             });
-            let engine = crate::hygiene::Tended::new(engine, past, hygiene, Wall.now())
+            let engine = crate::hygiene::Tended::new(engine, past, hygiene)
+                .with_talks(talks)
                 .with_documents(learned)
                 .with_arrivals(arrivals.collect());
             background.start(&rt, tiers.memory(), seat.clone(), key.owner.clone(), engine);

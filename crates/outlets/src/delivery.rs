@@ -85,8 +85,10 @@ pub enum Stage {
     Uncertain,
     /// It arrived, with the sender's words for the proof. They can be empty.
     Delivered(String),
-    /// It certainly did not arrive.
-    Failed,
+    /// It certainly did not arrive. `retry_ms` is the time from when another attempt
+    /// may go out, and `None` is final. 0 sets no time, as for a look that found
+    /// nothing and for entries from before the ledger kept this.
+    Failed { retry_ms: Option<u64> },
 }
 
 /// The newest attempt of a delivery, or the one that arrived.
@@ -107,7 +109,7 @@ pub trait Attempts: Send + Sync {
     /// whatever later attempts did.
     fn standing<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<Standing>, Unsure>>;
     /// Record that an attempt goes out now, before it does. Refuses unless the
-    /// earlier ones certainly failed or [`Stage::Planned`] allows this one.
+    /// earlier ones permit a retry or [`Stage::Planned`] allows this one.
     fn begin<'a>(&'a self, id: &'a str, attempt: u32) -> BoxFuture<'a, Result<(), Unsure>>;
     /// Record what became of an attempt, also of one that was never begun here.
     fn record<'a>(

@@ -24,7 +24,7 @@ fn unbind(messages: &mut [psys_types::ConversationItem]) {
 
 /// What [`Driver::attempt`] needs besides the journal.
 pub(super) struct Call {
-    pub summary: bool,
+    pub summary: Option<SummaryModel>,
     pub format: Format,
     pub request: psys_types::Request,
     pub reset: Option<psys_types::Reset>,
@@ -259,25 +259,24 @@ impl Driver {
             number,
             attempt,
         } = call;
-        let (model, window) =
-            if summary && let Some(route) = self.app.parts.summary_for(self.session.key()) {
-                let profile = &route.profile;
-                request.model.clone_from(&profile.model);
-                request.effort.clone_from(&profile.effort);
-                request.thinking.clone_from(&profile.thinking);
-                request.max_output = profile.max_output.unwrap_or(request.max_output);
-                // Without a format of its own the route is the parent's connection.
-                let home = self.app.link.as_ref().map(|link| link.home);
-                if let Some(separate) = route.separate.or(home) {
-                    format = separate;
-                    unbind(&mut request.messages);
-                }
-                let window = self.app.parts.context_window.or(route.window);
-                (route.model, window)
-            } else {
-                let window = self.app.window(self.session.key(), &request.model);
-                (self.app.model(self.session.key()), window)
-            };
+        let (model, window) = if let Some(route) = summary {
+            let profile = &route.profile;
+            request.model.clone_from(&profile.model);
+            request.effort.clone_from(&profile.effort);
+            request.thinking.clone_from(&profile.thinking);
+            request.max_output = profile.max_output.unwrap_or(request.max_output);
+            // Without a format of its own the route is the parent's connection.
+            let home = self.app.link.as_ref().map(|link| link.home);
+            if let Some(separate) = route.separate.or(home) {
+                format = separate;
+                unbind(&mut request.messages);
+            }
+            let window = self.app.parts.context_window.or(route.window);
+            (route.model, window)
+        } else {
+            let window = self.app.window(self.session.key(), &request.model);
+            (self.app.model(self.session.key()), window)
+        };
         compact::fit_output(window, used, &mut request);
         Attempt {
             health: self.app.health.clone(),
@@ -331,7 +330,10 @@ impl Driver {
         let mut send = self.attempt(
             items,
             Call {
-                summary: self.summary.is_some(),
+                summary: self
+                    .summary
+                    .as_ref()
+                    .and_then(|_| self.app.parts.summary_for(self.session.key())),
                 format,
                 request,
                 reset,

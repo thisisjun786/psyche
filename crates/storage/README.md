@@ -277,7 +277,12 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
    and dates a restore changed. Nothing waits for its confirmation.
    The ledger keeps one entry for each attempt, by its number and with a format
    version: `planned`, `dispatching`, `uncertain`, `delivered` or `failed`. A
-   second attempt never replaces the first one. An attempt without a recorded end
+   second attempt never replaces the first one. Version 2 records a permanent
+   refusal as `never` or a retry time in milliseconds since the Unix epoch.
+   The ledger blocks a permanent refusal. The sender checks the retry time.
+   Version 1 failures remain readable and set no retry time. Older readers
+   stop sending when they encounter a version 2 entry.
+   An attempt without a recorded end
    is not a delivery, and neither is a `start` line of an earlier version. Look for
    it and `Ledger::record` the answer before another attempt. Entries in an
    unknown format stop every send with `Error::Format` and nothing else. Where the

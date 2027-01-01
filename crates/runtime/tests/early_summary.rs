@@ -57,6 +57,7 @@ struct Meter {
     gate: Semaphore,
     delay: Duration,
     endings: Mutex<VecDeque<Ending>>,
+    delete_on_reply: Mutex<Option<(Live, MessageId)>>,
     /// Serves nothing from a cache and forgets the place.
     cheap: &'static str,
 }
@@ -105,6 +106,16 @@ impl Model for Meter {
             let answer = if asked.starts_with(HANDOFF) {
                 tokio::time::sleep(self.delay).await;
                 self.gate.acquire().await.unwrap().forget();
+                let deletion = self.delete_on_reply.lock().unwrap().take();
+                if let Some((live, id)) = deletion {
+                    // Enqueue while the model is returning its last piece,
+                    // after the writer has already checked the command queue.
+                    tokio::select! {
+                        biased;
+                        _ = live.forget(source(id)) => panic!("unexpected immediate reply"),
+                        _ = std::future::ready(()) => {}
+                    }
+                }
                 let ending = self.endings.lock().unwrap().pop_front();
                 match ending.unwrap_or(Ending::Words) {
                     Ending::Fail => return Err(ModelError::Later { after_ms: None }),
@@ -191,6 +202,7 @@ fn meter(delay: u64, permits: usize) -> Meter {
         gate: Semaphore::new(permits),
         delay: Duration::from_millis(delay),
         endings: Mutex::default(),
+        delete_on_reply: Mutex::default(),
         cheap: "cheap",
     }
 }
@@ -556,6 +568,44 @@ async fn failures_beside_the_conversation_never_reach_it_and_end_after_two() {
         assert_eq!(talk.cuts().await[0].reason, "context limit");
         assert_eq!(record(&talk.items().await, &[]).discarded.calls, 2);
     }
+}
+
+#[tokio::test]
+async fn deleting_words_rebuilds_the_cut_on_the_summary_route_once() {
+    let mut talk = open(meter(0, 99), 64, |parts| {
+        parts.early_summary = false;
+        parts.summary_model = Some(SummaryModel::new("rebuild".into(), parts.model.clone()));
+    })
+    .await;
+    let (gone, _) = talk.say(PLACE).await;
+    talk.say(CODE).await;
+    talk.live.shorten("Stale directions".into()).await.unwrap();
+    talk.live.forget(source(gone)).await.unwrap();
+    assert_eq!(talk.say("Which code?").await.1, "heron-41");
+    assert_eq!(talk.say("Where?").await.1, "Noted.");
+    assert_eq!(talk.summary_calls(), 1);
+    let items = talk.items().await;
+    assert_eq!(record(&items, &[]).summaries.calls, 1);
+    let progress = items
+        .iter()
+        .find_map(|i| match &i.event {
+            Entry::RebuildProgress { summary, .. } => Some(summary),
+            _ => None,
+        })
+        .unwrap();
+    assert!(progress.contains(CODE));
+    assert!(
+        items
+            .iter()
+            .any(|i| matches!(&i.event, Entry::Used(r) if r.beside() && r.model == "rebuild"))
+    );
+    let sent = talk.model.sent.lock().unwrap().clone();
+    for (_, prompt) in &sent[2..] {
+        assert!(!prompt.contains("quayside") && !prompt.contains("Stale directions"));
+        assert!(prompt.contains(CODE));
+    }
+    assert!(!sent[2].1.contains("Which code?"));
+    talk.live.close().await.unwrap();
 }
 
 #[tokio::test]
@@ -928,4 +978,110 @@ fn any_order_of_words_withdrawals_and_summaries_keeps_what_stands_and_nothing_el
         });
     });
     assert!(prepared.get() > 0);
+}
+async fn wait_for_piece(talk: &Talk, count: usize) {
+    timeout(WAIT, async {
+        while talk.summary_calls() < count {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("no rebuild request");
+}
+
+#[tokio::test]
+async fn another_deletion_cancels_the_waiting_piece_before_the_next_send() {
+    let mut talk = open(meter(0, 0), 64, |parts| parts.early_summary = false).await;
+    let (first, _) = talk.say(PLACE).await;
+    let (second, _) = talk.say(CODE).await;
+    talk.live.shorten("Stale directions".into()).await.unwrap();
+    talk.live.forget(source(first)).await.unwrap();
+    talk.live
+        .say("Which code?", Delivery::Immediate)
+        .await
+        .unwrap();
+    wait_for_piece(&talk, 1).await;
+    assert!(talk.last_request().contains(CODE));
+    // Fill every ordinary queue slot while the model holds the request.
+    for _ in 0..64 {
+        tokio::select! {
+            biased;
+            _ = talk.live.compact_next(String::new()) => panic!("unexpected command reply"),
+            _ = std::future::ready(()) => {}
+        }
+    }
+    timeout(Duration::from_secs(2), talk.live.forget(source(second)))
+        .await
+        .expect("forget waited for the model")
+        .unwrap();
+    talk.model.gate.add_permits(2);
+    assert_eq!(talk.answer().await, "Noted.");
+    assert_eq!(talk.summary_calls(), 2);
+    for (_, prompt) in &talk.model.sent.lock().unwrap()[3..] {
+        assert!(!prompt.contains(CODE) && !prompt.contains(PLACE));
+    }
+    talk.live.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_new_summary_model_starts_at_the_first_piece_after_a_stop() {
+    let mut talk = open(meter(0, 1), 64, |parts| {
+        parts.early_summary = false;
+        parts.context_window = None;
+        let mut model = SummaryModel::new("first".into(), parts.model.clone());
+        model.window = Some(16);
+        parts.summary_model = Some(model);
+    })
+    .await;
+    talk.say(CODE).await;
+    let (gone, _) = talk.say(PLACE).await;
+    talk.live.shorten("Stale directions".into()).await.unwrap();
+    talk.live.forget(source(gone)).await.unwrap();
+    talk.live
+        .say("Continue", Delivery::Immediate)
+        .await
+        .unwrap();
+    wait_for_piece(&talk, 2).await;
+    talk.live.stop().await.unwrap();
+    talk.stopped().await;
+    talk.live.close().await.unwrap();
+    let path = talk.dir.path().join("talk");
+    let mut parts = Parts::new(talk.model.clone(), Gate::new(Box::new(Deny)), move |_| {
+        FileStore::open(&path).map_err(|e| StoreError::Unsure(e.to_string()))
+    });
+    parts.seat = Some(Arc::new(
+        FileSeat::open(talk.dir.path().join("seat")).unwrap(),
+    ));
+    parts.summary_model = Some(SummaryModel::new("second".into(), parts.model.clone()));
+    parts.early_summary = false;
+    talk.live = Icarus::new(parts)
+        .open(key(), opening(64), How::Resume, None)
+        .await
+        .unwrap();
+    talk.events = talk.live.events();
+    let before = talk.model.sent.lock().unwrap().len();
+    talk.model.gate.add_permits(4);
+    talk.say("Which code?").await;
+    let first = talk.model.sent.lock().unwrap()[before].1.clone();
+    assert!(
+        first.contains(CODE) && !first.contains("HANDOFF"),
+        "{first}"
+    );
+    talk.live.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_deletion_queued_with_the_final_piece_precedes_the_next_chat() {
+    let mut talk = open(meter(0, 4), 64, |parts| parts.early_summary = false).await;
+    let (first, _) = talk.say(PLACE).await;
+    let (second, _) = talk.say(CODE).await;
+    talk.live.shorten("Stale directions".into()).await.unwrap();
+    talk.live.forget(source(first)).await.unwrap();
+    *talk.model.delete_on_reply.lock().unwrap() = Some((talk.live.clone(), second));
+    assert_eq!(talk.say("Which code?").await.1, "Noted.");
+    assert_eq!(talk.summary_calls(), 2);
+    for (_, prompt) in &talk.model.sent.lock().unwrap()[3..] {
+        assert!(!prompt.contains(CODE) && !prompt.contains(PLACE));
+    }
+    talk.live.close().await.unwrap();
 }

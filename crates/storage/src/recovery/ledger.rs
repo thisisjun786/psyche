@@ -47,9 +47,11 @@ impl Stamp {
     }
 }
 
-/// The format of an `attempt` line. A reader that does not know a line's format
+/// The format of a new `attempt` line. A reader that does not know a line's format
 /// sends nothing, because the line may speak of any delivery.
-const FORMAT: &str = "1";
+const FORMAT: &str = "2";
+/// The format before a failure said when to try again. Its lines stay readable.
+const FIRST_FORMAT: &str = "1";
 
 /// Where one attempt of a delivery stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,18 +64,24 @@ pub enum Stage {
     Uncertain,
     /// It arrived, with the sender's words for the proof.
     Delivered(String),
-    /// It certainly did not arrive.
-    Failed,
+    /// It certainly did not arrive. `retry_ms` is the time from when another attempt
+    /// may go out, and `None` is final. 0 sets no time, as in every line of the
+    /// first format. The ledger has no clock, so whoever sends keeps to it.
+    Failed { retry_ms: Option<u64> },
 }
 
 impl Stage {
-    fn parse(name: &str, proof: &[&str]) -> Result<Self> {
-        Ok(match (name, proof) {
+    fn parse(format: &str, name: &str, more: &[&str]) -> Result<Self> {
+        Ok(match (name, more) {
             ("planned", []) => Self::Planned,
             ("dispatching", []) => Self::Dispatching,
             ("uncertain", []) => Self::Uncertain,
             ("delivered", [proof]) => Self::Delivered(decode(proof)?),
-            ("failed", []) => Self::Failed,
+            ("failed", []) if format == FIRST_FORMAT => Self::Failed { retry_ms: Some(0) },
+            ("failed", ["never"]) if format == FORMAT => Self::Failed { retry_ms: None },
+            ("failed", [at]) if format == FORMAT => Self::Failed {
+                retry_ms: Some(at.parse().map_err(|_| Error::Ledger)?),
+            },
             _ => return Err(Error::Ledger),
         })
     }
@@ -84,7 +92,8 @@ impl Stage {
             Self::Dispatching => "dispatching".into(),
             Self::Uncertain => "uncertain".into(),
             Self::Delivered(proof) => format!("delivered\t{}", encode_string(proof.as_bytes())),
-            Self::Failed => "failed".into(),
+            Self::Failed { retry_ms: None } => "failed\tnever".into(),
+            Self::Failed { retry_ms: Some(at) } => format!("failed\t{at}"),
         }
     }
 }
@@ -237,10 +246,17 @@ impl State {
                     .or_default()
                     .insert(1, Stage::Uncertain);
             }
-            ["attempt", FORMAT, key, number, stage, proof @ ..] => {
+            [
+                "attempt",
+                format @ (FIRST_FORMAT | FORMAT),
+                key,
+                number,
+                stage,
+                more @ ..,
+            ] => {
                 let key = key.parse().map_err(|_| Error::Ledger)?;
                 let number = number.parse().map_err(|_| Error::Ledger)?;
-                let stage = Stage::parse(stage, proof)?;
+                let stage = Stage::parse(format, stage, more)?;
                 self.attempts.entry(key).or_default().insert(number, stage);
             }
             // Everything else in this ledger stays readable.
@@ -291,7 +307,7 @@ impl Locked {
         let key = digest(key.as_bytes());
         let number = match self.standing(key)? {
             None => 1,
-            Some((last, Stage::Failed)) => last.saturating_add(1),
+            Some((last, Stage::Failed { retry_ms: Some(_) })) => last.saturating_add(1),
             Some((number, _)) => number,
         };
         self.begin(key, number)?;
@@ -301,10 +317,12 @@ impl Locked {
     fn begin(&mut self, key: Sha256, number: u32) -> Result<()> {
         let free = match self.standing(key)? {
             None => number > 0,
-            Some((last, Stage::Failed)) => number > last,
+            Some((last, Stage::Failed { retry_ms: Some(_) })) => number > last,
             Some((planned, Stage::Planned)) => number >= planned,
             Some((_, Stage::Delivered(_))) => return Err(Error::AlreadyDelivered),
-            Some((_, Stage::Dispatching | Stage::Uncertain)) => false,
+            Some((_, Stage::Dispatching | Stage::Uncertain | Stage::Failed { retry_ms: None })) => {
+                false
+            }
         };
         if !free {
             return Err(Error::AlreadyStarted);
@@ -322,6 +340,8 @@ impl Locked {
             (None, _) => number > 0,
             (Some(Stage::Delivered(_)), _) | (Some(_), Stage::Planned) => false,
             (Some(old), Stage::Uncertain) => *old == Stage::Dispatching,
+            // The first refusal stays, so that repeating it never moves its time.
+            (Some(Stage::Failed { .. }), Stage::Failed { .. }) => false,
             (Some(old), _) => *old != stage,
         };
         if news {

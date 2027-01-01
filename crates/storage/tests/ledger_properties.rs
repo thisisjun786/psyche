@@ -36,7 +36,7 @@ fn stage() -> impl Strategy<Value = Stage> {
         Just(Stage::Planned),
         Just(Stage::Uncertain),
         ".{0,6}".prop_map(Stage::Delivered),
-        Just(Stage::Failed),
+        any::<Option<u64>>().prop_map(|retry_ms| Stage::Failed { retry_ms }),
     ]
 }
 
@@ -68,7 +68,10 @@ fn said(log: &Ledger) -> String {
 
 fn open(attempts: &BTreeMap<u32, Stage>) -> usize {
     let last = attempts.values().next_back();
-    usize::from(matches!(last, Some(Stage::Dispatching | Stage::Uncertain)))
+    usize::from(matches!(
+        last,
+        Some(Stage::Dispatching | Stage::Uncertain | Stage::Failed { retry_ms: None })
+    ))
 }
 
 proptest! {

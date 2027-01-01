@@ -76,8 +76,9 @@ impl Engine {
             };
             if saved.text != line.text
                 || saved.session != line.session
-                || saved.speaker != line.speaker
                 || saved.person != line.person
+                // The person can have another label since the line was indexed.
+                || (!line.person && saved.speaker != line.speaker)
                 || saved.of != line.of
                 || saved.at != line.at
                 || saved.utc_offset_min != line.utc_offset_min

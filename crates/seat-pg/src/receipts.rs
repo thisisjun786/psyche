@@ -82,7 +82,7 @@ impl Attempts for LedgerAttempts {
                     recovery::Stage::Dispatching => Stage::Dispatching,
                     recovery::Stage::Uncertain => Stage::Uncertain,
                     recovery::Stage::Delivered(proof) => Stage::Delivered(proof),
-                    recovery::Stage::Failed => Stage::Failed,
+                    recovery::Stage::Failed { retry_ms } => Stage::Failed { retry_ms },
                 },
             }))
         })
@@ -108,7 +108,7 @@ impl Attempts for LedgerAttempts {
                 Stage::Dispatching => recovery::Stage::Dispatching,
                 Stage::Uncertain => recovery::Stage::Uncertain,
                 Stage::Delivered(proof) => recovery::Stage::Delivered(proof),
-                Stage::Failed => recovery::Stage::Failed,
+                Stage::Failed { retry_ms } => recovery::Stage::Failed { retry_ms },
             };
             self.patient(|log| log.record(&key, attempt, stage.clone()))
                 .await

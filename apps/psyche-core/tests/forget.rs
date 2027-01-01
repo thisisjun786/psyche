@@ -528,9 +528,13 @@ fn an_offline_retry_finishes_a_sweep_interrupted_by_a_busy_fork() {
     let opened = rt
         .block_on(psys_session_journal::Store::open(&store, branch))
         .unwrap();
-    // A record's time can end in the same digits by chance.
-    let numbers = |l: &str| l.split(|c: char| !c.is_ascii_digit()).any(|n| n == "4829");
-    assert!(opened.lines.iter().all(|l| !numbers(&l.0)));
+    assert!(opened.lines.iter().all(|l| !has_locker_number(&l.0)));
+}
+
+// A record's timestamp can contain the same four digits by chance.
+fn has_locker_number(line: &str) -> bool {
+    line.split(|c: char| !c.is_ascii_digit())
+        .any(|n| n == "4829")
 }
 
 #[test]
@@ -850,7 +854,8 @@ fn a_short_code_leaves_tool_calls_but_not_an_unrelated_conversation() {
         };
         format!("{:?}", db.entries(&key).unwrap().items)
     };
-    assert!(!entries("case").contains("4829"), "{}", entries("case"));
+    let case = entries("case");
+    assert!(!has_locker_number(&case), "{case}");
     assert!(entries("unrelated").contains("Use port 4829 for the server."));
 }
 

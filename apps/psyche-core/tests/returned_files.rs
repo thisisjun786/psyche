@@ -327,10 +327,20 @@ fn a_summarized_file_comes_back_once_and_goes_with_its_message() {
         assert!(!text.contains(&sha256), "{path:?}");
     }
     for session in ["work", "copy"] {
-        let sent = scene.turn(session, MODEL, false, &[look(), text("It is gone.")]);
+        let sent = scene.turn(
+            session,
+            MODEL,
+            false,
+            &[
+                text("The conversation continued."),
+                look(),
+                text("It is gone."),
+            ],
+        );
         let all = format!("{sent:?}");
         assert!(!all.contains("plan.pdf") && !all.contains("input_file"));
-        assert!(result(&sent[1]).contains("No message or result to read"));
+        assert!(sent[1].to_string().contains("The conversation continued."));
+        assert!(result(&sent[2]).contains("No message or result to read"));
     }
 }
 

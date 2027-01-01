@@ -117,3 +117,44 @@ fn ambiguous_or_unsupported_subjects_leave_only_record_ids_and_codes() {
         .collect();
     assert_eq!(t.settled(&m, NOW).left_out, expected);
 }
+
+#[test]
+fn a_stated_alias_is_settled_without_a_model_and_a_doubtful_one_is_asked_about() {
+    let t = Concept::default();
+    let stated = material(vec![
+        fact(1, "Mina is also known as Mimi.", &["Mimi", "Mina"]),
+        link(2, ["Jonas", "also known as", "Jo"]),
+        link(3, ["Nell", "is-alias-of", "Eleanor"]),
+    ]);
+    assert!(t.ask(&stated, NOW).is_empty());
+    let names = |offer: Offer| -> Vec<_> {
+        let edges = offer.claims.into_iter().filter_map(|c| c.relation);
+        edges
+            .map(|r| (r.subject, r.predicate, r.object))
+            .collect::<Vec<_>>()
+    };
+    let same = |a: &str, b: &str| (a.to_owned(), "same_as".to_owned(), b.to_owned());
+    assert_eq!(
+        names(t.settled(&stated, NOW)),
+        [
+            same("Mina", "Mimi"),
+            same("Jonas", "Jo"),
+            same("Nell", "Eleanor")
+        ]
+    );
+    // A negation or a longer sentence says something else.
+    for text in [
+        "Mina is not also known as Mimi.",
+        "Ada says Mina is also known as Mimi.",
+        "Mina is also called Mimi.",
+    ] {
+        let m = material(vec![fact(1, text, &["Mina", "Mimi"])]);
+        assert!(names(t.settled(&m, NOW)).is_empty(), "{text}");
+    }
+    let doubtful = material(vec![fact(
+        1,
+        "Mina is also called Mimi.",
+        &["Mina", "Mimi"],
+    )]);
+    assert_eq!(t.ask(&doubtful, NOW).len(), 1);
+}

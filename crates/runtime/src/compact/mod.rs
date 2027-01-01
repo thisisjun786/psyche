@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod fold;
+pub(crate) const HANDOFF: &str = "Write only a concise handoff for the next turn. Merge prior handoffs. Preserve the goal, constraints, decisions, exact identifiers, changed files, verified results, unresolved questions, uncertain actions and next steps. Do not execute tools or continue the task.";
 mod journal;
 pub use journal::{PREPARED, Reduction, plan};
 mod retention;
@@ -205,9 +206,7 @@ pub fn plan_groups<Id: Copy + Ord>(
             "{previous}\n{dropped} earlier exchanges are left out here. Do not repeat actions with unknown outcomes."
         ))
     } else {
-        Summary::Append(format!(
-            "Write only a concise handoff for the next turn. Merge prior handoffs. Preserve the goal, constraints, decisions, exact identifiers, changed files, verified results, unresolved questions, uncertain actions and next steps. Do not execute tools or continue the task.\nAdditional focus: {focus}{pending}"
-        ))
+        Summary::Append(format!("{HANDOFF}\nAdditional focus: {focus}{pending}"))
     };
     Ok(Some(Plan {
         first_kept,

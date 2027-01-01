@@ -20,11 +20,17 @@ programs that take turns. [`PgStore`](../seat-pg/src/backend.rs) in
 `psys-ledger-pg` keeps them in PostgreSQL, also inside a transaction the product has
 open. For another database a product implements the methods of the trait.
 
-A restored backup is older than what happened after it. Give [`Restored`](src/restored.rs)
-to the store, and the first opening makes sure that nothing is sent or woken
-for a second time. Approvals stay as they were. The records come back, and only the ledger of
-[attempts](../outlets/src/delivery.rs) is never wound back. A store that has one
-(`PgStore::open_with_ledger`, `SharedStore::with_attempts`) asks it before every send.
+The restore policy is to resume schedules and approvals as saved in the backup.
+A one-time schedule can therefore wake again. Only the ledger of
+[delivery attempts](../outlets/src/delivery.rs) stays outside the backup.
+A store with that ledger (`PgStore::open_with_ledger`, `SharedStore::with_attempts`)
+checks it before every send and automatically skips messages already delivered.
+A permanent refusal stays final. A temporary refusal keeps its original retry
+time. An unknown outcome still needs confirmation before another attempt.
+
+The [restore handler](src/restored.rs) keeps approvals as they were and holds no
+message back. It still advances active schedules past the restore time. This step
+remains to be aligned with the policy.
 
 ## Clock
 
@@ -50,8 +56,8 @@ for fire in clock.poll(At(1_804_896_000_000)).await?.fires {
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-- `poll` hands out a slot once, ever. A fire that was handed out and not finished
-  stays in `unfinished`. After a crash, compare its ID with the product's journal.
+- `poll` hands out each slot once in the current history. A fire handed out
+  but not finished stays in `unfinished`. After a crash, compare its ID with the product's journal.
 - Declare the same schedules at every start. An unchanged plan keeps its place.
 - `Misfire` says what happens to slots that passed during sleep: `Skip`,
   `CoalesceOne` or `CatchUp`. Slots that were left out are counted and returned.

@@ -189,7 +189,7 @@ fn failed_concept_stays_pending_and_reading_runs_after_recovery() {
     let dir = tempfile::tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut cmd = thinking_command(&dir, &listener);
-    let text = "Mira is also known as Mimi.";
+    let text = "Mira is also called Mimi.";
     let mut child = cmd.spawn().unwrap();
     let row = json!({"session":"1","id":"1","speaker":"Mira",
         "at":"2025-01-01T00:00:00Z","text":text});

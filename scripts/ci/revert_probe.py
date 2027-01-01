@@ -138,6 +138,11 @@ _RUST_STEPS = {
         "Test workspace": "nextest",
         "Test workspace doctests": "doctest",
     },
+    "rust-umbrella": {
+        "Lint the parts without their options": "clippy",
+        "Boot and run a core without optional parts": "nextest",
+        "Test the kit and the backend without their options": "nextest",
+    },
     "rust-kits-icarus": {
         "Lint Icarus replay": "clippy",
         "Test Icarus replay": "nextest",

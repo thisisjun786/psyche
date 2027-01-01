@@ -73,10 +73,11 @@ psys-runtime = { path = "crates/runtime", version = "=0.0.1-alpha.1" }
 psys-channel = { path = "crates/channel", version = "=0.0.1-alpha.1" }
 psys-channel-telegram = { path = "crates/channel-telegram", version = "=0.0.1-alpha.1" }
 psys-channel-mail = { path = "crates/channel-mail", version = "=0.0.1-alpha.1" }
-psys-backend = { path = "crates/backend", version = "=0.0.1-alpha.1" }
+psys-backend = { path = "crates/backend", version = "=0.0.1-alpha.1", default-features = false }
 psys-connector-runner = { path = "crates/connector-runner", version = "=0.0.1-alpha.1" }
 psys-ingest = { path = "crates/ingest", version = "=0.0.1-alpha.1" }
-psys-kit = { path = "crates/kit", version = "=0.0.1-alpha.1" }
+psys-ingest-pg = { path = "crates/ingest-pg", version = "=0.0.1-alpha.1" }
+psys-kit = { path = "crates/kit", version = "=0.0.1-alpha.1", default-features = false }
 psys-fleet = { path = "crates/fleet", version = "=0.0.1-alpha.1", default-features = false }
 psys-fleet-pg = { path = "crates/fleet-pg", version = "=0.0.1-alpha.1" }
 psys-surface = { path = "crates/surface", version = "=0.0.1-alpha.1" }
@@ -88,6 +89,7 @@ psys-cognition = { path = "crates/cognition", version = "=0.0.1-alpha.1" }
 psys-embed = { path = "crates/embed", version = "=0.0.1-alpha.1" }
 psys-recall-pg = { path = "crates/recall-pg", version = "=0.0.1-alpha.1" }
 psys-capture = { path = "crates/capture", version = "=0.0.1-alpha.1" }
+psys-capture-pg = { path = "crates/capture-pg", version = "=0.0.1-alpha.1" }
 psys-world = { path = "crates/world", version = "=0.0.1-alpha.1" }
 psys-storage = { path = "crates/storage", version = "=0.0.1-alpha.1" }
 psys-ledger-pg = { path = "crates/seat-pg", version = "=0.0.1-alpha.1" }

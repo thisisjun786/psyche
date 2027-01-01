@@ -142,13 +142,12 @@
     },
     "second-core": {
       "path": "crates/second-core",
-      "allowed_dev_dependencies": ["storage-engine", "method-engine", "packs", "git-sync"],
+      "allowed_dev_dependencies": ["storage-engine", "method-engine", "packs", "git-sync", "fleet"],
       "allowed_dependencies": [
         "contracts",
         "icarus",
         "harness",
-        "assembly-kit",
-        "fleet"
+        "assembly-kit"
       ]
     },
     "core": {
@@ -228,6 +227,7 @@
         "capture",
         "connector-runner",
         "ingest",
+        "postgres-ingest",
         "storage-engine",
         "behavior-engine",
         "cognition-engine",

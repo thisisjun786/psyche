@@ -5,7 +5,7 @@
 | Job | What it does |
 | --- | --- |
 | **Checks** | The scripts in `scripts/ci/` that can run here, and their tests |
-| **Rust** | Format, Clippy and tests for the root workspace and `tests/icarus-replay/` |
+| **Rust** | Format, Clippy and tests for the root workspace and `tests/icarus-replay/`. `Rust umbrella` boots a core without optional parts and builds [each assembly alone](#the-features-of-the-umbrella) |
 | **PostgreSQL seat** | Storage and recall checks, including conversation order after the memory CLI withdraws a line and restarts. A second job builds the PostgreSQL that Psyche ships and [updates between two versions](#updates-and-archives) |
 | **Toolbox** | Tests of the skills |
 
@@ -139,24 +139,45 @@ target-specific dependencies. The showroom can depend on the engines it assemble
 | `psys-recall-pg` | `psys-outlets`, `psys-cognition` and `psys-storage` |
 | `psys-capture-pg` | The contracts, `psys-capture` and `psys-storage` |
 | `psys-model-relay` | The contracts and `psys-model` |
-| `psys-kit` | The contracts, `psys-contract`, `psys-permission`, `psys-session-journal`, `psys-runtime` and `psys-tools`. Its tests also use `psys-world` |
+| `psys-kit` | The contracts, `psys-contract`, `psys-permission`, `psys-session-journal`, `psys-runtime` and, as an option, `psys-tools`. Its tests also use `psys-world` |
 | `psys-channel` | `psys-outlets` |
 | `psys-channel-telegram`, `psys-channel-mail` | `psys-outlets` and `psys-channel`. Their tests also use `psys-backend` and `psys-types` |
-| `psys-backend` | The contracts, `psys-permission` and `psys-channel` |
-| `psys-second-core` | The contracts, `psys-session-journal`, `psys-runtime`, `psys-harness`, `psys-kit`, `psys-backend` and `psys-fleet`. Its tests also use `psys-contract`, `psys-storage` and `psys-git-sync` |
+| `psys-backend` | The contracts, `psys-permission` and, as an option, `psys-channel` |
+| `psys-second-core` | The contracts, `psys-session-journal`, `psys-runtime`, `psys-harness`, `psys-kit` and `psys-backend`. Its tests also use `psys-fleet`, `psys-contract`, `psys-storage`, `psys-method`, the packs and `psys-git-sync` |
 | `psys`, `psys-mind-cli` | The packages they assemble |
-| `psyche-system` | The contracts, `psys-permission`, `psys-session-journal`, `psys-session-journal-pg`, `psys-harness`, `psys-kit`, `psys-backend`, `psys-fleet`, `psys-fleet-pg`, `psys-git-sync`, `psys-ledger-pg` and every module that has code, which it only re-exports. Its tests also use `psys-mock-gateway` |
+| `psyche-system` | The contracts, `psys-permission`, `psys-session-journal`, `psys-runtime`, `psys-kit` and `psys-backend`, and every other library package as an option. It only re-exports them. Its tests also use `psys-mock-gateway` |
 
-`psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`,
-`psys-embed`, `psys-storage`, `psys-method`, `psys-surface`, `psys-runtime` and `psys-harness` never depend on one
-another. The check also refuses an entry in `ALLOWED` that would join two of
-them, or give `psys-kit` or `psys-second-core` any of them but the runtime and the harness. `psys-types` and `psys-loop` take no external libraries.
+Every package has one place in the script: a module in `MODULES`, a PostgreSQL adapter in
+`ADAPTERS`, the Core Slot in `CORE_SLOT` or an application. The check also judges these
+lists, so no entry in `ALLOWED` or `DEV_ONLY` can
+
+- join two modules. Only Tethys and Theia share `psys-connector-runner`.
+- let an adapter use more than the module it serves, storage and the contracts.
+- turn the kernel around. Use goes one way: the contracts, `psys-permission`, Icarus, `psys-kit`.
+- give `psys-kit` or `psys-second-core` any module but Icarus and Daedalus.
+
+`psys-kit` may use `psys-tools`, and `psys-backend` may use `psys-channel`, only as an optional
+dependency. `psys-types` and `psys-loop` take no external libraries.
 
 These rules include optional, target-specific, build and dev dependencies.
 Local paths must lead to the listed workspace packages, even under an alias.
 Remove forbidden declarations and break any reachable workspace dependency
 cycle. Run `python3 -m pytest tests/ci/test_check_icarus_layers.py` to test
 the check against temporary Cargo workspaces.
+
+## The features of the umbrella
+
+`python3 scripts/ci/check_umbrella.py` reads the features of `psyche-system` and asks
+`cargo tree` what each one links. Without features that is the Core Slot and Icarus and
+nothing else. Every other package has to be optional behind the feature of its role, and
+`full` and `pg` have to name all of theirs. Add a new library package to the umbrella with
+its feature, and a new module to `MODULES` in the script.
+
+With `--build` it also type-checks no features, `tools`, `pg`, `surface-browser`, each
+pack, `full`, and the system without each module in turn. Cargo resolves each of them
+alone, so a part that compiles only beside another one fails here. The job `Rust umbrella`
+runs this and the tests of `psyche-system`, `psys-second-core`, `psys-kit` and `psys-backend`
+without features.
 
 ## Views of the agent engines
 

@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Check the dependencies of every workspace crate.
 
-Contracts sit at the bottom. Engines, the runtime and the harness use only them, so they
-meet nowhere but in an application or the umbrella, which only names them. The assembly kit adds to the runtime what
-every application needs and names no engine. Every crate has to be listed in
-ALLOWED."""
+Contracts sit at the bottom. The modules use only them, so no module uses another and no
+cycle can run through two. They meet nowhere but in an application or the umbrella, which
+only names them. A PostgreSQL adapter joins the one module it serves to storage. Inside the
+kernel, use goes one way: permission, Icarus, kit. The assembly kit adds to the runtime what
+every application needs and names no engine. Every crate has to be listed in ALLOWED and
+has one place: a module, an adapter, the Core Slot or an application."""
 
 import argparse
 import json
@@ -58,16 +60,48 @@ ALLOWED = {
     "psys-channel-telegram": {"psys-outlets", "psys-channel"},
     "psys-channel-mail": {"psys-outlets", "psys-channel"},
     "psys-backend": {"psys-types", "psys-outlets", "psys-permission", "psys-channel"},
-    "psys-second-core": {"psys-harness", "psys-fleet", "psys-types", "psys-outlets", "psys-session-journal", "psys-runtime", "psys-kit", "psys-backend"},
-    "psyche-system": {"psys-corpus", "psys-channel", "psys-channel-telegram", "psys-channel-mail", "psys-harness", "psys-capture", "psys-fleet", "psys-fleet-pg", "psys-git-sync", "psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-backend", "psys-kit", "psys-session-journal", "psys-session-journal-pg", "psys-ledger-pg", "psys-runtime", "psys-behavior", "psys-cognition", "psys-world", "psys-storage", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-model", "psys-surface", "psys-surface-browser", "psys-connector-runner", "psys-ingest"},
+    "psys-second-core": {"psys-harness", "psys-types", "psys-outlets", "psys-session-journal", "psys-runtime", "psys-kit", "psys-backend"},
+    "psyche-system": {"psys-tools", "psys-embed", "psys-model-relay", "psys-capture-pg", "psys-corpus-pg", "psys-ingest-pg", "psys-recall-pg", "psys-corpus", "psys-channel", "psys-channel-telegram", "psys-channel-mail", "psys-harness", "psys-capture", "psys-fleet", "psys-fleet-pg", "psys-git-sync", "psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-backend", "psys-kit", "psys-session-journal", "psys-session-journal-pg", "psys-ledger-pg", "psys-runtime", "psys-behavior", "psys-cognition", "psys-world", "psys-storage", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-model", "psys-surface", "psys-surface-browser", "psys-connector-runner", "psys-ingest"},
     "psys": {"psys-channel-telegram", "psys-harness", "psys-fleet", "psys-git-sync", "psys-backend", "psys-kit", "psys-types", "psys-outlets", "psys-model", "psys-model-relay", "psys-session-journal", "psys-session-journal-pg", "psys-permission", "psys-runtime", "psys-ledger-pg", "psys-tools", "psys-cognition", "psys-behavior", "psys-world", "psys-contract", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-storage", "psys-embed", "psys-recall-pg", "psys-corpus", "psys-corpus-pg"},
 }
 REQUIRED = {"psys-types", "psys-loop", "psys-outlets", "psys-permission", "psys-model", "psys-session-journal"}
-# These never see one another. Adding such an edge to ALLOWED is an error too.
-SEPARATE = {"psys-ingest", "psys-behavior", "psys-cognition", "psys-world", "psys-model", "psys-embed", "psys-storage", "psys-method", "psys-runtime", "psys-harness",
-            "psys-surface"}
+# The packages of each module. Those of two modules never see one another, not even in
+# tests. Adding such an edge to ALLOWED or DEV_ONLY is an error too. The Core Slot has no
+# entry here, because contracts are for everyone. KERNEL_ORDER and CORE_SLOT hold it.
+MODULES = {
+    "Icarus": {"psys-runtime", "psys-loop", "psys-session-journal", "psys-tools", "psys-masking"},
+    "Daedalus": {"psys-harness"},
+    "Clotho": {"psys-world"},
+    "Lachesis": {"psys-behavior"},
+    "Atropos": {"psys-cognition"},
+    "Mnemosyne": {"psys-storage", "psys-corpus"},
+    "Themis": {"psys-method", "psys-pack-coding", "psys-pack-general"},
+    "Rhea": {"psys-model", "psys-model-relay", "psys-embed", "psys-mock-gateway"},
+    "Theia": {"psys-surface", "psys-surface-browser", "psys-capture"},
+    "Phoebe": {"psys-fleet"},
+    "Tethys": {"psys-channel", "psys-channel-telegram", "psys-channel-mail", "psys-ingest"},
+    # Parts that stand alone. Git sync uses nothing, and Tethys and Theia share the runner.
+    "Git sync": {"psys-git-sync"},
+    "connector runner": {"psys-connector-runner"},
+}
+SEPARATE = {package: module for module, members in MODULES.items() for package in members}
+# The one way out of a module that is no contract.
+SHARED = {("Tethys", "psys-connector-runner"), ("Theia", "psys-connector-runner")}
+# Each PostgreSQL adapter and the packages it serves, beside storage, which owns the tables.
+ADAPTERS = {
+    "psys-ledger-pg": set(), "psys-session-journal-pg": {"psys-session-journal"},
+    "psys-corpus-pg": {"psys-corpus"}, "psys-recall-pg": {"psys-cognition"}, "psys-fleet-pg": {"psys-fleet"},
+    "psys-capture-pg": {"psys-capture"}, "psys-ingest-pg": {"psys-ingest"},
+}
+CONTRACTS = {"psys-types", "psys-outlets", "psys-contract"}
+# Each group may be used only by those after it.
+KERNEL_ORDER = [CONTRACTS, {"psys-permission"}, MODULES["Icarus"], {"psys-kit"}]
+# The parts of the Core Slot, and the packages of modules that each may use as an option.
+CORE_SLOT = {**dict.fromkeys(CONTRACTS | {"psys-permission"}, frozenset()),
+             "psys-kit": {"psys-tools"}, "psys-backend": {"psys-channel"}}
+APPLICATIONS = {"psys", "psys-mind-cli", "psys-second-core", "psyche-system"}
 # The modules of the kernel. A core of any product may use them.
-KERNEL = {"psys-runtime", "psys-harness"}
+KERNEL = MODULES["Icarus"] | MODULES["Daedalus"]
 # A product with engines of its own uses the kit unchanged, and the second core
 # proves it. Neither may bring one of these engines along.
 WITHOUT_ENGINES = {"psys-kit", "psys-second-core"}
@@ -83,7 +117,7 @@ DEV_ONLY = {"psys": {"psys-mock-gateway"}, "psyche-system": {"psys-mock-gateway"
             "psys-ingest-pg": {"psys-connector-runner"},
             "psys-pack-coding": {"psys-types"},
             # Moving work needs a store, and `packs:` needs methods. Only the tests of the second core supply them.
-            "psys-second-core": {"psys-contract", "psys-storage", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-git-sync"}}
+            "psys-second-core": {"psys-fleet", "psys-contract", "psys-storage", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-git-sync"}}
 
 
 def packages(root: Path) -> list[dict]:
@@ -132,18 +166,41 @@ def core_dependencies(root: Path, workspace: list[dict]) -> list[str]:
     return errors
 
 
+def check_list() -> list[str]:
+    """Judge the lists themselves, so that no exception can join two modules."""
+    errors = []
+    for name in sorted(ALLOWED):
+        places = [name in place for place in (SEPARATE, ADAPTERS, CORE_SLOT, APPLICATIONS)]
+        if sum(places) != 1:
+            errors.append(f"{name}: give this crate one place in MODULES, ADAPTERS, CORE_SLOT or APPLICATIONS.")
+    for name, module in sorted(SEPARATE.items()):
+        for target in sorted(ALLOWED[name] | DEV_ONLY.get(name, set())):
+            if SEPARATE.get(target, module) != module and (module, target) not in SHARED:
+                errors.append(f"{name} -> {target}: remove this edge from ALLOWED. Only an application may join the two.")
+            elif target in ADAPTERS or target in APPLICATIONS:
+                errors.append(f"{name} -> {target}: remove this edge from ALLOWED. A module knows no adapter and no application.")
+    for name, served in sorted(ADAPTERS.items()):
+        for target in sorted(ALLOWED[name] - served - {"psys-storage"} - CONTRACTS):
+            errors.append(f"{name} -> {target}: remove this edge from ALLOWED. An adapter joins one module to storage.")
+    rank = {name: place for place, group in enumerate(KERNEL_ORDER) for name in group}
+    for name in sorted(rank):
+        for target in sorted(ALLOWED[name] | DEV_ONLY.get(name, set())):
+            if rank.get(target, 0) > rank[name]:
+                errors.append(f"{name} -> {target}: remove this edge from ALLOWED. "
+                              "The kernel is used one way: permission, Icarus, kit.")
+    for name in sorted(WITHOUT_ENGINES):
+        for target in sorted(ALLOWED[name] & (SEPARATE.keys() - KERNEL)):
+            errors.append(f"{name} -> {target}: remove this edge from ALLOWED. A product brings its own engines.")
+    return errors
+
+
 def check_repo(root: Path) -> list[str]:
     root = root.resolve()
     workspace = packages(root)
     members = {pkg["name"]: pkg for pkg in workspace}
     paths = {name: Path(pkg["manifest_path"]).parent.resolve() for name, pkg in members.items()}
     errors = core_dependencies(root, workspace)
-    for name in sorted(SEPARATE):
-        for target in sorted(ALLOWED[name] & SEPARATE):
-            errors.append(f"{name} -> {target}: remove this edge from ALLOWED. Only an application may join the two.")
-    for name in sorted(WITHOUT_ENGINES):
-        for target in sorted(ALLOWED[name] & (SEPARATE - KERNEL)):
-            errors.append(f"{name} -> {target}: remove this edge from ALLOWED. A product brings its own engines.")
+    errors += check_list()
     for name in sorted(members.keys() - ALLOWED.keys()):
         errors.append(f"{name}: list this crate in ALLOWED with the workspace crates it may use.")
     for name, allowed in ALLOWED.items():
@@ -157,6 +214,8 @@ def check_repo(root: Path) -> list[str]:
             path = dep.get("path")
             if path and Path(path).resolve() == paths.get(target):
                 if target in allowed:
+                    if target in CORE_SLOT.get(name, ()) and not dep["optional"] and dep["kind"] is None:
+                        errors.append(f"{name} -> {target}: make it optional. A core can leave this part out.")
                     continue
                 if target in DEV_ONLY.get(name, ()) and dep["kind"] == "dev":
                     continue

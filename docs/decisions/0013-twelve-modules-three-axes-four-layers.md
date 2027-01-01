@@ -56,9 +56,9 @@ Work is built in four layers, and each rests on the one before it.
 
 What `0.0.1-alpha.1` published under the old ones is not yanked.
 
-`psyche-system` offers every module in one dependency.
+`psyche-system` offers every module in one dependency. Without a feature it is the Core Slot and Icarus, and each other part is turned on by name.
 
-- **Its features are named by role,** which is the package name without `psys-`: `channel`, `ingest`, `capture`, `surface-browser`, `git-sync`, `pack-coding`. A new brand name never breaks a product's manifest.
+- **Its features are named by role,** which is the package name without `psys-`: `channel`, `ingest`, `capture`, `surface-browser`, `git-sync`, `pack-coding`. A PostgreSQL adapter is a feature like any other, and `pg` turns on all of them. A new brand name never breaks a product's manifest.
 - **Its paths are named by module:** `psyche_system::daedalus`, `::lachesis`, `::atropos`, `::clotho`, `::mnemosyne`, `::themis`, `::rhea` and `::phoebe`. A module with two halves has both below it: `::tethys::channel` and `::tethys::ingest`, `::theia::surface` and `::theia::capture`. `connector_runner` and `session_journal` stand at the top.
 - The aliases that `0.0.1-alpha.1` published stay until `0.1.0` and are then removed. `pieria` and `moirai` are never used again for something else. Like `gaia`, they group modules in documents only.
 
@@ -215,6 +215,6 @@ Phoebe places a job by the labels it `needs`. `NewJob.node` may name one compute
 
 Five older records change in part. Each one says where.
 
-Today the packages are those of the [module map](../development/modules.md). The two renames are done. Of the new packages above, `psys-harness`, `psys-surface`, `psys-surface-browser`, `psys-capture`, `psys-capture-pg`, `psys-git-sync`, `psys-fleet-pg`, `psys-corpus`, `psys-corpus-pg`, `psys-channel`, `psys-channel-telegram`, `psys-channel-mail`, `psys-pack-coding` and `psys-pack-general` exist, and Themis holds no method without them. The work of the others is in `psys-method`, `psys-storage` and `psys-backend` or still to be written. Until the code moves, its modules and settings use the old names. The pictures in the README show v1.2.
+Today the packages are those of the [module map](../development/modules.md). The two renames are done. Of the new packages above, `psys-harness`, `psys-surface`, `psys-surface-browser`, `psys-capture`, `psys-capture-pg`, `psys-git-sync`, `psys-fleet-pg`, `psys-session-journal-pg`, `psys-corpus`, `psys-corpus-pg`, `psys-channel`, `psys-channel-telegram`, `psys-channel-mail`, `psys-ingest`, `psys-ingest-pg`, `psys-connector-runner`, `psys-pack-coding` and `psys-pack-general` exist, and Themis holds no method without a pack. `psys-surface-desktop` is still to be written. Until the code moves, its modules and settings use the old names. The pictures in the README show v1.2.
 
 A later change must not let a group name become a package, must not let Daedalus or Themis close a goal, must not put a model's judgment into Gaia, must not join two entries of the directory without the owner, must not give originals an expiry date, must not sync research documents both ways, and must not let a restore repeat a delivery.

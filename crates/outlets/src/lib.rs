@@ -16,6 +16,8 @@ pub mod budget;
 pub mod canon;
 #[cfg(feature = "requests")]
 pub mod capability;
+#[cfg(feature = "catalog")]
+pub mod catalog;
 pub mod commit;
 #[cfg(feature = "projections")]
 pub mod conduct;

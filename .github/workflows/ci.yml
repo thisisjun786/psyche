@@ -172,23 +172,67 @@ jobs:
         run: cargo deny check
       - name: Lint workspace
         if: matrix.shard == strategy.job-total
-        run: cargo clippy --locked --workspace --all-targets --features psys-mind-cli/test-embed,psyche-system/pack-coding,psyche-system/pack-general -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --features psys-mind-cli/test-embed,psyche-system/full -- -D warnings
       - name: Test workspace
         if: github.event_name != 'pull_request'
-        run: cargo nextest run --locked --workspace --features psys-mind-cli/test-embed,psyche-system/pack-coding,psyche-system/pack-general
+        run: cargo nextest run --locked --workspace --features psys-mind-cli/test-embed,psyche-system/full
       - name: Test workspace partition
         if: github.event_name == 'pull_request'
         env:
           PARTITION: hash:${{ matrix.shard }}/${{ strategy.job-total }}
         run: >-
-          cargo nextest run --locked --workspace --features psys-mind-cli/test-embed,psyche-system/pack-coding,psyche-system/pack-general
+          cargo nextest run --locked --workspace --features psys-mind-cli/test-embed,psyche-system/full
           --partition "$PARTITION" --no-tests fail
       - name: Test workspace doctests
         if: matrix.shard == 1
-        run: cargo test --locked --workspace --doc
+        run: cargo test --locked --workspace --doc --features psyche-system/full
       - name: Run a second core without Psyche Core on disk
         if: matrix.shard == 1
         run: python3 scripts/ci/check_ported_notices.py --test-second-core
+
+  # The workspace builds every feature at once. Here Cargo resolves each assembly alone.
+  rust-umbrella:
+    name: Rust umbrella
+    needs: [changes]
+    if: (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust') && needs.changes.outputs.rust_workspace == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      RUSTFLAGS: "-C linker=clang -C link-arg=-fuse-ld=mold"
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          ref: ${{ inputs.target || github.sha }}
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold clang
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: umbrella
+          save-if: ${{ github.event_name == 'push' }}
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+        with:
+          tool: nextest
+      - name: Link only what a feature asks for
+        run: python3 scripts/ci/check_umbrella.py
+      - name: Lint the parts without their options
+        run: |
+          for package in psys-backend psys-kit psys-second-core psyche-system; do
+            cargo clippy --locked -p "$package" --no-default-features --all-targets -- -D warnings
+          done
+      - name: Boot and run a core without optional parts
+        run: |
+          cargo nextest run --locked -p psyche-system --no-default-features
+          cargo nextest run --locked -p psys-second-core --no-default-features
+      - name: Test the kit and the backend without their options
+        run: |
+          cargo nextest run --locked -p psys-kit --no-default-features
+          cargo nextest run --locked -p psys-backend --no-default-features
+      - name: Build each assembly and the rest without each module
+        run: python3 scripts/ci/check_umbrella.py --build
 
   rust-kits-icarus:
     name: Rust kits (icarus)
@@ -279,7 +323,7 @@ jobs:
 
   rust:
     name: Rust
-    needs: [changes, rust-workspace, rust-kits-icarus, rust-kits-storage]
+    needs: [changes, rust-workspace, rust-umbrella, rust-kits-icarus, rust-kits-storage]
     if: "!cancelled() && (github.event_name != 'workflow_dispatch' || inputs.only == 'all' || inputs.only == 'rust')"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -291,6 +335,7 @@ jobs:
           RUN_ICARUS_KITS: ${{ needs.changes.outputs.rust_kits_icarus }}
           RUN_STORAGE_KITS: ${{ needs.changes.outputs.rust_kits_storage }}
           WORKSPACE_RESULT: ${{ needs.rust-workspace.result }}
+          UMBRELLA_RESULT: ${{ needs.rust-umbrella.result }}
           ICARUS_KITS_RESULT: ${{ needs.rust-kits-icarus.result }}
           STORAGE_KITS_RESULT: ${{ needs.rust-kits-storage.result }}
         run: |
@@ -304,6 +349,10 @@ jobs:
           fi
           if [[ "$RUN_WORKSPACE" == "true" && "$WORKSPACE_RESULT" != "success" ]]; then
             echo "Rust workspace=$WORKSPACE_RESULT" >&2
+            exit 1
+          fi
+          if [[ "$RUN_WORKSPACE" == "true" && "$UMBRELLA_RESULT" != "success" ]]; then
+            echo "Rust umbrella=$UMBRELLA_RESULT" >&2
             exit 1
           fi
           if [[ "$RUN_ICARUS_KITS" == "true" && "$ICARUS_KITS_RESULT" != "success" ]]; then

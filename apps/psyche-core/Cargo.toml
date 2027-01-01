@@ -51,10 +51,10 @@ psys-method.workspace = true
 psys-pack-coding.workspace = true
 psys-pack-general.workspace = true
 psys-fleet = { workspace = true, features = ["full"] }
-psys-backend.workspace = true
+psys-backend = { workspace = true, features = ["channel"] }
 psys-git-sync.workspace = true
 psys-channel-telegram.workspace = true
-psys-kit.workspace = true
+psys-kit = { workspace = true, features = ["tools"] }
 psys-harness.workspace = true
 psys-model.workspace = true
 psys-model-relay.workspace = true

@@ -528,31 +528,37 @@ impl Ledger {
         let file = LedgerFile(file);
         let floor = *self.floor.lock().map_err(|_| Error::Ledger)?;
         let read = self.read.lock().map_err(|_| Error::Ledger)?.take();
-        let state = match read {
-            Some((stamp, state)) if state.head == floor && stamp == Stamp::of(&file.0)? => state,
+        let (state, cut) = match read {
+            Some((stamp, state)) if state.head == floor && stamp == Stamp::of(&file.0)? => {
+                (state, None)
+            }
             _ => self.load(&file.0, floor)?,
         };
         let (head, previous) = (state.head, state.previous);
         let witness = self.file.with_extension("head");
         let read_head = |path: &Path| std::fs::read(path).map_err(|_| Error::Ledger);
         let seen = read_head(&witness)?;
-        if let Some(path) = &self.checkpoint {
-            // A crash can leave either witness one append behind. Advance
-            // only from the immediate parent of a fully validated log entry.
-            // Never repair a missing head, a fork, or a rollback of the log.
-            let retained = read_head(path)?;
-            if seen != head.0 || retained != head.0 {
-                if retained != previous.0 || (seen != previous.0 && seen != head.0) {
-                    return Err(Error::Ledger);
-                }
-                file.0.sync_all()?;
-                if seen != head.0 {
-                    publish(&witness, head)?;
-                }
-                publish(path, head)?;
-            }
-        } else if seen != head.0 {
+        let retained = self.checkpoint.as_deref().map(read_head).transpose()?;
+        // A crash can leave either witness one append behind. Advance
+        // only from the immediate parent of a fully validated log entry.
+        // Never repair a missing head, a fork, or a rollback of the log.
+        // The checkpoint is written last, so it is never ahead of the witness.
+        let oldest = retained.as_ref().unwrap_or(&seen);
+        let behind = *oldest != head.0;
+        if (behind && *oldest != previous.0) || (seen != head.0 && seen != *oldest) {
             return Err(Error::Ledger);
+        }
+        if let Some(whole) = cut {
+            file.0.set_len(whole)?;
+        }
+        if cut.is_some() || behind {
+            file.0.sync_all()?;
+        }
+        if seen != head.0 {
+            publish(&witness, head)?;
+        }
+        if let Some(path) = self.checkpoint.as_deref().filter(|_| behind) {
+            publish(path, head)?;
         }
         *self.floor.lock().map_err(|_| Error::Ledger)? = head;
         Ok(Locked {
@@ -567,7 +573,8 @@ impl Ledger {
     }
 
     /// Read and verify the whole log, which has to contain the event `floor`.
-    fn load(&self, file: &File, floor: Sha256) -> Result<State> {
+    /// Also tells where the log ends if an unfinished line follows it.
+    fn load(&self, file: &File, floor: Sha256) -> Result<(State, Option<u64>)> {
         let mut input = BufReader::new(file);
         let mut line = String::new();
         input.read_line(&mut line)?;
@@ -576,15 +583,21 @@ impl Ledger {
         }
         let mut state = State::new(digest(line.as_bytes()));
         let mut matched = state.head == floor;
+        let mut whole = line.len() as u64;
+        let mut cut = None;
         loop {
             line.clear();
             if input.read_line(&mut line)? == 0 {
                 break;
             }
-            let (hash, event) = line
-                .strip_suffix('\n')
-                .and_then(|s| s.split_once('\t'))
-                .ok_or(Error::Ledger)?;
+            let Some(text) = line.strip_suffix('\n') else {
+                // A crash or a full disk cut this append short, so nobody acted on it.
+                // Had it been confirmed, the heads would be ahead of the log.
+                cut = Some(whole);
+                break;
+            };
+            whole += line.len() as u64;
+            let (hash, event) = text.split_once('\t').ok_or(Error::Ledger)?;
             state.apply(event)?;
             if hash != state.head.to_string() {
                 return Err(Error::Ledger);
@@ -594,7 +607,7 @@ impl Ledger {
         if !matched {
             return Err(Error::Ledger);
         }
-        Ok(state)
+        Ok((state, cut))
     }
 
     /// Bind once, before taking a snapshot. The lock serializes first enrollment

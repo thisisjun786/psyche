@@ -27,6 +27,8 @@ enum Step {
     Reopen,
     /// Another byte somewhere, the last event cut off, or the first line twice.
     Damage(u8, prop::sample::Index),
+    /// Another program stopped somewhere in its next event.
+    Crash(prop::sample::Index),
 }
 
 fn stage() -> impl Strategy<Value = Stage> {
@@ -49,6 +51,7 @@ fn step() -> impl Strategy<Value = Step> {
         1 => (0..SEATS.len(), ".{0,4}").prop_map(|(seat, kinds)| Step::Exclude(seat, kinds)),
         1 => Just(Step::Reopen),
         1 => (0u8..3, any::<prop::sample::Index>()).prop_map(|(how, at)| Step::Damage(how, at)),
+        1 => any::<prop::sample::Index>().prop_map(Step::Crash),
     ]
 }
 
@@ -148,6 +151,16 @@ proptest! {
                     prop_assert_eq!(fs::read(&file).unwrap(), bad);
                     fs::write(&file, good.0).unwrap();
                     fs::write(&witness, good.1).unwrap();
+                }
+                Step::Crash(at) => {
+                    let good = fs::read(&file).unwrap();
+                    let line = good.split_inclusive(|b| *b == b'\n').next_back().unwrap();
+                    let mut cut = good.clone();
+                    cut.extend_from_slice(&line[..=at.index(line.len() - 1)]);
+                    fs::write(&file, cut).unwrap();
+                    // Whoever comes first drops it, and nobody remembers it.
+                    log.checkpoint().unwrap();
+                    prop_assert_eq!(fs::read(&file).unwrap(), good);
                 }
             }
             // An arrival stays, whatever comes after it.

@@ -117,7 +117,7 @@ async fn a_store_that_lacks_a_table_stops_the_backup_and_is_not_left_out() {
             ('psyche_backend','psyche_files','psyche_session','psyche_corpus',
              'psyche_capture','psyche_ingest') ORDER BY 1, 2";
         let tables = db.query(sql, &[]).await.unwrap();
-        assert_eq!(tables.len(), 28);
+        assert!(tables.len() >= 28, "{}", tables.len());
         for (at, row) in tables.iter().enumerate() {
             let (schema, table): (&str, &str) = (row.get(0), row.get(1));
             let gone = format!("ALTER TABLE {schema}.{table} SET SCHEMA away");

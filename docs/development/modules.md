@@ -60,7 +60,7 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | Applications | `psys`, `psys-second-core`, `psys-mind-cli` | Everything they assemble |
 | Umbrella | `psyche-system` | Contracts, the assembly kit, `psys-fleet`, `psys-fleet-pg`, `psys-surface`, `psys-git-sync`, the runtime, the harness, `psys-session-journal-pg`, `psys-ledger-pg`, every engine and, as features, the packs. It only re-exports them, and no other package uses it |
 
-[The layer check](ci.md#the-crates) lists the exact edges of every package. Inside the kernel, use goes one way: `permission → Icarus → kit`, so each part may be used only by those to its right.
+[`contracts/module-graph.json`](../../contracts/module-graph.json) lists the exact edges of every package, and [the layer check](ci.md#the-crates) enforces them. Inside the kernel, use goes one way: `permission → Icarus → kit`, so each part may be used only by those to its right.
 
 ## What always holds
 

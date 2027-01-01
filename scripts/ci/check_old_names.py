@@ -286,6 +286,7 @@ GUIDES = {
     "crates/method/README.md": ("Themis",),
     "crates/mock-gateway/README.md": ("Rhea",),
     "crates/surface/README.md": ("Theia",),
+    "crates/surface-browser/README.md": ("Theia",),
     "crates/fleet/README.md": ("Phoebe",),
     "crates/backend/README.md": ("Tethys",),
     "crates/contract/README.md": ("Core Slot",),

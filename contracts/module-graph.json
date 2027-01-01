@@ -87,6 +87,15 @@
         "storage-engine"
       ]
     },
+    "surface": {
+      "path": "crates/surface",
+      "additional_paths": [
+        "crates/surface-browser"
+      ],
+      "allowed_dependencies": [
+        "contracts"
+      ]
+    },
     "git-sync": {
       "path": "crates/git-sync",
       "allowed_dependencies": []
@@ -187,6 +196,7 @@
         "postgres-seat",
         "fleet",
         "fleet-postgres",
+        "surface",
         "git-sync"
       ]
     },

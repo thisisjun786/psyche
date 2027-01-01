@@ -3,13 +3,13 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 73 items — 대담 필요 0 · 겉핥기 0 · 구현 중 19 · 구현 전 3 · 검증됨 51
+- **Totals:** 73 items — 대담 필요 0 · 겉핥기 0 · 구현 중 20 · 구현 전 2 · 검증됨 51
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 0 | 7 | 2 | 21 | 30 |
+| P0 | 0 | 8 | 1 | 21 | 30 |
 | P1 | 0 | 10 | 0 | 30 | 40 |
 | P2 | 0 | 2 | 1 | 0 | 3 |
 
@@ -90,7 +90,7 @@
 | `pieria/behavior-adaptation` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 정정 학습 · 적용 범위와 담당 인격·실행 워커 분리 | 정산표 양식을 한 번 고치면 그 표만 바뀐다. 다른 정산에서도 같은 수정이 반복되면 승인을 받아 다음 정산에 적용한다. 워커에게는 사적인 대화를 넘기지 않는다. |
 | `pieria/public-persona-benchmark` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | 공개 대화·페르소나·먼저 말 걸기 벤치로 라케시스 평가 | 사용자가 몇 턴 전에 에이전트를 바로잡았다. 라케시스를 켜면 페르소나를 유지하고 정정을 따르며, 도움이 될 때만 먼저 말한다. |
 | `pieria/irreplaceable-role` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 라케시스만의 대체 불가능한 역할 재정의 | 같은 정정을 몇 번 받으면 승인된 습관으로 익히고, 약속이나 마감이 있을 때만 먼저 말을 건다. 확신이 없으면 조용히 있는다. |
-| `pieria/persona-affect-and-voice` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 인격·기분·친밀도와 단일 표현 창구 | 다툰 다음 날에는 말투가 조금 서먹하지만 맡긴 보고서는 같은 품질로 제때 온다. 코딩 에이전트도 자기 선호와 동료와의 친숙함을 가질 수 있다. |
+| `pieria/persona-affect-and-voice` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 인격·기분·친밀도와 단일 표현 창구 | 다툰 다음 날에는 말투가 조금 서먹하지만 맡긴 보고서는 같은 품질로 제때 온다. 코딩 에이전트도 자기 선호와 동료와의 친숙함을 가질 수 있다. |
 
 ### 아트로포스 (Atropos (Moirai · Cognition)) — `module`
 

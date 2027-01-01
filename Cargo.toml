@@ -2,6 +2,8 @@
 members = [
     "crates/storage",
     "crates/seat-pg",
+    "crates/corpus",
+    "crates/corpus-pg",
     "crates/cognition",
     "crates/embed",
     "crates/mind-cli",
@@ -91,6 +93,8 @@ psys-capture = { path = "crates/capture", version = "=0.0.1-alpha.1" }
 psys-world = { path = "crates/world", version = "=0.0.1-alpha.1" }
 psys-storage = { path = "crates/storage", version = "=0.0.1-alpha.1" }
 psys-ledger-pg = { path = "crates/seat-pg", version = "=0.0.1-alpha.1" }
+psys-corpus = { path = "crates/corpus", version = "=0.0.1-alpha.1" }
+psys-corpus-pg = { path = "crates/corpus-pg", version = "=0.0.1-alpha.1" }
 psys-method = { path = "crates/method", version = "=0.0.1-alpha.1" }
 psys-pack-coding = { path = "crates/packs/psys-pack-coding", version = "=0.0.1-alpha.1" }
 psys-pack-general = { path = "crates/packs/psys-pack-general", version = "=0.0.1-alpha.1" }

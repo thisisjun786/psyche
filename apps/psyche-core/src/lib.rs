@@ -15,6 +15,7 @@ pub mod config;
 mod connections;
 mod contexts;
 pub mod controller;
+pub mod corpus;
 pub mod database;
 mod debug;
 mod declared;

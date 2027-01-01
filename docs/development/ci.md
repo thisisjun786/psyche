@@ -124,19 +124,21 @@ target-specific dependencies. The showroom can depend on the engines it assemble
 | `psys-surface-browser` | `psys-outlets`, `psys-surface` |
 | `psys-loop`, `psys-outlets` | `psys-types` |
 | `psys-pack-coding`, `psys-pack-general` | `psys-method` |
-| `psys-permission`, `psys-model`, `psys-behavior`, `psys-cognition`, `psys-world`, `psys-capture`, `psys-harness`, `psys-method` | `psys-types`, `psys-outlets` |
+| `psys-permission`, `psys-model`, `psys-behavior`, `psys-cognition`, `psys-world`, `psys-harness`, `psys-method`, `psys-corpus` | `psys-types`, `psys-outlets` |
 | `psys-session-journal` | Also `psys-permission`, `psys-masking` |
 | `psys-runtime` | The contracts, `psys-loop`, `psys-permission`, `psys-session-journal` |
 | `psys-tools` | The contracts, `psys-contract` and `psys-session-journal` |
 | `psys-ledger-pg` | The contracts, `psys-storage`. Its tests also use `psys-backend` |
 | `psys-fleet-pg` | `psys-fleet` and `psys-storage` |
+| `psys-corpus-pg` | The contracts, `psys-corpus` and `psys-storage` |
 | `psys-session-journal-pg` | The contracts, `psys-session-journal` and `psys-storage`. Its tests also use `psys-permission` |
 | `psys-embed` | `psys-outlets` |
 | `psys-connector-runner` | None |
 | `psys-ingest` | `psys-connector-runner` |
+| `psys-capture` | `psys-types`, `psys-outlets`, `psys-connector-runner` |
 | `psys-ingest-pg` | `psys-ingest`, `psys-storage`. Its tests also use `psys-connector-runner` |
 | `psys-recall-pg` | `psys-outlets`, `psys-cognition` and `psys-storage` |
-| `psys-capture-pg` | The contracts, `psys-capture` and `psys-storage` |
+| `psys-capture-pg` | The contracts, `psys-capture` and `psys-storage`. Its tests also use `psys-connector-runner` |
 | `psys-model-relay` | The contracts and `psys-model` |
 | `psys-kit` | The contracts, `psys-contract`, `psys-permission`, `psys-session-journal`, `psys-runtime` and `psys-tools`. Its tests also use `psys-world` |
 | `psys-channel` | `psys-outlets` |

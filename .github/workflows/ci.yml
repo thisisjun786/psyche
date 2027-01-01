@@ -410,6 +410,12 @@ jobs:
         env:
           PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
         run: cargo test --locked -p psys --test safety -- --include-ignored
+      - name: Collect for training, export and survive a store that hangs
+        env:
+          PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
+        run: |
+          cargo test --locked -p psys-corpus-pg --test corpus -- --ignored
+          cargo test --locked -p psys --test corpus -- --ignored
       - name: Check sparse pages, withdrawal plans and competing writers
         run: cargo test --locked -p psys-ledger-pg --test measure -- --ignored --nocapture --test-threads=1
       - name: Keep, restore and separate the messages that were read in

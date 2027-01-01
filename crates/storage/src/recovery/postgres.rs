@@ -168,6 +168,72 @@ impl Table {
     }
 }
 
+/// Every table, and standalone sequence, in the schemas named or in all the others.
+/// COPY reads descendants with the parent. Registering both would duplicate their
+/// rows and invalidate the only fallback, so these are not plain.
+async fn tables(
+    db: &Transaction<'_>,
+    schemas: &[&str],
+    within: bool,
+) -> Result<Vec<(String, bool)>> {
+    let sql = "SELECT n.nspname||'.'||c.relname,
+             c.relkind='r' AND NOT EXISTS (
+                SELECT FROM pg_catalog.pg_inherits i
+                WHERE i.inhrelid=c.oid OR i.inhparent=c.oid)
+         FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+         WHERE (c.relkind IN ('r','p','f') OR (c.relkind='S' AND NOT EXISTS (
+             SELECT FROM pg_catalog.pg_depend d WHERE d.classid='pg_class'::regclass
+             AND d.objid=c.oid AND d.refclassid='pg_class'::regclass
+             AND d.refobjsubid>0 AND d.deptype IN ('a','i'))))
+         AND n.nspname !~ '^pg_'
+         AND n.nspname NOT IN ('information_schema', 'psyche_fleet')
+         AND (n.nspname = ANY($1::text[])) = $2
+         ORDER BY 1";
+    let rows = db.query(sql, &[&schemas, &within]).await?;
+    let each = |row: &tokio_postgres::Row| Ok((row.try_get(0)?, row.try_get(1)?));
+    rows.iter().map(each).collect()
+}
+
+fn odd(name: &str) -> Error {
+    Error::Mismatch(format!(
+        "partitioned, inherited or foreign table or standalone sequence {name}"
+    ))
+}
+
+/// A later version can keep something in these stores that this one would leave out
+/// of a backup. So every table there, and every version, has to be a known one.
+pub(super) async fn check_known(db: &Transaction<'_>) -> Result<()> {
+    for store in super::known() {
+        let schema = store.schema;
+        let found = tables(db, &[schema], true).await?;
+        for (name, plain) in &found {
+            if !store.tables.contains(&name.as_str()) {
+                return Err(Error::Mismatch(format!("unregistered table {name}")));
+            }
+            if !plain {
+                return Err(odd(name));
+            }
+        }
+        let history = format!("{schema}.migrations");
+        if !found.iter().any(|(name, _)| *name == history) {
+            continue;
+        }
+        let newest: i32 = db
+            .query_one(
+                &*format!("SELECT coalesce(max(version),0) FROM {history}"),
+                &[],
+            )
+            .await?
+            .try_get(0)?;
+        if usize::try_from(newest).is_ok_and(|newest| newest > store.versions) {
+            return Err(Error::Mismatch(format!(
+                "{schema} is newer than this version"
+            )));
+        }
+    }
+    Ok(())
+}
+
 struct Survivors {
     rows: Sha256,
     sequences: Vec<(i64, bool)>,
@@ -200,42 +266,17 @@ impl Plan {
         ]);
         // Every engine can rebuild its projection from the seat and the journal.
         // A restored lease would hand out fencing numbers for a second time, so
-        // the hub starts empty and its machines join again. `registered` adds the
-        // tables of the backend parts and of large files itself when they hold anything.
-        for row in db
-            .query(
-                "SELECT n.nspname||'.'||c.relname,
-                 c.relkind='r' AND NOT EXISTS (
-                    SELECT FROM pg_catalog.pg_inherits i
-                    WHERE i.inhrelid=c.oid OR i.inhparent=c.oid)
-             FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-             WHERE (c.relkind IN ('r','p','f') OR (c.relkind='S' AND NOT EXISTS (
-                 SELECT FROM pg_catalog.pg_depend d WHERE d.classid='pg_class'::regclass
-                 AND d.objid=c.oid AND d.refclassid='pg_class'::regclass
-                 AND d.refobjsubid>0 AND d.deptype IN ('a','i'))))
-             AND n.nspname !~ '^pg_'
-             AND n.nspname NOT IN ('information_schema', 'psyche_fleet', 'psyche_backend', 'psyche_files')
-             AND n.nspname <> ALL($1::text[])",
-                &[&crate::schema::derived()],
-            )
-            .await?
-        {
-            let name: &str = row.try_get(0)?;
-            // COPY reads descendants with the parent. Registering both
-            // would duplicate their rows and invalidate the only fallback.
-            if !row.try_get::<_, bool>(1)? {
-                return Err(Error::Mismatch(format!(
-                    "partitioned, inherited or foreign table or standalone sequence {name}"
-                )));
+        // the hub starts empty and its machines join again. `check_known` looks at the
+        // stores that `registered` adds itself when they hold anything.
+        check_known(db).await?;
+        let stores = super::known().into_iter().map(|store| store.schema);
+        let elsewhere: Vec<_> = crate::schema::derived().into_iter().chain(stores).collect();
+        for (name, plain) in tables(db, &elsewhere, false).await? {
+            let name = name.as_str();
+            if !plain {
+                return Err(odd(name));
             }
-            // `registered` adds these itself when they hold anything.
-            let known = |store: &super::Optional| {
-                store.tables.contains(&name) || store.local.contains(&name)
-            };
-            if super::OPTIONAL.iter().any(known) {
-                continue;
-            }
-            // And these, once the Git server was opened.
+            // Only once the Git server was opened.
             let optional = self.forge.is_some() && super::FORGE.contains(&name);
             if !expected.remove(name) && !super::DISPOSABLE.contains(&name) && !optional {
                 return Err(Error::Mismatch(format!("unregistered table {name}")));
@@ -338,6 +379,9 @@ impl Plan {
         self.lock_tables(tx, "ACCESS EXCLUSIVE").await?;
         if manifest.has_any(&super::BACKEND) {
             crate::schema::install_backend(tx).await.map_err(refused)?;
+        }
+        if manifest.has_any(&super::CORPUS) {
+            crate::schema::install_corpus(tx).await.map_err(refused)?;
         }
         if manifest.has_any(&super::CAPTURE) {
             crate::schema::install_capture(tx).await.map_err(refused)?;
@@ -753,10 +797,18 @@ async fn guard_backend(tx: &Transaction<'_>, on: bool) -> Result<()> {
 }
 
 /// Version 2 of the tables brought the links. A database that never opened them
-/// since holds the older ones.
+/// since holds the older ones, whose rows a backup cannot name yet.
 pub(super) async fn has_backend_tables(tx: &Transaction<'_>) -> Result<bool> {
-    let sql = "SELECT to_regclass('psyche_backend.links') IS NOT NULL";
-    Ok(tx.query_one(sql, &[]).await?.get(0))
+    if has_tables(tx, &super::BACKEND[1..]).await? {
+        return Ok(true);
+    }
+    if has_tables(tx, &super::BACKEND).await? && has_rows(tx, &super::BACKEND[..1]).await? {
+        return Err(Error::Mismatch(
+            "psyche_backend is at an earlier version; open its records once to bring them up to date"
+                .into(),
+        ));
+    }
+    Ok(false)
 }
 
 /// An installation that never opened the Git server since an update has the

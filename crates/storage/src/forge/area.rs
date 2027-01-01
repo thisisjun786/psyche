@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a repository is for, and how a change to it becomes the one that counts.
 use super::{
-    Forge, ForgeError, Halt, Scratch, durable, git, history, invalid, name, path, publish, refs,
-    start,
+    Forge, ForgeError, Halt, Scratch, durable, git, invalid, name, path, publish, refs, start,
 };
-use crate::recovery::{Error, ledger::Blocked};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
@@ -21,8 +18,6 @@ type Result<T> = std::result::Result<T, ForgeError>;
 const KEPT: Duration = Duration::from_hours(24);
 /// Git looks into every pack, and each push brings one.
 const PACKS: usize = 50;
-/// Says for which withdrawals a folder has no copies any more.
-const CLEAN: &str = "psyche-clean";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -278,7 +273,8 @@ impl Forge {
         about(&row.ok_or_else(|| missing(repo))?)
     }
 
-    /// Which checks besides the built-in ones have to pass before a merge.
+    /// Which checks besides the built-in ones have to pass before a merge. The name
+    /// `approval` asks for a reviewer who approved the commit. None does by default.
     pub async fn require(&self, db: &Client, repo: &str, checks: &[String]) -> Result<()> {
         self.keep(db, repo, "required", &checks).await
     }
@@ -332,30 +328,7 @@ impl Forge {
     }
 
     /// The repository to read from.
-    pub(super) async fn area(&self, db: &mut Client, repo: &str) -> Result<Area> {
-        let area = self.find(db, repo, false).await?;
-        let blocked = self.withdrawn(db).await?;
-        if blocked.is_empty() {
-            return Ok(area);
-        }
-        let seen = blocked.fingerprint().to_string();
-        let clean = |dir: &Path| fs::read_to_string(dir.join(CLEAN)).is_ok_and(|of| of == seen);
-        if clean(&area.dir) {
-            return Ok(area);
-        }
-        let tx = db.transaction().await?;
-        let area = self.find(&tx, repo, true).await?;
-        if clean(&area.dir) {
-            return Ok(area);
-        }
-        let next = self.reserve()?;
-        let (from, to) = (area.dir.clone(), next.dir.clone());
-        let rewritten = aside(move || Ok(history::clean(&from, &to, &blocked)?)).await?;
-        fs::write(next.dir.join(CLEAN), seen)?;
-        publish(&tx, area.id, next.id, &next.dir, rewritten).await?;
-        self.commit(tx, next, Some(&area)).await?;
-        // A row too many only keeps a large file for longer.
-        let _ = self.settle(db, repo).await;
+    pub(super) async fn area(&self, db: &Client, repo: &str) -> Result<Area> {
         self.find(db, repo, false).await
     }
 
@@ -394,7 +367,7 @@ impl Forge {
         next: Successor,
     ) -> Result<()> {
         self.hold(&area.about.name, &next.dir).await?;
-        publish(&tx, area.id, next.id, &next.dir, BTreeMap::new()).await?;
+        publish(&tx, area.id, next.id, &next.dir).await?;
         let before = tip(&area.dir, &area.about.trunk);
         super::versions::record(&tx, area, before.as_deref(), &next.dir).await?;
         self.commit(tx, next, Some(area)).await
@@ -450,21 +423,6 @@ impl Forge {
             }
         }
         Ok(())
-    }
-
-    /// What the ledger says was withdrawn. An installation without backups has none.
-    async fn withdrawn(&self, db: &Client) -> Result<Blocked> {
-        let Some(log) = &self.log else {
-            return Ok(Blocked::default());
-        };
-        let bound = db.query_opt("SELECT ledger FROM psyche_seat.recovery", &[]);
-        let Some(row) = bound.await? else {
-            return Ok(Blocked::default());
-        };
-        if row.try_get::<_, Uuid>(0)? != log.id() {
-            return Err(Error::Ledger.into());
-        }
-        Ok(std::mem::take(&mut log.capture_lock().await?.blocked))
     }
 
     pub(super) fn scratch(&self) -> Result<Scratch> {

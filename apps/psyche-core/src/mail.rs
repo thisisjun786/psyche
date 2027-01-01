@@ -19,9 +19,9 @@ use std::{
 
 const USAGE: &str = "expected mail check, or mail send TO SUBJECT with the text on standard input, \
     each with an optional --id NAME and --sessions DIR";
-/// The name of the channel in the ledger.
+/// The name in the ledger.
 const CHANNEL: &str = "mail";
-/// A longer text is a file, and this channel sends none.
+/// A longer text is a file, and this command sends none.
 const LIMIT: u64 = 4 * 1024 * 1024;
 
 enum Request {

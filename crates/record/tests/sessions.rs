@@ -85,6 +85,7 @@ fn receipt() -> Receipt {
         cost_usd: None,
         http_status: None,
         retry_after_ms: None,
+        route: None,
     }
 }
 #[path = "support/cases.rs"]
@@ -658,6 +659,104 @@ async fn fork_keeps_affinity_and_cut_positions_without_recovery_data() {
     );
     assert!(child.read().iter().all(|l| !l.0.contains("checkpoint")));
     assert_eq!(db.history(&fork).unwrap(), db.history(&key()).unwrap());
+}
+
+#[tokio::test]
+async fn a_trace_names_the_first_home_of_every_line() {
+    let folder = Folder::new("trace");
+    let db = Sessions::at(&folder.0);
+    let session = start(&db).await;
+    let first = db.trace(&key()).unwrap();
+    assert_eq!(first.inherited, 0);
+    assert_eq!(first.items, session.items().unwrap());
+    let fork = db.fork(&key(), 11, "branch").await.unwrap();
+    let copied = db.trace(&fork).unwrap();
+    assert_eq!(copied.inherited, 11);
+    let (own, other) = (&first.items[1], &copied.items[1]);
+    assert_eq!(copied.source(other, 0), first.source(own, 0));
+    drop(session);
+    // One that was written to just now has no edition that could be trusted.
+    let editions = db.editions(&key().owner).unwrap();
+    assert!(editions.contains(&(key().name, None)));
+    let missing = SessionKey {
+        name: "missing".into(),
+        ..key()
+    };
+    assert!(db.trace(&missing).is_err());
+}
+
+#[tokio::test]
+async fn a_trace_counts_the_parts_of_an_answer_as_the_past_does() {
+    let folder = Folder::new("trace-parts");
+    let db = Sessions::at(&folder.0);
+    drop(start(&db).await);
+    let gate = Gate::new(Box::new(Deny));
+    let mut session = Session::open(key(), RunId(4), &gate, db.resume(&key()).unwrap())
+        .await
+        .unwrap();
+    let opaque = |raw: &str| Block::Opaque {
+        provider: Format::Responses.name().into(),
+        model: "model".into(),
+        raw: Json(raw.into()),
+    };
+    let answer = Answer {
+        blocks: vec![
+            opaque(r#"{"type":"reasoning","encrypted_content":"private"}"#),
+            opaque(
+                r#"{"type":"message","role":"assistant","content":[{"type":"output_text","text":"one"},{"type":"output_text","text":"two"}]}"#,
+            ),
+        ],
+        end: Some(Stop::Done),
+        native_stop: None,
+    };
+    let entry = Entry::Answer {
+        request: 9,
+        attempt: 1,
+        answer,
+    };
+    session.record_at(At(7), entry).await.unwrap();
+    let trace = db.trace(&key()).unwrap();
+    let Entry::Answer { answer, .. } = &trace.items.last().unwrap().event else {
+        panic!("no answer");
+    };
+    assert_eq!(
+        answer.blocks,
+        [Block::Text("one".into()), Block::Text("two".into())]
+    );
+}
+
+#[tokio::test]
+async fn a_trace_ends_before_an_answer_that_waits_to_be_shown() {
+    use psys_session_journal::publication::{DISCARDED, PENDING, RELEASED};
+    let folder = Folder::new("trace-waits");
+    let db = Sessions::at(&folder.0);
+    drop(start(&db).await);
+    let gate = Gate::new(Box::new(Deny));
+    let last = || db.trace(&key()).unwrap().items.pop().unwrap();
+    for (run, decision) in [(4, RELEASED), (5, DISCARDED)] {
+        let before = last();
+        let mut session = Session::open(key(), RunId(run), &gate, db.resume(&key()).unwrap())
+            .await
+            .unwrap();
+        session.note(PENDING).await.unwrap();
+        let answer = Entry::Answer {
+            request: run,
+            attempt: 1,
+            answer: Answer {
+                blocks: vec![Block::Text("words".into())],
+                end: Some(Stop::Done),
+                native_stop: None,
+            },
+        };
+        session.record_at(At(7), answer).await.unwrap();
+        assert_eq!(last(), before);
+        session.note(decision).await.unwrap();
+        let Entry::Answer { answer, .. } = last().event else {
+            panic!("no answer");
+        };
+        let shown = decision == RELEASED;
+        assert_eq!(answer.blocks.len(), usize::from(shown));
+    }
 }
 
 #[tokio::test]

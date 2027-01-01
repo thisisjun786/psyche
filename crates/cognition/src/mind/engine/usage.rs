@@ -195,6 +195,7 @@ mod tests {
             cost_usd: None,
             http_status: None,
             retry_after_ms: None,
+            route: None,
         };
         tally.receipt("a", "think/v1/period/q", &receipt);
         receipt.rejected = false;

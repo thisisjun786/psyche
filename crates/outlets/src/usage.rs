@@ -62,6 +62,7 @@ impl Observations {
             output: self.output,
             model,
             account,
+            route: None,
             failure: None,
         }
     }
@@ -75,6 +76,7 @@ pub fn merge(total: &mut Usage, update: Usage) {
     total.output = update.output.or(total.output);
     total.model = update.model.or_else(|| total.model.take());
     total.account = update.account.or_else(|| total.account.take());
+    total.route = update.route.or_else(|| total.route.take());
     total.failure = update.failure.or(total.failure);
 }
 
@@ -218,6 +220,7 @@ fn finish(
         cost_usd: None,
         http_status: usage.failure.map(|failure| failure.status),
         retry_after_ms: usage.failure.and_then(|failure| failure.retry_after_ms),
+        route: usage.route,
     };
     if !current.rejected {
         current.miss_reason =

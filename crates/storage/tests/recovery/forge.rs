@@ -211,7 +211,7 @@ async fn capture_pins_issues_pulls_git_and_files_and_rejects_mixed_sets() {
 }
 
 #[tokio::test]
-async fn withdrawals_scrub_old_objects_and_stale_worktrees_and_missing_ledger_blocks_exports() {
+async fn a_withdrawal_leaves_open_worktrees_and_every_commit_as_they_are() {
     databases(|mut db, mut target, dir| async move {
         let (forge, log, files, hashes) = setup(&mut db, &target, &dir).await;
         let mut a = forge.checkout(&db, "design", "main", None).await.unwrap();
@@ -220,10 +220,7 @@ async fn withdrawals_scrub_old_objects_and_stale_worktrees_and_missing_ledger_bl
         a.write_from(&db, "note", b"withdrawn words", "one", "message")
             .await
             .unwrap();
-        a.write("copy", b"withdrawn words").unwrap();
-        a.write_from(&db, "quote", b"direct quotation", "one", "message")
-            .await
-            .unwrap();
+        a.write("copy", b"before withdrawn words after").unwrap();
         let old = a.commit().unwrap();
         a.write("note", b"public").unwrap();
         let latest = a.commit().unwrap();
@@ -235,62 +232,40 @@ async fn withdrawals_scrub_old_objects_and_stale_worktrees_and_missing_ledger_bl
         plan.capture(&mut db, &files, &set, log).await.unwrap();
         log.withdraw(&log.id().to_string(), "one", "message")
             .unwrap();
-        assert!(a.read("copy").await.is_err());
-        assert!(a.push(&mut db).await.is_err());
+        // Work that was under way goes on, also on a file that quotes the source.
+        a.write("copy", b"before withdrawn words, edited").unwrap();
+        let edited = a.commit().unwrap();
+        a.push(&mut db).await.unwrap();
+        let read = forge.read(&mut db, "design", "copy", None).await.unwrap();
+        assert_eq!(read.commit, edited);
+
         let review = plan.restore(&mut target, &set, &dest, log).await.unwrap();
+        // The rows of the product still follow the source.
         assert!(!dest.join("files").join(hashes[0].to_string()).exists());
-        assert_eq!(
-            target
-                .query_one("SELECT count(*) FROM app.chat WHERE seat=1", &[])
-                .await
-                .unwrap()
-                .get::<_, i64>(0),
-            0
-        );
         let restored = Forge::new(dest.join("git"), log.clone());
         let mut work = restored
             .checkout(&target, "design", "main", None)
             .await
             .unwrap();
-        assert!(work.read("copy").await.is_err());
-        assert!(work.show(&old, "note").await.is_err());
-        assert!(work.diff(&base, &latest).is_err());
-        assert!(work.revert(&latest).is_err());
+        assert_eq!(work.head().unwrap(), latest);
         assert_eq!(work.show(&base, "kept").await.unwrap(), b"independent");
-        let clean = work.head().unwrap();
-        assert!(!work.diff(&base, &clean).unwrap().contains("withdrawn"));
-        work.revert(&clean).unwrap();
-        assert!(work.read("note").await.is_err());
+        assert_eq!(work.show(&old, "note").await.unwrap(), b"withdrawn words");
+        assert!(work.diff(&old, &latest).unwrap().contains("+public"));
+        work.revert(&latest).unwrap();
+        assert_eq!(work.read("note").await.unwrap(), b"withdrawn words");
         let clone = dir.0.join("clone");
         restored
             .clone_into(&mut target, "design", None, &clone)
             .await
             .unwrap();
-        let history = git(&clone, &["log", "--all", "-p"]);
-        assert!(history.contains("independent"));
-        assert!(!history.contains("withdrawn") && !history.contains("direct quotation"));
-        assert!(
-            !git(
-                &clone,
-                &["cat-file", "--batch-all-objects", "--batch-check"]
-            )
-            .contains(&old)
-        );
+        assert_eq!(git(&clone, &["rev-parse", "HEAD"]).trim(), latest);
         log.confirm(review).unwrap();
-        fs::remove_file(dir.0.join("recovery.head")).unwrap();
-        assert!(work.read("kept").await.is_err());
-        assert!(
-            restored
-                .clone_into(&mut target, "design", None, &dir.0.join("blocked"))
-                .await
-                .is_err()
-        );
     })
     .await;
 }
 
 #[tokio::test]
-async fn cross_repository_provenance_survives_a_restore() {
+async fn a_restore_keeps_quotations_in_every_repository() {
     databases(|mut db, mut target, dir| async move {
         let (forge, log, files, _) = setup(&mut db, &target, &dir).await;
         forge
@@ -356,27 +331,34 @@ async fn cross_repository_provenance_survives_a_restore() {
             .await
             .unwrap();
         assert_eq!(design.read("independent").await.unwrap(), b"data");
+        assert_eq!(design.read("original").await.unwrap(), b"withdrawn words");
         let notes = live.checkout(&target, "notes", "main", None).await.unwrap();
-        assert!(notes.read("excerpt").await.is_err() && notes.read("copy").await.is_err());
-        assert!(notes.read("embedded").await.is_err());
-        assert_eq!(notes.read("public").await.unwrap(), b"preserved");
-        // A document is found at the commit that took the place of the old one.
+        for (path, text) in [
+            ("excerpt", "quotation: withdrawn words"),
+            ("copy", "withdrawn words"),
+            ("embedded", "prior text: withdrawn words and more"),
+            ("public", "preserved"),
+        ] {
+            assert_eq!(notes.read(path).await.unwrap(), text.as_bytes(), "{path}");
+        }
+        // A memory finds its document at the very commit it was made from.
         let versions = live.versions(&mut target, None, 0, 10).await.unwrap();
         let of = |path: &str| versions.iter().find(|v| v.path == path).unwrap();
-        let (public, later) = (of("public"), of("later"));
-        assert_eq!(later.commit, notes.head().unwrap());
-        assert_ne!(public.commit, old);
-        let read = notes.show(&public.commit, "public").await.unwrap();
+        assert_eq!(of("public").commit, old);
+        assert_eq!(of("embedded").commit, old);
+        assert_eq!(of("later").commit, notes.head().unwrap());
+        assert_eq!(of("later").commit, commit);
+        let read = notes.show(&old, "public").await.unwrap();
         assert_eq!(read, b"preserved");
-        assert_eq!(later.blob, version);
+        assert_eq!(of("later").blob, version);
     })
     .await;
 }
 
 #[tokio::test]
-async fn revert_cannot_synthesize_an_unlinked_copy_or_leave_conflicts() {
+async fn a_revert_that_cannot_restore_whole_files_changes_nothing() {
     databases(|mut db, target, dir| async move {
-        let (forge, log, _, _) = setup(&mut db, &target, &dir).await;
+        let (forge, _, _, _) = setup(&mut db, &target, &dir).await;
         let mut work = forge.checkout(&db, "design", "main", None).await.unwrap();
         let mut commits = Vec::new();
         for (first, last) in [("A", "A"), ("A", "B"), ("C", "B")] {
@@ -392,65 +374,62 @@ async fn revert_cannot_synthesize_an_unlinked_copy_or_leave_conflicts() {
         assert!(work.revert(&commits[1]).is_err());
         assert_eq!(work.read("note").await.unwrap(), before);
         assert!(work.commit().is_err());
-        work.push(&mut db).await.unwrap();
-        let log = &log;
-        log.withdraw(&log.id().to_string(), "one", "message")
-            .unwrap();
-        let clean = forge.checkout(&db, "design", "main", None).await.unwrap();
-        assert!(clean.read("note").await.is_err());
-        assert!(clean.write("copy", &before).is_err());
     })
     .await;
 }
 
 #[tokio::test]
-async fn a_server_between_two_withdrawals_serves_only_what_is_left() {
+async fn forgetting_a_source_keeps_old_addresses_and_a_deletion_takes_one_file() {
     databases(|mut db, mut target, dir| async move {
         let (forge, log, files, _) = setup(&mut db, &target, &dir).await;
-        let log = &log;
+        let (log, jo) = (&log, Caller::owner("jo"));
         let mut work = forge.checkout(&db, "design", "main", None).await.unwrap();
         work.write_from(&db, "first", b"first private", "one", "message")
             .await
             .unwrap();
-        work.write_from(&db, "second", b"second private", "two", "message")
-            .await
-            .unwrap();
         work.write("keep", b"kept").unwrap();
         let old = work.commit().unwrap();
+        work.write("keep", b"kept and edited").unwrap();
+        let latest = work.commit().unwrap();
         work.push(&mut db).await.unwrap();
+        let folder = forge.folder(&mut db, "design").await.unwrap();
         log.withdraw(&log.id().to_string(), "one", "message")
             .unwrap();
-        let reviewed = forge
-            .checkout(&db, "design", "main", None)
-            .await
-            .unwrap()
-            .head()
-            .unwrap();
-        let served = forge.read(&mut db, "design", "second", None).await;
-        assert_eq!(served.unwrap().commit, reviewed);
-        assert!(forge.read(&mut db, "design", "first", None).await.is_err());
-        assert!(
-            forge
-                .read(&mut db, "design", "keep", Some(&old))
-                .await
-                .is_err()
+        // Nothing is rewritten: the same folder, commits and words.
+        assert_eq!(forge.folder(&mut db, "design").await.unwrap(), folder);
+        let now = forge.read(&mut db, "design", "keep", None).await.unwrap();
+        assert_eq!(
+            (now.bytes.as_slice(), &now.commit),
+            (&b"kept and edited"[..], &latest)
         );
-        let clean = forge.folder(&mut db, "design").await.unwrap();
-        assert_eq!(forge.folder(&mut db, "design").await.unwrap(), clean);
+        let before = forge.read(&mut db, "design", "keep", Some(&old)).await;
+        assert_eq!(before.unwrap().bytes, b"kept");
+        let first = forge.read(&mut db, "design", "first", None).await.unwrap();
+        assert_eq!(first.bytes, b"first private");
+
+        // Someone asks for that one file to go.
+        let version = Some(first.version.as_str());
+        let (_, gone) = forge
+            .write(&mut db, &jo, "design", None, "first", None, version, None)
+            .await
+            .unwrap();
         let plan = plan().with_forge(&forge);
-        let set = dir.0.join("set");
-        let dest = dir.0.join("restored");
+        let (set, dest) = (dir.0.join("set"), dir.0.join("restored"));
         plan.capture(&mut db, &files, &set, log).await.unwrap();
         log.withdraw(&log.id().to_string(), "two", "message")
             .unwrap();
         plan.restore(&mut target, &set, &dest, log).await.unwrap();
         let live = Forge::new(dest.join("git"), log.clone());
-        let clean = live
-            .checkout(&target, "design", "main", None)
-            .await
-            .unwrap();
-        assert_ne!(clean.head().unwrap(), reviewed);
-        assert!(clean.read("first").await.is_err() && clean.read("second").await.is_err());
+        for (forge, db) in [(&forge, &mut db), (&live, &mut target)] {
+            assert!(forge.read(db, "design", "first", None).await.is_err());
+            let now = forge.read(db, "design", "keep", None).await.unwrap();
+            assert_eq!(
+                (now.bytes.as_slice(), &now.commit),
+                (&b"kept and edited"[..], &gone)
+            );
+            let before = forge.read(db, "design", "keep", Some(&old)).await;
+            assert_eq!(before.unwrap().bytes, b"kept");
+        }
     })
     .await;
 }

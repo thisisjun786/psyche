@@ -35,6 +35,7 @@ fn preview_is_separate_from_final_text_and_usage_is_cumulative() {
     assert_eq!(
         a.event(done).unwrap(),
         [Piece::Usage(Usage {
+            route: None,
             input: Some(8),
             cache_read: Some(0),
             cache_write: None,
@@ -197,6 +198,7 @@ fn usage_tracks_account_and_rejects_malformed_counts() {
     assert_eq!(
         a.event(update).unwrap(),
         [Piece::Usage(Usage {
+            route: None,
             input: Some(8),
             cache_read: Some(0),
             cache_write: Some(3),

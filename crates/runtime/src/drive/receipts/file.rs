@@ -20,6 +20,27 @@ pub struct Report {
     pub damaged: usize,
 }
 
+/// How far a reader that follows one owner's attempts has come.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mark {
+    /// Lines up to this number are of no interest.
+    known: u64,
+    line: u64,
+    offset: u64,
+}
+
+impl Mark {
+    /// For a reader that has every line up to this number. The first call counts
+    /// them once.
+    #[must_use]
+    pub fn behind(line: u64) -> Self {
+        Self {
+            known: line,
+            ..Self::default()
+        }
+    }
+}
+
 /// Use the same root as `Sessions::at`. No session key, writer or live
 /// transport is needed to read an owner's measurements.
 pub struct FileReceipts(PathBuf);
@@ -99,6 +120,47 @@ impl FileReceipts {
             }
         }
         Ok(report)
+    }
+
+    /// The next attempts after `mark`, each with the number of its own line. It
+    /// moves `mark` behind them and reads nothing before it again. A damaged line
+    /// has a number too. One that is still being written waits for the next call.
+    ///
+    /// # Errors
+    /// If the file cannot be read.
+    pub fn after(
+        &self,
+        owner: &Owner,
+        mark: &mut Mark,
+        limit: usize,
+    ) -> io::Result<Vec<(u64, Attempt)>> {
+        let mut file = match self.open(owner, false) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e),
+        };
+        if file.metadata()?.len() < mark.offset {
+            // Another file is in its place. Count its lines from the start.
+            (mark.line, mark.offset) = (0, 0);
+        }
+        file.seek(SeekFrom::Start(mark.offset))?;
+        let mut lines = BufReader::new(file);
+        let (mut found, mut text) = (Vec::new(), Vec::new());
+        while found.len() < limit {
+            text.clear();
+            let read = lines.read_until(b'\n', &mut text)?;
+            if text.pop() != Some(b'\n') {
+                break;
+            }
+            mark.line += 1;
+            mark.offset += read as u64;
+            if mark.line > mark.known
+                && let Ok(attempt) = serde_json::from_slice(&text)
+            {
+                found.push((mark.line, attempt));
+            }
+        }
+        Ok(found)
     }
 
     /// The newest attempts, for a view that asks often. It reads at most
@@ -209,4 +271,6 @@ pub(super) struct Stored {
     http_status: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     retry_after_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    route: Option<String>,
 }

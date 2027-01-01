@@ -53,6 +53,10 @@ const TRIAL_WAIT: Duration = Duration::from_secs(30);
 const OUTAGE: u8 = 3;
 const PICTURES: [&str; 3] = ["png", "jpeg", "jpg"];
 
+/// What receipts call the two connections of a dedicated judge.
+const PASS: &str = "omp-pass";
+const DEDICATED: &str = "judgment";
+
 #[derive(Clone)]
 pub struct JudgmentGateway {
     client: Client,
@@ -389,7 +393,11 @@ impl JudgmentGateway {
                 };
             }
         }
-        Some(decoded.response)
+        let mut response = decoded.response;
+        if let Some(usage) = &mut response.usage {
+            usage.tokens.route = Some(JudgmentProvider::route(self).into());
+        }
+        Some(response)
     }
 
     async fn attempt(&self, questions: &[JudgmentQuestion], cancel: &Cancel) -> JudgmentResponse {
@@ -532,6 +540,10 @@ impl Drop for InFlight<'_> {
 impl JudgmentProvider for JudgmentGateway {
     fn model_path(&self) -> &str {
         &self.model
+    }
+
+    fn route(&self) -> &str {
+        if self.stencil { PASS } else { DEDICATED }
     }
 
     fn batch_cap(&self) -> NonZeroUsize {

@@ -461,6 +461,7 @@ impl Run {
         let counts = &end["usage"];
         self.thought.tokens = counts["reasoning_tokens"].as_u64();
         let usage = Piece::Usage(Usage {
+            route: None,
             input: counts["input_tokens"].as_u64(),
             cache_read: counts["cache_read_input_tokens"].as_u64(),
             cache_write: counts["cache_creation_input_tokens"].as_u64(),

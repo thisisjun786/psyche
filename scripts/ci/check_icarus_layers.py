@@ -30,6 +30,8 @@ ALLOWED = {
     "psys-session-journal": {"psys-types", "psys-outlets", "psys-permission", "psys-masking"},
     "psys-tools": {"psys-types", "psys-outlets", "psys-session-journal", "psys-contract"},
     "psys-ledger-pg": {"psys-types", "psys-outlets", "psys-storage"},
+    "psys-corpus": {"psys-types", "psys-outlets"},
+    "psys-corpus-pg": {"psys-types", "psys-outlets", "psys-corpus", "psys-storage"},
     "psys-session-journal-pg": {"psys-types", "psys-outlets", "psys-session-journal", "psys-storage"},
     "psys-recall-pg": {"psys-outlets", "psys-cognition", "psys-storage"},
     "psys-connector-runner": set(),
@@ -57,8 +59,8 @@ ALLOWED = {
     "psys-channel-mail": {"psys-outlets", "psys-channel"},
     "psys-backend": {"psys-types", "psys-outlets", "psys-permission", "psys-channel"},
     "psys-second-core": {"psys-harness", "psys-fleet", "psys-types", "psys-outlets", "psys-session-journal", "psys-runtime", "psys-kit", "psys-backend"},
-    "psyche-system": {"psys-channel", "psys-channel-telegram", "psys-channel-mail", "psys-harness", "psys-capture", "psys-fleet", "psys-fleet-pg", "psys-git-sync", "psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-backend", "psys-kit", "psys-session-journal", "psys-session-journal-pg", "psys-ledger-pg", "psys-runtime", "psys-behavior", "psys-cognition", "psys-world", "psys-storage", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-model", "psys-surface", "psys-surface-browser", "psys-connector-runner", "psys-ingest"},
-    "psys": {"psys-channel-telegram", "psys-channel-mail", "psys-connector-runner", "psys-ingest", "psys-ingest-pg", "psys-capture", "psys-capture-pg", "psys-surface", "psys-surface-browser", "psys-harness", "psys-fleet", "psys-git-sync", "psys-backend", "psys-kit", "psys-types", "psys-outlets", "psys-model", "psys-model-relay", "psys-session-journal", "psys-session-journal-pg", "psys-permission", "psys-runtime", "psys-ledger-pg", "psys-tools", "psys-cognition", "psys-behavior", "psys-world", "psys-contract", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-storage", "psys-embed", "psys-recall-pg"},
+    "psyche-system": {"psys-channel", "psys-channel-telegram", "psys-channel-mail", "psys-harness", "psys-capture", "psys-fleet", "psys-fleet-pg", "psys-git-sync", "psys-types", "psys-outlets", "psys-contract", "psys-permission", "psys-backend", "psys-kit", "psys-session-journal", "psys-session-journal-pg", "psys-ledger-pg", "psys-runtime", "psys-behavior", "psys-cognition", "psys-world", "psys-storage", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-model", "psys-surface", "psys-surface-browser", "psys-connector-runner", "psys-ingest", "psys-corpus"},
+    "psys": {"psys-channel-telegram", "psys-channel-mail", "psys-connector-runner", "psys-ingest", "psys-ingest-pg", "psys-capture", "psys-capture-pg", "psys-surface", "psys-surface-browser", "psys-harness", "psys-fleet", "psys-git-sync", "psys-backend", "psys-kit", "psys-types", "psys-outlets", "psys-model", "psys-model-relay", "psys-session-journal", "psys-session-journal-pg", "psys-permission", "psys-runtime", "psys-ledger-pg", "psys-tools", "psys-cognition", "psys-behavior", "psys-world", "psys-contract", "psys-method", "psys-pack-coding", "psys-pack-general", "psys-storage", "psys-embed", "psys-recall-pg", "psys-corpus", "psys-corpus-pg"},
 }
 REQUIRED = {"psys-types", "psys-loop", "psys-outlets", "psys-permission", "psys-model", "psys-session-journal"}
 # These never see one another. Adding such an edge to ALLOWED is an error too.

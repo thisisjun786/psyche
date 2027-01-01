@@ -47,6 +47,16 @@ pub struct Receipt {
     pub at_ms: u64,
 }
 
+impl Receipt {
+    /// From the ledger of attempts.
+    fn proved(proof: String, now: At) -> Self {
+        serde_json::from_str(&proof).unwrap_or(Self {
+            message: proof,
+            at_ms: now.0,
+        })
+    }
+}
+
 /// The result of one attempt.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Sent {
@@ -218,6 +228,25 @@ impl<'a> Deliveries<'a> {
         Ok(found.map(|(_, delivery)| delivery))
     }
 
+    /// The receipt under this ID, also if only the ledger of attempts has it. Nothing
+    /// has to be recorded under the ID here.
+    ///
+    /// # Errors
+    /// Fails if the store or the ledger cannot be read.
+    pub async fn arrived(&self, id: &str, now: At) -> Result<Option<Receipt>, Error> {
+        if let Some(State::Delivered(receipt)) = self.get(id).await?.map(|own| own.state) {
+            return Ok(Some(receipt));
+        }
+        let Some(ledger) = self.store.attempts() else {
+            return Ok(None);
+        };
+        let standing = ledger.standing(id).await.map_err(unrecorded)?;
+        Ok(match standing.map(|last| last.stage) {
+            Some(Stage::Delivered(proof)) => Some(Receipt::proved(proof, now)),
+            _ => None,
+        })
+    }
+
     /// Every delivery that has not ended, by ID.
     ///
     /// # Errors
@@ -288,8 +317,13 @@ impl<'a> Deliveries<'a> {
     }
 
     /// The delivery, brought up to what the ledger of attempts says. Its row can be
-    /// older, because a restored backup or a journal from one brought it back.
-    pub(crate) async fn caught_up(&self, id: &str, now: At) -> Result<Delivery, Error> {
+    /// older, because a restored backup or a journal from one brought it back, or
+    /// because the program ended between the two. [`Self::claim`] starts with this.
+    /// Ask it first as well before you end a delivery so that another takes its place.
+    ///
+    /// # Errors
+    /// Fails if there is no such delivery, or the store or the ledger cannot be read.
+    pub async fn caught_up(&self, id: &str, now: At) -> Result<Delivery, Error> {
         let Some(ledger) = self.store.attempts() else {
             return self.get(id).await?.ok_or(Error::NoSuch);
         };
@@ -309,10 +343,7 @@ impl<'a> Deliveries<'a> {
             let uncertain = matches!(delivery.state, State::Uncertain { .. });
             let (state, attempts) = match standing.stage {
                 Stage::Delivered(proof) => {
-                    let receipt = serde_json::from_str(&proof).unwrap_or(Receipt {
-                        message: proof,
-                        at_ms: now.0,
-                    });
+                    let receipt = Receipt::proved(proof, now);
                     (Some(State::Delivered(receipt)), at.max(had))
                 }
                 // The row knows this attempt, and what was decided about it stands.

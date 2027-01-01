@@ -13,7 +13,7 @@ use psys_backend::{
     Error,
     channel::{Channels, Outbound, Place, Sends},
     clock::{Clock, Misfire, Plan, When},
-    delivery::{Deliveries, Found, Receipt, Sent, State},
+    delivery::{Deliveries, Delivery, Found, Receipt, Sent, State},
     store::SharedStore,
 };
 use psys_behavior::contacts::{Promised, Room, Shown};
@@ -125,6 +125,45 @@ impl Mail {
         format!("report-{}", hash(promise))
     }
 
+    /// The home chat gets a report under this name if it did not reach its first place.
+    pub fn home_id(id: &str) -> String {
+        format!("{id}/home")
+    }
+
+    /// Whether this report reached the home chat. After a restore only the ledger
+    /// outside knows, and the report would start again at its first place.
+    pub async fn reached_home(&self, id: &str) -> Result<bool, Error> {
+        let ledger = Deliveries::new(&self.store);
+        let receipt = ledger.arrived(&Self::home_id(id), Wall.now()).await?;
+        Ok(receipt.is_some())
+    }
+
+    /// A conversation began to show this report and ended. Nobody may open
+    /// another one, so the home chat gets it, unless the screen did show it. By the
+    /// rule for a person's own screen, a line that comes twice costs less than one
+    /// that never comes.
+    pub async fn take_over(&self, delivery: &Delivery, now: At) -> Result<Taken, Error> {
+        let (ledger, id) = (Deliveries::new(&self.store), &delivery.id);
+        if delivery.state == State::Dispatching {
+            let ends = delivery.changed_ms + SCREEN_MS;
+            if ends > now.0 {
+                return Ok(Taken::Later(ends));
+            }
+            let reason = "the conversation ended during the attempt".into();
+            let lost = Sent::Unknown { reason };
+            ledger.settle(id, delivery.attempts, lost, now).await?;
+        }
+        match ledger.caught_up(id, now).await?.state {
+            State::Delivered(receipt) => return Ok(Taken::Shown(receipt.message)),
+            State::Uncertain { .. } => {
+                ledger.accept_duplicate(id, now).await?;
+            }
+            _ => {}
+        }
+        ledger.cancel(id, now).await?;
+        Ok(Taken::Free)
+    }
+
     /// The ledger never holds the words, so withdrawing them leaves no copy.
     pub fn letter(place: Place) -> Outbound {
         Outbound::text(place, "promised report")
@@ -157,6 +196,17 @@ impl Mail {
         ledger.forget(At(now.0.saturating_sub(KEPT_MS))).await?;
         Ok(fresh)
     }
+}
+
+/// What became of a report that a conversation was to show.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Taken {
+    /// The conversation with this session showed it.
+    Shown(String),
+    /// Another place can have it.
+    Free,
+    /// It may still be on its way to the screen. Ask again then.
+    Later(u64),
 }
 
 /// What one conversation does for the reports of its room.
@@ -252,6 +302,9 @@ impl Postman {
     }
 
     async fn deliver(&self, id: &str, event: Event) -> Result<Shown, Error> {
+        if self.mail.reached_home(id).await? {
+            return Ok(Shown::Yes);
+        }
         let ledger = Deliveries::new(&self.mail.store);
         let now = Wall.now();
         let place = Place {
@@ -276,9 +329,8 @@ impl Postman {
             let lost = Sent::Unknown { reason };
             ledger.settle(id, delivery.attempts, lost, now).await?;
         }
-        if let Some(delivery) = ledger.get(id).await?
-            && matches!(delivery.state, State::Uncertain { .. })
-        {
+        let delivery = ledger.caught_up(id, now).await?;
+        if matches!(delivery.state, State::Uncertain { .. }) {
             // A rule of this product: a line that comes twice on the person's
             // own screen costs less than a reminder that never comes.
             ledger.accept_duplicate(id, now).await?;
@@ -361,6 +413,7 @@ impl Sends for Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use psys_backend::store::Store;
     use std::sync::mpsc::{Receiver, sync_channel};
 
     fn postman(dir: &Path, session: &str) -> (Arc<Postman>, Receiver<Input>) {
@@ -470,11 +523,51 @@ mod tests {
         assert_eq!(showing.await.unwrap(), Shown::Yes);
 
         // The restored folder holds no reports, and its room asks for this one.
-        for entry in std::fs::read_dir(dir.path()).unwrap() {
-            std::fs::remove_dir_all(entry.unwrap().path()).unwrap();
-        }
+        let forget = || {
+            for entry in std::fs::read_dir(dir.path()).unwrap() {
+                std::fs::remove_dir_all(entry.unwrap().path()).unwrap();
+            }
+        };
+        forget();
         let (two, seen) = open("two");
         assert_eq!(two.show("p", None, event()).await, Shown::Yes);
+        assert!(seen.try_recv().is_err());
+
+        // A conversation only recorded this one again before it ended. The gateway
+        // must not hand it on, and learns which conversation showed it.
+        let (id, now) = (Mail::id("p"), Wall.now());
+        let attempts = two.mail.store.attempts().unwrap();
+        let receipt = r#"{"message":"three","at_ms":1}"#;
+        let shown = Stage::Delivered(receipt.into());
+        forget();
+        let ledger = Deliveries::new(&two.mail.store);
+        let letter = Mail::letter(Place {
+            channel: SCREEN.into(),
+            room: "two".into(),
+            topic: None,
+        });
+        let again = ledger.enqueue(&id, &letter, now).await.unwrap();
+        assert_eq!(again.state, State::Planned);
+        let taken = two.mail.take_over(&again, now).await.unwrap();
+        assert_eq!(taken, Taken::Shown("one".into()));
+
+        // The program ended after the receipt reached the ledger and before the row.
+        ledger.enqueue("late", &letter, now).await.unwrap();
+        ledger.claim("late", now).await.unwrap();
+        attempts.record("late", 1, shown).await.unwrap();
+        let row = ledger.get("late").await.unwrap().unwrap();
+        let soon = two.mail.take_over(&row, now).await.unwrap();
+        assert!(matches!(soon, Taken::Later(_)));
+        let later = At(now.0 + SCREEN_MS);
+        let taken = two.mail.take_over(&row, later).await.unwrap();
+        assert_eq!(taken, Taken::Shown("three".into()));
+
+        // This one went to the home chat, which the restored store does not know.
+        let home = Mail::home_id(&Mail::id("q"));
+        attempts.begin(&home, 1).await.unwrap();
+        let proof = Stage::Delivered(r#"{"message":"77","at_ms":1}"#.into());
+        attempts.record(&home, 1, proof).await.unwrap();
+        assert_eq!(two.show("q", None, event()).await, Shown::Yes);
         assert!(seen.try_recv().is_err());
     }
 

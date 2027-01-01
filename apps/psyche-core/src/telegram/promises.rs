@@ -16,7 +16,10 @@ use super::{
 };
 use crate::{
     live::Wall,
-    pieria::{host::Desk, reports::Mail},
+    pieria::{
+        host::Desk,
+        reports::{Mail, Taken},
+    },
     program::Failure,
 };
 use psys_backend::{
@@ -31,7 +34,7 @@ use psys_behavior::{
 use psys_kit::exclusions::Exclusions;
 use psys_model::Clock as _;
 use psys_outlets::BoxFuture;
-use psys_types::{At, Owner};
+use psys_types::Owner;
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -44,8 +47,6 @@ const LOOK: Duration = Duration::from_secs(1);
 const SWEEP_MS: u64 = 5 * 60_000;
 /// Wait this long after the records could not be read or written.
 const TROUBLE_MS: u64 = 15_000;
-/// A screen answers within moments. After this its program has ended.
-const SCREEN_MS: u64 = 60_000;
 /// Telegram takes this many UTF-16 units.
 const LONGEST: usize = 4096;
 
@@ -265,7 +266,7 @@ impl Courier {
     /// Nobody waits for this report any more, and the room knows its end.
     async fn withdraw(&self, id: &str) -> Result<(), String> {
         let ledger = Deliveries::new(&self.mail.store);
-        for id in [id.to_owned(), format!("{id}/home")] {
+        for id in [id.to_owned(), Mail::home_id(id)] {
             if ledger.get(&id).await.map_err(failed)?.is_some() {
                 // If it has ended, that stands. If nobody knows, it ends here.
                 let _ = ledger.cancel(&id, Wall.now()).await;
@@ -287,7 +288,13 @@ impl Courier {
             return Ok(Next::Nowhere);
         };
         let id = Mail::id(&promise.promise);
-        let second = home.map(|home| (format!("{id}/home"), home));
+        if self.mail.reached_home(&id).await.map_err(failed)? {
+            let (route, _) = chat::route(&self.gateway, home.unwrap_or(first));
+            let (name, session) = (&promise.promise, Some(&*route.session));
+            book.reported(name, session, Outcome::Arrived).await?;
+            return Ok(Next::Recorded);
+        }
+        let second = home.map(|home| (Mail::home_id(&id), home));
         let mut failed_at = None;
         for (id, scope) in [(id, first)].into_iter().chain(second) {
             if failed_at == Some(scope) {
@@ -336,7 +343,7 @@ impl Courier {
     ) -> Result<Attempt, String> {
         let (ledger, now) = (Deliveries::new(&self.mail.store), Wall.now());
         let delivery = match ledger.get(id).await.map_err(failed)? {
-            Some(delivery) => delivery,
+            Some(_) => ledger.caught_up(id, now).await.map_err(failed)?,
             None if !send => return Ok(Attempt::Later(now.0)),
             None => {
                 let mut letter = Mail::letter(target.address());
@@ -347,7 +354,12 @@ impl Courier {
         if let Some(message) = &delivery.message
             && message.place.channel != NAME
         {
-            return self.take_over(&ledger, &delivery, now).await;
+            let taken = self.mail.take_over(&delivery, now).await;
+            return Ok(match taken.map_err(failed)? {
+                Taken::Shown(session) => Attempt::Shown(session),
+                Taken::Free => Attempt::Replaced,
+                Taken::Later(at) => Attempt::Later(at),
+            });
         }
         // The home chat can have changed since.
         let place = delivery.message.as_ref().map(|m| &m.place);
@@ -405,34 +417,5 @@ impl Courier {
             State::Cancelled | State::Altered { .. } => Attempt::Replaced,
             State::Planned | State::Dispatching => Attempt::Later(now.0 + 1_000),
         })
-    }
-
-    /// A conversation began to show this report and ended. Nobody may open
-    /// another one, so the home chat gets it. By the rule for a person's own
-    /// screen, a line that comes twice costs less than one that never comes.
-    async fn take_over(
-        &self,
-        ledger: &Deliveries<'_>,
-        delivery: &Delivery,
-        now: At,
-    ) -> Result<Attempt, String> {
-        let id = &delivery.id;
-        if delivery.state == State::Dispatching {
-            let ends = delivery.changed_ms + SCREEN_MS;
-            if ends > now.0 {
-                return Ok(Attempt::Later(ends));
-            }
-            let reason = "the conversation ended during the attempt".into();
-            let lost = Sent::Unknown { reason };
-            let settled = ledger.settle(id, delivery.attempts, lost, now).await;
-            settled.map_err(failed)?;
-        }
-        if let Some(delivery) = ledger.get(id).await.map_err(failed)?
-            && matches!(delivery.state, State::Uncertain { .. })
-        {
-            ledger.accept_duplicate(id, now).await.map_err(failed)?;
-        }
-        ledger.cancel(id, now).await.map_err(failed)?;
-        Ok(Attempt::Replaced)
     }
 }

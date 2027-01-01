@@ -4766,7 +4766,8 @@
         "crates/seat-pg/",
         "crates/backend/",
         "crates/outlets/",
-        "apps/psyche-core/src/pieria/"
+        "apps/psyche-core/src/pieria/",
+        "apps/psyche-core/src/telegram/"
       ],
       "ignore_paths": [],
       "done_when": [

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the background engines are doing, for a screen that asks every few
 //! seconds. It only reads, and it answers from the last view rather than wait.
-use crate::protocol::{
-    ClothoView, EngineCall, EngineState, Event, MoiraiView, PieriaView, RuleState,
+use crate::{
+    pieria::host::Bench,
+    protocol::{ClothoView, EngineCall, EngineState, Event, MoiraiView, PieriaView, RuleState},
 };
 use psys_kit::background::{Activities, Activity, Doing};
 use psys_outlets::seat::DriverSeat;
@@ -31,7 +32,7 @@ const FAILURES: u32 = 2;
 pub(crate) struct Models {
     pub moirai: Option<String>,
     pub clotho: Option<Clotho>,
-    pub pieria: bool,
+    pub pieria: Option<Bench>,
 }
 
 /// What of Clotho runs here: the village or the space that watches the work.
@@ -121,9 +122,14 @@ impl Watch {
                 latest: latest(&read(&clotho.owner), &clotho.engine),
             })
         });
-        let pieria = if self.models.pieria {
+        let pieria = if let Some(bench) = &self.models.pieria {
             let mut view = self.behavior().await;
-            view.latest = latest(&mine, PIERIA);
+            view.model = Some(bench.judge.model().into());
+            // A judge that is no text model leaves no receipt of this engine.
+            view.latest = latest(&mine, PIERIA)
+                .into_iter()
+                .chain(judged(bench))
+                .max_by_key(|call| call.ended_ms);
             Some(Box::new(view))
         } else {
             None
@@ -244,11 +250,28 @@ fn latest(attempts: &[Attempt], engine: &str) -> Option<EngineCall> {
             .unwrap_or_else(|| receipt.model.clone()),
         step: step(&last.step),
         ended_ms: receipt.ended_ms,
-        input: parts
-            .iter()
-            .any(Option::is_some)
-            .then(|| parts.into_iter().flatten().sum()),
+        input: total(parts),
         output: receipt.output,
+    })
+}
+
+/// What was sent, whether or not a cache had it. `None` if nobody counted.
+fn total(parts: [Option<u64>; 3]) -> Option<u64> {
+    let known = parts.iter().any(Option::is_some);
+    known.then(|| parts.into_iter().flatten().sum())
+}
+
+/// The latest judgment since this process opened.
+fn judged(bench: &Bench) -> Option<EngineCall> {
+    let (at, usage) = bench.last.get()?;
+    let tokens = usage.tokens;
+    let parts = [tokens.input, tokens.cache_read, tokens.cache_write];
+    Some(EngineCall {
+        model: tokens.model.unwrap_or_else(|| bench.judge.model().into()),
+        step: "judgment".into(),
+        ended_ms: at.0,
+        input: total(parts),
+        output: tokens.output,
     })
 }
 

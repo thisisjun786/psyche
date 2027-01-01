@@ -93,31 +93,31 @@ fn supporting_line(
     for item in before {
         match &item.event {
             Entry::Words(m) => {
-                words.insert(m.id, (item, &m.text));
+                words.insert(m.id, (item, m));
             }
             Entry::Placed(id) if item.run == run => {
-                if let Some((line, text)) = words.remove(id) {
+                if let Some((line, message)) = words.remove(id) {
                     // An unavailable later line could have supplied the quote.
                     // Never substitute an older matching line after withdrawal.
                     if withdrawn.contains(&line.seq) {
                         newest = None;
-                    } else if text.contains(quote) {
-                        newest = Some((line, text));
+                    } else if message.text.contains(quote) {
+                        newest = Some((line, message));
                     }
                 }
             }
             _ => {}
         }
     }
-    let (item, text) = newest.ok_or("no placed person message contains the quote")?;
+    let (item, message) = newest.ok_or("no placed person message contains the quote")?;
     Ok(Line {
         utc_offset_min: offsets.get(item.seq as usize - 1).copied().flatten(),
         source: source(key, item, origins),
         of: None,
         at: item.at,
         what: What::Said {
-            by: By::Person,
-            text: text.clone(),
+            by: By::wrote(message),
+            text: message.text.clone(),
         },
     })
 }
@@ -196,6 +196,7 @@ mod tests {
                 delivery: Delivery::Boundary,
                 text: text.into(),
                 files: vec![],
+                speaker: None,
             }),
         )
     }

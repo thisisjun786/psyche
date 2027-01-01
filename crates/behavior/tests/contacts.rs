@@ -378,3 +378,63 @@ fn promises_alone_let_no_agent_speak_first() {
         assert_eq!(here.policy().draft_bytes(), 0);
     });
 }
+
+#[test]
+fn the_judge_reads_what_is_open_behind_a_line_and_a_cancelled_promise_takes_the_line_along() {
+    use psys_outlets::{
+        Json,
+        commit::{Claimed, Commit, Proposal, Step, StepKey},
+    };
+    block(async {
+        let desk = Desk::new();
+        let judge = Script::always(1.0);
+        let here = room(&desk, &judge, policy(""));
+        here.open().await.unwrap();
+        here.promise("p1", NOON + 5 * HOUR, "Look at the tide table")
+            .await
+            .unwrap();
+        let owed = here.obligations().await.unwrap();
+        let [(promise, accepted)] = &*owed else {
+            panic!("{owed:?}");
+        };
+        assert_eq!(promise.text, "Look at the tide table");
+        // The core writes the line beside the room, from what is open.
+        let stream = psys_types::Owner::new(owner().product(), owner().person(), "room").unwrap();
+        let write = async |key: &str| {
+            let step = Step {
+                engine: "pieria".into(),
+                owner: stream.clone(),
+                key: StepKey(key.into()),
+                basis: vec![],
+                seen: None,
+            };
+            let claimed = desk.seat.claim(step, At(NOON), 1_000, 3).await.unwrap();
+            let Claimed::Yours(claim) = claimed else {
+                panic!("{claimed:?}");
+            };
+            let body = serde_json::json!({"agent":owner().agent(),"text":"The tide turns today.",
+                "grounds":["Promised for Tue 17:00: Look at the tide table"]});
+            let line = Proposal {
+                kind: "pieria_check_in".into(),
+                at: At(NOON),
+                body: Json(body.to_string()),
+                made_from: vec![accepted.clone()],
+            };
+            desk.seat.commit(claim, vec![line]).await.unwrap();
+        };
+        write("rhythm/morning/1").await;
+        let seen = shown(&desk, &here, NOON + HOUR).await;
+        assert!(
+            matches!(&*seen, [(_, Notice::CheckIn { text, .. })] if text == "The tide turns today."),
+            "{seen:?}"
+        );
+        assert!(judge.asked("What is open and led to it") > 0);
+        assert!(judge.asked("Promised for Tue 17:00") > 0);
+
+        write("rhythm/morning/2").await;
+        assert_eq!(here.view().await.unwrap().waiting, 1);
+        here.cancel("p1").await.unwrap();
+        assert!(here.obligations().await.unwrap().is_empty());
+        assert_eq!(here.view().await.unwrap().waiting, 0);
+    });
+}

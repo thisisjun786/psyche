@@ -50,6 +50,7 @@ use psys_permission::Gate;
 use psys_session_journal::tools::Tools;
 use psys_types::{
     Act, Delivery, Format, Json, Kind, MessageId, Note, Opening, QuestionId, RunId, SessionKey,
+    Speaker,
 };
 use std::{
     collections::{BTreeSet, VecDeque},
@@ -739,7 +740,13 @@ impl StopSignal {
 enum Command {
     Resume(Reply<Status>),
     Worker(Module, bool, Reply<u32>),
-    Say(String, Vec<Attachment>, Delivery, Reply<MessageId>),
+    Say(
+        String,
+        Vec<Attachment>,
+        Delivery,
+        Option<Speaker>,
+        Reply<MessageId>,
+    ),
     Answer(QuestionId, Decision, Reply<Status>),
     Stop(Arc<StopSignal>, Reply<Stopped>),
     StopChild(String, Reply<Status>),
@@ -886,11 +893,12 @@ impl Live {
         text: impl Into<String>,
         delivery: Delivery,
     ) -> Result<MessageId, Error> {
-        self.say_with(text, vec![], delivery).await
+        self.say_with(text, vec![], delivery, None).await
     }
     /// Say something about files. If the current model cannot read one of
     /// them, or a request could not hold them, nothing is saved or recorded
-    /// and `Error::Files` names the reason for the person.
+    /// and `Error::Files` names the reason for the person. `speaker` names
+    /// who wrote it in a chat that several people share.
     ///
     /// # Errors
     /// Also fails as [`Self::say`] does.
@@ -899,8 +907,9 @@ impl Live {
         text: impl Into<String>,
         files: Vec<Attachment>,
         delivery: Delivery,
+        speaker: Option<Speaker>,
     ) -> Result<MessageId, Error> {
-        self.request(|reply| Command::Say(text.into(), files, delivery, reply))
+        self.request(|reply| Command::Say(text.into(), files, delivery, speaker, reply))
             .await
     }
     pub async fn answer(&self, id: QuestionId, decision: Decision) -> Result<Status, Error> {

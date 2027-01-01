@@ -238,6 +238,7 @@ mod tests {
                 text: "go".into(),
                 delivery: Delivery::Immediate,
                 files: vec![],
+                speaker: None,
             }),
             Entry::Placed(MessageId(id)),
         ]

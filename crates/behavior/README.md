@@ -62,7 +62,7 @@ Answer a direct question without a judgment. The main model gets the persona, co
 
 Where several people talk and nobody addressed the agent, give `advice::Turn::decide` the current visible evidence, the core's verified skills and registered delegates, and its quiet preference. A single judgment batch checks response type, willingness and evidence. Abstention produces silence. Cancellation, a stale scope or an outage stops the decision. A proposal carries no execution authority.
 
-Nothing in Lachesis builds a `Turn`. Group-chat advice stays off until a host with several people opts in.
+Nothing in Lachesis builds a `Turn`. A host where several people talk does. Psyche Core asks it for each member of a shared room of three or more, after code has looked for whoever waited too long or was called by name. Silence and doubt never take away anyone's turn.
 
 For a message nobody is waiting for, such as a check-in, call `advice::speak_first`. The message is already written, so the judge only chooses between sending it and silence, and separately says whether it is welcome. Both must clearly agree, and doubt is silence. A request for quiet, help that was turned down or is no longer needed, a meeting, concentration, sleep, small talk, repetition, unrelated messages and mere comments on what the person is doing call for silence at every level. The product chooses what else is a reason to speak:
 

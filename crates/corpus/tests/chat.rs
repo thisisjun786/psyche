@@ -126,6 +126,7 @@ impl Talk {
             delivery,
             text,
             files: Vec::new(),
+            speaker: None,
         }));
         id
     }

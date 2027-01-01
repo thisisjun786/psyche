@@ -509,6 +509,7 @@ fn omit_ledger_fields(value: &mut Value) {
                         | "toward"
                         | "from"
                         | "sought_by"
+                        | "joined"
                 )
             });
             fields.values_mut().for_each(omit_ledger_fields);
@@ -523,7 +524,7 @@ fn scene(life: &Life, due: &Due) -> Scene {
     let (id, agents) = match (due, &life.meeting) {
         (Due::Turn { .. } | Due::Close { .. }, Some(running)) => (
             running.open.meeting.clone(),
-            running.open.encounter.agents.to_vec(),
+            running.open.encounter.people().cloned().collect(),
         ),
         (Due::Chat { at, encounter }, _) => (meeting_id(*at, encounter), encounter.agents.to_vec()),
         (Due::Wake { agent, .. } | Due::Rethink { agent, .. } | Due::Sleep { agent, .. }, _) => {
@@ -544,21 +545,27 @@ fn village(id: String, agents: Vec<AgentId>) -> Scene {
 }
 
 fn told(ended: &Finished) -> Ended {
-    let [a, b] = &ended.agents;
-    let spoke = |(from, how): &(AgentId, String)| Spoke {
-        from: from.clone(),
-        toward: if from == a { b } else { a }.clone(),
-        how: how.clone(),
+    // How someone speaks to another is told of a talk between two.
+    let spoke = |(from, how): &(AgentId, String)| {
+        let mut others = ended.agents.iter().filter(|id| *id != from);
+        match (others.next(), others.next()) {
+            (Some(toward), None) => Some(Spoke {
+                from: from.clone(),
+                toward: toward.clone(),
+                how: how.clone(),
+            }),
+            _ => None,
+        }
     };
     let took = |(agent, text): &(AgentId, String)| Took {
         agent: agent.clone(),
         text: text.clone(),
     };
     Ended {
-        scene: village(ended.meeting.clone(), ended.agents.to_vec()),
+        scene: village(ended.meeting.clone(), ended.agents.clone()),
         record: source(ended.record),
         what: ended.what.clone(),
-        spoke: ended.spoke.iter().map(spoke).collect(),
+        spoke: ended.spoke.iter().filter_map(spoke).collect(),
         took: ended.took.iter().map(took).collect(),
         held: ended.held,
     }
@@ -575,14 +582,16 @@ impl Ended {
         }
         let body = super::body(record).ok()??;
         let held = matches!(body, Body::Close(_));
-        let (meeting, what, sides) = match body {
-            Body::Close(close) => (close.meeting, close.what, close.sides),
-            Body::Chat(chat) => (chat.meeting, chat.what, vec![]),
+        let (meeting, what, sides, joined) = match body {
+            Body::Close(close) => (close.meeting, close.what, close.sides, close.joined),
+            Body::Chat(chat) => (chat.meeting, chat.what, vec![], vec![]),
             _ => return None,
         };
         let (a, b) = meeting.rsplit('/').next()?.split_once('+')?;
+        let mut agents = vec![a.to_owned(), b.to_owned()];
+        agents.extend(joined);
         Some(told(&Finished {
-            agents: [a.to_owned(), b.to_owned()],
+            agents,
             record: record.seq,
             what,
             took: (sides.iter())
@@ -608,7 +617,7 @@ fn minds(setting: &Setting, life: &Life, due: &Due) -> Vec<AgentId> {
         Due::Close { .. } => life
             .meeting
             .iter()
-            .flat_map(|running| running.open.encounter.agents.clone())
+            .flat_map(|running| running.open.encounter.people().cloned())
             .filter(|id| setting.person(id).is_some_and(|p| !p.outside))
             .collect(),
         _ => Vec::new(),

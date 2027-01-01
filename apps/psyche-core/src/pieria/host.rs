@@ -6,7 +6,7 @@ use crate::live::Wall;
 use psys_behavior::host::{Conversation, Host, Judges, Moment, Said, Switched};
 use psys_kit::{
     exclusions::Exclusions,
-    judgments::{CONFIDENCE, Judge},
+    judgments::{CONFIDENCE, Judge, Last},
 };
 use psys_model::Clock;
 use psys_outlets::{
@@ -190,14 +190,19 @@ impl Conversation for Talk {
         let mut sources = vec![];
         let standing = |item: &&Item| !entries.withdrawn.contains(&item.seq);
         for item in items.iter().rev().filter(standing) {
-            let (who, text) = match &item.event {
-                Entry::Words(message) => ("person", message.text.clone()),
+            let (who, text): (String, String) = match &item.event {
+                Entry::Words(message) => {
+                    // Several people may write here. The judge has to tell them apart.
+                    let other = message.speaker.as_ref().filter(|by| !by.owner);
+                    let who = other.map(|by| format!("another person, {}", by.label()));
+                    (who.unwrap_or_else(|| "person".into()), message.text.clone())
+                }
                 Entry::Answer { answer, .. } => {
                     let text = answer.blocks.iter().filter_map(|block| match block {
                         Block::Text(text) => Some(text.as_str()),
                         _ => None,
                     });
-                    ("agent", text.collect())
+                    ("agent".into(), text.collect())
                 }
                 _ => continue,
             };
@@ -231,7 +236,12 @@ impl Conversation for Talk {
 }
 
 /// The product's dedicated judge or, without one, the background model.
-pub(crate) struct Bench(pub Judge);
+#[derive(Clone)]
+pub(crate) struct Bench {
+    pub judge: Judge,
+    /// The latest call for this engine. Memory asks the same judge.
+    pub last: Last,
+}
 
 impl Judges for Bench {
     fn snapshot(
@@ -239,7 +249,7 @@ impl Judges for Bench {
         visibility: String,
         sources: Vec<SourceRef>,
     ) -> (JudgmentScope, Box<dyn JudgmentOutlet>) {
-        self.0.snapshot(visibility, sources)
+        self.judge.snapshot_noting(visibility, sources, &self.last)
     }
 
     fn min_confidence(&self) -> f32 {

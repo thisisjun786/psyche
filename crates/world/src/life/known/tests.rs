@@ -116,6 +116,7 @@ fn retelling_keeps_the_original_time_but_only_the_tellers_version() {
                 ),
             ],
             proposed: vec![],
+            joined: vec![],
         }),
     );
     let items = &life.known["kite"];
@@ -189,6 +190,7 @@ fn a_day_keeps_its_own_verdicts_meetings_and_words_until_the_next_waking() {
             agreed: vec![],
             sides: vec![side("fern", "The spring broke."), side("kite", "I slept.")],
             proposed: vec![],
+            joined: vec![],
         }),
     );
     let fern = &life.today["fern"];

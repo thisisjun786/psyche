@@ -169,6 +169,34 @@ pub struct Attachment {
     pub bytes: alloc::sync::Arc<[u8]>,
 }
 
+/// Who wrote a message in a chat that several people share.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct Speaker {
+    /// The name the chat shows. Two people can have the same one.
+    pub name: String,
+    /// The account behind the name, which stays when the name changes.
+    pub id: String,
+    /// The host knows that this is the person the agent belongs to.
+    pub owner: bool,
+}
+
+impl Speaker {
+    /// The name and the account on one line, as in `Mina (4711)`.
+    #[must_use]
+    pub fn label(&self) -> String {
+        let plain = |text: &str| {
+            let text = text.replace(|c: char| c.is_control(), " ");
+            let words: alloc::vec::Vec<_> = text.split_whitespace().collect();
+            words.join(" ")
+        };
+        let (name, id) = (plain(&self.name), plain(&self.id));
+        if name.is_empty() {
+            return id;
+        }
+        alloc::format!("{name} ({id})")
+    }
+}
+
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct Message {
     pub id: MessageId,
@@ -176,11 +204,58 @@ pub struct Message {
     pub text: String,
     /// Withdrawn together with the text.
     pub files: alloc::vec::Vec<FileRef>,
+    /// `None` where only one person writes, as at a terminal.
+    pub speaker: Option<Speaker>,
+}
+
+impl Message {
+    /// The words as a reader sees them. In a shared chat they start with who
+    /// wrote them, so that several people never read as one.
+    #[must_use]
+    pub fn shown(&self) -> alloc::borrow::Cow<'_, str> {
+        match &self.speaker {
+            Some(speaker) => alloc::format!("[From {}]\n{}", speaker.label(), self.text).into(),
+            None => self.text.as_str().into(),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shared_chat_shows_who_wrote_and_any_other_stays_as_it_was() {
+        let message = |speaker| Message {
+            id: MessageId(1),
+            delivery: Delivery::Immediate,
+            text: "Lunch?".into(),
+            files: alloc::vec![],
+            speaker,
+        };
+        let from = |name: &str, id: &str| {
+            Some(Speaker {
+                name: name.into(),
+                id: id.into(),
+                owner: false,
+            })
+        };
+        assert_eq!(message(None).shown(), "Lunch?");
+        assert_eq!(
+            message(from("Mina", "7")).shown(),
+            "[From Mina (7)]\nLunch?"
+        );
+        // The same name of two accounts, and a name that breaks the line.
+        assert_ne!(
+            message(from("Mina", "7")).shown(),
+            message(from("Mina", "8")).shown()
+        );
+        assert_eq!(
+            message(from("Mi\nna", "7")).shown(),
+            "[From Mi na (7)]\nLunch?"
+        );
+        assert_eq!(message(from(" ", "7")).shown(), "[From 7]\nLunch?");
+    }
 
     #[test]
     fn each_owner_component_is_required() {

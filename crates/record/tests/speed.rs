@@ -130,6 +130,7 @@ async fn talk(session: &mut Session<SessionStore>, of: u64) -> Vec<SourceRef> {
                      Then run the build again and tell me what it says!"
                 ),
                 files,
+                speaker: None,
             }),
             Entry::Placed(id),
             answer(

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
+use crate::life::ledger::Character;
 use crate::life::support::setting;
 
 fn speaker(agent: &str, probability: f64) -> Speaker<'_> {
@@ -452,7 +453,10 @@ fn whoever_is_named_in_full_is_called_and_nobody_else() {
                 expected.push(&person.id);
             }
         }
-        let cast: Vec<_> = people.iter().collect();
+        let cast: Vec<_> = people
+            .iter()
+            .map(|p| (p.id.as_str(), p.name.as_str()))
+            .collect();
         let called = mentions::resolve(&text, &cast);
         let who: Vec<_> = people.iter().map(|p| (&p.id, &p.name)).collect();
         assert_eq!(called, expected, "case {case}: {text:?} {who:?}");

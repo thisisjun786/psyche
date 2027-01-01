@@ -857,7 +857,11 @@ fn words_without_a_command_correct_the_agent_and_take_it_back() {
         (&engine["messages"], &engine["noticed"]),
         (&json!(1), &json!(0))
     );
-    assert!(engine["latest"].is_object(), "{engine}");
+    // Without a judge of its own, the background model answers.
+    assert_eq!(engine["model"], "deepseek-flash-latest", "{engine}");
+    assert_eq!(engine["latest"]["model"], engine["model"], "{engine}");
+    assert_eq!(engine["latest"]["step"], "judgment", "{engine}");
+    assert_eq!(engine["latest"]["input"], 30, "{engine}");
 
     rpc.say(ASKED);
     let (rules, engine) = kept(&mut rpc, 1);

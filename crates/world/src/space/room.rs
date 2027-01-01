@@ -3,18 +3,23 @@
 //! The core brings the matter, and what comes out is a proposal to it.
 mod answers;
 mod evidence;
+mod minutes;
+mod order;
 
 pub use answers::{Advice, Dispute, Point};
 pub use evidence::{Evidence, Matter, check};
+pub use minutes::{End, Minute, Minutes};
+pub use order::{Floor, Opening};
 
 use super::{Missed, Protocol, Reality, Space, Withdrawal, ask};
 use crate::{
     draw::memory,
-    life::ledger::AgentId,
+    life::{group::Reaction, ledger::AgentId},
     schedule::valid_id,
     stream::{Fold, Seen, Stream, source},
     voices::{Ended, Minds, Scene, Voice, Voices, Voicing},
 };
+use order::{Order, Took};
 use psys_outlets::{
     At, BoxFuture, Json, Owner,
     commit::{Commit, Proposal, Record, Step, StepKey},
@@ -90,7 +95,16 @@ struct Chosen {
     step: Step,
     stage: Stage,
     matter: Matter,
+    /// Whose turn it is, in a stage for one.
+    speaker: Option<AgentId>,
     at: At,
+}
+
+/// The turn of a matter that was last settled. Asking again could pick someone else.
+struct Settled {
+    matter: String,
+    turn: u32,
+    speaker: Option<AgentId>,
 }
 
 /// What stands of one matter so far.
@@ -107,6 +121,17 @@ impl Progress {
             .iter()
             .filter(move |(record, _)| record.proposal.kind == kind)
             .map(|(_, body)| body)
+    }
+    fn turns(&self) -> Vec<Took<'_>> {
+        self.of(Stage::Turn(0).kind())
+            .filter_map(|turn| {
+                Some(Took {
+                    by: turn["by"].as_str()?,
+                    say: turn["say"].as_str().unwrap_or_default(),
+                    done: turn["done"] == true,
+                })
+            })
+            .collect()
     }
     fn begun(&self) -> bool {
         !self.records.is_empty()
@@ -152,6 +177,13 @@ pub struct Room {
     profile: CallProfile,
     agenda: Arc<dyn Agenda>,
     voices: Voicing,
+    /// What people call the members, beside their IDs.
+    names: BTreeMap<AgentId, String>,
+    floor: Option<Arc<dyn Floor>>,
+    settled: Mutex<Option<Settled>>,
+    /// Called once for each scene that ended, with the record of the last one in `rung`.
+    ended: Box<dyn Fn() + Send + Sync>,
+    rung: Mutex<Option<SourceRef>>,
     chosen: Mutex<Option<Chosen>>,
 }
 
@@ -189,6 +221,11 @@ impl Room {
             profile,
             agenda,
             voices: Voicing::default(),
+            names: BTreeMap::new(),
+            floor: None,
+            settled: Mutex::new(None),
+            ended: Box::new(|| {}),
+            rung: Mutex::new(None),
             chosen: Mutex::new(None),
         })
     }
@@ -197,6 +234,27 @@ impl Room {
     #[must_use]
     pub fn with_voices(mut self, voices: Arc<dyn Voices>) -> Self {
         self.voices = Voicing::from(voices);
+        self
+    }
+
+    /// What the members call each other, by ID. Who is called by name answers next.
+    #[must_use]
+    pub fn with_names(mut self, names: BTreeMap<AgentId, String>) -> Self {
+        self.names = names;
+        self
+    }
+
+    /// Who judges which of three or more has something to add. Two simply take turns.
+    #[must_use]
+    pub fn with_floor(mut self, floor: Arc<dyn Floor>) -> Self {
+        self.floor = Some(floor);
+        self
+    }
+
+    /// Calls `ended` when a matter is over, so that whoever reads [`Minutes`] need not wait.
+    #[must_use]
+    pub fn on_ended(mut self, ended: impl Fn() + Send + Sync + 'static) -> Self {
+        self.ended = Box::new(ended);
         self
     }
 
@@ -213,15 +271,105 @@ impl Room {
         }
     }
 
+    fn group(&self) -> bool {
+        self.members.len() > 2
+    }
+
+    /// Who takes turn `n`. `None` if nobody has anything to add.
+    async fn speaker(
+        &self,
+        matter: &Matter,
+        progress: &Progress,
+        n: u32,
+    ) -> Result<Option<AgentId>, WorkerError> {
+        if !self.group() {
+            let turn = usize::try_from(n.saturating_sub(1)).unwrap_or_default();
+            return Ok(Some(self.members[turn % self.members.len()].clone()));
+        }
+        let settled = || self.settled.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(last) = &*settled()
+            && (last.matter.as_str(), last.turn) == (matter.id.as_str(), n)
+        {
+            return Ok(last.speaker.clone());
+        }
+        let turns = progress.turns();
+        let order = Order::new(&self.members, &turns);
+        let ids = self.members.iter().map(|id| (id.as_str(), id.as_str()));
+        let names = self.members.iter().filter_map(|id| {
+            let name = self.names.get(id)?;
+            Some((id.as_str(), name.as_str()))
+        });
+        let people: Vec<_> = ids.chain(names).collect();
+        let direct = order
+            .overdue()
+            .or_else(|| order.named(&matter.question, &people));
+        let speaker = match direct {
+            Some(id) => Some(id),
+            None => {
+                let judged = self.judged(matter, progress, &order).await;
+                order.pick(&judged)
+            }
+        };
+        let speaker = speaker.map(str::to_owned);
+        *settled() = Some(Settled {
+            matter: matter.id.clone(),
+            turn: n,
+            speaker: speaker.clone(),
+        });
+        Ok(speaker)
+    }
+
+    /// What the product says of each who may speak. It stops at the first who clearly should.
+    async fn judged<'a>(
+        &self,
+        matter: &Matter,
+        progress: &Progress,
+        order: &Order<'a>,
+    ) -> Vec<(&'a str, Option<Reaction>)> {
+        let eligible = order.eligible();
+        let Some(floor) = self.floor.as_ref().filter(|_| eligible.len() > 1) else {
+            return eligible.into_iter().map(|id| (id, None)).collect();
+        };
+        let said: Vec<_> = progress
+            .of(Stage::Turn(0).kind())
+            .map(|turn| json!({"by":turn["by"],"say":turn["say"]}))
+            .collect();
+        let mut sources: Vec<_> = matter.source.iter().cloned().collect();
+        let records = progress.records.iter();
+        sources.extend(records.map(|(record, _)| source(record.seq)));
+        let mut judged = vec![];
+        for agent in eligible {
+            let name = self.names.get(agent).map_or(agent, String::as_str);
+            let evidence = json!({"agent":name,"question":matter.question,"turns":said});
+            let evidence = evidence.to_string();
+            let opening = Opening {
+                agent,
+                evidence: &evidence,
+                sources: &sources,
+            };
+            let reaction = floor.reaction(opening).await;
+            judged.push((agent, reaction));
+            if reaction.is_some_and(|r| r.warranted && r.relevance >= 1.0) {
+                break;
+            }
+        }
+        judged
+    }
+
     /// The next stage of a matter that is not over.
     fn stage(&self, progress: &Progress) -> Stage {
         let has = |kind| progress.of(kind).next().is_some();
         match self.space.protocol() {
             Protocol::Turns { limit } => {
-                let turns: Vec<_> = progress.of(Stage::Turn(0).kind()).collect();
-                let quiet = turns.iter().rev().take_while(|t| t["done"] == true).count();
+                let turns = progress.turns();
+                let more = if self.group() {
+                    !Order::new(&self.members, &turns).eligible().is_empty()
+                } else {
+                    let quiet = turns.iter().rev().take_while(|turn| turn.done).count();
+                    quiet < self.members.len()
+                };
                 match u32::try_from(turns.len()) {
-                    Ok(n) if n < limit && quiet < self.members.len() => Stage::Turn(n + 1),
+                    Ok(n) if n < limit && more => Stage::Turn(n + 1),
                     _ => Stage::Advice,
                 }
             }
@@ -255,6 +403,13 @@ impl Room {
                 took: vec![],
                 held: false,
             };
+            let last = {
+                let mut rung = self.rung.lock().unwrap_or_else(PoisonError::into_inner);
+                rung.replace(record.clone())
+            };
+            if last.as_ref() != Some(record) {
+                (self.ended)();
+            }
             self.voices.end(&ended).await?;
         }
         let mut matters = self.agenda.matters(now).await?;
@@ -273,7 +428,8 @@ impl Room {
             // A finished step whose record is gone was withdrawn, and the matter with it. The
             // core can bring it again under another name.
             let key = format!("{}/{}", matter.id, stage.key());
-            if !seen.finished.contains(&key) {
+            let end = format!("{}/{}", matter.id, Stage::Advice.key());
+            if !seen.finished.contains(&key) && !seen.finished.contains(&end) {
                 open.push((matter, progress, stage, key));
             }
         }
@@ -283,7 +439,7 @@ impl Room {
         // What was begun is finished first.
         open.sort_by_key(|(_, progress, ..)| !progress.begun());
         let newest = open.iter().map(|(m, ..)| (m.at, m.id.clone())).max();
-        if let Some((mut matter, progress, stage, key)) = open.into_iter().next() {
+        if let Some((mut matter, progress, mut stage, mut key)) = open.into_iter().next() {
             let late = |after_ms: u64| now.0.saturating_sub(matter.at.0) > after_ms;
             let missed = match self.space.missed() {
                 Missed::CatchUp => false,
@@ -302,8 +458,16 @@ impl Room {
             if !seen.finished.contains("made") {
                 return Ok(Some(self.made(&seen, now)));
             }
+            let mut speaker = None;
+            if let Stage::Turn(n) = stage {
+                speaker = self.speaker(&matter, progress, n).await?;
+                if speaker.is_none() {
+                    stage = Stage::Advice;
+                    key = format!("{}/{}", matter.id, stage.key());
+                }
+            }
             return self
-                .prepare(&seen, matter, progress, stage, key, now)
+                .prepare(&seen, matter, progress, (stage, speaker), key, now)
                 .await
                 .map(Some);
         }
@@ -372,7 +536,7 @@ impl Room {
         seen: &Seen<Log>,
         matter: Matter,
         progress: &Progress,
-        stage: Stage,
+        (stage, speaker): (Stage, Option<AgentId>),
         key: String,
         now: At,
     ) -> Result<Todo, WorkerError> {
@@ -381,7 +545,7 @@ impl Room {
             .begin(&self.scene(&matter.id), self.seat.as_ref())
             .await?;
         let voice = |id: &str| voices.iter().find(|voice| voice.agent == id);
-        let runs = self.requests(&matter, progress, stage, &voice)?;
+        let runs = self.requests(&matter, progress, (stage, speaker.as_deref()), &voice)?;
         let mut basis = matter.sources();
         basis.extend(
             progress
@@ -399,6 +563,7 @@ impl Room {
             step: step.clone(),
             stage,
             matter,
+            speaker,
             at: now,
         });
         Ok(Todo::Ask(step, runs))
@@ -419,7 +584,7 @@ impl Room {
         &self,
         matter: &Matter,
         progress: &Progress,
-        stage: Stage,
+        (stage, speaker): (Stage, Option<&str>),
         voice: &dyn Fn(&str) -> Option<&'a Voice>,
     ) -> Result<Runs, WorkerError> {
         // Each request is put together from what its reader may see, never cut from a whole.
@@ -463,9 +628,17 @@ impl Room {
                     Protocol::Turns { limit } => limit,
                     _ => n,
                 };
-                let more = json!({"turns":turns,"turns_left":limit.saturating_sub(n) + 1});
-                let id = self.speaker(n);
-                vec![own("space_turn", id, ask::TURN, false, ask::turn(), more)]
+                let mut more = json!({"turns":turns,"turns_left":limit.saturating_sub(n) + 1});
+                let id = speaker.ok_or_else(|| WorkerError("no speaker".into()))?;
+                let task = if self.group() {
+                    let people = self.members.iter();
+                    let people = people.map(|id| json!({"id":id,"name":self.names.get(id)}));
+                    more["people"] = people.collect();
+                    ask::GROUP_TURN
+                } else {
+                    ask::TURN
+                };
+                vec![own("space_turn", id, task, false, ask::turn(), more)]
             }
             Stage::Drafts => self
                 .members
@@ -537,18 +710,18 @@ impl Room {
         })
     }
 
-    fn speaker(&self, n: u32) -> &str {
-        let turn = usize::try_from(n.saturating_sub(1)).unwrap_or_default();
-        &self.members[turn % self.members.len()]
-    }
-
     fn answer(&self, step: &Step, asked: &[Asked<'_>]) -> Result<Proposal, WorkerError> {
         let held = self.chosen.lock().unwrap_or_else(PoisonError::into_inner);
         let chosen = held
             .as_ref()
             .filter(|chosen| chosen.step == *step)
             .ok_or_else(|| WorkerError("space state lost".into()))?;
-        let Chosen { stage, matter, .. } = chosen;
+        let Chosen {
+            stage,
+            matter,
+            speaker,
+            ..
+        } = chosen;
         let expected = match stage {
             Stage::Turn(_) | Stage::Advice => 1,
             _ => self.members.len(),
@@ -562,7 +735,16 @@ impl Room {
                 json!({"question":matter.question,"by_when":matter.by.map(|at| at.0),
                     "opinions":opinions})
             }
-            Stage::Turn(n) => answers::turn(matter, self.speaker(*n), &asked[0].answer.0)?,
+            Stage::Turn(n) => {
+                let id = speaker.as_deref();
+                let id = id.ok_or_else(|| WorkerError("no speaker".into()))?;
+                let mut said = answers::turn(matter, id, &asked[0].answer.0)?;
+                if *n == 1 {
+                    said["question"] = json!(matter.question);
+                    said["by_when"] = json!(matter.by.map(|at| at.0));
+                }
+                said
+            }
             Stage::Drafts => {
                 let drafts = self.each(asked, answers::draft)?;
                 json!({"question":matter.question,"drafts":drafts})

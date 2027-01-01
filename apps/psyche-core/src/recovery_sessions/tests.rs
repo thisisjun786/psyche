@@ -25,6 +25,7 @@ async fn record(db: &psys_session_journal::Sessions, key: &SessionKey, text: &st
                 delivery: Delivery::Immediate,
                 text: text.into(),
                 files: vec![],
+                speaker: None,
             }),
             Entry::Placed(MessageId(1)),
             Entry::Ended {

@@ -25,6 +25,7 @@ use std::{collections::BTreeMap, fs, io::ErrorKind, path::Path, sync::Arc};
 
 pub(crate) mod field;
 pub(crate) mod later;
+pub(crate) mod minutes;
 mod remembered;
 pub(crate) use remembered::{Fresh, Recollection};
 

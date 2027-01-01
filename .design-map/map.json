@@ -7398,6 +7398,10 @@
           "line": "PR 대기열을 없애고 main 전체 검증에서 동일 실패가 2회 재현될 때만 자동 롤백하며, 스킵 누락은 Scope Canary로 분류기에 환류한다."
         },
         {
+          "name": "설계지도 요약 일괄 갱신",
+          "line": "각 PR에서 설계지도를 검증하고, 웨이브 종료나 새 대담 시작 시 총괄이 main에서 요약 갱신을 한 번 수동 실행한다."
+        },
+        {
           "name": "공통 CI의 최종 위치",
           "line": "공통 워크플로는 지금 design-map 레포에서 재사용하고, 라르낙스·CI 통합 단계에서 프시케 안으로 한꺼번에 옮긴다."
         },
@@ -7425,6 +7429,13 @@
         "scripts/ci/auto_revert.py",
         "scripts/ci/device.py",
         "scripts/ci/revert_status.py",
+        "scripts/ci/revert_probe.py",
+        "apps/psyche-core/tests/forget.rs",
+        "apps/psyche-core/tests/gateway_keys.rs",
+        "apps/psyche-core/tests/support/postgres.rs",
+        "docs/development/ci.md",
+        "AGENTS.md",
+        ".design-map/POLICY.md",
         "deny.toml"
       ],
       "ignore_paths": [],

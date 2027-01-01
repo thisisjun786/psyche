@@ -10,9 +10,9 @@ from tests.ci.test_scope_canary import JOBS, WORKFLOWS
 
 
 def test_scope_canary_reports_only_missed_merges(green):
-    covered, _ = merge(green, "dependencies", "Cargo.lock")
-    path = "crates/loop/src/lib.rs"
-    missed, _ = merge(green, "runtime", path)
+    covered, _ = merge(green, "workflow", ".github/workflows/ci.yml")
+    path = "docs/guide.md"
+    missed, _ = merge(green, "guide", path)
     run = "https://github.com/o/r/actions/runs/42"
     comments = []
 
@@ -48,8 +48,8 @@ def test_scope_canary_reports_only_missed_merges(green):
             report = scope_canary.report(api, "o/r", event, lane)
             for detail in (run, "PR #17", path, f"{lane}=false", f"design-map-scope-canary:{missed}:{lane}"):
                 assert detail in report
-            assert "Cargo.lock" not in report
-    assert len(comments) == 3
+            assert covered not in report
+    assert len(comments) == 5
 
 
 def test_previous_green_can_be_beyond_the_first_page(green):

@@ -921,15 +921,15 @@ impl Screen {
 
     /// A line that starts like a command but is none. It could still be meant
     /// as a message, so the next Enter sends it.
-    fn doubt(&mut self, text: &str, why: String) -> Outcome {
+    fn doubt(&mut self, text: &str, when: When, why: String) -> Outcome {
         if self.unsure.take().as_deref() == Some(text) {
-            return self.session.submit(text, When::Interrupt).into();
+            return self.session.submit(text, when).into();
         }
         self.unsure = Some(text.into());
         self.notice(format!("{why} Press Enter again to send it as a message."))
     }
 
-    fn unknown(&mut self, text: &str, word: &str, args: &str) -> Outcome {
+    fn unknown(&mut self, text: &str, when: When, word: &str, args: &str) -> Outcome {
         let name = &word[1..];
         let plain = |b: u8| b.is_ascii_lowercase() || b"-_".contains(&b);
         let plain = !name.is_empty() && name.bytes().all(plain);
@@ -939,39 +939,43 @@ impl Screen {
         match near {
             Some(near) if plain => self.doubt(
                 text,
+                when,
                 format!("Unknown command {word}. Did you mean {near}?"),
             ),
             _ if plain && skill => self.doubt(
                 text,
+                when,
                 format!("Use /skill {name} to give the model that skill."),
             ),
             _ if plain && args.is_empty() => self.doubt(
                 text,
+                when,
                 format!("Unknown command {word}. Type / to choose one, or /help to list them."),
             ),
             // A path or a sentence that happens to start with a slash.
-            _ => self.session.submit(text, When::Interrupt).into(),
+            _ => self.session.submit(text, when).into(),
         }
     }
 
-    fn line(&mut self, text: &str) -> Outcome {
+    /// `when` is for a plain message during a run.
+    fn line(&mut self, text: &str, when: When) -> Outcome {
         if !text.starts_with('/') {
             // `dwsw TEXT` opens the door too, but never redirects active work.
             let door = self.session.run.is_none() && psys::lines::slashless(text, 1).is_some();
             return if door {
                 self.session.workflow(text)
             } else {
-                self.session.submit(text, When::Interrupt)
+                self.session.submit(text, when)
             }
             .into();
         }
         let (word, args) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
         let args = args.trim();
         let Some(command) = commands::find(word) else {
-            return self.unknown(text, word, args);
+            return self.unknown(text, when, word, args);
         };
         if command.hint.is_empty() && !args.is_empty() {
-            return self.doubt(text, format!("{word} takes no text."));
+            return self.doubt(text, when, format!("{word} takes no text."));
         }
         let running = self.session.run.is_some();
         if !command.available(running) {
@@ -1105,11 +1109,12 @@ impl Screen {
 
     /// Enter the next line that waited for the conversation to open.
     pub fn release(&mut self) -> Option<Request> {
-        if !self.session.accepts() {
+        if !self.session.settled() || !self.session.accepts() {
             return None;
         }
         let text = self.held.pop_front()?;
-        match self.line(&text) {
+        // Nobody saw the work that may already go on, so it is not redirected.
+        match self.line(&text, When::Follow) {
             Outcome::Sent(request) => Some(request),
             Outcome::Done => None,
             Outcome::Kept => {
@@ -1221,7 +1226,7 @@ impl Screen {
                     self.editor.clear();
                     return None;
                 }
-                let sent = match self.line(&text) {
+                let sent = match self.line(&text, When::Interrupt) {
                     Outcome::Sent(request) => Some(request),
                     Outcome::Done => None,
                     Outcome::Kept => return None,
@@ -2326,6 +2331,13 @@ mod tests {
             &mut screen,
             json!({"type":"history","id":asked.id(),"messages":[],"list":[]}),
         );
+        // Whether a run goes on is not known yet.
+        assert!(screen.release().is_none());
+        let status = screen.session.upkeep(false).unwrap();
+        tell(
+            &mut screen,
+            json!({"type":"status","id":status.id(),"run":null}),
+        );
         let sent = screen.release().unwrap();
         assert!(matches!(&sent, Request::Prompt { text, .. } if text == "First"));
         assert!(screen.release().is_none());
@@ -2338,7 +2350,27 @@ mod tests {
         assert!(screen.release().is_none());
         assert_eq!(screen.editor.text(), "/model plum\nrest");
         assert!(shown(&mut screen, 100, 24).contains("wait for the run to finish"));
-        assert!(matches!(screen.release(), Some(Request::Words { text, .. }) if text == "Third"));
+        assert!(
+            matches!(screen.release(), Some(Request::Words { text, when: When::Follow, .. })
+            if text == "Third")
+        );
+    }
+
+    #[test]
+    fn an_early_line_does_not_redirect_work_that_already_goes_on() {
+        use serde_json::json;
+        let mut screen = Screen::default();
+        enter(&mut screen, "And the pears");
+        let ready = json!({"type":"ready","version":1,"session":"s","resumed":false});
+        tell(&mut screen, ready);
+        let status = screen.session.upkeep(false).unwrap();
+        assert!(screen.release().is_none());
+        tell(
+            &mut screen,
+            json!({"type":"status","id":status.id(),"run":"r"}),
+        );
+        assert!(matches!(screen.release(),
+            Some(Request::Words { run, when: When::Follow, .. }) if run == "r"));
     }
 
     #[test]

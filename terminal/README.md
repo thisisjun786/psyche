@@ -9,7 +9,7 @@ Use the same gateway settings and working folder rules as for `psyche chat`.
 
 | Key | Action |
 | --- | --- |
-| Enter | Send a message. During work, steer it: the agent stops the current step and reads your words next. Until the conversation is open, the message waits above the composer and then goes out by itself. |
+| Enter | Send a message. During work, steer it: the agent stops the current step and reads your words next. Until the conversation is open, the message waits above the composer and then goes out by itself. It never redirects work that was already going on. |
 | Ctrl+J | Insert a line break. Bracketed paste keeps multiple lines together. |
 | Ctrl+C | Request a stop. When idle, close the session. |
 | Ctrl+O | Show or hide every step the agent took. |

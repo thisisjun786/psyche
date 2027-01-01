@@ -118,6 +118,8 @@ pub struct Session {
     looked: Option<Duration>,
     /// The settings still have to be asked for.
     unsettled: bool,
+    /// The question for them, which also tells whether a run goes on.
+    settling: Option<u64>,
     pub run: Option<String>,
     pub stopping: Option<u64>,
     pub close: Close,
@@ -155,6 +157,11 @@ impl Session {
     /// messages. Nothing can be sent until then.
     pub fn starting(&self) -> bool {
         self.name.is_empty() || self.history.is_some()
+    }
+
+    /// Whether the core has told everything about the conversation it opened.
+    pub fn settled(&self) -> bool {
+        !self.starting() && !self.unsettled && self.settling.is_none()
     }
 
     /// Whether a line can go out now.
@@ -240,6 +247,7 @@ impl Session {
         }
         if std::mem::take(&mut self.unsettled) {
             let id = self.id();
+            self.settling = Some(id);
             self.asked.push((id, Reply::Quiet));
             return Some(Request::Status { id });
         }
@@ -502,6 +510,7 @@ impl Session {
                 window,
                 tally,
             } => {
+                self.settling.take_if(|asked| *asked == id);
                 if let Some(run) = run.filter(|_| self.run.is_none()) {
                     self.begin(run);
                 }
@@ -820,6 +829,7 @@ impl Session {
                     self.fatal = Some(cause.clone());
                 }
                 if let Some(id) = id {
+                    self.settling.take_if(|asked| *asked == id);
                     if self.history == Some(id) {
                         self.history = None;
                     }

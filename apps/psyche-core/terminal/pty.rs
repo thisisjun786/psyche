@@ -297,6 +297,8 @@ while read -r line; do
     id=${{line#*\"id\":}}
     id=${{id%%[,\}}]*}}
     case $line in
+    *'"type":"status"'*)
+        echo "{{\"type\":\"status\",\"id\":$id,\"run\":null}}" ;;
     *'"type":"prompt"'*)
         echo "$line" >>"$0.in"
         echo "{{\"type\":\"accepted\",\"id\":$id,\"run\":\"r\",\"message\":\"1\"}}"

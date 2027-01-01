@@ -4,8 +4,11 @@
 //! The host names the sign-ins on this computer and their order. An official
 //! client alone reads and refreshes its credential. ChatGPT is also reached
 //! over HTTP, with a sign-in that Psyche holds or one that it only reads from
-//! the official client. A sign-in at its limit is left alone until it resets,
-//! so a request moves to the next one or stops. Nothing here can buy extra usage.
+//! the official client. A sign-in that the provider refused for a limit is left
+//! alone until that limit resets, so a request moves to the next one or stops.
+//! What the account pays for is between the person and the provider: nothing
+//! here holds a request back because it could be billed, unless the owner set a
+//! [`Cutoff`].
 mod antigravity;
 mod chatgpt;
 mod claude;
@@ -49,17 +52,15 @@ use turn::Turn;
 pub use unfinished::{SETTLES_WITHIN, settle};
 
 /// Fixed texts a host may show. They carry no account, path or provider reply.
-const EXHAUSTED: &str =
-    "Every configured subscription sign-in has reached its limit. Extra usage stays off.";
-const UNAVAILABLE: &str = "Every configured subscription sign-in has reached its limit or needs a new sign-in. Extra usage stays off.";
+const EXHAUSTED: &str = "Every configured subscription sign-in has reached its limit.";
+const UNAVAILABLE: &str =
+    "Every configured subscription sign-in has reached its limit or needs a new sign-in.";
 /// Between a fixed text and the first reset time.
 const RESET: &str = " First reset: ";
 const SIGN_IN: &str = "No configured subscription sign-in is ready. Sign in with the official client on this computer.";
-const EXTRA_USAGE: &str =
-    "This request needs paid extra usage, which stays off. Choose another model.";
+const EXTRA_USAGE: &str = "The provider refused this request because it needs paid extra usage. Turn that on in the account or choose another model.";
 const CLIENT: &str =
     "The official subscription client did not start as expected. Install or update it.";
-const PAID: &str = "Grok did not confirm that this request cannot be charged. It was not sent. Turn off pay-as-you-go and prepaid credits in the account.";
 const UNMANAGED: &str = "The official subscription client offered tools or billing that Psyche does not manage. The request was stopped.";
 
 /// Recheck a model failure against the fixed texts before displaying it.
@@ -75,7 +76,6 @@ pub fn subscription_diagnostic(reason: &str) -> Option<Diagnostic> {
         SIGN_IN,
         EXTRA_USAGE,
         CLIENT,
-        PAID,
         UNMANAGED,
     ]
     .into_iter()
@@ -196,13 +196,14 @@ pub struct Subscription {
     pub state: Option<PathBuf>,
     /// The product's own registration, for a provider reached over HTTP.
     pub oauth: Option<Box<OAuthClient>>,
-    /// Where to stop using an account that can spend extra usage.
-    pub cutoff: Cutoff,
+    /// Where the owner wants an account left that can spend extra usage.
+    /// Without it only a refusal of the provider closes an account.
+    pub cutoff: Option<Cutoff>,
 }
 
 /// The used part of an allowance at which Psyche leaves an account that could
-/// go on with paid extra usage. The rest is room for a request on its way.
-/// An account that cannot pay is used up to its limit.
+/// go on with paid extra usage. Only the owner switches this on. An account
+/// that cannot pay is used up to its limit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cutoff(f64);
 
@@ -221,12 +222,6 @@ impl Cutoff {
     /// The used fraction, from 0.01 to 1.
     pub(in crate::live) const fn fraction(self) -> f64 {
         self.0
-    }
-}
-
-impl Default for Cutoff {
-    fn default() -> Self {
-        Self(0.98)
     }
 }
 
@@ -528,7 +523,7 @@ fn refused(error: &ModelError) -> bool {
     match error {
         ModelError::TooLong | ModelError::Refused(_) | ModelError::BudgetDeferred(_) => true,
         ModelError::Fatal(reason) => subscription_diagnostic(reason).is_some_and(|stop| {
-            [EXHAUSTED, UNAVAILABLE, SIGN_IN, EXTRA_USAGE, PAID].contains(&stop.text)
+            [EXHAUSTED, UNAVAILABLE, SIGN_IN, EXTRA_USAGE].contains(&stop.text)
         }),
         _ => false,
     }

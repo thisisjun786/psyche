@@ -171,8 +171,9 @@ pub struct Record {
     pub prompt_tokens: Option<u64>,
     pub cost_usd: Option<String>,
     pub thinking: ThinkingData,
-    /// What this attempt takes from the token's budget. It is the reservation
-    /// while the attempt runs and for as long as its usage is unknown.
+    /// The tokens this attempt counts for. They are the reported ones. If the
+    /// token has a cap, they are the reservation while the attempt runs and for
+    /// as long as its usage is unknown.
     pub charged_tokens: u64,
     pub error: Option<ErrorData>,
 }

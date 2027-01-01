@@ -347,19 +347,18 @@ async fn an_unreachable_gateway_cannot_spin_with_the_session_still_open() {
 #[tokio::test(start_paused = true)]
 async fn a_pause_after_failures_never_reads_as_a_spent_budget() {
     use psys_types::BudgetStop::{Calls, Cost, Retries, Tokens};
-    const SPENT: &str = "background budget used up";
+    const LIMIT: &str = "held back by the product's limit";
     for (answer, why) in [
         (
             (|_| Err(ModelError::BudgetDeferred(Retries))) as fn(u64) -> Result<Piece, ModelError>,
             "paused after repeated failures",
         ),
-        (|_| Err(ModelError::BudgetDeferred(Tokens)), SPENT),
-        (|_| Err(ModelError::BudgetDeferred(Cost)), SPENT),
-        (|_| Err(ModelError::BudgetDeferred(Calls)), SPENT),
+        (|_| Err(ModelError::BudgetDeferred(Tokens)), LIMIT),
+        (|_| Err(ModelError::BudgetDeferred(Cost)), LIMIT),
+        (|_| Err(ModelError::BudgetDeferred(Calls)), LIMIT),
     ] {
         let journal = Journal::new(answer);
         let mut bg = supervise(false);
-        bg.window_seconds = std::num::NonZeroU64::new(3600);
         bg.start_with(
             &Handle::current(),
             Arc::new(PrivateHost::new(journal.model.clone(), 64)),
@@ -371,6 +370,11 @@ async fn a_pause_after_failures_never_reads_as_a_spent_budget() {
         settle().await;
         let now = bg.activities().of("world").unwrap();
         assert_eq!(now.doing, Doing::Waiting(why));
+        // The worker stays and asks again by itself.
+        let before = journal.calls();
+        tokio::time::advance(Duration::from_secs(60)).await;
+        settle().await;
+        assert!(journal.calls() > before && !bg.jobs[0].is_finished());
         bg.finish(false).await;
     }
 }

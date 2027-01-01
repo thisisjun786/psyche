@@ -382,13 +382,15 @@ async fn stream_errors_and_stop_reasons_keep_their_distinct_meanings() {
     }
 }
 
+const EFFORT_REFUSED: &str = r##"{"error":{"type":"invalid_request_error","message":"Remote [omitted]: ChatGPT: [ReasoningEffortParam] [reasoning.effort] [invalid_enum_value] Invalid value: 'impossible'. Supported values are: 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', and 'max'. (HTTP 400, invalid_request_error) (HTTP 400)","param":null,"code":null}}"##;
+
 // Captured validation responses with endpoint and request identifiers removed.
 #[tokio::test]
 async fn schema_and_parameter_errors_spend_a_request_attempt() {
     let bodies = [
         r##"{"error":{"type":"invalid_request_error","message":"Remote [omitted]: ChatGPT: Invalid schema for response_format 'reply': In context=('properties', 'facts', 'items'), 'required' is required to be supplied and to be an array including every key in properties. Missing 'how'. (HTTP 400, invalid_json_schema) (HTTP 400)","param":"text.format.schema","code":"invalid_json_schema"}}"##,
         r##"{"error":{"type":"invalid_request_error","message":"Remote [omitted]: Claude Code: the JSON schema can't be used: \"urn:answer.json#\" is not valid against metaschema: jsonschema validation failed with '[omitted]'\n- at '/type': 'anyOf' failed\n  - at '/type': value must be one of 'array', 'boolean', 'integer', 'null', 'number', 'object', 'string'\n  - at '/type': got string, want array (HTTP 400, invalid_request_error)"},"type":"error"}"##,
-        r##"{"error":{"type":"invalid_request_error","message":"Remote [omitted]: ChatGPT: [ReasoningEffortParam] [reasoning.effort] [invalid_enum_value] Invalid value: 'impossible'. Supported values are: 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', and 'max'. (HTTP 400, invalid_request_error) (HTTP 400)","param":null,"code":null}}"##,
+        EFFORT_REFUSED,
         r#"{"error":{"code":"invalid_json_schema"}}"#,
         r#"{"error":{"code":"invalid_enum_value"}}"#,
         r#"{"error":{"code":"missing_required_parameter"}}"#,
@@ -396,9 +398,14 @@ async fn schema_and_parameter_errors_spend_a_request_attempt() {
     ];
     for format in [Format::Responses, Format::Messages] {
         for body in bodies {
+            let reason = if body == EFFORT_REFUSED {
+                crate::live::failure::THINKING
+            } else {
+                "Invalid model input"
+            };
             assert_eq!(
                 run(format, reply(400, body)).await,
-                Err(ModelError::Refused("Invalid model input".into())),
+                Err(ModelError::Refused(reason.into())),
                 "{format:?} {body}"
             );
         }
@@ -446,8 +453,7 @@ fn a_gateway_explains_only_its_own_fixed_texts() {
         },
     )
     .unwrap();
-    let full =
-        "Every configured subscription sign-in has reached its limit. Extra usage stays off.";
+    let full = "Every configured subscription sign-in has reached its limit.";
     let known = gateway
         .diagnostic(&ModelError::Fatal(format!(
             "{full} First reset: 2027-01-15T08:00:00Z"

@@ -5,9 +5,7 @@ use crate::live::{Clock, http_client, is_reference, load_key, loopback};
 use psys_outlets::{
     Cancel, PortError,
     budget::{Allowance, Task},
-    capability::{
-        Capability, InvalidRoute, Lane, Reason, Record, Refusal, RouteKey, RouteKind, public_name,
-    },
+    capability::{InvalidRoute, Lane, RouteKey, RouteKind, public_name},
     receipt::Receipts,
 };
 use reqwest::{Client, RequestBuilder, Url, header::HeaderValue};
@@ -28,9 +26,8 @@ pub struct Settings {
     pub model: String,
 }
 
-/// A connection for one model. Clones share the HTTP pool.
-///
-/// Without [`Route::verified`] it sends nothing but trials.
+/// A connection for one model. Clones share the HTTP pool. Every option goes
+/// out as it was chosen, and the provider says whether it takes it.
 #[derive(Clone)]
 pub struct Route {
     pub(super) client: Client,
@@ -42,8 +39,6 @@ pub struct Route {
     pub(super) receipts: Receipts,
     pub(super) wait: Duration,
     budget: Option<(Arc<dyn Allowance>, Task)>,
-    record: Option<Arc<Record>>,
-    trial: bool,
 }
 
 const INVALID: &str = "Invalid provider configuration";
@@ -82,14 +77,6 @@ pub(crate) fn key_header(prefix: &str, key: &str) -> Option<HeaderValue> {
     Some(value)
 }
 
-/// Whether the probe behind a record ran on this very route. A registration
-/// that moved to another address has to be probed again before it counts here.
-pub(crate) fn same_record(record: &Record, here: &RouteKey) -> bool {
-    [&record.probed.route, &record.current.route]
-        .into_iter()
-        .all(|known| known.same_place(here))
-}
-
 impl Route {
     /// This reads the key but sends nothing. `receipts` hears about every send.
     ///
@@ -121,8 +108,6 @@ impl Route {
             receipts,
             wait: Duration::from_secs(60),
             budget: None,
-            record: None,
-            trial: false,
         })
     }
 
@@ -133,24 +118,11 @@ impl Route {
         self
     }
 
-    /// Allow what this record verifies. It has to belong to this exact route.
-    #[must_use]
-    pub fn verified(mut self, record: Arc<Record>) -> Self {
-        self.record = Some(record);
-        self
-    }
-
     /// The longest one request may take.
     #[must_use]
     pub const fn waiting(mut self, wait: Duration) -> Self {
         self.wait = wait;
         self
-    }
-
-    pub(super) fn for_trial(&self) -> Self {
-        let mut route = self.clone();
-        route.trial = true;
-        route
     }
 
     /// Describe this route for a registration.
@@ -165,30 +137,6 @@ impl Route {
         };
         route.check()?;
         Ok(route)
-    }
-
-    pub(super) fn permit(
-        &self,
-        lane: Lane,
-        protocol: &str,
-        options: &[Capability],
-    ) -> Result<(), Refusal> {
-        if self.trial {
-            return Ok(());
-        }
-        let here = self.route_key(lane, protocol).ok();
-        let record = self.record.as_ref();
-        match record.filter(|record| here.is_some_and(|here| same_record(record, &here))) {
-            Some(record) => record.allow(options),
-            None => Err(Refusal {
-                lane,
-                option: options
-                    .first()
-                    .cloned()
-                    .unwrap_or(Capability::Unknown(lane)),
-                reason: Reason::Unregistered,
-            }),
-        }
     }
 
     /// `path` starts with its version, which the root may already end with.

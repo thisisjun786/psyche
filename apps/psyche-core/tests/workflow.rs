@@ -409,7 +409,7 @@ fn a_command_line_takes_the_projects_skill_before_a_bundled_one() {
 }
 
 #[test]
-fn a_worker_uses_a_configured_model_and_otherwise_its_parents() {
+fn a_worker_uses_the_model_it_was_given() {
     let root = work();
     let call = |id: &str, model: &str| {
         let args = json!({"name":id,"task":"Look around.","mode":"read_only",
@@ -447,14 +447,10 @@ fn a_worker_uses_a_configured_model_and_otherwise_its_parents() {
         .iter()
         .map(|r| r["model"].as_str().unwrap())
         .collect();
-    // `costly` is nobody's setting, so the parent's model does that work.
-    assert_eq!(
-        models,
-        ["fixture", "small", "fixture", "fixture", "fixture"]
-    );
+    // No setting names `costly`. The provider decides whether it has it.
+    assert_eq!(models, ["fixture", "small", "fixture", "costly", "fixture"]);
     assert_eq!(requests[1]["reasoning"]["effort"], "low");
-    // A refused hint keeps all of the parent's settings.
-    assert_eq!(requests[3]["reasoning"], requests[0]["reasoning"]);
+    assert_eq!(requests[3]["reasoning"]["effort"], "low");
     let tools = requests[1]["tools"].as_array().unwrap();
     let names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(

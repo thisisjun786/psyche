@@ -8,7 +8,7 @@
 //! memories, and an edit or a deletion at the source ends what the message no longer says.
 use super::{
     Fact, NAME, Originals, State, Version,
-    documents::{LONGEST_QUOTE, MOST_FACTS, PART, free, parts, time, words},
+    documents::{LONGEST_QUOTE, MOST_FACTS, PART, parts, time, words},
 };
 use psys_outlets::{
     At, BoxFuture, Json, Owner,
@@ -33,8 +33,6 @@ const READ: &str = "You read what arrived for one person, such as messages from 
 pub(super) const TAKEN: &str = "mind_arrival";
 const KEY: &str = "external/arrive/";
 const LABEL: &str = "moirai_arrival";
-/// The most requests within 24 hours, of each shelf.
-const PER_DAY: usize = 100;
 /// A few words wait this long after the last request, so that more can come along.
 const GATHER_MS: u64 = 15 * 60 * 1000;
 /// Quotes of other originals that are shown as known, because a screen shows the same again.
@@ -167,7 +165,6 @@ pub struct Arrivals {
     shelf: Arc<dyn Shelf>,
     workspace: String,
     profile: CallProfile,
-    per_day: usize,
     /// When the next request may go out, in milliseconds. Zero if nothing waits.
     due: AtomicU64,
 }
@@ -186,16 +183,8 @@ impl Arrivals {
             shelf,
             workspace,
             profile,
-            per_day: PER_DAY,
             due: AtomicU64::new(0),
         }
-    }
-
-    /// The most requests within 24 hours.
-    #[must_use]
-    pub fn with_per_day(mut self, per_day: usize) -> Self {
-        self.per_day = per_day;
-        self
     }
 
     /// When to ask for the next step again, if one is held back.
@@ -436,13 +425,10 @@ impl Arrivals {
         })
     }
 
-    /// When a request may go out, if not now.
+    /// Until when a few words wait for more, if not to go out now.
     fn wait(&self, state: &State, size: usize, now: At) -> Option<At> {
-        let asked = || (self.taken(state).filter(|t| t.runs > 0)).map(|t| (t.asked, t.runs));
-        if let Some(at) = free(asked(), self.per_day, now) {
-            return Some(at);
-        }
-        let last = asked().map(|(asked, _)| asked.0).max()?;
+        let asked = self.taken(state).filter(|taken| taken.runs > 0);
+        let last = asked.map(|taken| taken.asked.0).max()?;
         let due = last + GATHER_MS;
         (size < PART / 2 && due > now.0).then_some(At(due))
     }

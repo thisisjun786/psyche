@@ -21,7 +21,7 @@ fn read(table: Option<Value>, background: Option<&str>) -> Result<Calls, String>
 }
 
 fn plan_on(calls: &Calls, session: Format, riya: bool) -> Result<Plan, String> {
-    calls.plan_with(session, "writer", ("", None), CHAT, None, riya)
+    calls.plan_with(session, None, riya)
 }
 
 fn plan(table: Value) -> Result<Plan, String> {
@@ -213,28 +213,15 @@ fn chat_settings_apply_only_to_the_conversation() {
     assert_eq!(calls.chat_model(), Some("writer"));
     assert_eq!(calls.chat_format(), Some(Format::Messages));
     assert_eq!(calls.chat_max_output(), 16000);
-    let (effort, object) = calls.chat_thinking().unwrap();
-    let plan = |selected, limit| {
-        let recorded = (effort.as_str(), object.as_ref());
-        calls.plan_with(Format::Messages, "writer", recorded, limit, selected, false)
-    };
-    let ready = plan(Some("openai-responses"), 16000).unwrap();
+    assert!(calls.chat_thinking().unwrap().1.is_some());
+    let plan = |selected| calls.plan_with(Format::Messages, selected, false);
+    let ready = plan(Some("openai-responses")).unwrap();
     assert_eq!(ready.format, Format::Responses);
     assert!(ready.route(CallKind::Extract).endpoint.is_none());
     // Nothing else names the format spoken at ICARUS_BASE_URL.
-    assert!(plan(None, 16000).err().unwrap().contains("PSYCHE_FORMAT"));
-    // A reopened session keeps its own, smaller limit.
-    let error = plan(Some("openai-responses"), 2048).err().unwrap();
-    assert!(error.contains("less than max_output_tokens"));
+    assert!(plan(None).err().unwrap().contains("PSYCHE_FORMAT"));
     let error = calls
-        .plan_with(
-            Format::Responses,
-            "writer",
-            ("", None),
-            16000,
-            Some("openai-responses"),
-            false,
-        )
+        .plan_with(Format::Responses, Some("openai-responses"), false)
         .err()
         .unwrap();
     assert!(error.contains("different wire format"));
@@ -265,55 +252,64 @@ fn the_chat_output_limit_comes_from_the_table_then_the_variable() {
     }
 }
 
+/// The provider decides about a chosen setting when the call reaches it.
 #[test]
-fn a_recorded_budget_cannot_move_to_a_protocol_without_one() {
-    let calls = read(None, None).unwrap();
-    let budget = Json(r#"{"type":"enabled","budget_tokens":2048}"#.into());
-    let plan = |effort, riya| {
-        calls.plan_with(
-            Format::Responses,
-            "writer",
-            (effort, Some(&budget)),
-            CHAT,
-            None,
-            riya,
-        )
-    };
-    assert!(
-        plan("", false)
-            .err()
-            .unwrap()
-            .contains("only effort levels")
+fn a_chosen_thinking_setting_never_stops_a_plan_and_stays_as_it_is() {
+    let on = |name: &str| json!({"subscription": name});
+    let responses = at("https://one.invalid", "openai-responses", "PSYCHE_KEY_ONE");
+    let messages = at(
+        "https://one.invalid",
+        "anthropic-messages",
+        "PSYCHE_KEY_ONE",
     );
-    assert!(plan("", true).is_ok());
-    assert!(plan("none", false).is_ok());
+    for (model, endpoint) in [
+        ("any", responses),
+        ("claude-sonnet-5-6", messages),
+        ("gpt-6.2-sol", on("chatgpt")),
+        ("gpt-6.2-sol", on("codex")),
+        ("claude-opus-5-6[1m]", on("claude")),
+        ("gemini-4-carbon", on("antigravity")),
+        ("grok-4.6", on("grok")),
+    ] {
+        for (chosen, effort, budget) in [
+            (json!("default"), "", None),
+            (json!("off"), "none", None),
+            (json!("minimal"), "minimal", None),
+            (json!("max"), "max", None),
+            // Also one above the output limit.
+            (json!({"budget_tokens":100}), "", Some(100)),
+            (json!({"budget_tokens":4000}), "", Some(4000)),
+        ] {
+            let entry = json!({"model":model, "endpoint":endpoint, "thinking":chosen,
+                "max_output_tokens":2000});
+            let table = json!({"chat":entry, "background":entry, "extract":entry});
+            let calls = Calls::read(|name| {
+                Ok(match name {
+                    SETTING => Some(table.to_string()),
+                    "HOME" => Some("/nowhere".into()),
+                    "PSYCHE_KEY_ONE" => Some("first-key-marker".into()),
+                    _ => None,
+                })
+            })
+            .unwrap();
+            let session = calls.chat_format().unwrap();
+            let plan = plan_on(&calls, session, false).unwrap();
+            let chat = calls.chat_thinking().unwrap();
+            for call in [CallKind::Extract, CallKind::Summary, CallKind::World] {
+                let profile = &plan.route(call).profile;
+                let sent = (profile.effort.clone(), profile.thinking.clone());
+                assert_eq!(sent, chat, "{model} {chosen}");
+                assert_eq!(profile.effort, effort, "{model} {chosen}");
+                let tokens = thinking::budget(profile.thinking.as_ref());
+                assert_eq!(tokens, budget, "{model} {chosen}");
+            }
+        }
+    }
 }
 
 #[test]
-fn unsupported_settings_are_refused_before_any_request() {
-    let responses = at("https://one.invalid", "openai-responses", "PSYCHE_KEY_ONE");
+fn unreadable_settings_are_refused_before_any_request() {
     for (table, reason) in [
-        (
-            json!({"extract":{"thinking":{"budget_tokens":2048}, "endpoint":responses}}),
-            "extract: openai-responses accepts only effort levels",
-        ),
-        (
-            json!({"organize":{"thinking":{"budget_tokens":0}}}),
-            "organize: budget_tokens must be positive",
-        ),
-        (
-            json!({"extract":{"thinking":{"budget_tokens":4000}, "max_output_tokens":4000}}),
-            "extract: budget_tokens (4000) must be less than max_output_tokens (4000)",
-        ),
-        // A built-in limit applies to an inherited budget too.
-        (
-            json!({"background":{"thinking":{"budget_tokens":32_768}}}),
-            "summary: budget_tokens (32768) must be less than max_output_tokens (32768)",
-        ),
-        (
-            json!({"world":{"thinking":{"budget_tokens":32_768}}}),
-            "world: budget_tokens (32768) must be less than max_output_tokens (32768)",
-        ),
         (
             json!({"world":{"attempt_seconds":0}}),
             "world.attempt_seconds must be a whole number",
@@ -326,18 +322,10 @@ fn unsupported_settings_are_refused_before_any_request() {
             json!({"extract":{"total_seconds":30}}),
             "extract.total_seconds applies only to world",
         ),
-        (
-            json!({"chat":{"thinking":{"budget_tokens":32_768}}}),
-            "chat: budget_tokens (32768)",
-        ),
         (json!({"marker":{}}), "unknown call kind"),
         (json!({"judgment":{}}), "unknown call kind"),
         (
-            json!({"world":{"thinking":"marker"}}),
-            "world.thinking must be",
-        ),
-        (
-            json!({"world":{"thinking":"none"}}),
+            json!({"world":{"thinking":"very high"}}),
             "world.thinking must be",
         ),
         (
@@ -434,7 +422,7 @@ fn a_subscription_serves_one_kind_or_everything() {
 }
 
 #[test]
-fn chatgpt_sol_defaults_extraction_to_low_but_honors_explicit_choices() {
+fn chatgpt_sol_extracts_at_low_unless_somebody_chose_otherwise() {
     let resolve = |thinking: Option<&str>| {
         let mut table =
             json!({"background":{"model":"gpt-6.2-sol","endpoint":{"subscription":"chatgpt"}}});
@@ -450,7 +438,13 @@ fn chatgpt_sol_defaults_extraction_to_low_but_honors_explicit_choices() {
         })?;
         plan_on(&calls, Format::Responses, false)
     };
-    for (chosen, expected) in [(None, "low"), (Some("default"), ""), (Some("high"), "high")] {
+    for (chosen, expected) in [
+        (None, "low"),
+        (Some("default"), ""),
+        (Some("high"), "high"),
+        (Some("off"), "none"),
+        (Some("minimal"), "minimal"),
+    ] {
         assert_eq!(
             resolve(chosen)
                 .unwrap()
@@ -460,38 +454,10 @@ fn chatgpt_sol_defaults_extraction_to_low_but_honors_explicit_choices() {
             expected
         );
     }
-    for chosen in ["off", "minimal"] {
-        let error = resolve(Some(chosen)).err().unwrap();
-        assert!(error.contains("extract") && error.contains("low"));
-    }
 }
 
 #[test]
-fn chatgpt_checks_the_resolved_session_instead_of_the_table_defaults() {
-    let calls = Calls::read(|name| {
-        Ok(match name {
-            SETTING => Some(json!({"chat":{"model":"gpt-6.2-sol","thinking":"off"}}).to_string()),
-            "PSYCHE_GATEWAY" => Some("chatgpt-subscription".into()),
-            "PSYCHE_HOME" => Some("/state".into()),
-            _ => None,
-        })
-    })
-    .unwrap();
-    let session = |model, effort| {
-        calls.plan_with(Format::Responses, model, (effort, None), CHAT, None, false)
-    };
-    assert!(session("gpt-6.2-sol", "low").is_ok());
-    assert!(session("gpt-6-luna", "none").is_ok());
-    assert!(
-        session("gpt-6.2-sol", "minimal")
-            .err()
-            .unwrap()
-            .contains("low")
-    );
-}
-
-#[test]
-fn claude_models_that_always_think_extract_at_low_and_refuse_an_explicit_off() {
+fn claude_models_that_always_think_extract_at_low_unless_off_was_chosen() {
     let plan = |table: serde_json::Value, format| {
         let calls = Calls::read(|name| Ok((name == SETTING).then(|| table.to_string())))?;
         plan_on(&calls, format, false)
@@ -508,19 +474,13 @@ fn claude_models_that_always_think_extract_at_low_and_refuse_an_explicit_off() {
         effort(table("claude-sonnet-5-6"), responses).unwrap(),
         "none"
     );
-    for chosen in [json!("off"), json!({"budget_tokens":2048})] {
-        let mut table = table("claude-sonnet-5-6");
-        table["extract"] = json!({ "thinking": chosen });
-        let error = effort(table, messages).unwrap_err();
-        assert!(
-            error.contains("extract") && error.contains("Claude"),
-            "{error}"
-        );
-    }
+    let mut chosen = table("claude-sonnet-5-6");
+    chosen["extract"] = json!({"thinking":"off"});
+    assert_eq!(effort(chosen, messages).unwrap(), "none");
 }
 
 #[test]
-fn each_connection_applies_its_own_rules_to_a_worker() {
+fn each_connection_says_what_its_models_are_known_to_take() {
     let one = at("https://one.invalid", "openai-chat", "PSYCHE_KEY_ONE");
     let plan = plan(json!({
         "background": {"model":"shared"},
@@ -530,10 +490,9 @@ fn each_connection_applies_its_own_rules_to_a_worker() {
     let elsewhere = &plan.route(CallKind::Extract).endpoint;
     assert!(plan.chat.is_none() && elsewhere.is_some());
     assert_eq!(plan.format_of(elsewhere), Format::Responses);
-    assert!(plan.takes(&plan.chat, "shared", "low", None));
-    // The connection's own rules still apply to a hinted effort.
-    assert!(!plan.takes(&plan.chat, "claude-fable-5", "none", None));
-    assert!(plan.takes(elsewhere, "claude-fable-5", "none", None));
+    assert!(plan.suits(&plan.chat, "shared", "low", None));
+    assert!(!plan.suits(&plan.chat, "claude-fable-5", "none", None));
+    assert!(plan.suits(elsewhere, "claude-fable-5", "none", None));
 }
 
 #[test]
@@ -630,29 +589,35 @@ fn subscribed(gateway: &str, table: Option<Value>, services: &[Service]) -> Resu
 }
 
 #[test]
-fn clients_without_a_switch_for_thinking_extract_at_low_and_refuse_an_explicit_off() {
+fn clients_without_a_switch_for_thinking_extract_at_low_by_default() {
     for client in ["antigravity", "grok"] {
         let plan = |table| plan_on(&subscribed(client, table, &[])?, Format::Messages, false);
         let usual = plan(None).unwrap();
-        // None of them is a setting that the client refuses before it starts.
+        // None of them is a setting that the client is known to refuse.
         for route in usual.routes() {
             let (profile, endpoint) = (&route.profile, &route.endpoint);
             let (effort, thinking) = (&profile.effort, profile.thinking.as_ref());
-            assert!(usual.takes(endpoint, &profile.model, effort, thinking));
+            assert!(usual.suits(endpoint, &profile.model, effort, thinking));
         }
         let extract = &usual.route(CallKind::Extract).profile;
         assert_eq!((&*extract.effort, &extract.thinking), ("low", &None));
-        for (chosen, effort) in [("default", ""), ("high", "high")] {
+        for (chosen, effort) in [("default", ""), ("high", "high"), ("off", "none")] {
             let plan = plan(Some(json!({"extract":{"thinking":chosen}}))).unwrap();
             assert_eq!(plan.route(CallKind::Extract).profile.effort, effort);
         }
-        for chosen in [json!("off"), json!({"budget_tokens":2048})] {
-            let error = plan(Some(json!({"extract":{"thinking":chosen}})));
-            let error = error.err().unwrap();
-            assert!(
-                error.contains("extract") && error.contains("low or default"),
-                "{error}"
-            );
+    }
+    // This client refuses a level for a model that has none, so a level that
+    // nobody chose stays out where the model is not known.
+    for (model, usual) in [("gemini-4-neon", "low"), ("orchestrator", "")] {
+        for (thinking, effort) in [(None, usual), (Some("low"), "low")] {
+            let table = json!({"background":{"model":model, "thinking":thinking}});
+            let table: Value =
+                serde_json::from_str(&table.to_string().replace(",\"thinking\":null", "")).unwrap();
+            let calls = subscribed("antigravity", Some(table), &[]).unwrap();
+            let plan = plan_on(&calls, Format::Messages, false).unwrap();
+            for call in [CallKind::Summary, CallKind::Extract] {
+                assert_eq!(plan.route(call).profile.effort, effort, "{model}");
+            }
         }
     }
 }
@@ -674,10 +639,10 @@ fn a_setting_for_coralbricks_never_stops_a_session_whose_spare_cannot_take_it() 
     }
 }
 
-/// Whatever the owner sets for whatever kind of call, a session either does not
-/// start or has only routes that their clients take.
+/// Whatever the owner sets for whatever kind of call, the session starts and the
+/// value reaches the provider, which alone says whether it takes it.
 #[test]
-fn no_setting_reaches_a_client_that_refuses_it_before_it_starts() {
+fn every_thinking_setting_starts_and_goes_out_as_chosen() {
     let clients = [
         ("antigravity", Format::Messages),
         ("chatgpt", Format::Responses),
@@ -687,39 +652,29 @@ fn no_setting_reaches_a_client_that_refuses_it_before_it_starts() {
         ("grok-direct", Format::Responses),
     ];
     let words = [
-        "default", "off", "minimal", "low", "medium", "high", "xhigh", "max",
+        "default", "off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
     ];
     let mut settings: Vec<_> = words.into_iter().map(|word| json!(word)).collect();
     settings.extend([json!({"budget_tokens":2048}), json!({"budget_tokens":0})]);
-    let kinds = CallKind::ALL.map(CallKind::name);
-    let mut refused = 0;
     for (client, format) in clients {
-        let mut taken = 0;
-        let tables = kinds.iter().chain([&"background"]).flat_map(|kind| {
-            let one = |set: &Value| Some(json!({*kind:{"thinking":set}}));
-            settings.iter().map(one)
-        });
-        for table in [None].into_iter().chain(tables) {
-            let why = format!("{client} {table:?}");
-            let plan = subscribed(client, table.clone(), &[])
-                .and_then(|calls| plan_on(&calls, format, false));
-            let plan = match plan {
-                Ok(plan) => plan,
-                Err(error) => {
-                    assert!(table.is_some(), "{client} does not start: {error}");
-                    refused += 1;
-                    continue;
-                }
-            };
-            taken += 1;
-            for route in plan.routes() {
-                let (profile, endpoint) = (&route.profile, &route.endpoint);
-                let (effort, thinking) = (&profile.effort, profile.thinking.as_ref());
-                let fits = plan.takes(endpoint, &profile.model, effort, thinking);
-                assert!(fits, "{why}: {profile:?}");
+        for call in CallKind::ALL {
+            for set in &settings {
+                let why = format!("{client} {} {set}", call.name());
+                let calls = subscribed(client, Some(json!({call.name():{"thinking":set}})), &[]);
+                let calls = calls.expect(&why);
+                let plan = plan_on(&calls, format, false).expect(&why);
+                let chosen = match set {
+                    Value::String(word) => Thinking::parse(word).unwrap(),
+                    set => Thinking::BudgetTokens(set["budget_tokens"].as_u64().unwrap() as u32),
+                };
+                let sent = if call == CallKind::Chat {
+                    calls.chat_thinking().expect(&why)
+                } else {
+                    let profile = &plan.route(call).profile;
+                    (profile.effort.clone(), profile.thinking.clone())
+                };
+                assert_eq!(sent, chosen.settings(), "{why}");
             }
         }
-        assert!(taken > 30, "{client}: only {taken} taken");
     }
-    assert!(refused > 20, "only {refused} refused");
 }

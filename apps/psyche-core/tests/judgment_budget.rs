@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psys_model::budget::{Budget, Limits};
+use psys_model::meter::Meter;
 use psys_outlets::{
     At, BoxFuture, Cancel, Owner,
     budget::{Charge, Completion, Deferred, Task},
@@ -92,20 +92,7 @@ fn batch(id: u64) -> JudgmentBatchRequest {
 
 #[tokio::test(start_paused = true)]
 async fn interrupted_judgments_spend_one_call_each_and_leave_the_worker_alone() {
-    let dir = tempfile::tempdir().unwrap();
-    let budget = Arc::new(
-        Budget::open(
-            &dir.path().join("ledger"),
-            Limits {
-                window_seconds: None,
-                tokens: 100,
-                cost_micros: None,
-                calls: 5,
-                retries: 0,
-            },
-        )
-        .unwrap(),
-    );
+    let meter = Arc::new(Meter::new(0));
     let host = Arc::<Host>::default();
     let runner = |limit_ms| {
         JudgmentRunner::new(
@@ -115,11 +102,11 @@ async fn interrupted_judgments_spend_one_call_each_and_leave_the_worker_alone() 
             })),
             host.clone(),
         )
-        .with_budget(budget.clone())
+        .with_budget(meter.clone())
     };
     let normal = runner(60_000);
     let short = runner(25);
-    let worker = budget.begin(Task::Memory).unwrap();
+    let worker = meter.begin(Task::Memory).unwrap();
     let cancel = Cancel::default();
     let mut call = normal.judge(batch(1), &cancel);
     tokio::select! {
@@ -136,20 +123,16 @@ async fn interrupted_judgments_spend_one_call_each_and_leave_the_worker_alone() 
     assert!(host.receipts.lock().unwrap().is_empty());
     cancel.cancel();
     assert_eq!(call.await, Err(JudgmentError::Cancelled));
-    assert_eq!(budget.totals(Task::Judgment).calls, 1);
+    assert_eq!(meter.totals(Task::Judgment).calls, 1);
     let before = tokio::time::Instant::now();
     assert_eq!(
         short.judge(batch(2), &active).await.unwrap(),
         [Err(FallbackReason::TimedOut)]
     );
     assert_eq!(before.elapsed(), std::time::Duration::from_millis(25));
-    assert_eq!(budget.totals(Task::Judgment).calls, 2);
-    assert_eq!(budget.begin(Task::World).err(), Some(Deferred::Busy));
+    assert_eq!(meter.totals(Task::Judgment).calls, 2);
+    assert_eq!(meter.begin(Task::World).err(), Some(Deferred::Busy));
     assert!(normal.judge(batch(3), &active).await.unwrap()[0].is_ok());
-    assert_eq!(
-        normal.judge(batch(4), &active).await.unwrap(),
-        [Err(FallbackReason::BudgetDeferred(Deferred::Calls))]
-    );
 
     assert_eq!(*host.sends.lock().unwrap(), [1, 2, 3]);
     let receipts = host.receipts.lock().unwrap();
@@ -161,7 +144,7 @@ async fn interrupted_judgments_spend_one_call_each_and_leave_the_worker_alone() 
     );
     assert!(receipts[0].usage.is_none() && receipts[1].usage.is_none());
     assert_eq!(receipts[2].outcomes, Ok(vec![Ok(())]));
-    let totals = budget.totals(Task::Judgment);
+    let totals = meter.totals(Task::Judgment);
     assert_eq!(
         (totals.calls, totals.tokens, totals.cost_micros),
         (3, 8, 12)
@@ -170,10 +153,10 @@ async fn interrupted_judgments_spend_one_call_each_and_leave_the_worker_alone() 
 
     worker.finish(Charge::default(), Completion::Completed);
     for task in [Task::World, Task::Foreground] {
-        budget
+        meter
             .begin(task)
             .unwrap()
             .finish(Charge::default(), Completion::Completed);
-        assert_eq!(budget.totals(task).calls, 1);
+        assert_eq!(meter.totals(task).calls, 1);
     }
 }

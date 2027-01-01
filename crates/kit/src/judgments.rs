@@ -513,7 +513,7 @@ impl JudgmentHost for Snapshot {
         {
             self.alerted.store(false, Ordering::Relaxed);
         }
-        // The shared budget has already journaled the actual charge.
+        // The shared count already has the actual charge.
         if let Some(observer) = &self.observer {
             observer.receipt(scope, receipt);
         }
@@ -536,8 +536,6 @@ impl Route {
         seat: Arc<dyn Commit>,
         (outage, report): (&'static str, Report),
     ) -> Self {
-        // Workers may start before the first recall snapshot.
-        budget.reserve_judgments();
         Self {
             key: key.clone(),
             provider,

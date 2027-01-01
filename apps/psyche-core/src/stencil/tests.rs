@@ -134,9 +134,6 @@ mod reranking {
         }
     }
     impl Allowance for Nobody {
-        fn reserve_judgments(&self) {
-            panic!("memory keeps its whole allowance")
-        }
         fn admit(self: Arc<Self>, _: Task) -> Result<Box<dyn Settle>, Deferred> {
             struct Free;
             impl Settle for Free {
@@ -189,7 +186,9 @@ mod reranking {
         let url = server.base_url();
         let pass = read(&[(KEYS[1], VALUE), ("STENCIL_CLOUD_URL", &url)]);
         let pass = pass.ok().unwrap().unwrap();
-        let judge = pass.judge(Arc::new(Nobody), Arc::new(Nobody)).unwrap();
+        let judge = pass
+            .judge(Arc::new(Nobody), Arc::new(Nobody), Arc::new(|_| {}))
+            .unwrap();
         let models = RecallModels {
             judge: local,
             ..RecallModels::default()

@@ -2,20 +2,21 @@
 //! What a registered model has shown it can do.
 //!
 //! A [`Subject`] answers short trials. [`judge`] reads the real output and
-//! gives each option a [`Verdict`]. A [`Record`] keeps the verdicts, and only
-//! verified options may be asked for. Nothing here sends or stores anything.
+//! gives each option a [`Verdict`]. A [`Record`] keeps the verdicts for people
+//! and for hosts that choose between models. A verdict stops no request: an
+//! option goes out as it was chosen. Nothing here sends or stores anything.
 mod judge;
 
 use crate::{
     BoxFuture, Cancel,
-    image::{Frame, ImageRequest},
+    image::ImageRequest,
     judgment::{Judgment, Primitive},
 };
 pub use judge::judge;
 use psys_types::{Json, Request};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{fmt, sync::Arc};
+use std::fmt;
 
 /// The kinds of work a model can be registered for.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
@@ -117,7 +118,7 @@ pub enum Capability {
     Quality(String),
     Count(usize),
 
-    /// A setting that has no trial. It is always refused.
+    /// A setting that has no trial, so no record can say anything about it.
     #[serde(skip)]
     Unknown(Lane),
 }
@@ -157,34 +158,6 @@ impl Capability {
             Primitive::Score { .. } => Self::Score,
             Primitive::Box { .. } => Self::Box,
         }
-    }
-
-    /// Every option that an image request uses.
-    #[must_use]
-    pub fn of_image(request: &ImageRequest) -> Vec<Self> {
-        let mut options = vec![];
-        if request.base.is_some() {
-            options.push(Self::Edit);
-        }
-        if request.mask.is_some() {
-            options.push(Self::Mask);
-        }
-        if !request.references.is_empty() {
-            options.push(Self::References);
-        }
-        match request.frame {
-            Frame::Auto => {}
-            Frame::Size { width, height } => options.push(Self::Size { width, height }),
-            Frame::Aspect { width, height } => options.push(Self::Aspect { width, height }),
-        }
-        options.extend(request.quality.clone().map(Self::Quality));
-        if request.count != 1 {
-            options.push(Self::Count(request.count));
-        }
-        if options.is_empty() {
-            options.push(Self::Generate);
-        }
-        options
     }
 }
 
@@ -419,11 +392,11 @@ impl Record {
         Ok(())
     }
 
-    /// Whether a request with only this option would be sent now. Outside the
-    /// text lane, verdicts from another address or protocol do not count.
+    /// Whether this option was seen to work here. Outside the text lane,
+    /// verdicts from another address or protocol do not count.
     ///
     /// # Errors
-    /// Says why it would not. The option's own result comes before that of the
+    /// Says why not. The option's own result comes before that of the
     /// lane's base.
     pub fn offers(&self, option: &Capability) -> Result<(), Reason> {
         let (probed, current) = (&self.probed.route, &self.current.route);
@@ -441,13 +414,11 @@ impl Record {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Reason {
-    /// This model was never registered in this lane.
-    Unregistered,
     Unverified,
     Failed(Failure),
 }
 
-/// A request that was not sent, because an option is not proven.
+/// What a record does not prove.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Refusal {
     pub lane: Lane,
@@ -458,104 +429,18 @@ pub struct Refusal {
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let why = match self.reason {
-            Reason::Unregistered => "the model is not registered",
             Reason::Unverified => "no probe has verified it",
             Reason::Failed(_) => "its probe failed",
         };
         write!(
             f,
-            "Nothing was sent. The {} option \"{}\" is unavailable: {why}",
+            "The {} option \"{}\" is not proven: {why}",
             self.lane.name(),
             self.option
         )
     }
 }
 impl std::error::Error for Refusal {}
-
-/// Holds a lane's implementation and gives it out only for verified options.
-pub struct Gate<T> {
-    inner: T,
-    record: Arc<Record>,
-}
-
-impl<T> Gate<T> {
-    #[must_use]
-    pub fn new(inner: T, record: Arc<Record>) -> Self {
-        Self { inner, record }
-    }
-
-    /// # Errors
-    /// Fails if any option is unverified, failed or belongs to another lane.
-    pub fn admit(&self, wanted: &[Capability]) -> Result<&T, Refusal> {
-        self.record.allow(wanted)?;
-        Ok(&self.inner)
-    }
-}
-
-impl<T: crate::Embed> crate::Embed for Gate<T> {
-    fn name(&self) -> &str {
-        self.inner.name()
-    }
-    fn dims(&self) -> usize {
-        self.inner.dims()
-    }
-    fn floor(&self) -> Option<f32> {
-        self.inner.floor()
-    }
-    fn embed<'a>(
-        &'a self,
-        texts: &'a [String],
-        purpose: crate::Use,
-        cancel: &'a Cancel,
-    ) -> BoxFuture<'a, Result<Vec<Vec<f32>>, crate::PortError>> {
-        let purpose_option = match purpose {
-            crate::Use::Stored => Capability::EmbedStored,
-            crate::Use::Asked => Capability::EmbedAsked,
-        };
-        match self.admit(&[purpose_option, Capability::Dimensions(self.dims())]) {
-            Ok(inner) => inner.embed(texts, purpose, cancel),
-            Err(refusal) => Box::pin(async move { Err(crate::PortError(refusal.to_string())) }),
-        }
-    }
-    fn embed_each<'a>(
-        &'a self,
-        texts: &'a [String],
-        cancel: &'a Cancel,
-        ready: &'a mut (dyn FnMut(usize, Vec<f32>) + Send),
-    ) -> BoxFuture<'a, Result<(), crate::PortError>> {
-        match self.admit(&[Capability::EmbedStored, Capability::Dimensions(self.dims())]) {
-            Ok(inner) => inner.embed_each(texts, cancel, ready),
-            Err(refusal) => Box::pin(async move { Err(crate::PortError(refusal.to_string())) }),
-        }
-    }
-}
-
-impl<T: crate::Rerank> crate::Rerank for Gate<T> {
-    fn name(&self) -> &str {
-        self.inner.name()
-    }
-    fn cap(&self) -> usize {
-        self.inner.cap()
-    }
-    fn reads(&self, query: &str, documents: &[String]) -> bool {
-        self.inner.reads(query, documents)
-    }
-    fn floor(&self) -> Option<f32> {
-        self.inner.floor()
-    }
-    fn rerank<'a>(
-        &'a self,
-        query: &'a str,
-        documents: &'a [String],
-        top: Option<usize>,
-        cancel: &'a Cancel,
-    ) -> BoxFuture<'a, Result<Vec<crate::Ranked>, crate::PortError>> {
-        match self.admit(&[top.map_or(Capability::Rank, Capability::Top)]) {
-            Ok(inner) => inner.rerank(query, documents, top, cancel),
-            Err(refusal) => Box::pin(async move { Err(crate::PortError(refusal.to_string())) }),
-        }
-    }
-}
 
 /// One small request whose answer is known in advance.
 #[derive(Clone, Debug)]

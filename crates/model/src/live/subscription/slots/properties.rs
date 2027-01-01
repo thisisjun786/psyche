@@ -128,7 +128,8 @@ proptest! {
         }
     }
 
-    /// Only an account that could pay stops early, by default at 98 percent.
+    /// Only a cutoff of the owner closes an account on a reading, and only one
+    /// that could pay.
     #[test]
     fn the_cutoff_decides_alone(
         used in 0.0..1.3_f64,
@@ -142,12 +143,12 @@ proptest! {
             chosen.is_some(),
             percent.is_some_and(|percent| (1.0..=100.0).contains(&percent))
         );
-        settings.cutoff = chosen.unwrap_or_default();
-        let line = chosen.and(percent).map_or(0.98, |percent| percent / 100.0);
+        settings.cutoff = chosen;
         let slot = slot(&settings);
         let window = Window { used, reset_at, ..Window::default() };
         slot.report(Report::Headroom { name: "short".into(), window, payable });
-        let stops = used >= 1.0 || (payable && used >= line);
+        let line = chosen.and(percent).map(|percent| percent / 100.0);
+        let stops = payable && line.is_some_and(|line| used >= line);
         prop_assert_eq!(slot.limited(OPUS).is_some(), stops);
     }
 
@@ -191,7 +192,7 @@ proptest! {
         let (_folder, settings) = stored();
         let until = clock::now() + 24 * HOUR;
         let text = format!(
-            r#"{{"limits":{{"opus":{until},"haiku":{poisoned}}},"read_at":{read_at},"revision":1,
+            r#"{{"limits":{{"opus":{until},"haiku":{poisoned}}},"read_at":{read_at},"revision":{REVISION},
             "payable":["short","weekly"],"windows":{{
             "short":{{"family":null,"used":{broken},"reset_at":{poisoned},"weekly":false}},
             "weekly":{{"family":null,"used":0.5,"reset_at":{until},"weekly":true}}}}}}"#

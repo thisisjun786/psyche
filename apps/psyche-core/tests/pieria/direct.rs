@@ -178,21 +178,20 @@ fn a_request_to_stop_closes_the_room_without_any_model() {
 }
 
 #[test]
-fn the_judgment_allowance_survives_reopening_without_stopping_the_writer() {
+fn judgments_go_on_however_often_a_conversation_is_reopened() {
     let root = tempfile::tempdir().unwrap();
     let judge = Gateway::routed(100, |request| Some(ruling(request, false)));
-    for reason in ["intentional", "judgment_unavailable"] {
+    for _ in 0..3 {
         let writer = writer();
         let mut command = judged(root.path(), &writer, &judge);
-        command
-            .env("PSYCHE_BACKGROUND_CALLS", "4")
-            .env("PSYCHE_JUDGMENT_BATCH_CAP", "1");
+        command.env("PSYCHE_JUDGMENT_BATCH_CAP", "1");
         let mut rpc = Rpc::open(command, "metered");
+        let before = judge.requests().len();
         rpc.ask(json!({"type":"check_in","text":"Hello"}));
-        assert_eq!(rpc.wait("check_in_dropped")["reason"], reason);
+        assert_eq!(rpc.wait("check_in_dropped")["reason"], "intentional");
+        assert!(judge.requests().len() > before);
         rpc.say("Go on.");
         rpc.close();
-        assert_eq!(judge.requests().len(), 2);
     }
 }
 

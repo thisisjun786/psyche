@@ -37,7 +37,8 @@ Usage:
   psyche hub token --worker NAME --run ID --model M --account A
                    [--budget TOKENS] [--concurrency N] [--hours N]
                                Print a new token once. Repeat --model and
-                               --account to allow more than one
+                               --account to allow more than one. Model use is
+                               counted and has no limit without --budget
   psyche hub revoke ID         End a token and what it is running
   psyche hub status            List tokens with their use and time left
 
@@ -124,9 +125,13 @@ impl Options {
         let Some(text) = self.one(name) else {
             return Ok(default);
         };
-        let number = text.parse().ok().filter(|&number| number > 0);
-        number.ok_or_else(|| usage("expected a positive whole number"))
+        positive(&text)
     }
+}
+
+fn positive(text: &str) -> Result<u64, Failure> {
+    let number = text.parse().ok().filter(|&number| number > 0);
+    number.ok_or_else(|| usage("expected a positive whole number"))
 }
 
 /// What `PSYCHE_HUB` offers. Reading it opens nothing.
@@ -359,7 +364,8 @@ fn token(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
         return Err(usage("token needs at least one --model and one --account"));
     }
     Offered::check(&accounts).map_err(wrong)?;
-    let max_tokens = options.number("--budget", 1_000_000)?;
+    let max_tokens = options.one("--budget");
+    let max_tokens = max_tokens.as_deref().map(positive).transpose()?;
     let max_concurrent = usize::try_from(options.number("--concurrency", 4)?)
         .map_err(|_| usage("--concurrency is too large"))?;
     let hours = options.number("--hours", 12)?;
@@ -406,14 +412,15 @@ fn status(out: &mut impl Write) -> Result<Exit, Failure> {
         } else {
             format!("{}h {}m left", left / HOUR_MS, left % HOUR_MS / 60_000)
         };
+        let cap = grant.max_tokens.map(|most| format!(" of {most}"));
         writeln!(
             out,
-            "{}  {}/{}  {standing}  {} of {} tokens  {}  {}",
+            "{}  {}/{}  {standing}  {}{} tokens  {}  {}",
             one.id.short(),
             grant.worker,
             grant.run,
             used(&one.id),
-            grant.max_tokens,
+            cap.unwrap_or_default(),
             grant.accounts.join(","),
             grant.models.join(","),
         )?;

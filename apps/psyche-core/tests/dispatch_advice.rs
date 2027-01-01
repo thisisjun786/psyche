@@ -48,7 +48,7 @@ fn reviews() -> Goal {
 fn policy(budget: u64) -> Policy<'static> {
     Policy {
         pool: POOL,
-        budget,
+        budget: Some(budget),
         timeout: Duration::from_millis(100),
     }
 }
@@ -316,6 +316,26 @@ async fn solo_and_sequential_plans_must_match_the_graph() {
     assert_eq!(advice.steps["b"].requires, ["a"]);
     assert_eq!(advice.cost, 6);
     standard(advise(&chain, 6, "parallel").await.unwrap());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_host_without_a_limit_gets_the_plan_whatever_it_costs() {
+    let pool = POOL.iter().map(|w| Worker {
+        cost: w.cost * 1_000_000_000,
+        ..*w
+    });
+    let pool: Vec<_> = pool.collect();
+    let open = || Policy {
+        pool: &pool,
+        budget: None,
+        ..policy(0)
+    };
+    let (judge, _) = runner("parallel");
+    let (reviews, cancel) = (reviews(), Cancel::default());
+    let judged = reviews.advise(open(), Some((&judge, scope())), &cancel);
+    assert_eq!(judged.await.unwrap().unwrap().shape, Shape::Parallel);
+    let usual = reviews.advise(open(), None, &cancel);
+    assert!(usual.await.unwrap().is_some());
 }
 
 #[tokio::test(start_paused = true)]

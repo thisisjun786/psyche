@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use crate::budget::{Budget, Limits};
+use crate::meter::Meter;
 use psys_outlets::budget::Deferred;
 use psys_types::{Block, Stop, Usage};
 use serde_json::json;
@@ -167,60 +167,16 @@ impl Fixture {
     }
 }
 
-fn metered(f: &mut Fixture, tokens: u64, cost: u64) -> Arc<Budget> {
-    metered_with_ledger(f, tokens, cost, b"")
-}
-
-fn metered_with_ledger(f: &mut Fixture, tokens: u64, cost: u64, ledger: &[u8]) -> Arc<Budget> {
-    use std::io::Write;
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let path = env::temp_dir().join(format!(
-        "riya-budget-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::File::create_new(&path)
-        .unwrap()
-        .write_all(ledger)
-        .unwrap();
-    let budget = Arc::new(
-        Budget::open(
-            &path,
-            Limits {
-                window_seconds: None,
-                tokens,
-                cost_micros: Some(cost),
-                calls: 8,
-                retries: 2,
-            },
-        )
-        .unwrap(),
-    );
-    std::fs::remove_file(path).unwrap();
-    f.gateway = f.gateway.metered(budget.clone(), Task::World, MODEL);
-    budget
+fn metered(f: &mut Fixture) -> Arc<Meter> {
+    let meter = Arc::new(Meter::default());
+    f.gateway = f.gateway.metered(meter.clone(), Task::World, MODEL);
+    meter
 }
 
 #[tokio::test]
-async fn an_unconfirmed_world_budget_blocks_the_gateway_before_connecting() {
+async fn a_failed_send_and_a_completed_retry_are_counted_without_a_route_change() {
     let mut f = Fixture::new().await;
-    metered_with_ledger(&mut f, 100, 10, b"{");
-    assert!(matches!(
-        f.gateway.send(&f.wire, &Cancel::default()).await,
-        Err(ModelError::BudgetDeferred(Deferred::Unconfirmed))
-    ));
-    assert!(f.bills.try_recv().is_err());
-    assert!(
-        tokio::time::timeout(Duration::from_millis(20), f.peer.accept())
-            .await
-            .is_err()
-    );
-}
-
-#[tokio::test]
-async fn a_failed_send_and_a_completed_retry_share_the_cost_cap_without_a_route_change() {
-    let mut f = Fixture::new().await;
-    let budget = metered(&mut f, 100, 10);
+    let meter = metered(&mut f);
     let mut expensive = request();
     expensive.model = "interactive".into();
     let wrong = f.gateway.wire(&expensive).unwrap();
@@ -238,21 +194,13 @@ async fn a_failed_send_and_a_completed_retry_share_the_cost_cap_without_a_route_
             .is_err()
     );
     assert!(f.exchange(&(chat() + DONE)).await.result.is_ok());
-    let totals = budget.totals(Task::World);
+    let totals = meter.totals(Task::World);
     assert_eq!(
         (totals.calls, totals.tokens, totals.cost_micros),
         (2, 18, 10)
     );
-    assert!(matches!(
-        f.gateway.send(&f.wire, &cancel).await,
-        Err(ModelError::BudgetDeferred(Deferred::Cost))
-    ));
-    assert!(f.bills.try_recv().is_err());
-    assert!(
-        tokio::time::timeout(Duration::from_millis(20), f.peer.accept())
-            .await
-            .is_err()
-    );
+    // What was spent holds nothing back.
+    assert!(f.exchange(&(chat() + DONE)).await.result.is_ok());
 }
 
 fn chat() -> String {
@@ -462,7 +410,7 @@ async fn stream_error_keeps_the_latest_counts_without_releasing_calls() {
 async fn cancellation_and_drop_close_the_stream_and_emit_one_partial_bill() {
     for stop in [true, false] {
         let mut f = Fixture::new().await;
-        let budget = metered(&mut f, 42, 100);
+        let meter = metered(&mut f);
         let cancel = Cancel::default();
         let server = async {
             let (mut conn, _) = broken::receive(&f.peer).await;
@@ -497,8 +445,8 @@ async fn cancellation_and_drop_close_the_stream_and_emit_one_partial_bill() {
         })
         .await
         .unwrap();
-        assert_eq!(budget.totals(Task::World).tokens, 42);
-        assert_eq!(budget.begin(Task::Memory).err(), Some(Deferred::Tokens));
+        assert_eq!(meter.totals(Task::World).tokens, 42);
+        assert!(meter.begin(Task::Memory).is_ok());
         let bill = f.receipt();
         assert_eq!(bill.prompt_tokens, Some(42));
         assert_eq!(bill.cost_usd.as_deref(), Some("0"));
@@ -639,7 +587,7 @@ async fn a_connection_loss_before_headers_still_identifies_the_attempt() {
 #[tokio::test]
 async fn refusal_withholds_calls_and_preserves_deepseek_counts() {
     let mut f = Fixture::new().await;
-    let budget = metered(&mut f, 100, 10);
+    let meter = metered(&mut f);
     let choice = json!({"index":0,"delta":{"tool_calls":[{"index":0,"id":"r","function":{"name":"read","arguments":"{}"}}]}});
     let first = json!({"choices":[choice],"usage":{"prompt_cache_miss_tokens":15,"prompt_cache_hit_tokens":2}});
     let refusal = json!({"choices":[{"index":0,"delta":{"refusal":"declined"},"finish_reason":"tool_calls"}],"usage":{"completion_tokens":1}});
@@ -652,7 +600,7 @@ async fn refusal_withholds_calls_and_preserves_deepseek_counts() {
         (Some(15), Some(2), Some(1))
     );
     assert!(a.journal.rejected);
-    let totals = budget.totals(Task::World);
+    let totals = meter.totals(Task::World);
     assert_eq!((totals.calls, totals.tokens), (1, 0));
     assert!(
         !a.observed
@@ -760,7 +708,7 @@ async fn reasoning_is_replayed_only_for_the_same_route_with_tool_results() {
 #[tokio::test]
 async fn private_deadlines_exhaust_retries_even_if_the_host_drops_the_stream() {
     let mut f = Fixture::new().await;
-    let budget = metered(&mut f, 100, 10);
+    let meter = metered(&mut f);
     for _ in 0..3 {
         let cancel = Cancel::default();
         let server = async {
@@ -790,8 +738,8 @@ async fn private_deadlines_exhaust_retries_even_if_the_host_drops_the_stream() {
         .await
         .unwrap();
     }
-    assert_eq!(budget.totals(Task::World).tokens, 3);
-    assert_eq!(budget.begin(Task::World).err(), Some(Deferred::Retries));
+    assert_eq!(meter.totals(Task::World).tokens, 3);
+    assert_eq!(meter.begin(Task::World).err(), Some(Deferred::Retries));
 }
 
 #[tokio::test]

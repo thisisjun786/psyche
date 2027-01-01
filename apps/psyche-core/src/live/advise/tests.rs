@@ -14,18 +14,12 @@ fn the_command_line_names_a_file_a_matter_or_a_comparison() {
     let forget = words("advise forget move-1a2b3c4d").unwrap().action;
     assert_eq!(forget, Action::Forget("move-1a2b3c4d".into()));
     let pair = words("advise pair cases.json").unwrap().action;
-    assert_eq!(pair, Action::Pair("cases.json".into(), MAX_CALLS));
-    let pair = words("advise pair cases.json --max-calls 9")
-        .unwrap()
-        .action;
-    assert_eq!(pair, Action::Pair("cases.json".into(), 9));
+    assert_eq!(pair, Action::Pair("cases.json".into()));
     for wrong in [
         "advise",
         "advise pair",
         "advise forget",
         "advise a b",
-        "advise a --max-calls 9",
-        "advise pair a --max-calls 0",
         "advise pair a --sessions here",
         "advise a --fast",
     ] {

@@ -34,16 +34,19 @@ packages do not depend on each other.
 ## What a token allows
 
 A token is 256 random bits. The hub stores only its SHA-256, and with it the worker,
-the run, the models, the accounts, a token budget, the requests at once and the end
-of its life, at most 168 hours. A request that carries a browser's `Origin` is refused.
+the run, the models, the accounts, the requests at once and the end of its life, at
+most 168 hours. A request that carries a browser's `Origin` is refused.
 
 Expiry stops new requests and lets a running answer finish. Revoking also ends the
 running ones, at once in this process and within a second from another.
 
-Before sending, a request reserves half its bytes, 5000 tokens for each picture and
-its largest answer from the budget. A denser prompt can pass the budget once, and the
-next request is then refused. The receipt settles that to the reported use. If the use is unknown, as
-after a lost connection, the whole reservation stays spent.
+A token has no limit on model tokens. Every receipt records the reported use, and
+`spent` adds it up. A lost connection or an unknown use never holds the next request back.
+
+An owner can set a cap with `Grant::max_tokens`. Only then does a request reserve, before it
+is sent, half its bytes, 5000 tokens for each picture and its largest answer. One that no
+longer fits is refused. A denser prompt can pass the cap once. The receipt settles the
+reservation to the reported use. If the use is unknown, the whole reservation stays spent.
 
 ## Where it listens
 

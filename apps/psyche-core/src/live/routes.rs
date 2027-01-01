@@ -8,7 +8,7 @@ use crate::{
     subscription, windows,
 };
 use psys_model::{Gateway, Provider, coralbricks, stencil};
-use psys_outlets::thinking::EFFORTS;
+use psys_outlets::capability::public_name;
 use psys_runtime::{WorkerModel, WorkerSpec};
 use psys_types::{ChildRoute, Format, Opening};
 use sha2::{Digest, Sha256};
@@ -18,9 +18,8 @@ use std::{
 };
 
 const DELEGATE: &str = "delegate";
-const NOT_CONFIGURED: &str = "model not configured";
 const NO_CONNECTION: &str = "connection not configured";
-const BAD_EFFORT: &str = "unsupported effort";
+const BAD_EFFORT: &str = "invalid effort";
 const UNOPENED: &str = "connection cannot be opened";
 const RESTING: &str = "service not available now";
 /// Models named for one connection. The rest still work by name.
@@ -276,8 +275,23 @@ pub(super) fn describe(plan: &Plan, opening: &mut Opening) {
     }
 }
 
+/// The level that a call names, as requests record it. The provider says
+/// whether its model takes it.
+fn level(named: &str) -> Result<&str, &'static str> {
+    match named.trim() {
+        "default" => Ok(""),
+        "off" => Ok("none"),
+        level if public_name(level) => Ok(level),
+        _ => Err(BAD_EFFORT),
+    }
+}
+
 /// The connection of one model and its settings there. `usual` is the effort
 /// for a model that is not the parent's, if the call names none.
+///
+/// A model that no list here knows still goes out under the name it was given:
+/// to the connection that the call names, to one of its maker, or else to the
+/// conversation's own, unless that belongs to another maker.
 fn reach(
     plan: &Plan,
     lanes: &[Lane],
@@ -297,13 +311,20 @@ fn reach(
     let split = asked.split_once('/');
     let qualified = lanes.iter().enumerate().filter_map(|(at, lane)| {
         let (_, model) = split.filter(|(name, _)| *name == lane.name)?;
-        let model = own(at, model)
-            .then_some(model)
-            .or_else(|| lane.named(model));
-        Some((at, lane, model?))
+        Some((at, lane, lane.named(model).unwrap_or(model)))
+    });
+    let makers = windows::makers(asked).unwrap_or_default();
+    let maker = lanes.iter().enumerate().filter_map(|(at, lane)| {
+        let made = lane.provider().is_some_and(|one| makers.contains(&one));
+        made.then_some((at, lane, asked))
     });
     let mut refused = None;
-    for (at, lane, model) in named.chain(qualified) {
+    let listed: Vec<_> = named.chain(qualified).collect();
+    let chat = lanes.first().map(|lane| (0, lane, asked));
+    let chat = chat.filter(|(_, lane, _)| makers.is_empty() || lane.provider().is_none());
+    let unlisted = maker.chain(chat);
+    let unlisted = unlisted.filter(|_| listed.is_empty());
+    for (at, lane, model) in listed.iter().copied().chain(unlisted) {
         // The conversation itself finds out about its own connection.
         if at > 0
             && let Some(why) = lane.obstacle(model)
@@ -311,17 +332,18 @@ fn reach(
             refused.get_or_insert(why);
             continue;
         }
-        let takes = |effort: &str, thinking| plan.takes(&lane.endpoint, model, effort, thinking);
-        let (effort, thinking) = match effort.map(str::trim) {
-            Some(effort) if EFFORTS.contains(&effort) && takes(effort, None) => (effort, None),
-            Some(_) => return Err(BAD_EFFORT),
-            // Another provider need not know the parent's own setting.
-            None if !own(at, model) && usual.is_some_and(|usual| takes(usual, None)) => {
+        let suits = |effort: &str, thinking| plan.suits(&lane.endpoint, model, effort, thinking);
+        let (effort, thinking) = match effort {
+            Some(effort) => (level(effort)?, None),
+            None if own(at, model) => (&*parent.effort, parent.thinking.as_ref()),
+            // Nobody chose a setting for this model, so one that is known not
+            // to work there gives way to the provider's default.
+            None if usual.is_some_and(|usual| suits(usual, None)) => {
                 (usual.unwrap_or_default(), None)
             }
             None => {
                 let thinking = parent.thinking.as_ref().filter(|_| at == 0);
-                if takes(&parent.effort, thinking) {
+                if suits(&parent.effort, thinking) {
                     (&*parent.effort, thinking)
                 } else {
                     ("", None)
@@ -336,8 +358,7 @@ fn reach(
             connection: (at > 0).then(|| lane.name.clone()),
         });
     }
-    // A sign-in without this model says nothing about the others.
-    Err(refused.unwrap_or(NOT_CONFIGURED))
+    Err(refused.unwrap_or(NO_CONNECTION))
 }
 
 /// Resolves hints for the children of one session.

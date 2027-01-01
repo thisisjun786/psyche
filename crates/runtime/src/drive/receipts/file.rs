@@ -176,10 +176,48 @@ impl FileReceipts {
     }
 
     pub(super) fn write(&self, owner: &Owner, receipt: &impl Serialize) -> io::Result<()> {
+        self.write_unless(owner, receipt, |_| Ok(false)).map(drop)
+    }
+
+    /// Append unless this engine already has a receipt of the same step, and say
+    /// which it was. Nobody else can write between the look and the append, so
+    /// several processes that learn of one send leave one receipt.
+    ///
+    /// # Errors
+    /// The file could not be read or written.
+    pub fn append_once(&self, owner: &Owner, attempt: &Attempt) -> Result<bool, Unsure> {
+        #[derive(Deserialize)]
+        struct Name {
+            engine: String,
+            step: String,
+        }
+        let known = |file: &File| {
+            for line in BufReader::new(file).split(b'\n') {
+                // A damaged line names nothing.
+                let name = serde_json::from_slice::<Name>(&line?);
+                if name.is_ok_and(|one| one.engine == attempt.engine && one.step == attempt.step) {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        };
+        self.write_unless(owner, attempt, known)
+            .map_err(|e| Unsure(format!("engine receipt: {e}")))
+    }
+
+    fn write_unless(
+        &self,
+        owner: &Owner,
+        receipt: &impl Serialize,
+        known: impl FnOnce(&File) -> io::Result<bool>,
+    ) -> io::Result<bool> {
         let mut line = serde_json::to_vec(receipt)?;
         line.push(b'\n');
         let mut file = self.open(owner, true)?;
         file.lock()?;
+        if known(&file)? {
+            return Ok(false);
+        }
         // Isolate a torn tail so it cannot swallow the next complete line.
         if file.metadata()?.len() != 0 {
             file.seek(SeekFrom::End(-1))?;
@@ -189,7 +227,8 @@ impl FileReceipts {
                 file.write_all(b"\n")?;
             }
         }
-        file.write_all(&line)
+        file.write_all(&line)?;
+        Ok(true)
     }
 }
 

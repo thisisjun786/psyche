@@ -2,8 +2,8 @@
 //! ChatGPT subscription access over direct HTTP.
 //!
 //! Sign-in follows the public flow of the official Codex client. Requests name
-//! Psyche as their origin. No API key is ever read here, so a used-up
-//! subscription cannot turn into metered API billing.
+//! Psyche as their origin. No API key is ever read here, because the person chose
+//! a subscription for this connection.
 mod account;
 mod callback;
 pub(super) mod direct;

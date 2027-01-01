@@ -37,7 +37,10 @@ pub(super) fn observe(slot: &Slot, limits: &Value) {
             payable,
         });
     }
-    if !limits["rateLimitReachedType"].is_null() || limits["spendControlReached"] == true {
+    // The provider says that it refuses. With credits it can still go on.
+    let reached =
+        !limits["rateLimitReachedType"].is_null() || limits["spendControlReached"] == true;
+    if reached && !payable {
         slot.report(Report::RateLimit {
             family,
             reset_at: resets,
@@ -45,9 +48,8 @@ pub(super) fn observe(slot: &Slot, limits: &Value) {
     }
 }
 
-/// Read the account's full answer. False means that nothing but paid credits
-/// could cover a request.
-pub(super) fn included(slot: &Slot, answer: &Value) -> bool {
+/// Read the account's full answer.
+pub(super) fn read(slot: &Slot, answer: &Value) {
     let main = &answer["rateLimits"];
     observe(slot, main);
     for limits in answer["rateLimitsByLimitId"]
@@ -57,11 +59,5 @@ pub(super) fn included(slot: &Slot, answer: &Value) -> bool {
         .filter(|limits| limits["limitId"] != main["limitId"])
     {
         observe(slot, limits);
-    }
-    match answer["ordinaryUsageAllowed"].as_bool() {
-        Some(allowed) => allowed,
-        None => ["primary", "secondary"]
-            .iter()
-            .any(|name| !main[name].is_null()),
     }
 }

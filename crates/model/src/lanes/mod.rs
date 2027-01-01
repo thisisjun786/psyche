@@ -17,21 +17,16 @@ pub use jobs::FileJobs;
 pub use opengateway::{OpenGateway, OpenGatewaySettings};
 pub use rerank::{RemoteRerank, RerankProtocol};
 pub use route::{Route, Settings};
-pub(crate) use route::{address, key_header, same_record, secret};
+pub(crate) use route::{address, key_header, secret};
 pub use spotlight::Spotlight;
 
-use psys_outlets::{
-    PortError,
-    budget::Deferred,
-    capability::{Refusal, Trouble},
-};
+use psys_outlets::{PortError, budget::Deferred, capability::Trouble};
 
 /// Why a request without an open ticket has no answer. The texts are fixed, so
 /// that nothing from a provider reaches a log.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum Fault {
     Invalid(&'static str),
-    Unproven(Refusal),
     Deferred(Deferred),
     Cancelled,
     Access,
@@ -44,7 +39,6 @@ pub(crate) enum Fault {
 impl From<Fault> for PortError {
     fn from(fault: Fault) -> Self {
         let text = match fault {
-            Fault::Unproven(refusal) => return Self(refusal.to_string()),
             Fault::Invalid(why) => why,
             Fault::Deferred(_) => "The budget is closed",
             Fault::Cancelled => "The request was cancelled",

@@ -33,8 +33,8 @@ const GATEWAY: &str = "PSYCHE_GATEWAY";
 /// Names the settings that [`defaults`] filled in, separated by commas. A
 /// process that inherits them can then choose again for its own conversation.
 const FOUND: &str = "PSYCHE_FOUND_SETTINGS";
-/// The percentage of an allowance at which to leave an account that could go on
-/// with paid extra usage.
+/// The percentage of an allowance at which the owner wants to leave an account
+/// that could go on with paid extra usage. Unset, only the provider decides.
 const CUTOFF: &str = "PSYCHE_SUBSCRIPTION_LIMIT_PCT";
 /// The product's own registration with xAI, for `grok-direct`.
 const GROK_OAUTH: &str = "PSYCHE_GROK_OAUTH";
@@ -771,12 +771,16 @@ pub(crate) fn settings(
     })
 }
 
-fn cutoff(lookup: impl Fn(&str) -> Result<Option<String>, String>) -> Result<Cutoff, String> {
+fn cutoff(
+    lookup: impl Fn(&str) -> Result<Option<String>, String>,
+) -> Result<Option<Cutoff>, String> {
     let Some(raw) = lookup(CUTOFF)?.filter(|raw| !raw.trim().is_empty()) else {
-        return Ok(Cutoff::default());
+        return Ok(None);
     };
     let percent = raw.trim().parse().ok().and_then(Cutoff::percent);
-    percent.ok_or_else(|| format!("{CUTOFF} must be a number from 1 to 100"))
+    percent
+        .map(Some)
+        .ok_or_else(|| format!("{CUTOFF} must be a number from 1 to 100"))
 }
 
 /// Refuse a wrong setting before the search for a sign-in passes over it.
@@ -802,7 +806,7 @@ pub(crate) fn missing(provider: Provider) -> String {
             provider.name()
         ),
         (None, Provider::GrokDirect) => format!(
-            "grok-direct needs {GROK_OAUTH} with the client_id that xAI issued to this product, and \"paid_usage_off\" listing every account whose pay-as-you-go and prepaid credits are off, such as [\"grok-direct\"]. grok-subscription needs neither"
+            "grok-direct needs {GROK_OAUTH} with the client_id that xAI issued to this product. grok-subscription needs none"
         ),
         (None, _) => format!("{SETTING}: {} cannot be used", provider.name()),
     }
@@ -822,11 +826,13 @@ fn registration(raw: &str) -> Result<OAuthClient, String> {
     let id = text("client_id")?.unwrap_or_default();
     let (issuer, api) = (text("issuer")?, text("api")?);
     let scopes = text("scopes")?;
-    let unpaid = fields.remove("paid_usage_off");
+    // Older settings name the accounts here that cannot be charged. Nothing
+    // depends on it any more.
+    fields.remove("paid_usage_off");
     let port = fields.remove("callback_port");
     if !fields.is_empty() {
         return Err(refuse(
-            " has an unknown setting. Use client_id, scopes, callback_port, paid_usage_off, issuer and api",
+            " has an unknown setting. Use client_id, scopes, callback_port, issuer and api",
         ));
     }
     let mut client = match (issuer, api) {
@@ -845,14 +851,7 @@ fn registration(raw: &str) -> Result<OAuthClient, String> {
         let port = port.as_u64().and_then(|port| u16::try_from(port).ok());
         client = client.callback_port(port.ok_or_else(|| refuse(": invalid callback_port"))?);
     }
-    let accounts = match &unpaid {
-        None => Some(Vec::new()),
-        Some(Value::Array(names)) => names.iter().map(Value::as_str).collect(),
-        Some(_) => None,
-    };
-    let accounts =
-        accounts.ok_or_else(|| refuse(": paid_usage_off must be a list of account labels"))?;
-    Ok(client.paid_usage_is_off(&accounts))
+    Ok(client)
 }
 
 const LOGIN: &str = "use psyche login claude|codex|grok|antigravity [ACCOUNT] or psyche login chatgpt|grok-direct [ACCOUNT] [--device]. For an API key, use psyche key set NAME";
@@ -1353,6 +1352,8 @@ mod tests {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap();
+            // Limits of an older form do not count.
+            known["revision"] = json!(2);
             known["limits"] = json!({family: now.as_millis() as u64 + seconds * 1000});
             std::fs::write(file, known.to_string()).unwrap();
         }
@@ -1577,11 +1578,11 @@ mod tests {
     }
 
     #[test]
-    fn the_cutoff_is_98_percent_unless_a_person_sets_another() {
+    fn there_is_no_cutoff_unless_a_person_sets_one() {
         let set = |value: &str| read(None, &[(CUTOFF, value)]).map(|own| own.cutoff);
-        let percent = |value| Ok(Cutoff::percent(value).unwrap());
-        assert_eq!(read(None, &[]).unwrap().cutoff, Cutoff::default());
-        assert_eq!(Ok(Cutoff::default()), percent(98.0));
+        let percent = |value| Ok(Some(Cutoff::percent(value).unwrap()));
+        assert_eq!(read(None, &[]).unwrap().cutoff, None);
+        assert_eq!(set(" "), Ok(None));
         for (value, expected) in [("90", 90.0), ("100", 100.0), ("1", 1.0), (" 97.5 ", 97.5)] {
             assert_eq!(set(value), percent(expected));
         }
@@ -1861,18 +1862,12 @@ mod tests {
         assert_eq!(grok.program, Some("/bin/g".into()));
         assert!(grok.oauth.is_none());
         let direct = |raw: &str| read_for(Provider::GrokDirect, None, &[(GROK_OAUTH, raw)]);
-        let ready =
-            direct(r#"{"client_id":"ours","paid_usage_off":["grok-direct"],"callback_port":7000}"#);
-        let ready = ready.unwrap();
+        let ready = direct(r#"{"client_id":"ours","callback_port":7000}"#).unwrap();
         let registered = OAuthClient::new("ours").unwrap();
-        assert_eq!(
-            ready.oauth,
-            Some(Box::new(
-                registered
-                    .callback_port(7000)
-                    .paid_usage_is_off(&["grok-direct"])
-            ))
-        );
+        assert_eq!(ready.oauth, Some(Box::new(registered.callback_port(7000))));
+        // A setting from before still opens and changes nothing.
+        let older = direct(r#"{"client_id":"ours","paid_usage_off":["x"],"callback_port":7000}"#);
+        assert_eq!(older.unwrap().oauth, ready.oauth);
         assert_eq!(
             ready.sign_ins[0].directory,
             Some("/state/subscriptions/grok-direct".into())
@@ -1881,7 +1876,6 @@ mod tests {
             "marker",
             "{}",
             r#"{"client_id":"mark er"}"#,
-            r#"{"client_id":"a","paid_usage_off":"marker"}"#,
             r#"{"client_id":"a","api_key":"marker"}"#,
             r#"{"client_id":"a","callback_port":70000}"#,
             r#"{"client_id":"a","issuer":"https://marker.invalid"}"#,

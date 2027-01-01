@@ -108,9 +108,8 @@ impl FailoverJudge {
     /// runner's budget unset. It admits a batch once, and a batch can take
     /// several sends here.
     ///
-    /// This keeps no part of the budget for judgments, because the pass has an
-    /// allowance of its own. Once a reply says that nobody is billed, further
-    /// sends leave the budget alone until a reply says otherwise.
+    /// Once a reply says that nobody is billed, further sends leave the budget
+    /// alone until a reply says otherwise.
     #[must_use]
     pub fn metered(self, budget: Arc<dyn Allowance>) -> Self {
         self.each(|leg| JudgmentGateway {

@@ -35,6 +35,7 @@ pub(super) struct Driver {
     // Unlike a model attempt, this signal survives timeouts and ordinary cuts.
     pub(super) stop: Arc<StopSignal>,
     pub(super) queue: VecDeque<Do>,
+    pub(super) inbox: commands::Inbox,
     pub(super) flight: Option<JoinHandle<Report>>,
     /// The running program of a child session without a model.
     pub(super) program: Option<script::Program>,
@@ -587,11 +588,10 @@ impl Driver {
         }
     }
 
-    pub(super) async fn run(
-        &mut self,
-        mut rx: mpsc::UnboundedReceiver<Queued>,
-    ) -> Result<(), Error> {
-        let result = self.drive(&mut rx).await;
+    pub(super) async fn run(&mut self, rx: mpsc::UnboundedReceiver<Queued>) -> Result<(), Error> {
+        self.inbox.incoming = Some(rx);
+        let result = self.drive().await;
+        let inbox = std::mem::take(&mut self.inbox);
         let part = match &result {
             Err(Error::Unavailable(part)) => part.clone(),
             Err(Error::Store(_)) => Module::Mnemosyne,
@@ -600,7 +600,7 @@ impl Driver {
         // Name the cause before the commands close. A worker whose report is
         // dropped names a cause of its own, and the first one wins.
         self.app.health.stop(part);
-        drop(rx);
+        drop(inbox);
         // An interrupted end is still private, even if its last write
         // succeeded and the store could not confirm the outcome.
         if !self.active || self.run.state != State::Ended {
@@ -635,14 +635,14 @@ impl Driver {
         result
     }
 
-    async fn drive(&mut self, rx: &mut mpsc::UnboundedReceiver<Queued>) -> Result<(), Error> {
+    async fn drive(&mut self) -> Result<(), Error> {
         // Host permission and worker repair are independent. Neither can
         // release the other, even when a probe arrives before the first command.
         while self.deferred.is_some() || self.needs_repair() {
             tokio::select! {
                 biased;
                 module = self.app.health.stopped() => return Err(Error::Unavailable(module)),
-                command = rx.recv() => self.command(command.map_or(Command::Close, |(cmd, _)| cmd)).await?,
+                command = self.inbox.next() => self.command(command).await?,
             }
             if self.closing {
                 return Ok(());
@@ -666,14 +666,14 @@ impl Driver {
             // Drain up to the queued Stop in FIFO order. Its normal cut owns
             // the in-flight receipt and any outstanding workers.
             if self.stop.token.is_cancelled() {
-                self.command(rx.recv().await.map_or(Command::Close, |(cmd, _)| cmd))
-                    .await?;
+                let command = self.inbox.next().await;
+                self.command(command).await?;
                 continue;
             }
             tokio::select! {
                 module = self.app.health.stopped() => return Err(Error::Unavailable(module)),
                 child=self.children.next()=>self.collect_child(child?, false).await?,
-                command=rx.recv()=>self.command(command.map_or(Command::Close, |(cmd, _)| cmd)).await?,
+                command=self.inbox.next()=>self.command(command).await?,
                 report=async{match &mut self.flight{Some(task)=>task.await,None=>pending().await}}=>{
                     self.flight=None;
                     let report = report.map_err(|_| Error::Unavailable(Module::Icarus))?;

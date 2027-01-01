@@ -65,25 +65,30 @@ impl Driver {
         &mut self,
         seat: Option<&dyn Commit>,
     ) -> Result<(Format, Request, Option<Reset>), Error> {
-        let view = match history::inspect(&mut self.session, seat)
-            .await
-            .map_err(failure)?
-        {
-            history::Preparation::Ready(ready) => return Ok(ready),
-            history::Preparation::Rebuild(view) => view,
-        };
-        self.end_early().await?;
-        let replacement = self.rebuild(&view, seat).await?;
-        view.finish(&mut self.session, seat, replacement)
-            .await
-            .map_err(failure)
+        loop {
+            let view = match history::inspect(&mut self.session, seat)
+                .await
+                .map_err(failure)?
+            {
+                history::Preparation::Ready(ready) => return Ok(ready),
+                history::Preparation::Rebuild(view) => view,
+            };
+            self.end_early().await?;
+            if let Some(replacement) = self.rebuild(&view, seat).await? {
+                return view
+                    .finish(&mut self.session, seat, replacement)
+                    .await
+                    .map_err(failure);
+            }
+            self.sync_withdrawals(None).await?;
+        }
     }
 
     async fn rebuild(
         &mut self,
         view: &history::Rebuild,
         seat: Option<&dyn Commit>,
-    ) -> Result<Shortened, Error> {
+    ) -> Result<Option<Shortened>, Error> {
         let items = &view.items;
         let gone: Vec<_> = view.gone.iter().cloned().collect();
         let costs = Costs::originals(items);
@@ -105,17 +110,33 @@ impl Driver {
             .or_else(|| route.as_ref().and_then(|r| r.window))
             .or_else(|| self.app.window(key, &base.model))
             .unwrap_or(USUAL_WINDOW);
-        if let Some(limit) = route.and_then(|r| r.profile.max_output) {
+        if let Some(limit) = route.as_ref().and_then(|r| r.profile.max_output) {
             base.max_output = limit;
         }
         let measure = |s: &str| (s.len() as u64).div_ceil(4) + 8;
         let available = window
             .saturating_sub(budget(window, &base).reserve)
             .saturating_sub(estimate(&base) + measure(HANDOFF));
+        // The session can reopen with a different summary route but no
+        // ModelChanged entry. Only its own receipt identifies a saved piece.
+        let model = route.as_ref().map_or(&base.model, |r| &r.profile.model);
+        let connection = route
+            .as_ref()
+            .and_then(|r| {
+                r.separate
+                    .or_else(|| self.app.link.as_ref().map(|l| l.home))
+            })
+            .unwrap_or(format);
         let mut saved = self
             .session
             .rebuild_progress(view.target)
             .filter(|_| view.fresh.is_empty())
+            .filter(|i| {
+                let before = items.partition_point(|j| j.seq < i.seq);
+                matches!(items[..before].last().map(|j| &j.event), Some(Entry::Used(r))
+                    if r.beside() && r.reset == Some(Reset::Withdrawn)
+                        && &r.model == model && r.format == connection)
+            })
             .filter(|i| {
                 !items.iter().any(|j| {
                     j.seq > i.seq
@@ -135,14 +156,20 @@ impl Driver {
                     if summary.summary.trim().is_empty() {
                         summary.summary = "Earlier notes withdrawn.".into();
                     }
-                    return Ok(summary);
+                    return Ok(Some(summary));
                 }
                 Step::Ask(piece) => piece,
             };
             loop {
                 let request = prompt(&base, view, &gone, &piece)?;
-                let report = self.ask_piece(format, request).await?;
-                view.verify(seat).await.map_err(failure)?;
+                let Some(report) = self.ask_piece(format, request, route.clone()).await? else {
+                    return Ok(None);
+                };
+                match view.verify(seat).await {
+                    Ok(()) => {}
+                    Err(history::Error::Changed) => return Ok(None),
+                    Err(error) => return Err(failure(error)),
+                }
                 if report.error == Some(ModelError::TooLong) {
                     match piece.too_long() {
                         Ok(smaller) => {
@@ -165,12 +192,18 @@ impl Driver {
                         std::future::ready(Ok(extract(&messages)))
                     })
                     .await
+                    .map(Some)
                     .map_err(failure);
             }
         }
     }
 
-    async fn ask_piece(&mut self, format: Format, request: Request) -> Result<Report, Error> {
+    async fn ask_piece(
+        &mut self,
+        format: Format,
+        request: Request,
+        summary: Option<crate::live::SummaryModel>,
+    ) -> Result<Option<Report>, Error> {
         let journal = self.session.items()?;
         let earlier = journal
             .iter()
@@ -178,7 +211,7 @@ impl Driver {
         let send = self.attempt(
             journal,
             Call {
-                summary: true,
+                summary,
                 format,
                 used: estimate(&request),
                 request,
@@ -187,12 +220,30 @@ impl Driver {
                 attempt: earlier.count() as u64 + 1,
             },
         );
-        let mut report = send.send(Cancel::default(), |_| {}).await;
+        let cancel = Cancel::default();
+        let sent = send.send(cancel.clone(), |_| {});
+        tokio::pin!(sent);
+        let mut report = tokio::select! {
+            biased;
+            withdrawal = self.inbox.withdrawal() => {
+                cancel.cancel();
+                let mut interrupted = sent.await;
+                self.receipt(&mut interrupted).await?;
+                let Some((source, reply)) = withdrawal else {
+                    // Let the driver drain through the queued stop or close.
+                    self.stop.token.cancel();
+                    return Err(forget::stopped());
+                };
+                self.withdraw(source, reply).await?;
+                return Ok(None);
+            }
+            report = &mut sent => report,
+        };
         self.receipt(&mut report).await?;
         self.check_health()?;
         if self.stop.token.is_cancelled() {
             return Err(forget::stopped());
         }
-        Ok(report)
+        Ok(Some(report))
     }
 }

@@ -12,7 +12,59 @@ fn respond<T>(reply: Reply<T>, result: Result<T, Error>) -> Result<(), Error> {
     fatal
 }
 
+/// A rebuild has a frozen conversation. Only a withdrawal can amend it
+/// while the model is working. Keep other commands and their permits in
+/// order for the driver, without looking past a stop or a close.
+#[derive(Default)]
+pub(super) struct Inbox {
+    pub(super) incoming: Option<mpsc::UnboundedReceiver<Queued>>,
+    held: std::collections::VecDeque<Queued>,
+}
+
+impl Inbox {
+    pub(super) async fn next(&mut self) -> Command {
+        if let Some((command, _)) = self.held.pop_front() {
+            return command;
+        }
+        self.incoming
+            .as_mut()
+            .expect("running driver")
+            .recv()
+            .await
+            .map_or(Command::Close, |(cmd, _)| cmd)
+    }
+
+    pub(super) async fn withdrawal(&mut self) -> Option<(psys_types::SourceRef, Reply<()>)> {
+        let Some(rx) = &mut self.incoming else {
+            return std::future::pending().await;
+        };
+        while let Some(queued) = rx.recv().await {
+            match queued {
+                (Command::Forget(source, reply), _) => return Some((source, reply)),
+                (Command::Close | Command::Stop(..), _) => {
+                    self.held.push_back(queued);
+                    break;
+                }
+                _ => self.held.push_back(queued),
+            }
+        }
+        None
+    }
+}
+
 impl Driver {
+    pub(super) async fn withdraw(
+        &mut self,
+        source: psys_types::SourceRef,
+        reply: Reply<()>,
+    ) -> Result<(), Error> {
+        let gone = self.forget(source).await;
+        if gone.is_ok() {
+            self.discard_early();
+        }
+        respond(reply, gone)
+    }
+
     pub(super) async fn say(
         &mut self,
         text: String,
@@ -206,14 +258,7 @@ impl Driver {
                 }
                 self.closing = true;
             }
-            Command::Forget(source, r) => {
-                let gone = self.forget(source).await;
-                // The next request would refuse this summary. End its call now.
-                if gone.is_ok() {
-                    self.discard_early();
-                }
-                respond(r, gone)?;
-            }
+            Command::Forget(source, r) => self.withdraw(source, r).await?,
             Command::TakeBack(id, r) => {
                 respond(r, self.take_back(id).await)?;
             }

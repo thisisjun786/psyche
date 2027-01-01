@@ -1308,6 +1308,8 @@ impl Backend for App {
         parts.outlive_outage = outlive_outage;
         // It also has no later request that a prepared summary could serve.
         parts.early_summary = outlive_outage;
+        parts.relevance = crate::stencil::pass().and_then(crate::stencil::Pass::relevance);
+        parts.outline = Some(Arc::new(psys_kit::outline::Folded(parts.relevance.clone())));
         parts.private_model = Some(tiers.periodic());
         if pieria {
             parts.selector = Some(Arc::new(crate::pieria::evidence::Selection {

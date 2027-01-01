@@ -40,7 +40,7 @@ The names are those of [Brand v1.1](../decisions/0012-pieria-moirai-cradle-and-m
 | --- | --- | --- |
 | Contracts | `psys-types`, `psys-outlets` | Only a lower contract |
 | Engines | `psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`, `psys-storage`, `psys-method` | Contracts, never another engine or the runtime |
-| Runtime and adapters | `psys-runtime` with its helper crates, `psys-seat-pg`, `psys-recall-pg`, `psys-embed` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage. `psys-seat-pg` also keeps the hub's ledger for `psys-fleet` |
+| Runtime and adapters | `psys-runtime` with its helper crates, `psys-seat-pg`, `psys-recall-pg`, `psys-embed` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage. `psys-seat-pg` also keeps the hub's ledger for `psys-fleet` and the records of `psys-backend` |
 | Several computers | `psys-fleet` | No other Psyche package |
 | Hub | `psys-model-relay` | Contracts and RIYA in `psys-model` |
 | Assembly | `psys-kit`, `psys-backend` | Contracts, the runtime and its helper crates. They name no engine. `psys-backend` uses only the contracts and `psys-permission` |

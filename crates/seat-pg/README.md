@@ -85,6 +85,18 @@ command, such as an assignment, in a transaction the product has open. Both hold
 hub's row lock until the commit. A backup leaves this schema out, because a restored
 lease could give out a fencing number twice.
 
+## Schedules, deliveries and approvals
+
+[`backend`](src/backend.rs) keeps the records of [`psys-backend`](../backend/README.md) in
+the schema `psyche_backend`. `PgStore` has a connection of its own, and several programs
+can share one store. `PgStore::within` or `TxStore::new` gives the same rows inside a
+transaction the product has open, so that a message is recorded exactly if the
+product's own change is. Nothing is sent through it before that commit.
+
+A backup leaves this schema out, because a restored delivery would go out twice.
+After a restore, declare the schedules again. If the product's restored journal
+asks for a delivery again, send it through `LedgerReceipts`, which remembers what went out.
+
 ## Product source references
 
 Migration 006 installs the registry and withdrawal hooks for

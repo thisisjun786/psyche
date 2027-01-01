@@ -4,15 +4,19 @@ mod common;
 use common::{client, config, name};
 use psys_outlets::{
     At, BoxFuture,
-    canon::{Contact, Event, Rule, RuleScope},
-    commit::{Commit, Committed, Unsure},
+    canon::{Contact, Event, Feeling, Reality, Rule, RuleScope, SpaceOpened, Withdrawal},
+    commit::{Commit, Committed, Refusal, Unsure},
     delivery::{Due, Judge, Message, Outcome, Sent, Spaces, Transport, hand_over},
-    projection::{self, Mark, MemoryProjection, ProjectionStore, sync},
-    projection_test::{EXPECTED, admitted, ledger, snapshot, stream, write},
-    seat_test,
+    projection::{self, Mark, MemoryProjection, ProjectionStore, Section, sync},
+    projection_test::{
+        EXPECTED, admitted, ledger,
+        oracle::{Naive, Random},
+        snapshot, stream, write,
+    },
+    seat_test::{self, Bench as _},
     stream::{EngineId, Scope},
 };
-use psys_seat_pg::{LedgerReceipts, PgProjection, PostgresSeat};
+use psys_seat_pg::{LedgerReceipts, PgProjection, PostgresSeat, backend::PgStore};
 use psys_storage::{
     large_files::LargeFiles,
     recovery::{Error, Ledger, Plan},
@@ -258,6 +262,132 @@ fn two_processes_bring_one_stream_up_to_date_together() {
     }
 }
 
+/// Random ledgers through a real seat, with withdrawals of talks and records.
+#[test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+fn random_ledgers_end_at_the_rows_of_the_plain_store() {
+    const SECTIONS: [Section; 5] = [
+        Section::Rules,
+        Section::Levels,
+        Section::Persona,
+        Section::Space,
+        Section::Events,
+    ];
+    let db = Database::new();
+    let bench = db.seat("one");
+    let mut random = Random(3);
+    let (mut ruled, mut fell) = (0, 0);
+    for engine in [Lachesis, Clotho] {
+        db.runtime
+            .block_on(bench.seat.start(engine.name()))
+            .unwrap();
+        let view = db.view(&bench, engine);
+        for round in 0..20 {
+            let place = format!("{}-{round}", engine.name());
+            let owner = stream(match engine {
+                Clotho => Scope::Space { space: &place },
+                _ => Scope::Conversation { agent: &place },
+            });
+            let source = |id: String| SourceRef { id, revision: 1 };
+            let mut records = Vec::new();
+            for step in 0..10 {
+                let mut rows = Vec::new();
+                while rows.len() < 6 {
+                    let at = random.time();
+                    let talk = source(format!("talk-{place}-{}", random.below(3)));
+                    let tied = |event: &Event, on: bool| {
+                        event.derived(at, if on { vec![talk.clone()] } else { vec![] })
+                    };
+                    let on = random.below(2) == 0;
+                    match random.event(engine) {
+                        event @ (Event::Rule(_) | Event::RuleEnded(_)) => {
+                            rows.push(event.proposal(at));
+                        }
+                        Event::Shift(shift) if shift.feeling == Feeling::Mood => {
+                            rows.push(tied(&Event::Shift(shift), on));
+                        }
+                        event @ Event::Growth(_) => rows.push(tied(&event, on)),
+                        Event::SpaceEvent(event) if event.reality == Reality::Real => {
+                            rows.push(tied(&Event::SpaceEvent(event), on));
+                        }
+                        _ => {}
+                    }
+                }
+                if step == 0 && engine == Clotho {
+                    let opened = Event::SpaceOpened(SpaceOpened {
+                        reality: Reality::Real,
+                        withdrawal: Withdrawal::RemoveDerived,
+                    });
+                    rows.insert(0, opened.proposal(At(1)));
+                }
+                match write(
+                    &bench,
+                    engine.name(),
+                    &owner,
+                    &format!("{place} {step}"),
+                    rows,
+                ) {
+                    Committed::Written(own) => records.extend(own),
+                    // One of its talks is gone already.
+                    refused => assert_eq!(refused, Committed::Refused(Refusal::Withdrawn)),
+                }
+                match random.below(5) {
+                    0 => bench.withdraw(&format!("talk-{place}-{}", random.below(3))),
+                    1 if engine == Lachesis && !records.is_empty() => {
+                        bench.withdraw(&format!("record:{}", random.pick(&records)));
+                    }
+                    2 => drop(
+                        db.runtime
+                            .block_on(sync(&bench.seat, &view, &owner))
+                            .unwrap(),
+                    ),
+                    _ => {}
+                }
+            }
+            let plain = Naive::new(engine);
+            let memory = MemoryProjection::new(engine);
+            let stores: [&dyn ProjectionStore; 3] = [&plain, &view, &memory];
+            let rows = stores.map(|store| {
+                db.runtime.block_on(async {
+                    let mark = sync(&bench.seat, store, &owner).await.unwrap();
+                    assert_eq!(sync(&bench.seat, store, &owner).await.unwrap(), mark);
+                    let mut all = Vec::new();
+                    for section in SECTIONS {
+                        for (key, row) in store.rows(&owner, section).await.unwrap() {
+                            all.push((section, key, row.to_string()));
+                        }
+                    }
+                    all
+                })
+            });
+            assert_eq!(rows[1], rows[0], "{place} in PostgreSQL");
+            assert_eq!(rows[2], rows[0], "{place} in memory");
+            // Forgetting every talk takes no rule along.
+            let rules = |store: &dyn ProjectionStore| {
+                db.runtime.block_on(async {
+                    sync(&bench.seat, store, &owner).await.unwrap();
+                    (
+                        store.rows(&owner, Section::Rules).await.unwrap(),
+                        store.mark(&owner).await.unwrap(),
+                    )
+                })
+            };
+            let before = rules(&view);
+            for talk in 0..3 {
+                bench.withdraw(&format!("talk-{place}-{talk}"));
+            }
+            let after = rules(&view);
+            assert_eq!(after.0, before.0, "{place}");
+            ruled += after.0.len();
+            fell += after.1.withdrawal - before.1.withdrawal;
+        }
+    }
+    assert!(
+        ruled > 20 && fell > 100,
+        "{ruled} rules stood, {fell} sources fell"
+    );
+}
+
 struct Never;
 impl Judge for Never {
     fn check_in<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Option<Message>, Unsure>> {
@@ -300,6 +430,9 @@ fn an_older_backup_restores_every_view_and_sends_no_promise_twice() {
         "CREATE SCHEMA psyche_atropos; CREATE TABLE psyche_atropos.docs (owner text);
          CREATE SCHEMA psyche_recall; CREATE TABLE psyche_recall.docs (owner text)",
     );
+    // A restored delivery would go out again, so a backup leaves this store out.
+    let open = PgStore::open(db.config.clone(), "app");
+    db.runtime.block_on(open).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let log = Ledger::create(dir.path()).unwrap();
     let files = LargeFiles::built_in(dir.path().join("files"));

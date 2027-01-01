@@ -19,12 +19,13 @@ pub type Excerpts = dyn Fn(ExcerptsIn<'_>) -> Vec<Note> + Send + Sync;
 
 /// Keep whole notes that fit in `chars`. One without a source could not be
 /// withdrawn, and one that repeats a withdrawn line must not come back.
+/// Returns the room left.
 pub(crate) fn keep_excerpts(
     summary: &mut Shortened,
     notes: Vec<Note>,
     items: &[Item],
     mut chars: usize,
-) {
+) -> usize {
     let gone = |source: &SourceRef| {
         items
             .iter()
@@ -43,4 +44,5 @@ pub(crate) fn keep_excerpts(
         chars -= size;
         summary.notes.push(note);
     }
+    chars
 }

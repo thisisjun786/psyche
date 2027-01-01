@@ -13,6 +13,7 @@ categories = ["artificial-intelligence", "database"]
 publish = true
 
 [dependencies]
+psys-backend.workspace = true
 psys-types.workspace = true
 psys-outlets = { workspace = true, features = ["projections"] }
 psys-fleet.workspace = true

@@ -3,13 +3,13 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 93 items — 대담 필요 1 · 겉핥기 0 · 구현 중 12 · 구현 전 18 · 검증됨 63
+- **Totals:** 93 items — 대담 필요 1 · 겉핥기 0 · 구현 중 13 · 구현 전 17 · 검증됨 63
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 0 | 2 | 9 | 30 | 41 |
+| P0 | 0 | 3 | 8 | 30 | 41 |
 | P1 | 0 | 8 | 7 | 33 | 48 |
 | P2 | 0 | 2 | 2 | 0 | 4 |
 
@@ -114,7 +114,7 @@
 
 순수 기억 엔진(옛 이름 모이라이). 사실·경험·상대 취향·관계 이력을 시점과 권한에 맞춰 떠올린다. 인물·팀·조직 `directory`의 계정은 소유자가 확인한 뒤에만 잇는다
 
-- **Live paths:** `crates/cognition/src/mind/`, `crates/cognition/src/moirai/`, `crates/mind-cli/`, `crates/recall-pg/`, `crates/embed/`
+- **Live paths:** `crates/cognition/src/mind/`, `crates/cognition/src/moirai/`, `crates/mind-cli/`, `crates/recall-pg/`
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -146,7 +146,7 @@
 
 통합 원장과 세션·수집·캡처 원문 저장소, 대용량 파일을 최대한 오래 보관하고 한 시점으로 복원한다
 
-- **Live paths:** `crates/storage/`, `crates/seat-pg/`, `crates/recall-pg/`
+- **Live paths:** `crates/storage/`, `crates/seat-pg/`, `crates/recall-pg/`, `crates/capture-pg/`
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -156,7 +156,7 @@
 | `mnemosyne/three-engine-projections` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 정본 원장 하나와 세 엔진의 재구축 스키마 | 백업을 복원하면 기억, 승인한 규칙, 기분, 마을이 같은 시점으로 돌아온다. 이미 보낸 약속 보고는 다시 보내지 않는다. |
 | `mnemosyne/restore-safe-delivery` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 복원해도 두 번 보내지 않는 전달 장부 | 어제 백업으로 되돌려도 이미 보낸 아침 보고는 다시 나가지 않는다. 대화와 승인 카드는 그대로 돌아온다. |
 | `mnemosyne/learning-corpus` | P1 | 대담 완료 | `planned` | 0.0.1 · First release | 학습용 수집 DB (`psyche_corpus`) | 에이전트와 일한 과정과 내 평가가 학습용 DB에 차곡차곡 쌓인다. 수집이 느려지거나 멈춰도 대화는 그대로 이어진다. |
-| `mnemosyne/original-stores` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 원문 DB 세 곳 (`session`·`ingest`·`capture`) | 몇 년 전 대화, 읽어 온 메일, 그날 화면까지 한 데이터베이스에 원문 그대로 남는다. 기억은 언제든 이 원문으로 거슬러 간다. |
+| `mnemosyne/original-stores` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 원문 DB 세 곳 (`session`·`ingest`·`capture`) | 몇 년 전 대화, 읽어 온 메일, 그날 화면까지 한 데이터베이스에 원문 그대로 남는다. 기억은 언제든 이 원문으로 거슬러 간다. |
 | `mnemosyne/unified-large-files` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 통합 대용량 파일 저장소 | 대화에 올린 영상, 메일 첨부, 화면 캡처, 저장소의 큰 파일이 모두 한 곳에 한 벌만 쌓인다. 로컬에서 쓰다가 S3로 옮겨도 그대로 열린다. |
 
 ### 테미스 (Themis (Gaia · L2 Method)) — `module`
@@ -179,7 +179,7 @@
 
 원격·로컬 모델을 실행하는 모듈(옛 이름 리야). 코어가 고른 모델과 계정으로만 호출하고 결과와 사용량 영수증을 자료로 돌려준다
 
-- **Live paths:** `model-gateway/`, `crates/model/`, `crates/model-relay/`, `crates/mock-gateway/`
+- **Live paths:** `model-gateway/`, `crates/model/`, `crates/model-relay/`, `crates/embed/`, `crates/mock-gateway/`
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -196,7 +196,7 @@
 
 모델 없이 정해진 규칙으로 화면을 보고 조작하며 기기 감각이 들어오는 입구다. 사람이 입력하면 바로 양보한다
 
-- **Live paths:** `crates/surface/`
+- **Live paths:** `crates/surface/`, `crates/capture/`, `crates/capture-pg/`
 
 | ID | Tier | Dialogue | Code Status | Milestone | Title | Focus |
 | --- | --- | --- | --- | --- | --- | --- |

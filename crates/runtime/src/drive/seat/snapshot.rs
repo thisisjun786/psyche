@@ -15,6 +15,17 @@ fn unsure(error: impl std::fmt::Display) -> Unsure {
 
 const RETRY: Duration = Duration::from_millis(10);
 
+// A concurrent spawn can inherit the open file until exec. Closing our handle
+// alone would leave the lock held while another test advances its paused clock.
+#[derive(Debug)]
+struct SnapshotLock(File);
+
+impl Drop for SnapshotLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// One bounded attempt to lock the snapshot. Keep the lock inode stable
 /// across replacement of the data inode.
 struct Queue {
@@ -102,22 +113,22 @@ impl Snapshot {
         Ok(file)
     }
 
-    fn lock(&self) -> Result<File, Unsure> {
+    fn lock(&self) -> Result<SnapshotLock, Unsure> {
         let mut queue = Queue::join(&self.0)?;
         while !queue.try_lock()? {
             std::thread::sleep(RETRY);
         }
-        Ok(queue.file)
+        Ok(SnapshotLock(queue.file))
     }
 
     // The caller can drop this wait, for example on a person's stop. Nothing
     // is read or written before the lock is held.
-    async fn acquire(&self) -> Result<File, Unsure> {
+    async fn acquire(&self) -> Result<SnapshotLock, Unsure> {
         let mut queue = Queue::join(&self.0)?;
         while !queue.try_lock()? {
             pause().await;
         }
-        Ok(queue.file)
+        Ok(SnapshotLock(queue.file))
     }
 
     fn load(&self) -> Result<State, Unsure> {
@@ -198,7 +209,7 @@ mod tests {
         task::{Context, Waker},
     };
 
-    fn held() -> (tempfile::TempDir, Snapshot, File) {
+    fn held() -> (tempfile::TempDir, Snapshot, SnapshotLock) {
         let dir = tempfile::tempdir().unwrap();
         let file = Snapshot::open(&dir.path().join("seat")).unwrap();
         let lock = file.lock().unwrap();
@@ -210,7 +221,7 @@ mod tests {
     fn a_handle_inherited_during_spawn_does_not_extend_a_finished_write() {
         let (_dir, file, lock) = held();
         // Like a concurrent spawn between fork and exec, keep the same open file alive.
-        let _inherited = lock.try_clone().unwrap();
+        let _inherited = lock.0.try_clone().unwrap();
         drop(lock);
         assert!(Queue::join(&file.0).unwrap().try_lock().unwrap());
     }

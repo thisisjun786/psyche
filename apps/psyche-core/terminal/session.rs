@@ -892,6 +892,9 @@ impl Session {
                     self.log.notice(line);
                 }
             }
+            Event::PromiseStarted { text, .. } => {
+                self.log.notice(psys::lines::started_line(&text));
+            }
             Event::Report { agent, text, .. } => {
                 self.log.notice(format!("Report from {agent}: {text}"));
             }

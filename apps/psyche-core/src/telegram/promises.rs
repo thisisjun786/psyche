@@ -7,6 +7,9 @@
 //! person writes next. An answer to the report therefore meets an agent that
 //! knows about it. Telegram cannot say whether a message arrived, so an attempt
 //! with an unclear end is never repeated. The agent mentions it instead.
+//!
+//! Promised work is different. Its chat opens, and the agent there does it in a
+//! turn.
 use super::{
     Chats, Gateway,
     channel::{Channel, NAME},
@@ -30,11 +33,13 @@ use psys_backend::{
 use psys_behavior::{
     contacts::{Outcome, Promised, Promises},
     host::Store,
+    promise::Kind,
 };
 use psys_kit::exclusions::Exclusions;
 use psys_model::Clock as _;
 use psys_outlets::BoxFuture;
-use psys_types::Owner;
+use psys_session_journal::Sessions;
+use psys_types::{Owner, SessionKey};
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -47,6 +52,11 @@ const LOOK: Duration = Duration::from_secs(1);
 const SWEEP_MS: u64 = 5 * 60_000;
 /// Wait this long after the records could not be read or written.
 const TROUBLE_MS: u64 = 15_000;
+/// Look this often whether a terminal has closed, which leaves its work to the home
+/// chat.
+const CLOSED_MS: u64 = 2_000;
+/// Open the chat again after this long if the work in it has not ended.
+const WORK_MS: u64 = 60_000;
 /// Telegram takes this many UTF-16 units.
 const LONGEST: usize = 4096;
 
@@ -205,8 +215,9 @@ impl Courier {
         }
     }
 
-    /// The room of the person, opened only while there is something to do.
-    async fn book(&self) -> Result<Promises, String> {
+    /// The room of the person and the sessions, opened only while there is
+    /// something to do.
+    async fn book(&self) -> Result<(Promises, Sessions), String> {
         let setting = std::env::var_os(crate::database::SETTING);
         let sessions = &self.gateway.sessions;
         let selected =
@@ -219,7 +230,7 @@ impl Courier {
             &self.owner,
         );
         book.start().await?;
-        Ok(book)
+        Ok((book, selected.db))
     }
 
     /// Deal with everything that is due. `send` is false before the first contact
@@ -232,12 +243,18 @@ impl Courier {
         let mut next = now.0 + SWEEP_MS;
         let fires = clock.unfinished().await.map_err(failed)?;
         if !fires.is_empty() {
-            let book = self.book().await?;
+            let (book, db) = self.book().await?;
             for fire in fires {
                 // Someone can have called it off while an earlier one was sent.
                 let open = book.open().await?;
                 let promise = open.iter().find(|p| Mail::id(&p.promise) == fire.schedule);
                 let over = match promise {
+                    Some(promise) if promise.kind == Kind::Action => {
+                        if let Some(at) = self.work(&db, promise, send) {
+                            next = next.min(at);
+                        }
+                        false
+                    }
                     Some(promise) => match self.report(&book, promise, send).await? {
                         Next::Recorded => true,
                         Next::At(at) => {
@@ -261,6 +278,33 @@ impl Courier {
         }
         let wake = clock.next_wake().await.map_err(failed)?;
         Ok(wake.map_or(next, |at| next.min(at.0)))
+    }
+
+    /// Open the chat in which the agent does this work. It starts the turn itself,
+    /// like any open conversation. Returns when to look again, or nothing if no chat
+    /// is there for it.
+    fn work(&self, db: &Sessions, promise: &Promised, send: bool) -> Option<u64> {
+        let scope = match &promise.origin {
+            Some(origin) => Scope::named(origin),
+            None => self.gateway.state().home(),
+        }?;
+        let now = Wall.now().0;
+        if !send {
+            return Some(now);
+        }
+        let made = promise
+            .session
+            .as_ref()
+            .filter(|_| promise.origin.is_none());
+        let open = made.is_some_and(|name| {
+            let (owner, name) = (self.owner.clone(), name.clone());
+            db.held(&SessionKey { owner, name }).unwrap_or(false)
+        });
+        if open {
+            return Some(now + CLOSED_MS);
+        }
+        super::lock(&self.chats).deliver(scope, None, Inbound::Open);
+        Some(now + WORK_MS)
     }
 
     /// Nobody waits for this report any more, and the room knows its end.

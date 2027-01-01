@@ -24,6 +24,7 @@ fn front(plain: &[u8], ends: &[usize]) -> Wire {
         plain: plain.to_vec(),
         ends: ends.to_vec(),
         marks: vec![],
+        once: false,
     }
 }
 

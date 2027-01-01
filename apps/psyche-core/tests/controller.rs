@@ -245,3 +245,18 @@ fn late_events_from_a_stopped_run_cannot_affect_reused_numbers() {
     assert!(controller.check(&prompt(11)).is_err());
     controller.check(&current.decision(12, true)).unwrap();
 }
+
+#[test]
+fn a_prompt_joins_a_run_that_psyche_started_by_itself() {
+    let mut controller = ready(false);
+    controller.observe(&accepted(0, "r1"));
+    let Request::Words { id, run, when, .. } = controller.joined(prompt(4)) else {
+        panic!("the prompt would be refused");
+    };
+    assert_eq!((id, run.as_str(), when), (4, "r1", When::Interrupt));
+
+    // A run that someone asked for still takes only words.
+    let mut controller = ready(false);
+    controller.observe(&accepted(1, "r1"));
+    assert_eq!(controller.joined(prompt(4)), prompt(4));
+}

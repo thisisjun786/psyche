@@ -104,8 +104,8 @@ pub(super) struct Riya {
     pub grok: bool,
     /// Whether Stencil Cloud's names of models apply.
     pub stencil: bool,
-    /// Whether an effort level is the only thinking setting the provider takes.
-    pub effort_only: bool,
+    /// Which optional fields the provider takes.
+    pub takes: request::Takes,
     /// Whether this is Google's own endpoint.
     pub google: bool,
     /// Whether this is OpenAI's own endpoint.
@@ -129,7 +129,10 @@ impl Riya {
             emit: None,
             grok: false,
             stencil: false,
-            effort_only: is_google(base) || is_coral(base),
+            takes: request::Takes {
+                effort_only: is_google(base) || is_coral(base),
+                cache_key: is_coral(base),
+            },
             google: is_google(base),
             openai: is_openai(base),
             rest: None,

@@ -351,6 +351,9 @@ impl Server<'_> {
                         slot.remove().close()?;
                     }
                 }
+                // This client shows none of these, so a promise waits for another
+                // conversation.
+                Packet::Live(_, Input::Shown(..) | Input::Due(_)) => {}
                 Packet::Live(..) => return Err(io::ErrorKind::BrokenPipe.into()),
             }
         }

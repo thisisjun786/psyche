@@ -7,6 +7,7 @@ use crate::live::http_client;
 use psys_outlets::{
     BoxFuture, Cancel, PortError,
     delayed::{Delayed, DelayedError, DelayedWork, Progress, Ticket},
+    wire::delayed_cache_key,
 };
 use psys_types::Usage;
 use reqwest::{Client, Method, RequestBuilder, header::HeaderValue};
@@ -205,6 +206,9 @@ impl Delayed for Flex {
             }
             if !work.effort.is_empty() {
                 body["reasoning"] = json!({"effort": work.effort});
+            }
+            if let Some(key) = delayed_cache_key(work) {
+                body["prompt_cache_key"] = key.into();
             }
             let bytes = body.to_string();
             let reply = self

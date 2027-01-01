@@ -1682,7 +1682,10 @@ impl Backend for App {
             None
         };
         let working = product.works(matches!(start, Start::Run(_)));
-        let postman = crate::pieria::reports::Postman::new(dir, &key, events.clone());
+        let mut postman =
+            crate::pieria::reports::Postman::new(dir, &key, db.clone(), events.clone());
+        // One command ends with its own turn.
+        postman.stays = outlive_outage;
         let postman = Arc::new(postman);
         let engine = pieria
             .then(|| -> Result<_, Failure> {
@@ -1884,7 +1887,18 @@ impl Backend for App {
                     tiers.profile(CallKind::Extract).model,
                 )
                 .with_extract_sources(extract_sources)
-                .with_workspace(workspace);
+                .with_workspace(workspace)
+                .with_pause(crate::hygiene::PAUSE_MS, {
+                    // Whoever waits for the engines gets every memory now.
+                    let (talks, waits) = (db.clone(), !options.wait_engines);
+                    move |owner, session| {
+                        let key = SessionKey {
+                            owner: owner.clone(),
+                            name: session.into(),
+                        };
+                        waits && talks.held(&key).unwrap_or_default()
+                    }
+                });
                 if let Some(name) = called {
                     engine = engine.with_person_label(key.owner.clone(), name);
                 }
@@ -2163,6 +2177,7 @@ impl Backend for App {
             rules: adaptation.clone(),
             contacts: contacts.clone(),
             turns: Default::default(),
+            memory: mind.as_ref().map(|(engine, _)| engine.clone()),
             last: Default::default(),
         });
         status.bind(crate::status::Sources {

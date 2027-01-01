@@ -9,10 +9,12 @@ use crate::protocol::{GoalAction, GoalPlan};
 use psys_harness::design_map::{DesignMap, Status};
 use psys_harness::{
     Ask, Assignment, Blocker, Book, BookError, Card, Criterion, Ending, Envelope, Fault, Ledger,
-    Outcome, Plan, Proof, Reports, Route, State, Step, Verdict, Why,
+    MAX_SKILLS, Outcome, Page, Plan, Proof, Reports, Route, State, Step, TooManySkills, Verdict,
+    Why,
 };
 use psys_outlets::commit::{Claimed, Commit, Committed, Proposal, Step as Seat, StepKey};
 use psys_types::{At, Block, Door, Entry, How, Item, Json, Owner};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -21,13 +23,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// The name under which the core itself keeps what it accepted.
 pub(crate) const ENGINE: &str = "goal";
 pub(crate) const ACCEPTED: &str = "goal-accepted";
+/// The person gave it up, with what was never delivered.
+pub(crate) const CLOSED: &str = "goal-closed";
 /// The journal's name for the state of a goal.
 pub(crate) const NOTE: &str = "goal";
 
+/// Told to a model that still believes in an open goal.
+const GONE: &str = "No goal is open in this project any more.";
 const HELP: &str = "Start one with /goal open NAME CARD... for cards of the design map.";
 
 type Read = dyn Fn() -> Result<Vec<Item>, String> + Send + Sync;
 type Methods = dyn Fn(&str) -> Result<Vec<Step>, String> + Send + Sync;
+type Pages = dyn Fn(&str) -> Result<Page, String> + Send + Sync;
 
 /// Where the goals of one project are kept and what they are checked against.
 pub(crate) struct Desk {
@@ -36,6 +43,8 @@ pub(crate) struct Desk {
     pub folder: PathBuf,
     /// The steps that a method of the person's own library brings.
     pub methods: Box<Methods>,
+    /// The page of a skill from there.
+    pub pages: Box<Pages>,
     /// This conversation's journal, for the runs that prove something.
     pub journal: Box<Read>,
     pub now: fn() -> At,
@@ -84,6 +93,9 @@ pub(crate) fn news(items: &[Item], text: &str) -> bool {
         Entry::Note(name, note) if name == NOTE => Some(note.text.as_str()),
         _ => None,
     });
+    if last.is_none() && text == GONE {
+        return false;
+    }
     // A command told the same state under other words.
     let boards = text.split_once("\n\n").map_or(text, |(_, boards)| boards);
     !last.is_some_and(|last| last.contains(boards.trim_end()))
@@ -101,43 +113,95 @@ impl Goals {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The step with this name that runs now, for the child that works on it.
-    pub fn step(&self, name: &str) -> Option<(Ledger, Assignment)> {
-        let open = self.cached();
-        open.values()
-            .find_map(|ledger| Some((ledger.clone(), ledger.assignment(name)?)))
+    /// The step that `name` means and that runs now, for the child that works on
+    /// it. `GOAL:STEP` tells two goals with the same step apart.
+    ///
+    /// # Errors
+    /// The name fits more than one goal, or a page of the step cannot be read.
+    pub async fn step(&self, name: &str) -> Result<Option<Running>, String> {
+        let Some(desk) = &self.desk else {
+            return Ok(None);
+        };
+        // Another conversation may have gone on since. Work that is no step of a
+        // goal must not fail because the goals cannot be read.
+        let (goal, step) = match name.split_once(':') {
+            Some((goal, step)) => (Some(goal), step),
+            None => (None, name),
+        };
+        let fits = |open: &BTreeMap<String, Ledger>| -> Vec<(String, Running)> {
+            let open = open
+                .iter()
+                .filter(|(of, _)| goal.is_none_or(|goal| goal == *of));
+            let running = open.filter_map(|(of, ledger)| {
+                let assignment = ledger.assignment(step)?;
+                let (ledger, skills) = (ledger.clone(), Vec::new());
+                let running = Running {
+                    ledger,
+                    assignment,
+                    skills,
+                };
+                Some((of.clone(), running))
+            });
+            running.collect()
+        };
+        if let Err(cause) = self.read(desk).await {
+            return match fits(&self.cached()).is_empty() {
+                true => Ok(None),
+                false => Err(format!("The goal of {name} cannot be read now. {cause}")),
+            };
+        }
+        let mut found = fits(&self.cached());
+        if found.len() > 1 {
+            let names: Vec<_> = found.iter().map(|(of, _)| format!("{of}:{step}")).collect();
+            return Err(format!(
+                "Several goals run a step {step}. Name the child {}.",
+                names.join(" or ")
+            ));
+        }
+        let Some((_, mut running)) = found.pop() else {
+            return Ok(None);
+        };
+        running.skills = desk.skills(&running.ledger, step)?;
+        Ok(Some(running))
     }
 
     /// Read the open goals of this project. The text is for a model that has
-    /// not seen them, and none without an open goal.
+    /// not seen them.
     pub async fn load(&self) -> Result<Option<String>, String> {
         let Some(desk) = &self.desk else {
             return Ok(None);
         };
-        let (open, _) = self.read(desk).await?;
-        Ok((!open.is_empty()).then(|| {
-            let map = desk.map().ok().flatten();
-            let boards = open.iter();
-            let boards = boards.map(|(name, book)| board(name, book.ledger(), map.as_ref()));
-            format!(
-                "Goals of several steps are open in this project. Only the person starts a step, \
-                 records its evidence or accepts a goal, with `/goal`.\n\n{}",
-                boards.collect::<Vec<_>>().join("\n")
-            )
-        }))
+        self.read(desk).await?;
+        Ok(Some(self.told(desk)))
+    }
+
+    /// The open goals as they were read last, in words for the model.
+    fn told(&self, desk: &Desk) -> String {
+        let open = self.cached();
+        if open.is_empty() {
+            return GONE.into();
+        }
+        let map = desk.map().ok().flatten();
+        let boards = open.iter();
+        let boards = boards.map(|(name, ledger)| board(name, ledger, map.as_ref()));
+        format!(
+            "Goals of several steps are open in this project. Only the person starts a step, \
+             records its evidence or closes a goal, with `/goal`.\n\n{}",
+            boards.collect::<Vec<_>>().join("\n")
+        )
     }
 
     async fn read(&self, desk: &Desk) -> Result<(BTreeMap<String, Book>, Vec<String>), String> {
         let prefix = desk.work("");
-        let accepted = desk.accepted().await?;
+        let closed = desk.closed().await?;
         let works = Book::works(desk.seat.as_ref(), &desk.owner).await;
         let (mut open, mut done) = (BTreeMap::new(), Vec::new());
         for work in works.map_err(told)? {
             let Some(name) = work.strip_prefix(&prefix) else {
                 continue;
             };
-            if accepted.contains(&work) {
-                done.push(name.to_owned());
+            if let Some(how) = closed.get(&work) {
+                done.push(format!("{name}: {how}"));
                 continue;
             }
             open.insert(name.to_owned(), desk.book(name).await?);
@@ -217,7 +281,18 @@ impl Goals {
                 desk.accept(&goal).await?;
                 self.read(desk).await?;
                 let text = format!("Goal {goal} is accepted and closed.");
-                let note = format!("The person accepted the goal {goal}. It is closed.");
+                let rest = self.told(desk);
+                let note = format!("The person accepted the goal {goal}. It is closed.\n\n{rest}");
+                return Ok((text, Some(note)));
+            }
+            GoalAction::Close { goal, reason } => {
+                let missing = desk.give_up(&goal, reason.as_deref()).await?;
+                self.read(desk).await?;
+                let text = format!("Goal {goal} is closed. {missing}");
+                let rest = self.told(desk);
+                let note = format!(
+                    "The person gave up the goal {goal}. Do not go on with it. {missing}\n\n{rest}"
+                );
                 return Ok((text, Some(note)));
             }
         };
@@ -228,7 +303,7 @@ impl Goals {
             "The person {said}\n\n{text}\nOnly the person starts a step, records its evidence or \
              accepts the goal, with `/goal`. To prove a line, run its command yourself with \
              `shell`, then tell them that exact command or the file. A child you delegate to \
-             under the name of a running step gets that step alone."
+             under the name `{name}:STEP` of a running step gets that step alone."
         );
         Ok((text, Some(note)))
     }
@@ -244,9 +319,41 @@ impl Goals {
                 .join("\n"),
         };
         if !done.is_empty() {
-            let _ = writeln!(text, "\nAccepted: {}", done.join(", "));
+            let _ = writeln!(text, "\nClosed:\n- {}", done.join("\n- "));
         }
         Ok(text)
+    }
+}
+
+/// A step that runs now, and the pages that go with it.
+pub(crate) struct Running {
+    pub ledger: Ledger,
+    pub assignment: Assignment,
+    pub skills: Vec<Page>,
+}
+
+/// How the person gave a goal up.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Closing {
+    goal: String,
+    reason: String,
+    missing: Vec<String>,
+}
+
+impl Closing {
+    fn words(&self) -> String {
+        let mut text = "given up by the person".to_owned();
+        if !self.reason.is_empty() {
+            let _ = write!(text, " ({})", self.reason);
+        }
+        match self.missing.is_empty() {
+            true => text.push_str(", with every step done"),
+            false => {
+                let _ = write!(text, ", never delivered: {}", self.missing.join(", "));
+            }
+        }
+        text
     }
 }
 
@@ -275,16 +382,17 @@ impl Desk {
 
     /// The same for a goal that is still open.
     async fn live(&self, name: &str) -> Result<Book, String> {
-        if self.accepted().await?.contains(&self.work(name)) {
-            return Err(format!("Goal {name} was accepted and is closed."));
+        if let Some(how) = self.closed().await?.get(&self.work(name)) {
+            return Err(format!("Goal {name} is closed: {how}."));
         }
         self.book(name).await
     }
 
-    async fn accepted(&self) -> Result<BTreeSet<String>, String> {
+    /// Every closed goal and how it ended.
+    async fn closed(&self) -> Result<BTreeMap<String, String>, String> {
         let unsure = |e: psys_types::Unsure| e.0;
         self.seat.start(ENGINE).await.map_err(unsure)?;
-        let mut found = BTreeSet::new();
+        let mut found = BTreeMap::new();
         let mut after = 0;
         loop {
             let page = self.seat.read(ENGINE, &self.owner, after, 256).await;
@@ -293,18 +401,26 @@ impl Desk {
                 return Ok(found);
             };
             after = last.seq;
-            let accepted = page.iter().filter(|r| r.proposal.kind == ACCEPTED);
-            found.extend(accepted.map(|record| record.key.0.clone()));
+            found.extend(page.iter().filter_map(|record| {
+                let how = match record.proposal.kind.as_ref() {
+                    ACCEPTED => "accepted".to_owned(),
+                    CLOSED => {
+                        let body: Closing =
+                            serde_json::from_str(&record.proposal.body.0).unwrap_or_default();
+                        body.words()
+                    }
+                    _ => return None,
+                };
+                Some((record.key.0.clone(), how))
+            }));
         }
     }
 
     async fn open(&self, plan: GoalPlan) -> Result<(), String> {
         let work = self.work(&plan.name);
-        if self.accepted().await?.contains(&work) {
+        if self.closed().await?.contains_key(&work) {
             let name = plan.name;
-            return Err(format!(
-                "Goal {name} was accepted and is closed. Choose another name."
-            ));
+            return Err(format!("Goal {name} is closed. Choose another name."));
         }
         let plan = self.plan(plan)?;
         let (seat, owner) = (self.seat.clone(), self.owner.clone());
@@ -335,7 +451,12 @@ impl Desk {
             (None, true) => return Err("A goal without cards needs a text of its own.".into()),
         };
         let method = (of.method.as_deref())
-            .map(|name| (self.methods)(name))
+            .map(|name| {
+                let mut steps = (self.methods)(name)?;
+                // Whoever does a step follows the method that asked for it.
+                steps.iter_mut().for_each(|s| s.skills = vec![name.into()]);
+                Ok::<_, String>(steps)
+            })
             .transpose()?;
         let steps = match (method, of.steps.is_empty()) {
             (Some(_), false) => return Err("Give a method or steps, not both.".into()),
@@ -346,6 +467,21 @@ impl Desk {
                 .collect(),
             (None, true) => cards.iter().map(one_step).collect(),
         };
+        for step in &steps {
+            // Every later command names the step as one word.
+            if step.id.is_empty()
+                || step
+                    .id
+                    .contains(|c: char| c.is_whitespace() || c.is_control())
+            {
+                return Err(format!(
+                    "The goal did not start. The step id {:?} must be one word.",
+                    step.id
+                ));
+            }
+            self.pages(step)
+                .map_err(|e| format!("The goal did not start. {}: {e}", step.id))?;
+        }
         let mut envelope = Envelope::new(Route::door(Door::Dg, None), &goal);
         envelope.scope = of.scope;
         envelope.stop = of.stop;
@@ -358,8 +494,21 @@ impl Desk {
         })
     }
 
+    fn pages(&self, step: &Step) -> Result<Vec<Page>, String> {
+        if step.skills.len() > MAX_SKILLS {
+            return Err(TooManySkills(step.skills.len()).to_string());
+        }
+        step.skills.iter().map(|name| (self.pages)(name)).collect()
+    }
+
+    fn skills(&self, ledger: &Ledger, step: &str) -> Result<Vec<Page>, String> {
+        let of = ledger.plan().steps.iter().find(|one| one.id == step);
+        of.map_or(Ok(Vec::new()), |of| self.pages(of))
+    }
+
     async fn begin(&self, name: &str, step: &str) -> Result<String, String> {
         let mut book = self.live(name).await?;
+        let skills = self.skills(book.ledger(), step)?;
         let paths: BTreeMap<_, _> = (book.ledger().plan().steps.iter())
             .filter_map(|step| Some((step.id.clone(), paths(book.ledger().reports(&step.id)?))))
             .collect();
@@ -377,7 +526,9 @@ impl Desk {
             reach: Some(ledger.plan().envelope.reach),
             ..Ask::new(ledger.plan().envelope.route)
         };
+        // A kit is not repeated here. This conversation opens its own.
         let slice = ledger.slice(&assignment, ask).map_err(|e| e.to_string())?;
+        let slice = slice.with(None, skills).map_err(|e| e.to_string())?;
         Ok(slice.text())
     }
 
@@ -545,11 +696,38 @@ impl Desk {
                 ));
             }
         }
-        self.record(name).await
+        let body = serde_json::json!({"goal": name});
+        self.record(name, ACCEPTED, body).await
+    }
+
+    /// The person may end a goal at any time. What was never delivered is part
+    /// of the record, so nobody takes it for done.
+    async fn give_up(&self, name: &str, reason: Option<&str>) -> Result<String, String> {
+        let book = self.live(name).await?;
+        let states = book.ledger().states();
+        let open = states.iter().filter(|(_, state)| {
+            // Left out on purpose is no debt.
+            !matches!(state, State::Done | State::Skipped(Why::Reason(_)))
+        });
+        let closing = Closing {
+            goal: name.into(),
+            reason: reason.map(str::trim).unwrap_or_default().into(),
+            missing: open
+                .map(|(step, state)| format!("{step} ({})", words(state)))
+                .collect(),
+        };
+        let body = serde_json::to_value(&closing).map_err(|e| e.to_string())?;
+        self.record(name, CLOSED, body).await?;
+        Ok(format!("It was {}.", closing.words()))
     }
 
     /// The core's own record. The ledger does not know of it.
-    async fn record(&self, name: &str) -> Result<(), String> {
+    async fn record(
+        &self,
+        name: &str,
+        kind: &'static str,
+        body: serde_json::Value,
+    ) -> Result<(), String> {
         let unsure =
             |e: psys_types::Unsure| format!("It is not known whether this was saved: {}", e.0);
         let now = (self.now)();
@@ -561,9 +739,9 @@ impl Desk {
             seen: None,
         };
         let accepted = Proposal {
-            kind: ACCEPTED.into(),
+            kind: kind.into(),
             at: now,
-            body: Json(serde_json::json!({"goal": name}).to_string()),
+            body: Json(body.to_string()),
             made_from: Vec::new(),
         };
         let claim = match self
@@ -574,7 +752,7 @@ impl Desk {
         {
             Claimed::Yours(claim) | Claimed::GiveUp(claim) => claim,
             Claimed::Already => return Ok(()),
-            Claimed::Held(_) => return Err("Another conversation accepts it right now.".into()),
+            Claimed::Held(_) => return Err("Another conversation closes it right now.".into()),
             Claimed::No(_) => return Err("The core does not let this be recorded.".into()),
         };
         let written = claim

@@ -231,7 +231,8 @@ pub fn copying(
 ) -> io::Result<Arc<ChildHands>> {
     let program = program.to_owned();
     let dir = dir.canonicalize()?;
-    let mut skip = private.to_vec();
+    let private = private.to_vec();
+    let mut skip = private.clone();
     skip.push(dir.clone());
     // A command may run anywhere. A file tool has no reason to leave the copy.
     let access = match access {
@@ -259,12 +260,15 @@ pub fn copying(
             .and_then(|worker| Ok((worker, folder.canonicalize()?)))
             .map_err(invalid)?
             .0;
+        let kept = hands::kept(&folder, &dir, &program, &private)
+            .map_err(|_| Error::Invalid("unavailable child directory"))?;
         pin_as(&dir, key, COPY).map_err(invalid)?;
         let place = Place {
             folder,
             worker,
             access,
             skip: skip.clone(),
+            kept,
         };
         Ok(copies.bind(key.clone(), place, pinned.is_none()))
     }))

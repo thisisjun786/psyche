@@ -46,10 +46,11 @@ async fn a_child_gets_the_hosts_brief_and_a_wider_request_never_starts() {
     });
     parts.child_brief = Some(Arc::new(|items, spec| {
         assert!(matches!(items[0].event, Entry::Opened(_)));
-        match spec.folder.as_deref() {
+        let brief = match spec.folder.as_deref() {
             Some("..") => Err("\"..\" lies outside the scope".into()),
             _ => Ok(Some(format!("{}\n\nPiece of: the harbour", spec.task))),
-        }
+        };
+        Box::pin(async { brief })
     }));
     finish(parts, opening(dir.path())).await;
 

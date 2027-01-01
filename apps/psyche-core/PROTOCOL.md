@@ -95,6 +95,7 @@ each request. The runtime supplies `run`, `message` and `permission` identifiers
 {"type":"goal","id":37,"action":{"open":{"name":"quay","cards":["berths/waiting-list"],"method":"tdd"}}}
 {"type":"goal","id":38,"action":{"begin":{"goal":"quay","step":"berths/waiting-list/red"}}}
 {"type":"goal","id":39,"action":{"done":{"goal":"quay","step":"berths/waiting-list/red","seen":true}}}
+{"type":"goal","id":40,"action":{"close":{"goal":"quay","reason":"The harbor moved"}}}
 {"type":"debug","id":34}
 {"type":"models","id":35}
 ```
@@ -468,10 +469,12 @@ is no valid map or the request was refused, and nothing was recorded unless the
 text names a file to finish. T3 sessions refuse all of these.
 
 `goal` keeps the [goals of the project](README.md#open-a-goal). `status` can run
-at any time. `open`, `begin`, `done`, `skip`, `again` and `accept` need an idle
-session, and tell the model what changed. Send them only for the person. `open`
+at any time. `open`, `begin`, `done`, `skip`, `again`, `accept` and `close` need an
+idle session, and tell the model what changed. Send them only for the person. `open`
 takes `name` and optionally `goal`, `cards`, `method` or `steps`, `scope` and
-`stop`. `done` takes `run`, `files`, `seen` and `receipt`. `ok` is false when
+`stop`. An entry of `steps` may name up to two `skills`. `done` takes `run`,
+`files`, `seen` and `receipt`. `close` takes `goal` and optionally `reason`, and
+ends a goal that is not finished. `ok` is false when
 nothing was recorded, and the text says why.
 
 `delegate` takes `name`, `task`, optional relative `folder` and optional

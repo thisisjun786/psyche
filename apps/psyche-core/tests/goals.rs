@@ -18,6 +18,10 @@ use support::Gateway;
 const FIRST: &str = "berths/assign-by-draft";
 const SECOND: &str = "berths/waiting-list";
 
+/// Words of pages that a worker gets in full.
+const TDD: &str = "Prefer no new test over a bad test.";
+const CODE: &str = include_str!("../../../crates/packs/psys-pack-coding/kits/code/working.md");
+
 /// A session takes each request ID once.
 static IDS: AtomicU64 = AtomicU64::new(1_000);
 
@@ -167,6 +171,16 @@ fn goal(rpc: &mut Rpc, action: Value) -> (bool, String) {
     (reply["ok"].as_bool().unwrap(), text)
 }
 
+/// A goal with one step that the person judges.
+fn simple(name: &str, step: &str) -> Value {
+    let step = json!({"id":step,"task":format!("Work for {name}"),"done_when":["Tidy (look)"]});
+    json!({"open":{"name":name,"goal":format!("The {name} is tidy"),"steps":[step]}})
+}
+
+fn begin(goal: &str, step: &str) -> Value {
+    json!({"begin":{"goal":goal,"step":step}})
+}
+
 /// What the model was given for call `id`.
 fn result(request: &Value, id: &str) -> String {
     let items = request["input"].as_array().unwrap();
@@ -284,6 +298,10 @@ fn the_door_that_acts_adds_no_question_to_ordinary_coding() {
 fn a_door_that_checks_tries_things_out_in_a_copy_that_goes_away() {
     let scene = Scene::new();
     fs::write(scene.work.join("crane.txt"), "slower gears\n").unwrap();
+    // The copy knows where the original is. It can read it and nothing more.
+    let reaching = "there=$(dirname \"$(dirname \"$(cat .git/objects/info/alternates)\")\"); \
+         cat \"$there/crane.txt\"; echo broken > \"$there/crane.txt\"; rm -rf \"$there/docs\"; \
+         git -C \"$there\" commit -q --allow-empty -m outside; echo tried";
     let gateway = Gateway::new(vec![
         shell("here", "echo changed > crane.txt"),
         child("try", "gears", "edit"),
@@ -292,6 +310,7 @@ fn a_door_that_checks_tries_things_out_in_a_copy_that_goes_away() {
             "there",
             "cat crane.txt; echo fast > crane.txt; git add -A; git commit -qm x; cat crane.txt",
         ),
+        shell("outside", reaching),
         answer(),
         answer(),
     ]);
@@ -308,6 +327,12 @@ fn a_door_that_checks_tries_things_out_in_a_copy_that_goes_away() {
         "{tried}"
     );
     assert!(requests[2]["input"].to_string().contains("disposable copy"));
+    let reached = result(&requests[4], "outside");
+    assert!(
+        reached.contains("slower gears") && reached.contains("tried"),
+        "{reached}"
+    );
+    assert!(scene.work.join("docs").is_dir());
     let original = fs::read_to_string(scene.work.join("crane.txt")).unwrap();
     assert_eq!(original, "slower gears\n");
     let log = Command::new("git")
@@ -411,7 +436,7 @@ fn a_goal_goes_on_in_another_conversation_until_the_person_accepts_it() {
     );
     assert!(goal(&mut rpc, json!({"accept":{"goal":"quay"}})).0);
     let text = goal(&mut rpc, json!("status")).1;
-    assert!(text.contains("Accepted: quay"), "{text}");
+    assert!(text.contains("- quay: accepted"), "{text}");
     assert!(!goal(&mut rpc, step("again", FIRST)).0);
     turn(&mut rpc, "Thanks.");
     rpc.finish(0);
@@ -439,8 +464,188 @@ fn a_child_named_after_a_running_step_gets_that_step_alone() {
     turn(&mut rpc, "Split it.");
     rpc.finish(0);
     let told = gateway.requests()[1]["input"].to_string();
-    for part in ["smallest test that shows", "Count the teeth", "two fixes"] {
+    for part in [
+        "smallest test that shows",
+        "Count the teeth",
+        "two fixes",
+        TDD,
+    ] {
         assert!(told.contains(part), "{part}: {told}");
     }
     assert!(!told.contains("smallest change to the product"), "{told}");
+}
+
+#[test]
+fn a_step_has_an_id_that_every_command_can_name() {
+    let scene = Scene::new();
+    let gateway = Gateway::new(Vec::new());
+    let mut rpc = scene.open(&gateway, "job", false);
+    for id in ["sweep the quay", "sweep\tit", ""] {
+        let (ok, text) = goal(&mut rpc, simple("quay", id));
+        assert!(!ok && text.contains("must be one word"), "{id}: {text}");
+    }
+    // Nothing was left behind under that name.
+    assert!(goal(&mut rpc, simple("quay", "sweep")).0);
+    let mut unknown = simple("desk", "sweep");
+    unknown["open"]["steps"][0]["skills"] = json!(["no-such-page"]);
+    let (ok, text) = goal(&mut rpc, unknown);
+    assert!(!ok && text.contains("no-such-page"), "{text}");
+    rpc.finish(0);
+}
+
+#[test]
+fn a_child_gets_the_step_of_the_goal_it_was_named_after() {
+    let scene = Scene::new();
+    let gateway = Gateway::new(vec![
+        child("either", "sweep", "edit"),
+        child("one", "desk:sweep", "edit"),
+        answer(),
+        answer(),
+        child("left", "sweep", "edit"),
+        answer(),
+        answer(),
+    ]);
+    let mut rpc = scene.open(&gateway, "job", false);
+    for name in ["quay", "desk"] {
+        assert!(goal(&mut rpc, simple(name, "sweep")).0);
+        assert!(goal(&mut rpc, begin(name, "sweep")).0);
+    }
+    let (_, ended) = turn(&mut rpc, "Split it.");
+    assert_eq!(ended[0], ("either".into(), "blocked".into()));
+    // Once one of them is over, the short name is enough, and the other goal was
+    // closed by another conversation.
+    let mut other = scene.open(&gateway, "other", false);
+    assert!(goal(&mut other, json!({"close":{"goal":"desk"}})).0);
+    other.finish(0);
+    turn(&mut rpc, "Split the rest.");
+    rpc.finish(0);
+
+    let requests = gateway.requests();
+    let refused = result(&requests[1], "either");
+    assert!(refused.contains("desk:sweep or quay:sweep"), "{refused}");
+    let told = |at: usize| requests[at]["input"].to_string();
+    assert!(told(2).contains("Work for desk") && !told(2).contains("Work for quay"));
+    assert!(told(5).contains("Work for quay") && !told(5).contains("Work for desk"));
+}
+
+#[test]
+fn a_child_follows_a_step_that_another_conversation_started_or_ended() {
+    let scene = Scene::new();
+    let gateway = Gateway::new(vec![
+        child("before", "sweep", "edit"),
+        answer(),
+        answer(),
+        child("during", "sweep", "edit"),
+        answer(),
+        answer(),
+        child("after", "sweep", "edit"),
+        answer(),
+        answer(),
+    ]);
+    let mut rpc = scene.open(&gateway, "job", false);
+    assert!(goal(&mut rpc, simple("quay", "sweep")).0);
+    turn(&mut rpc, "Split it.");
+    let mut other = scene.open(&gateway, "other", false);
+    assert!(goal(&mut other, begin("quay", "sweep")).0);
+    turn(&mut rpc, "Once more.");
+    let done = json!({"done":{"goal":"quay","step":"sweep","seen":true}});
+    assert!(goal(&mut other, done).0);
+    other.finish(0);
+    turn(&mut rpc, "And again.");
+    rpc.finish(0);
+    let requests = gateway.requests();
+    let told = [1, 4, 7].map(|at| requests[at]["input"].to_string().contains("Work for quay"));
+    assert_eq!(told, [false, true, false]);
+}
+
+#[test]
+fn the_person_closes_an_unfinished_goal_and_it_says_what_never_came() {
+    let scene = Scene::new();
+    let gateway = Gateway::new(vec![answer(), answer(), answer()]);
+    let mut rpc = scene.open(&gateway, "one", false);
+    assert!(
+        goal(
+            &mut rpc,
+            json!({"open":{"name":"quay","cards":[FIRST,SECOND]}})
+        )
+        .0
+    );
+    assert!(goal(&mut rpc, begin("quay", FIRST)).0);
+    turn(&mut rpc, "Go on.");
+    rpc.finish(0);
+
+    let mut other = scene.open(&gateway, "two", false);
+    let close = json!({"close":{"goal":"quay","reason":"the harbor moved"}});
+    let (ok, text) = goal(&mut other, close.clone());
+    assert!(ok, "{text}");
+    let text = goal(&mut other, json!("status")).1;
+    for part in [
+        "No goal is open",
+        "- quay: given up by the person (the harbor moved), never delivered: ",
+        &format!("{FIRST} (running)"),
+        &format!("{SECOND} (ready)"),
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    // It is over for every command, and its record stays under its name.
+    for action in [
+        close,
+        begin("quay", SECOND),
+        json!({"accept":{"goal":"quay"}}),
+        simple("quay", "sweep"),
+    ] {
+        let (ok, text) = goal(&mut other, action);
+        assert!(!ok && text.contains("is closed"), "{text}");
+    }
+    other.finish(0);
+
+    // A conversation that believed in the goal hears of it, once.
+    let mut rpc = scene.open(&gateway, "one", false);
+    turn(&mut rpc, "Where were we?");
+    rpc.finish(0);
+    let mut rpc = scene.open(&gateway, "one", false);
+    turn(&mut rpc, "And now?");
+    rpc.finish(0);
+    let requests = gateway.requests();
+    let gone = "No goal is open in this project any more.";
+    let heard: Vec<_> = (requests.iter())
+        .map(|request| request["input"].to_string().matches(gone).count())
+        .collect();
+    assert_eq!(heard, [0, 1, 1]);
+}
+
+#[test]
+fn a_child_works_with_the_kit_its_conversation_opened_for_the_task() {
+    let scene = Scene::new();
+    let page = CODE.lines().find(|line| !line.starts_with('#')).unwrap();
+    let gateway = Gateway::new(vec![
+        child("early", "gears", "edit"),
+        answer(),
+        call("kit", "use_kit", json!({"kit":"code"})),
+        child("late", "gears", "edit"),
+        answer(),
+        answer(),
+        child("step", "sweep", "edit"),
+        answer(),
+        call("more", "use_kit", json!({"kit":"code"})),
+        child("fresh", "sweep", "edit"),
+        answer(),
+        answer(),
+    ]);
+    // This agent does several kinds of work and opens the kit for each.
+    let mut rpc = scene.open(&gateway, "job", true);
+    door(&mut rpc, "dg");
+    turn(&mut rpc, "Make the crane fast.");
+    assert!(goal(&mut rpc, simple("quay", "sweep")).0);
+    assert!(goal(&mut rpc, begin("quay", "sweep")).0);
+    // The kit belonged to the work before this step.
+    turn(&mut rpc, "Go on.");
+    rpc.finish(0);
+    let requests = gateway.requests();
+    let given = [1, 4, 7, 10].map(|at| {
+        let told = requests[at]["input"].to_string();
+        assert!(told.contains("Count the teeth"), "{at}: {told}");
+        told.matches(page).count()
+    });
+    assert_eq!(given, [0, 1, 0, 1]);
 }

@@ -107,7 +107,8 @@ ordinary work.
 A conversation has no ledger, and its children still get a piece each:
 `Slice::of` cuts one from an envelope and refuses what reaches further.
 [Psyche Core](../../apps/psyche-core/README.md#open-a-goal) does so for every
-child, and for a step that runs it sends the slice of the ledger.
+child, and for a step that runs it sends the slice of the ledger. `Slice::with`
+adds the kit that the conversation opened and the pages that `Step::skills` names.
 
 ## Design map
 

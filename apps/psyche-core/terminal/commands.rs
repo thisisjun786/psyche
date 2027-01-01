@@ -383,6 +383,7 @@ fn arguments(name: &str, typed: &str, known: &Known) -> Choices {
             more("skip", "NAME STEP REASON", "Leave a step out"),
             more("again", "NAME STEP", "Run a step once more"),
             more("accept", "NAME", "Close a goal that is proved"),
+            more("close", "NAME [REASON]", "Give a goal up"),
         ],
         "/contacts" => [
             ("open", "Agents may write first"),

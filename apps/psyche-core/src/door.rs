@@ -3,8 +3,8 @@
 //! Daedalus the envelope, and this joins them: a note in the journal names the
 //! door, so the same envelope is there after a restart. Each child gets its own
 //! piece, and a request for more than there is starts nothing.
-use crate::goals::Goals;
-use psys_harness::{Ask, Criterion, Envelope, Reach, Route, Slice, Wider};
+use crate::goals::{Goals, Running};
+use psys_harness::{Ask, Criterion, Envelope, Page, Reach, Route, Slice, Wider};
 use psys_kit::hands::{PlanMode, classify};
 use psys_runtime::{WorkerMode, WorkerSpec};
 use psys_types::{Door, Entry, Item, Kind};
@@ -150,11 +150,12 @@ pub(crate) fn envelope(items: &[Item], reach: Reach) -> Option<Envelope> {
 ///
 /// # Errors
 /// Says what was asked for and is not there to give.
-pub(crate) fn brief(
+pub(crate) async fn brief(
     items: &[Item],
     spec: &WorkerSpec,
     plan: &PlanMode,
     goals: &Goals,
+    kit: &(dyn Fn(&str) -> Option<Page> + Send + Sync),
 ) -> Result<Option<String>, String> {
     let reach = plan.reach();
     let changes = match spec.mode {
@@ -187,8 +188,19 @@ pub(crate) fn brief(
             .collect(),
         ..Ask::new(route)
     };
-    let slice = match goals.step(&spec.name) {
-        Some((ledger, assignment)) => {
+    // A child with a kit of its own has it in its instructions. Any other works
+    // with the one that this conversation opened for the task.
+    let opened = |since: usize| {
+        let wanted = spec.kit.is_none();
+        let kind = wanted.then(|| psys_kit::contexts::current(&items[since..]));
+        kind.flatten().and_then(|kind| kit(&kind))
+    };
+    let (slice, kit, skills) = match goals.step(&spec.name).await? {
+        Some(Running {
+            ledger,
+            assignment,
+            skills,
+        }) => {
             let whole = &ledger.plan().envelope;
             let mut slice = ledger
                 .slice(&assignment, ask(whole.route, whole))
@@ -197,18 +209,23 @@ pub(crate) fn brief(
             if let Some(task) = &mut slice.envelope.task {
                 *task = format!("{task}\n\n{}", spec.task);
             }
-            slice
+            let begun = items.iter().rposition(
+                |item| matches!(&item.event, Entry::Note(name, _) if name == crate::goals::NOTE),
+            );
+            (slice, opened(begun.unwrap_or(0)), skills)
         }
         None => match envelope(items, reach) {
             Some(whole) => {
                 let mut slice = Slice::of(&whole, &spec.name, &spec.task, ask(whole.route, &whole))
                     .map_err(refused)?;
                 slice.envelope.criteria.clone_from(&whole.criteria);
-                slice
+                let since = standing(items).door.map_or(0, |(_, at)| at);
+                (slice, opened(since), Vec::new())
             }
             None => return Ok(None),
         },
     };
+    let slice = slice.with(kit, skills).map_err(|e| e.to_string())?;
     Ok(Some(slice.text()))
 }
 
@@ -270,8 +287,8 @@ mod tests {
         assert_eq!(at(&["skill", "door-dx"]), (None, Reach::Act));
     }
 
-    #[test]
-    fn a_piece_carries_the_goal_and_when_to_stop_and_never_reaches_further() {
+    #[tokio::test]
+    async fn a_piece_carries_the_goal_and_when_to_stop_and_never_reaches_further() {
         let goals = Goals::default();
         let talk = items(&[
             ("words", "Good morning."),
@@ -281,7 +298,10 @@ mod tests {
         ]);
         let look = PlanMode::new(true);
         let mut spec = WorkerSpec::new("gears", "Count the teeth");
-        let text = brief(&talk, &spec, &look, &goals).unwrap().unwrap();
+        let text = brief(&talk, &spec, &look, &goals, &|_| None)
+            .await
+            .unwrap()
+            .unwrap();
         for part in [
             "Count the teeth",
             "This is one piece of: Why is the crane slow?",
@@ -292,24 +312,32 @@ mod tests {
             assert!(text.contains(part), "{part} is missing:\n{text}");
         }
         assert!(!text.contains("Good morning"), "{text}");
-        let again = brief(&talk, &spec, &look, &goals);
+        let again = brief(&talk, &spec, &look, &goals, &|_| None).await;
         assert_eq!(again, Ok(Some(text)));
 
         spec.mode = Some(WorkerMode::Edit);
-        let refused = brief(&talk, &spec, &look, &goals).unwrap_err();
+        let refused = brief(&talk, &spec, &look, &goals, &|_| None)
+            .await
+            .unwrap_err();
         assert!(
             refused.contains("Act reaches further than Look"),
             "{refused}"
         );
         spec.mode = None;
         spec.tools = Some(vec!["read".into(), "shell".into()]);
-        assert!(brief(&talk, &spec, &look, &goals).is_err());
+        assert!(brief(&talk, &spec, &look, &goals, &|_| None).await.is_err());
         // The same request fits a door that tries things out, in the copy.
         look.probe();
         let talk = items(&[("door-dc", ""), ("words", "Does the crane turn?")]);
-        let text = brief(&talk, &spec, &look, &goals).unwrap().unwrap();
+        let text = brief(&talk, &spec, &look, &goals, &|_| None)
+            .await
+            .unwrap()
+            .unwrap();
         assert!(text.contains("only in the disposable copy"), "{text}");
         // Without a door nothing is added.
-        assert_eq!(brief(&[], &spec, &PlanMode::default(), &goals), Ok(None));
+        assert_eq!(
+            brief(&[], &spec, &PlanMode::default(), &goals, &|_| None).await,
+            Ok(None)
+        );
     }
 }

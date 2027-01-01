@@ -203,7 +203,8 @@ more than the door allows does not start. `/dg` adds no question of its own.
 Through `/dc` the agent itself only reads. To run tests or try a change, it
 hands that to a child, which works in a disposable copy of the folder. The copy
 holds your uncommitted changes, but not the files Git ignores, and it goes away
-with the session. Use `/plan off` to run commands in the folder itself.
+with the session. A command in it can read the original folder and its Git data,
+but not write to them. Use `/plan off` to run commands in the folder itself.
 
 End a door with `sw` to add the `swarm` skill or with `vs` to add `arena`:
 `/dwsw`, `/dgvs` and so on. The mode stays that of the door.
@@ -402,6 +403,7 @@ project, so any later conversation in the same repository goes on with it:
 /goal skip quay berths/a/tidy REASON    leave out a step that may be left out
 /goal again quay berths/a               run a step that failed once more
 /goal accept quay                       close the goal once all is proved
+/goal close quay REASON                 give the goal up. The reason is optional
 ```
 
 A card that the map does not have is named before anything starts. Each line of
@@ -418,6 +420,10 @@ Psyche looks up the run and the file itself, and records nothing while something
 is missing. A goal with all its evidence stays open until you accept it. The
 state of a card is the one in the map, and `/goal` shows the same.
 
+You can close a goal at any time. `/goal` then lists what was never delivered,
+and every conversation that worked on it is told to stop. The name of a closed
+goal is not used again.
+
 To choose the steps, give a plan as JSON. `method` takes them from a skill that
 brings some, such as `tdd`, and `steps` from your own list:
 
@@ -426,8 +432,12 @@ brings some, such as `tdd`, and `steps` from your own list:
 /goal open {"name":"letter","goal":"Send the offer","steps":[{"id":"write","task":"Write it","done_when":["It is in offer.md (file)"]}]}
 ```
 
+A step `id` is one word. `skills` names up to two skills whose pages come with the
+step. The steps of a method bring the page of that method.
+
 A child that the agent delegates to under the name of a running step gets that
-step alone.
+step alone, with its skills and the kit that the conversation opened for it. When
+two goals run a step of the same name, the child is named `GOAL:STEP`.
 
 ## Choose a product
 

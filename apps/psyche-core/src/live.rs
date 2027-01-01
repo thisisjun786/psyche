@@ -1040,7 +1040,10 @@ impl Backend for App {
             Approvals::Workspace => Reach::Workspace,
             Approvals::Every => Reach::Confined,
         };
-        let contexts = crate::contexts::Contexts::new(&product.packs, &product.agent)?;
+        let contexts = Arc::new(crate::contexts::Contexts::new(
+            &product.packs,
+            &product.agent,
+        )?);
         // A client that fixes its own tools gets none of the others.
         let servers = if bridged {
             Vec::new()
@@ -1525,6 +1528,10 @@ impl Backend for App {
                 seat: seat.clone(),
                 owner: key.owner.clone(),
                 folder,
+                pages: {
+                    let (packs, project) = (packs.clone(), project.clone());
+                    Box::new(move |name| crate::workflow::page(&packs, &project, name))
+                },
                 methods: Box::new(move |name| crate::workflow::steps(&packs, &project, name)),
                 journal: Box::new(move || {
                     let entries = db
@@ -1544,7 +1551,12 @@ impl Backend for App {
         if !bridged {
             let (planning, goals) = (planning.clone(), goals.clone());
             parts.child_brief = Some(Arc::new(move |items, spec| {
-                crate::door::brief(items, spec, &planning, &goals)
+                let (planning, goals, contexts) =
+                    (planning.clone(), goals.clone(), contexts.clone());
+                Box::pin(async move {
+                    let kit = |kind: &str| contexts.page(kind);
+                    crate::door::brief(items, spec, &planning, &goals, &kit).await
+                })
             }));
         }
         parts.hands = Some(external.wrap(hands, key.clone()));

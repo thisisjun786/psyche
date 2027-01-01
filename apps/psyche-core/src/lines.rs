@@ -151,7 +151,7 @@ files: Vec::new(),
             action: Box::new(goal_action(args).ok_or(
                 "expected /goal, /goal open NAME CARD... (or a plan as JSON), /goal begin NAME STEP, \
                  /goal done NAME STEP [--seen] [--file [OUTPUT=]PATH] [--receipt ID] [--run COMMAND], \
-                 /goal skip NAME STEP REASON, /goal again NAME STEP or /goal accept NAME",
+                 /goal skip NAME STEP REASON, /goal again NAME STEP, /goal accept NAME or /goal close NAME [REASON]",
             )?),
         }),
         "/case" => {
@@ -342,6 +342,10 @@ fn goal_action(args: &str) -> Option<GoalAction> {
                     ..GoalPlan::default()
                 })
             });
+        }
+        "close" => {
+            let reason = (!rest.is_empty()).then_some(rest);
+            return Some(GoalAction::Close { goal, reason });
         }
         "accept" => return rest.is_empty().then_some(GoalAction::Accept { goal }),
         _ => {}
@@ -1032,8 +1036,16 @@ mod tests {
             ask("/goal accept quay"),
             goal(GoalAction::Accept { goal: name() })
         );
+        let close = |reason: Option<&str>| GoalAction::Close {
+            goal: name(),
+            reason: reason.map(Into::into),
+        };
+        assert_eq!(ask("/goal close quay"), goal(close(None)));
+        let line = "/goal close quay no boats come";
+        assert_eq!(ask(line), goal(close(Some("no boats come"))));
         for line in [
             "/goal x",
+            "/goal close",
             "/goal open",
             "/goal open quay",
             "/goal open {",

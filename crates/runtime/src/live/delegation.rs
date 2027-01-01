@@ -16,7 +16,9 @@ pub type ChildCarry = dyn Fn(&SessionKey, &Call) -> Option<Json> + Send + Sync;
 
 /// Words the child's first message from what the host knows of the whole work. The parent's history and the
 /// request come in. None passes the task on as it is. An error starts nothing, and the model reads it.
-pub type ChildBrief = dyn Fn(&[Item], &WorkerSpec) -> Result<Option<String>, String> + Send + Sync;
+pub type ChildBrief = dyn for<'a> Fn(&'a [Item], &'a WorkerSpec) -> BoxFuture<'a, Result<Option<String>, String>>
+    + Send
+    + Sync;
 
 /// Whether a call to this tool runs in a session of its own.
 pub(super) fn opens_session(tool: &str) -> bool {
@@ -114,7 +116,11 @@ impl Driver {
     }
 
     /// What this call may start, or what to tell the model instead.
-    pub(super) fn child_offer(&self, call: &Call, opening: &Opening) -> Result<Offer, String> {
+    pub(super) async fn child_offer(
+        &self,
+        call: &Call,
+        opening: &Opening,
+    ) -> Result<Offer, String> {
         if call.tool == CODE_TOOL {
             let grant = self.script_grant(call, opening).ok_or(UNAVAILABLE)?;
             return Ok(Offer {
@@ -138,7 +144,7 @@ impl Driver {
         }
         // The host names a request that is too wide. The grant would only say no.
         let brief = match &self.app.parts.child_brief {
-            Some(word) => word(self.session.items().map_err(|_| UNAVAILABLE)?, &spec)?,
+            Some(word) => word(self.session.items().map_err(|_| UNAVAILABLE)?, &spec).await?,
             None => None,
         };
         Ok(Offer {

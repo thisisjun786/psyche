@@ -12,7 +12,7 @@ use psys_outlets::BoxFuture;
 use psys_outlets::envelope::Reach;
 use psys_session_journal::Begun;
 use psys_session_journal::tools::{Effect, Gone, Identity, Pending, Reopened, Survivors, Tools};
-use psys_tools::{Access, Hands};
+use psys_tools::{Access, Hands, Kept};
 use psys_types::{Call, SessionKey};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -119,7 +119,14 @@ impl Inner {
         skip.push(self.home.clone());
         let work = slot.work().canonicalize().map_err(|e| e.to_string())?;
         let folder = Filling::new(skip).fill(&place.folder, &work)?;
+        // The child finds the original through a link or the objects that the
+        // copy borrows, so the system holds its commands.
+        let own = work.parent().unwrap_or(&work);
+        let kept = (place.kept.clone())
+            .freezing(&originals(&place.folder), own)
+            .map_err(|e| e.to_string())?;
         let hands = Hands::new(child.clone(), folder, place.worker.clone())
+            .with_kept(kept)
             .with_environment(slot.environment());
         Ok(Copy {
             tools: Arc::new(hands::bound(hands, place.access)),
@@ -160,6 +167,8 @@ pub(crate) struct Place {
     pub access: Access,
     /// Folders of the host that no copy holds.
     pub skip: Vec<PathBuf>,
+    /// What no child reaches while the folder holds it.
+    pub kept: Kept,
 }
 
 struct InCopy {
@@ -194,10 +203,12 @@ impl Place {
             worker: self.worker.clone(),
             access: self.access,
             skip: self.skip.clone(),
+            kept: self.kept.clone(),
         }
     }
 
-    /// Whether the call names the original, which an ordinary shell could reach.
+    /// Whether the call names the original. The system keeps a shell from changing
+    /// it anyway, and this tells the model why.
     fn named(&self, call: &Call) -> bool {
         let field = if call.tool == "shell" {
             "command"
@@ -374,6 +385,15 @@ fn line(output: Vec<u8>) -> PathBuf {
     OsString::from_vec(text.to_vec()).into()
 }
 
+/// The folder and the repository around it, also one that a worktree belongs to.
+fn originals(folder: &Path) -> Vec<PathBuf> {
+    let mut found = vec![folder.to_owned()];
+    for what in ["--show-toplevel", "--git-common-dir"] {
+        found.extend(git(folder, &words(&["rev-parse", what])).map(|path| folder.join(line(path))));
+    }
+    found
+}
+
 /// A repository that borrows the objects of the one around `from`. Returns the
 /// top of the original and the names of its files. None leaves `to` empty.
 fn clone(from: &Path, to: &Path) -> Option<(PathBuf, Vec<u8>)> {
@@ -516,6 +536,7 @@ mod tests {
             worker: "/bin/worker".into(),
             access: Access::Session,
             skip: vec![],
+            kept: Kept::default(),
         };
         let named = |tool: &str, args: serde_json::Value| {
             let act = psys_types::Act {

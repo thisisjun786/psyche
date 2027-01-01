@@ -6,6 +6,7 @@ use crate::door::note_name;
 use crate::goals::Goals;
 use crate::lines::door_skills;
 use crate::protocol::{GoalAction, MapAction, SkillView, WorkMode};
+use psys_harness::Page;
 use psys_kit::hands::PlanMode;
 use psys_method::pack::Packs;
 use psys_method::{Asset, Layer, Library, Package, Publisher};
@@ -208,6 +209,27 @@ async fn add(live: &Live, name: &str, text: String) -> Result<(), Error> {
         seen: Seen::ModelOnly,
     };
     live.add_note(name.into(), note).await
+}
+
+/// The page of a skill, for whoever does a step with it.
+pub(crate) fn page(packs: &Packs, folder: &Path, name: &str) -> Result<Page, String> {
+    let method = library(packs, folder)
+        .0
+        .on_request(DOMAIN, name)
+        .map_err(|_| format!("There is no skill {name}. Use /skills to list them."))?;
+    Ok(Page {
+        name: name.into(),
+        revision: revision(method.body()),
+        text: method.body().into(),
+    })
+}
+
+/// A short name for exactly this text.
+pub(crate) fn revision(text: &str) -> String {
+    psys_harness::digest(text.as_bytes())
+        .chars()
+        .take(12)
+        .collect()
 }
 
 /// The steps that a method brings, for a goal. The project's own page wins here

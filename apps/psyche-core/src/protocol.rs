@@ -303,6 +303,12 @@ pub enum GoalAction {
     Accept {
         goal: String,
     },
+    /// Give the goal up as it is. What was not delivered stays on record.
+    Close {
+        goal: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
 }
 
 /// A goal and where its steps come from: a method, its own list, or one step for
@@ -342,6 +348,9 @@ pub struct GoalStep {
     pub needs: Vec<String>,
     /// Lines that end in `(test)`, `(check)`, `(file)` or `(receipt)`.
     pub done_when: Vec<String>,
+    /// Skills whose pages go with the step, at most two.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
 }
 
 impl From<GoalStep> for psys_harness::Step {
@@ -349,6 +358,7 @@ impl From<GoalStep> for psys_harness::Step {
         let mut step = Self::new(&of.id, &of.task);
         step.card = of.card;
         step.needs = of.needs;
+        step.skills = of.skills;
         (of.done_when.iter()).fold(step, |step, line| step.done_when(line))
     }
 }
@@ -376,7 +386,7 @@ impl GoalAction {
             Self::Begin { goal, step }
             | Self::Done { goal, step, .. }
             | Self::Again { goal, step } => name(goal) && token(step),
-            Self::Accept { goal } => name(goal),
+            Self::Accept { goal } | Self::Close { goal, .. } => name(goal),
         }
     }
 }

@@ -163,6 +163,15 @@ impl Contexts {
         }
     }
 
+    /// What a child reads of the kit that its conversation opened.
+    pub fn page(&self, kind: &str) -> Option<psys_harness::Page> {
+        self.kits.get(kind).map(|kit| psys_harness::Page {
+            name: format!("Kit {kind}"),
+            revision: crate::workflow::revision(kit.opening()),
+            text: kit.opening().into(),
+        })
+    }
+
     /// An opening of its own for each kit whose tools a child can have. It holds
     /// the whole kit, and the conversation that asked for it keeps its own.
     pub fn workers(

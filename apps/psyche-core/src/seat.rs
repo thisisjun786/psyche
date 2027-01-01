@@ -62,7 +62,7 @@ pub(crate) fn engines() -> Engines {
         engine(
             crate::goals::ENGINE,
             Module::Icarus,
-            &[Exact(crate::goals::ACCEPTED)],
+            &[Exact(crate::goals::ACCEPTED), Exact(crate::goals::CLOSED)],
         ),
         engine(
             "pieria",

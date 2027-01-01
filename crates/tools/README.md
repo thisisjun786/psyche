@@ -120,6 +120,13 @@ system holds the shell and everything it starts where it can:
   above a kept path, and it can list the names in a kept folder but not read its
   files. If the sandbox is unavailable, the call fails.
 
+`Kept::freezing` adds folders that a shell may read and not change, except beneath
+one free folder. Psyche uses it for the original of a disposable copy. macOS holds
+them with the Seatbelt profile and Linux with Landlock 3 or newer, and the call
+fails where neither works. On Linux such a shell creates nothing directly in a
+folder above a frozen one, cannot mount anything or use `sudo`, and can still
+change modes and times.
+
 This does not hold a program that asks a system service to act for it, such as
 `launchctl` or `systemd-run`. A file that already has another hard link can
 change through that name. Use a container for code you do not trust.

@@ -21,15 +21,19 @@ use std::{
 
 const WEEK: Duration = Duration::from_secs(7 * 24 * 3600);
 
-async fn catalog(db: &Client, root: &Path) -> Catalog {
+async fn config(db: &Client) -> Config {
     let row = db.query_one("SELECT current_database()", &[]).await;
     let mut config: Config = env::var("PSYCHE_RECOVERY_TEST_URL")
         .unwrap()
         .parse()
         .unwrap();
     config.dbname(row.unwrap().get::<_, &str>(0));
+    config
+}
+
+async fn catalog(db: &Client, root: &Path) -> Catalog {
     let files = Arc::new(LargeFiles::built_in(root.to_owned()));
-    Catalog::open(config, files).await.unwrap()
+    Catalog::open(config(db).await, files).await.unwrap()
 }
 
 fn holder<'a>(kind: Kind, owner: &'a str, id: &'a str) -> Holder<'a> {
@@ -241,6 +245,33 @@ async fn a_file_that_arrives_again_during_a_collection_stays() {
         let record = catalog.record(chat, About::default(), &again);
         record.await.unwrap();
         assert_eq!(read(&catalog, "ann", &sha256).await.unwrap(), b"again");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_upgrade_holds_the_first_large_file_back_until_it_is_done() {
+    databases(|mut db, mut target, dir| async move {
+        let (log, _, _) = seed(&mut db, &dir).await;
+        let root = dir.0.join("source");
+        let chat = holder(Kind::Conversation, "ann", "chat");
+        let other = connect(&config(&db).await).await;
+        // Without the table, and then with an empty one.
+        for turn in ["absent", "empty"] {
+            let files = LargeFiles::built_in(root.clone());
+            let set = dir.0.join(turn);
+            plan()
+                .upgrade(&mut db, &mut target, &files, &set, &log, async |_| {
+                    let late = async { add(&catalog(&other, &root).await, chat, b"late").await };
+                    let waited = tokio::time::timeout(Duration::from_millis(500), late).await;
+                    assert!(waited.is_err(), "{turn}: stored, but not in the backup");
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            catalog(&db, &root).await;
+        }
+        add(&catalog(&db, &root).await, chat, b"late").await;
     })
     .await;
 }

@@ -42,6 +42,15 @@ const BACKEND: [&str; 2] = ["psyche_backend.rows", "psyche_backend.links"];
 /// plan without naming it.
 const FILES: &str = "psyche_files.objects";
 
+/// What devices captured, and when. An installation has them only if its owner
+/// turned capture on.
+const CAPTURE: [&str; 2] = ["psyche_capture.originals", "psyche_capture.coverage"];
+
+/// Tables of Psyche that a set holds only if they have rows.
+fn optional(name: &str) -> bool {
+    name == MEMORIES || name == FILES || BACKEND.contains(&name) || CAPTURE.contains(&name)
+}
+
 type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]
@@ -229,7 +238,15 @@ impl Plan {
         // while it waits for the upgrade to let it write.
         let mode = if freeze { "EXCLUSIVE" } else { "ACCESS SHARE" };
         self.lock_tables(&tx, mode).await?;
+        let captures = postgres::lock_found(&tx, &CAPTURE, mode).await?;
+        let files = postgres::lock_found(&tx, &[FILES], mode).await?;
         postgres::configure(&tx).await?;
+        if freeze && !captures {
+            postgres::keep_captures_out(&tx).await?;
+        }
+        if freeze && !files {
+            postgres::keep_files_out(&tx).await?;
+        }
         let plan = self.registered(&tx, mode, None).await?;
         if self.set_id.is_some() {
             plan.check_inventory(&tx).await?;

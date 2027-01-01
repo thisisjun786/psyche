@@ -15,6 +15,7 @@ publish = true
 [dependencies]
 psys-backend.workspace = true
 psys-behavior.workspace = true
+psys-capture.workspace = true
 psys-cognition.workspace = true
 psys-contract.workspace = true
 psys-fleet = { workspace = true, features = ["full"] }

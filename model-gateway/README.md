@@ -93,6 +93,10 @@ set `PSYCHE_GATEWAY=external` (the default), its `ICARUS_BASE_URL` and its own
 `ICARUS_API_KEY`. This mode rejects RIYA key references. A failed request leaves the
 selected mode unchanged.
 
+`PSYCHE_GATEWAY=omp-pass` and `PSYCHE_GATEWAY=coralbricks` select one of two optional services by
+its key alone. See [OMP Pass](../apps/psyche-core/README.md#omp-pass) and
+[CoralBricks](../apps/psyche-core/README.md#coralbricks).
+
 ## Change the provider in a conversation
 
 Unless you set `PSYCHE_GATEWAY`, Psyche looks for the sign-ins of all the official
@@ -100,7 +104,7 @@ clients below and for the HTTP gateway in your settings. It reads only local fil
 that and sends nothing. `psyche accounts` and `/accounts` list them, and `/model`
 offers the models of each. The client of Antigravity can keep its sign-in in a system
 keyring. On macOS Psyche looks for the name of that item in the login keychain if the
-client is installed. It never reads the item, so no dialog opens. Other keyrings are not
+client is installed and `HOME` has a keychain folder. It never reads the item, so no dialog opens. Other keyrings are not
 asked, and neither is one for an account with its own `config_dir`. Name the account in
 `PSYCHE_SUBSCRIPTIONS` in that case.
 
@@ -319,10 +323,10 @@ psyche run --model gemini-4-neon --effort high "Say hello."
 `psyche login antigravity` runs `agy acp --login`. Skip it if the client is already signed
 in. Psyche only starts this official client and never reads its credential.
 
-Once the client is signed in, Psyche may choose this route by default, with Gemini 4 Neon
-(`gemini-4-neon`) as the main model. A model or gateway that you chose always comes first.
-Today's build does not include it in that automatic choice yet and looks only for ChatGPT
-and Claude. Until it does, set `PSYCHE_GATEWAY` as above or pick one of its models with `/model`.
+Once the client is signed in, a new conversation takes this route without any setting, with
+Gemini 4 Neon (`gemini-4-neon`) at `high` effort. ChatGPT and Claude come after it. A model or
+gateway that you chose always comes first, and an installed client without a sign-in counts
+as nothing. `psyche accounts` then says `no sign-in found`.
 
 Models are the ones `agy models` lists, without the level at the end of the name. Use
 `--effort` for the level. Psyche refuses a level that the model does not offer.
@@ -341,6 +345,11 @@ on, Psyche closes the sign-in at the [cutoff](#where-psyche-stops-before-paid-us
 client's own history.
 
 ## Lend accounts to worker computers
+
+If the worker takes jobs from `psyche fleet serve`, you need no token. Set `PSYCHE_HUB` as
+below and name the models and accounts
+[with the job](../apps/psyche-core/README.md#let-jobs-use-your-model-accounts). The steps
+here are for programs that are not a job of that hub.
 
 A build server can answer with the accounts of your main computer, the hub. Its
 disk holds no provider key and no sign-in, only a token that expires. On the hub,

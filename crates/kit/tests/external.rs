@@ -168,7 +168,8 @@ impl Scene {
         let mut server = server(dir.path(), 200);
         change(&mut server);
         let external = External::new(vec![server], dir.path()).unwrap();
-        let mut opening = opening(dir.path());
+        // macOS reaches its temporary folder through a link.
+        let mut opening = opening(&dir.path().canonicalize().unwrap());
         let db = Sessions::at(dir.path().join("sessions"));
         let items = db.entries(&key()).map(|entries| entries.items);
         let items = items.unwrap_or_default();

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The HTTP side of a hub. No request here can make a token.
 use crate::{
-    bind::{self, Closed},
+    bind,
     desk::{Admitted, Relay},
     grant::{Grant, TokenId},
 };
@@ -84,16 +84,14 @@ impl Door {
     /// use every interface, which also needs a certificate.
     ///
     /// # Errors
-    /// Fails with [`Closed`] inside if a hub may not use the address, or if
+    /// Fails with [`bind::Closed`] inside if a hub may not use the address, or if
     /// the port or certificate cannot be used.
     pub async fn open(
         address: SocketAddr,
         certificate: Option<&Certificate>,
         everywhere: bool,
     ) -> io::Result<Self> {
-        let here = bind::interfaces()?;
-        bind::judge(address.ip(), certificate.is_some(), everywhere, &here)
-            .map_err(|why: Closed| io::Error::new(io::ErrorKind::PermissionDenied, why))?;
+        bind::allowed(address.ip(), certificate.is_some(), everywhere)?;
         Ok(Self {
             tls: certificate.map(acceptor).transpose()?,
             listener: TcpListener::bind(address).await?,
@@ -180,7 +178,10 @@ async fn speak(
 ) {
     let service = service_fn(move |request| {
         let relay = relay.clone();
-        async move { Ok::<_, Infallible>(answer(&relay, request).await) }
+        async move {
+            let known = bearer(&relay, &request);
+            Ok::<_, Infallible>(answer(&relay, known, request).await)
+        }
     });
     let _ = http1::Builder::new()
         .timer(TokioTimer::new())
@@ -189,7 +190,8 @@ async fn speak(
         .await;
 }
 
-type Reply = Response<UnsyncBoxBody<Bytes, Infallible>>;
+/// An answer of the hub. Dropping it stops the attempt it carries.
+pub type Reply = Response<UnsyncBoxBody<Bytes, Infallible>>;
 
 fn json(status: StatusCode, value: &impl Serialize) -> Reply {
     let body = serde_json::to_vec(value).unwrap_or_default();
@@ -216,14 +218,36 @@ fn bearer(relay: &Relay, request: &Request<Incoming>) -> Option<(TokenId, Grant)
     relay.grants().find(header.strip_prefix("Bearer ")?)
 }
 
-async fn answer(relay: &Arc<Relay>, request: Request<Incoming>) -> Reply {
-    match route(relay, request).await {
+/// Answer one request of the [protocol](psys_model::relay) for a host that runs
+/// its own server and checks tokens itself. `known` is the token with what it
+/// allows, or `None` for one that is wrong or has ended.
+///
+/// The host checks that the peer is [`bind::private`], calls
+/// [`Relay::stop_token`] when a token ends and [`Relay::close`] before it stops.
+pub async fn answer<B>(
+    relay: &Arc<Relay>,
+    known: Option<(TokenId, Grant)>,
+    request: Request<B>,
+) -> Reply
+where
+    B: Body<Data = Bytes>,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    match route(relay, known, request).await {
         Ok(reply) => reply,
         Err(why) => refused(&why),
     }
 }
 
-async fn route(relay: &Arc<Relay>, request: Request<Incoming>) -> Result<Reply, Refused> {
+async fn route<B>(
+    relay: &Arc<Relay>,
+    known: Option<(TokenId, Grant)>,
+    request: Request<B>,
+) -> Result<Reply, Refused>
+where
+    B: Body<Data = Bytes>,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
     let refuse = |error| Refused {
         error,
         record: None,
@@ -232,7 +256,7 @@ async fn route(relay: &Arc<Relay>, request: Request<Incoming>) -> Result<Reply, 
     if request.headers().contains_key(ORIGIN) {
         return Err(refuse(Refusal::Origin));
     }
-    let (token, grant) = bearer(relay, &request).ok_or_else(|| refuse(Refusal::Unauthorized))?;
+    let (token, grant) = known.ok_or_else(|| refuse(Refusal::Unauthorized))?;
     let path = request.uri().path().to_owned();
     let attempt = path
         .strip_prefix(ATTEMPTS)

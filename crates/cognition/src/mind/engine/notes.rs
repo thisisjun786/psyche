@@ -8,14 +8,19 @@ mod request;
 #[cfg(test)]
 mod tests;
 
-use super::{Engine, follow::NoteBudget, link::Pairs, moment, record};
+use super::{
+    Engine,
+    follow::{NoteBudget, in_shadow},
+    link::Pairs,
+    moment, record,
+};
 use crate::mind::{
     claim::{Claim, Kind, Moment, Quote, Ref},
-    ports::{EmbeddingSpace, Judge, Mark, Use, View},
-    recall::{Limits, Path, Query, RankAudit, Status, Withdrawals, recall, until},
+    ports::{Embed, EmbeddingSpace, Judge, Mark, Use, View},
+    recall::{Limits, Path, Query, RankAudit, Status, Withdrawals, or_spare, recall, until},
 };
 use psys_outlets::{
-    BoxFuture, Owner,
+    BoxFuture, Cancel, Owner,
     commit::{RecordReader, Unsure},
     outlets::{
         Answer, Cx, Ended, EndedIn, Heard, HeardIn, Look, Note, Opening, OpeningIn, Outlet, Plug,
@@ -42,6 +47,8 @@ pub struct PathCounts {
     pub embed_failed: usize,
     /// Notes served without vectors because the model changed or was unknown.
     pub embedding_mismatch: usize,
+    /// Questions that the shadow index answered in place of the main one.
+    pub shadow_searches: usize,
 }
 
 type Visible = HashMap<(Owner, String), Arc<Vec<Quote>>>;
@@ -179,12 +186,13 @@ impl Engine {
         let deadline = start + limit;
         // The question goes first. Stored text it leaves no time for is
         // embedded by the background follower.
+        let question_by = start + limit / 3;
         let embed_by = match self
             .embedding_space(owner)
             .await
             .map_err(|e| PlugError(e.0))?
         {
-            EmbeddingSpace::Compatible => Some(start + limit / 3),
+            EmbeddingSpace::Compatible => Some(question_by),
             EmbeddingSpace::RebuildRequired => {
                 let mut counts = self
                     .sessions
@@ -195,9 +203,12 @@ impl Engine {
                 None
             }
         };
-        let vector = match (input, embed_by) {
-            (Request::Heard(i), Some(by)) => self.question_vector(&i.words, cx, by).await,
-            _ => vec![],
+        let question = match input {
+            Request::Heard(i) => {
+                let main = self.embed.as_ref().filter(|_| embed_by.is_some());
+                self.question(owner, &i.words, cx, question_by, main).await
+            }
+            Request::Opening(_) => Question::default(),
         };
         let key = (owner.clone(), session.clone());
         let given = self.sessions.snapshot(&key);
@@ -322,7 +333,7 @@ impl Engine {
                     Request::Heard(i) => {
                         let mut query = Query::new(owner, &i.words, moment(cx.now));
                         query.utc_offset_min = cx.utc_offset_min;
-                        query.vector = &vector;
+                        query.vector = &question.vector;
                         query.given = visible;
                         query.once = true;
                         query.usage = habits.as_ref().map(|habits| &habits.usage);
@@ -344,7 +355,11 @@ impl Engine {
                         let view = self
                             .combined(pairs.clone(), invalid)
                             .map_err(|e| PlugError(e.0))?;
-                        let view = self.offered(view);
+                        let view = self.offered(if question.shadow {
+                            in_shadow(view)
+                        } else {
+                            view
+                        });
                         self.sessions
                             .recall(view.as_ref(), query, by, &mut contested, &mut ranks)
                             .await?
@@ -540,35 +555,87 @@ impl Engine {
             .any(|(a, b)| ids.contains(a) || ids.contains(b)))
     }
 
-    async fn question_vector(&self, words: &str, cx: &Cx, by: Instant) -> Vec<f32> {
-        let Some(embed) = &self.embed else {
-            return vec![];
-        };
+    /// The vector of a question, from the main model or else from the shadow's.
+    /// Both are asked at once. A main model that fails or is late then costs
+    /// the search by meaning nothing but the better ranking.
+    async fn question(
+        &self,
+        owner: &Owner,
+        words: &str,
+        cx: &Cx,
+        by: Instant,
+        main: Option<&Arc<dyn Embed>>,
+    ) -> Question {
         let words = [words.to_owned()];
-        let answer = until(by, embed.embed(&words, Use::Asked, &cx.cancel)).await;
-        let late = answer.is_none();
-        if let Some(Ok(mut vectors)) = answer
-            && vectors.len() == 1
-            && let Some(vector) = vectors.pop()
-            && !vector.is_empty()
-            && vector.len() == embed.dims()
-            && vector.iter().all(|n| n.is_finite())
-        {
-            return vector;
+        let main = async {
+            let embed = main?;
+            let answer = until(by, asked(embed, &words, &cx.cancel)).await;
+            let late = answer.is_none();
+            let vector = answer.flatten();
+            if vector.is_none() {
+                self.count(|counts| {
+                    let count = if late {
+                        &mut counts.embed_late
+                    } else {
+                        &mut counts.embed_failed
+                    };
+                    *count = count.saturating_add(1);
+                });
+            }
+            vector
+        };
+        let spare = async {
+            let embed = self.shadow.as_ref()?;
+            let answer = async {
+                // A shadow that cannot be used leaves the other paths.
+                let ready = self.shadow_ready(owner).await.unwrap_or(false);
+                if ready {
+                    asked(embed, &words, &cx.cancel).await
+                } else {
+                    None
+                }
+            };
+            until(by, answer).await.flatten()
+        };
+        match or_spare(main, spare).await {
+            Ok(vector) => Question {
+                vector,
+                shadow: false,
+            },
+            Err(Some(vector)) => {
+                self.count(|counts| {
+                    counts.shadow_searches = counts.shadow_searches.saturating_add(1);
+                });
+                Question {
+                    vector,
+                    shadow: true,
+                }
+            }
+            Err(None) => Question::default(),
         }
-        let mut counts = self
+    }
+
+    fn count(&self, add: impl FnOnce(&mut PathCounts)) {
+        add(&mut self
             .sessions
             .counts
             .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let count = if late {
-            &mut counts.embed_late
-        } else {
-            &mut counts.embed_failed
-        };
-        *count = count.saturating_add(1);
-        vec![]
+            .unwrap_or_else(PoisonError::into_inner));
     }
+}
+
+/// A question as a vector, and the index that it belongs to. Empty without one.
+#[derive(Default)]
+struct Question {
+    vector: Vec<f32>,
+    shadow: bool,
+}
+
+/// `None` unless the model gave one usable vector.
+async fn asked(embed: &Arc<dyn Embed>, words: &[String], cancel: &Cancel) -> Option<Vec<f32>> {
+    let vectors = embed.embed(words, Use::Asked, cancel).await.ok()?;
+    let [vector] = <[_; 1]>::try_from(vectors).ok()?;
+    super::material::fits(embed, &vector).then_some(vector)
 }
 
 #[derive(Clone, Copy)]

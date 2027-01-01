@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Bind one session to explicit foreground and background model routes.
-use super::{routes::Routes, *};
+use super::{routes::Routes, spare::Backed, *};
 use crate::calls::{self, Endpoint, Plan, Route};
 use crate::windows::Windows;
 use psys_model::{
     budget::{Budget, Limits},
     judgment::ModelJudge,
 };
-use psys_outlets::budget::Task;
+use psys_outlets::{budget::Task, usage::MeasuredModel};
 use psys_runtime::{
     SummaryModel,
     drive::receipts::{FileReceipts, Recorded, Source},
@@ -17,7 +17,7 @@ use psys_types::{CallProfile, Owner};
 use std::{
     ffi::OsString,
     num::NonZeroU64,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 /// Kinds served by the memory engines' shared host.
@@ -34,6 +34,8 @@ pub(super) struct Tiers {
     connections: Connections,
     routes: Arc<Routes>,
     receipts: Arc<FileReceipts>,
+    /// Whether the owner heard that a service is away.
+    told: Arc<AtomicBool>,
 }
 
 /// One gateway for each distinct connection. Calls to it share its sockets.
@@ -65,8 +67,13 @@ impl Connections {
             CallKind::ALL
                 .into_iter()
                 .filter(|call| *call != CallKind::Chat)
-                .map(|call| &plan.route(call).endpoint)
-                .chain([&plan.background.endpoint, &plan.chat])
+                .map(|call| plan.route(call))
+                .chain([&plan.background])
+                .flat_map(|route| {
+                    let spare = route.spare.as_ref().map(|spare| &spare.endpoint);
+                    std::iter::once(&route.endpoint).chain(spare)
+                })
+                .chain([&plan.chat])
         };
         let shared = if routes().any(Option::is_none) {
             let clock = Arc::new(Wall);
@@ -191,6 +198,7 @@ impl Tiers {
             connections,
             routes: Arc::new(Routes::new(affinity)),
             receipts: Arc::new(FileReceipts::at(dir)),
+            told: Arc::default(),
         })
     }
 
@@ -202,6 +210,7 @@ impl Tiers {
             plan,
             routes: self.routes.clone(),
             receipts: self.receipts.clone(),
+            told: self.told.clone(),
         })
     }
 
@@ -231,9 +240,22 @@ impl Tiers {
         Arc::new(gateway.metered(self.budget.clone(), Task::Foreground, model))
     }
 
-    fn metered(&self, task: Task, route: &Route) -> Arc<Gateway> {
-        let gateway = self.connections.get(&route.endpoint);
-        Arc::new(gateway.metered(self.budget.clone(), task, &route.profile.model))
+    fn metered(&self, task: Task, route: &Route) -> Arc<dyn MeasuredModel> {
+        let open = |route: &Route| -> Arc<dyn MeasuredModel> {
+            let gateway = self.connections.get(&route.endpoint);
+            Arc::new(gateway.metered(self.budget.clone(), task, &route.profile.model))
+        };
+        match (&route.spare, &route.endpoint) {
+            (Some(spare), Some(Endpoint::Service(service))) => Arc::new(Backed {
+                first: open(route),
+                spare: open(spare),
+                service: service.clone(),
+                model: route.profile.model.clone(),
+                profile: spare.profile.clone(),
+                told: self.told.clone(),
+            }),
+            _ => open(route),
+        }
     }
 
     pub fn profile(&self, call: CallKind) -> CallProfile {
@@ -263,7 +285,7 @@ impl Tiers {
     }
 
     /// Checks the host makes outside the named kinds.
-    pub fn periodic(&self) -> Arc<Gateway> {
+    pub fn periodic(&self) -> Arc<dyn MeasuredModel> {
         self.metered(Task::Periodic, &self.plan.background)
     }
 

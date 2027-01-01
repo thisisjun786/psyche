@@ -480,6 +480,7 @@ impl Driver {
                         view: 0..usize::MAX,
                         from: vec![],
                         gaps: Vec::new(),
+                        files: Vec::new(),
                     };
                     return self
                         .transition(Input::Checked { id: a.id, found }, vec![entry])
@@ -503,6 +504,7 @@ impl Driver {
                             view: 0..usize::MAX,
                             from: vec![],
                             gaps: Vec::new(),
+                            files: Vec::new(),
                         }],
                     ),
                 };

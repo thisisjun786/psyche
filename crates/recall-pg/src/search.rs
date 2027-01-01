@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use super::{Hit, Item, Owner, Param, PgView, Scope, Span, Unsure, unsure};
+use super::{Hit, Owner, Param, PgView, Scope, Span, Unsure, item};
 use psys_cognition::mind::ports::Edition;
 
 pub(super) enum Path {
     Meaning,
+    Shadow,
     Words,
     Links,
     Time,
@@ -15,6 +16,10 @@ impl Path {
             Self::Meaning => (
                 Some(include_str!("live_meaning.sql")),
                 include_str!("meaning.sql"),
+            ),
+            Self::Shadow => (
+                Some(include_str!("live_shadow.sql")),
+                include_str!("shadow.sql"),
             ),
             Self::Words => (None, include_str!("words.sql")),
             Self::Links => (None, include_str!("links.sql")),
@@ -116,12 +121,8 @@ impl PgView {
         };
         rows.iter()
             .map(|r| {
-                let item = match r.get::<_, Option<i64>>(0) {
-                    Some(n) => Item::Claim(n.try_into().map_err(unsure)?),
-                    None => Item::Said(serde_json::from_value(r.get(1)).map_err(unsure)?),
-                };
                 Ok(Hit {
-                    item,
+                    item: item(r)?,
                     score: r.get(2),
                 })
             })

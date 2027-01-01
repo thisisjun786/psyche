@@ -5,8 +5,9 @@ use crate::CLEANUP_UNCONFIRMED;
 use crate::Kept;
 use crate::catalog::{Access, Action, WORKER_HELLO, parse, time_limit};
 use crate::idle::{self, Idle};
-use crate::output::MAX_BYTES;
+use crate::output::{FILE, MAX_BYTES};
 use crate::tree;
+use psys_outlets::media::LIMIT;
 use psys_record::tools::Output;
 use std::fs::File;
 use std::io::{self, PipeReader, Read, Write};
@@ -29,6 +30,8 @@ pub(crate) struct Process {
     /// A detached process may still hold the output pipe after the worker.
     may_outlive: bool,
     diagnosis: Option<String>,
+    /// The most bytes that the worker may return.
+    most: usize,
     exceeded: bool,
     failed: bool,
     pub interrupted: bool,
@@ -88,8 +91,22 @@ impl Process {
         }
     }
 
+    /// Whether the output is a file. Only its worker says so, before the file.
+    fn is_file(&self) -> bool {
+        self.metadata == FILE.as_bytes()
+    }
+
+    /// The file that a finished worker returned.
+    pub fn take_file(&mut self) -> Option<Vec<u8>> {
+        (self.is_file() && !self.failed && !self.interrupted)
+            .then(|| std::mem::take(&mut self.bytes))
+    }
+
     fn raw(&self) -> String {
-        if self.background {
+        if self.is_file() {
+            // No part of it is text.
+            String::new()
+        } else if self.background {
             self.live.text(usize::MAX)
         } else {
             String::from_utf8_lossy(&self.bytes).into_owned()
@@ -175,10 +192,14 @@ impl Process {
         // The host's own settings hold gateway keys and database addresses.
         for (name, _) in std::env::vars_os() {
             let bytes = name.as_encoded_bytes();
-            if [&b"PSYCHE_"[..], b"ICARUS_", b"RIYA_", b"STENCIL_"]
-                .iter()
-                .any(|prefix| bytes.starts_with(prefix))
-            {
+            let own: [&[u8]; 5] = [
+                b"PSYCHE_",
+                b"ICARUS_",
+                b"RIYA_",
+                b"STENCIL_",
+                b"CORALBRICKS_",
+            ];
+            if own.iter().any(|prefix| bytes.starts_with(prefix)) {
                 command.env_remove(name);
             }
         }
@@ -229,6 +250,12 @@ impl Process {
             metadata: Vec::new(),
             may_outlive: access == Access::Full && name == "shell",
             diagnosis: None,
+            // Only a file can be longer than any text, and a request holds no more.
+            most: if name == "read" {
+                usize::try_from(LIMIT).unwrap_or(usize::MAX)
+            } else {
+                MAX_BYTES
+            },
             exceeded: false,
             failed: false,
             interrupted: false,
@@ -267,7 +294,7 @@ impl Process {
                 if self.background {
                     return Ok(false);
                 }
-                let keep = n.min(MAX_BYTES - self.bytes.len());
+                let keep = n.min(self.most - self.bytes.len());
                 self.bytes.extend_from_slice(&chunk[..keep]);
                 self.exceeded |= keep < n;
                 Ok(false)
@@ -356,7 +383,7 @@ impl Process {
         }
         let eof = self.drain()?;
         if self.exceeded {
-            self.diagnosis = Some(format!("output limit of {MAX_BYTES} bytes"));
+            self.diagnosis = Some(format!("output limit of {} bytes", self.most));
             return self.interrupt("Output limit exceeded").map(Some);
         }
         if let Some(status) = self.child.try_wait()? {
@@ -372,10 +399,13 @@ impl Process {
                 // The worker has already confirmed its cleanup, so there is
                 // nothing to stop. The dropped output must still be reported.
                 if self.exceeded {
-                    self.diagnosis = Some(format!("output limit of {MAX_BYTES} bytes"));
+                    self.diagnosis = Some(format!("output limit of {} bytes", self.most));
                     self.interrupted = true;
                     return Ok(Some(self.partial()));
                 }
+            }
+            if eof && self.is_file() && status.success() {
+                return Ok(Some(String::new()));
             }
             if eof || self.may_outlive {
                 let mut text = self.partial();
@@ -399,6 +429,10 @@ impl Process {
         drop(self.child.stdin.take());
         if !tree::stop(self.pid(), self.start, &self.nonce)? {
             return Err(io::Error::other("tool may still be running"));
+        }
+        // A read may have announced a file since the last look.
+        if self.most > MAX_BYTES {
+            let _ = self.read_metadata();
         }
         let until = Instant::now() + Duration::from_secs(1);
         loop {

@@ -4,6 +4,7 @@
 use crate::{
     key::{Digest, Secret, Token},
     ledger::{BoxFuture, Error, Refusal},
+    pass::Pass,
     records::*,
     spool::{Identity, Left, Spool},
 };
@@ -168,6 +169,18 @@ impl Task {
     pub fn progress(&self, body: Value) -> Result<(), Error> {
         self.shared
             .push(&self.job, self.epoch, &Body::Progress(body))
+    }
+
+    /// A word that shows a service beside the hub that its bearer belongs to
+    /// this run. See [`crate::hub::Hub::bearer`]. Give it to the work, but keep
+    /// it out of files and reports.
+    ///
+    /// # Errors
+    /// Fails if the spool cannot be read.
+    pub fn pass(&self) -> Result<String, Error> {
+        let none = || Error::Store("this machine has no key".into());
+        let who = self.shared.spool.identity()?.ok_or_else(none)?;
+        Pass::seal(&who.key.digest(), &who.node, &self.job, self.epoch).ok_or_else(none)
     }
 
     /// Write down what [`Runner::recover`] needs, before starting anything.

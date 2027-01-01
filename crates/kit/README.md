@@ -88,7 +88,7 @@ for the person go through [`Report`](src/lib.rs) and hold no conversation text.
 | [`judgments`](src/judgments.rs) | Ask a judge for advice without letting it stop a conversation |
 | [`glance`](src/glance.rs) | Name what a tool call works on in a few words for a status line, such as `node --test` or the file it edits. It leaves out environment values and anything that could be a credential |
 | [`outline`](src/outline.rs) | Show the model less of a long tool result. Pass `Folded` as `Parts::outline`, with a scorer or without. A successful build log folds on this computer, and a scorer chooses the lines of other output and the order of long path lists. It works only in sessions with `look_back` |
-| [`look_back`](src/look_back.rs) | Let the model search and page through the originals behind its summaries and shortened results, in its own session only. Add `tool()` to a new session's opening and grant, and pass `wrap` or `alone` as its tools. The runtime then names it wherever text is left out. Each result carries the lines it repeats, and a withdrawal of any of them empties it |
+| [`look_back`](src/look_back.rs) | Let the model search and page through the originals behind its summaries and shortened results, in its own session only. Add `tool()` to a new session's opening and grant, and pass `wrap` or `alone` as its tools. The runtime then names it wherever text is left out. An entry whose files a summary took out of the request brings them back. Each result carries the lines it repeats, and a withdrawal of any of them empties it, files included |
 | [`status`](src/status.rs) | Let the model read how the engines are when it is asked. The product describes the tool and answers it |
 | [`work_list`](src/work_list.rs) | Let the model keep a list of what a longer request still needs. Add `tool()` to the opening and pass `outstanding` to `Parts::unfinished`. Open items hold an answer at most twice and stay beside a summary. Without a list nothing is ever held |
 | [`provider_auth`](src/provider_auth.rs) | Let the model look at the person's provider sign-ins, and propose to sign in, sign out, pin or order them. The product implements `SignIns`. Every change needs the person's answer to that exact call, and no credential passes through |
@@ -168,7 +168,9 @@ account, and an environment that points there. Bind the session's tools with
   `kept` lists the folders that remain, and `discard` removes one the owner no longer needs.
 - Cleanup never follows a link and never removes anything outside the slot folder.
 - Processes are found by a marker in their environment. A program that clears its
-  environment and detaches can escape the stop. A slot separates jobs that
+  environment and detaches can escape the stop. macOS hides the environment of its own
+  programs, such as `/bin/sleep`. Those are found by their parent, group or session, or by
+  running inside the slot after their parent ended. One that also left the slot's folder can escape. A slot separates jobs that
   cooperate and does not contain hostile code.
 
 Pass an [outbound gate](../tools/README.md#outbound-gate) to `slot_hands` or

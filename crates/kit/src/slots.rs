@@ -113,7 +113,15 @@ struct Inner {
     /// Slot by job.
     live: Mutex<BTreeMap<String, String>>,
     /// Held as long as anything here can change the folder.
-    _lock: File,
+    lock: File,
+}
+
+impl Drop for Inner {
+    /// Closing the file is not enough. A program that another thread starts at
+    /// this moment holds a copy of it until it runs.
+    fn drop(&mut self) {
+        let _ = self.lock.unlock();
+    }
 }
 
 /// The slots of one worker. Clones share them.
@@ -148,7 +156,7 @@ impl Slots {
             root,
             max,
             live: Mutex::default(),
-            _lock: lock,
+            lock,
         }));
         let left = slots.reclaim()?;
         Ok((slots, left))
@@ -288,11 +296,11 @@ impl Slots {
         asked: Option<Keep>,
         sent: Option<&Path>,
     ) -> Result<Finished, SlotError> {
-        processes::end(&format!("{MARKER}={id}")).map_err(|left| match left {
+        let path = self.0.root.join("active").join(id);
+        processes::end(&format!("{MARKER}={id}"), &path).map_err(|left| match left {
             processes::Left::Running(pids) => SlotError::StillRunning(pids),
             processes::Left::Unknown(error) => SlotError::Io(error),
         })?;
-        let path = self.0.root.join("active").join(id);
         let why = asked.or_else(|| unsent::find(&path.join("work"), sent).map(Keep::Unsent));
         let results = !empty(&path.join("out"))?;
         let Some(why) = why.or(results.then_some(Keep::Results)) else {

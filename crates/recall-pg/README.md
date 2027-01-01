@@ -12,7 +12,8 @@ can be in another schema. The connection needs usage on that schema.
 Owners in one database can use different models and dimensions. An owner's
 first binding or vector settles both. `bind_embedding` then answers
 `RebuildRequired` for any other, and a write of another dimension fails.
-To change an owner's model, `clear` the owner and replay its journal.
+To change an owner's model, call `replace_model`, which drops the vectors and keeps
+every text, or `clear` the owner and replay its journal.
 Searches compare every vector of the owner without an index, so the limits of
 pgvector's indexes do not apply and up to 16,000 dimensions work.
 Record numbers and withdrawals belong to one seat journal. If a database
@@ -41,6 +42,8 @@ keeps every row. If an older program has since built `psyche_recall` again, the
 next opening drops it.
 
 Migration 014 gives each owner its own embedding dimension. Existing rows keep theirs.
+
+Migration 015 adds the shadow index. Existing rows keep everything and count as its gaps.
 
 Migration 012 keeps peer entries outside search. The pool role should be a
 non-superuser without `BYPASSRLS`. Forced row security uses the authenticated
@@ -198,6 +201,33 @@ Subsequent inserts, losses and restorations maintain these tables in the
 same transaction as the mark. A withdrawal checks direct citations for
 remaining evidence, then follows required parent links. A changed comparison
 refreshes its endpoints using all surviving comparisons for each endpoint.
+
+## The shadow index
+
+`shadow_vectors` holds a second vector per document, of a model that runs on the
+host's computer. It serves while the model of the main index gives no answer.
+`by_shadow` searches it alone with a question vector of its own model, in every
+scope of `by_meaning`. Scores of the two models are not comparable, so nothing
+here merges them. The engine selects one index per question.
+
+Each index tracks its own model and its own gaps. `bind_shadow` and `marks.shadow_model`
+name the model. `missing_shadow` lists the standing documents without a shadow vector,
+from the partial index `missing_shadows`, and `fill_shadow` adds them under the
+owner's lock. A gap belongs to a document instead of a position, so a part that
+failed in the middle is found again. Filling one index never touches the other.
+
+The vectors have 384 numbers in a `halfvec`, about 78 MB for 100,000 documents
+without keys and row headers. Where pgvector is older than 0.7, the column is a
+`vector` and stays one. They are stored with length one, which fits the range of
+`halfvec`. Search is exact, as in the main index.
+
+`replace_model` gives the main index to another model. Its vectors move to the shadow
+if they come from the given shadow model, and are dropped otherwise. `replace_shadow`
+empties the shadow for another local model. Call either only while no other session
+uses the owner's index.
+
+Withdrawal and retirement set `docs.fallen`, and the trigger on that column deletes
+the shadow vector in the same statement. A row that has fallen takes no new one.
 
 ## What withdrawal erases
 

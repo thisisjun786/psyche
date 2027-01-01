@@ -26,6 +26,15 @@ fn is_openai(root: &str) -> bool {
     reqwest::Url::parse(root).is_ok_and(|url| url.host_str() == Some("api.openai.com"))
 }
 
+/// CoralBricks takes `none` as an effort level. Its lowest tier can think
+/// unless a request says so, and no model there takes a token budget.
+fn is_coral(root: &str) -> bool {
+    let host = reqwest::Url::parse(crate::coralbricks::ORIGIN).ok();
+    let url = reqwest::Url::parse(root).ok();
+    url.zip(host)
+        .is_some_and(|(url, known)| url.host_str() == known.host_str())
+}
+
 /// References say where RIYA finds a key. They are never external gateway
 /// credentials themselves.
 pub(crate) fn is_reference(credential: &str) -> bool {
@@ -101,6 +110,8 @@ pub(super) struct Riya {
     pub google: bool,
     /// Whether this is OpenAI's own endpoint.
     pub openai: bool,
+    /// Where to note that the service is away, for a host with another route.
+    pub rest: Option<crate::stencil::Rest>,
 }
 
 impl Riya {
@@ -118,9 +129,10 @@ impl Riya {
             emit: None,
             grok: false,
             stencil: false,
-            effort_only: is_google(base),
+            effort_only: is_google(base) || is_coral(base),
             google: is_google(base),
             openai: is_openai(base),
+            rest: None,
         }
     }
 }

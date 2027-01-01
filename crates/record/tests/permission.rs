@@ -426,6 +426,7 @@ async fn results_prevent_restarting_reads_in_their_run() {
         view: 0..0,
         from: vec![],
         gaps: Vec::new(),
+        files: Vec::new(),
     };
     s.record(result("normal")).await.unwrap();
     assert!(matches!(

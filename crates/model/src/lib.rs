@@ -4,6 +4,7 @@
 pub mod adapter;
 pub mod budget;
 pub mod capability;
+pub mod coralbricks;
 pub mod judgment;
 pub mod lanes;
 mod live;

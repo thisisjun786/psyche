@@ -48,7 +48,7 @@ use super::{
     ports::{Item, Judge, Said, Scope, View},
 };
 use evidence::Evidence;
-pub(super) use parallel::until;
+pub(super) use parallel::{both, or_spare, until};
 use psys_outlets::{
     BoxFuture, Cancel, Owner,
     commit::{RecordReader, Unsure},

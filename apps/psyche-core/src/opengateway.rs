@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Korean search by meaning through OpenGateway, if the owner has a key. The
 //! vectors of two models cannot be compared, so the choice between this and the
-//! local model stands for a whole session. While the service is away after that,
-//! words still find memories, and the next update adds the vectors it missed.
+//! local model for the main index stands for a whole session. While the service
+//! is away after that, the local model searches an index of its own, or words
+//! alone do without one. The next update adds the vectors the service missed.
 use crate::{
     accessory::{self, Keys},
     models::EMBED,
@@ -73,8 +74,8 @@ fn read(
 }
 
 /// The service, if this session should use it. An index that already holds its
-/// vectors waits for it and is searched by words meanwhile. Building it again
-/// with the local model, and then once more, would send every memory again.
+/// vectors waits for it, and the local model stands in meanwhile. Building it
+/// again with the local model, and then once more, would send every memory again.
 pub(crate) async fn chosen(index: Option<&RecallIndex>, owner: &Owner) -> Option<Arc<dyn Embed>> {
     let service = service()?;
     let Err(why) = service.ready().await else {
@@ -86,9 +87,7 @@ pub(crate) async fn chosen(index: Option<&RecallIndex>, owner: &Owner) -> Option
     };
     let keeps = held == Some(service.space());
     let meanwhile = if keeps {
-        format!(
-            "Memories are found by words until it answers. To index them on this computer instead, set {EMBED} to a local model"
-        )
+        "Until it answers, memories are found with the local embedding model, or by words if psyche models fetch has not brought it".to_owned()
     } else {
         "This session uses the local embedding model".into()
     };

@@ -3,12 +3,15 @@
 //!
 //! Commands of the owner write to the hub's file directly, so they work whether
 //! or not the hub is serving. Nothing here runs unless somebody asks for it.
-use crate::{cli::Exit, config, program::Failure};
+mod lend;
+
+use crate::{cli::Exit, config, hub::Offered, program::Failure};
+use lend::{Lender, Lending, Loan};
 use psys_fleet::{
     BoxFuture, Error,
-    http::{HttpLink, serve},
+    http::{HttpLink, router, serve_app},
     hub::{Hub, Inbox, LOCAL},
-    key::{Token, fresh_id},
+    key::{Digest, Token, fresh_id},
     process::{Processes, Program},
     records::*,
     spool::Spool,
@@ -33,7 +36,7 @@ use tokio::{
 pub const HELP: &str = "\
 Give work to other computers
 Usage:
-  psyche fleet serve [--listen ADDRESS] [--slots N] [--no-local]
+  psyche fleet serve [--listen ADDRESS] [--slots N] [--no-local] [--no-models]
                                 Answer workers and work on this computer too
   psyche fleet invite [--name NAME] [--label KEY=VALUE]... [--minutes N]
                                 Print a token that lets one computer join
@@ -46,8 +49,10 @@ Usage:
   psyche fleet label NODE [KEY=VALUE]...
                                 Replace its labels
   psyche fleet assign [--id ID] [--node NODE] [--label KEY=VALUE]... [--dir DIR]
-                    [--outward] -- PROGRAM [ARGUMENT]...
-                                Queue a program for one fitting computer
+                    [--outward] [--model M]... [--account A]... [--budget TOKENS]
+                    [--concurrency N] -- PROGRAM [ARGUMENT]...
+                                Queue a program for one fitting computer.
+                                With --model and --account it may call models
   psyche fleet jobs [--all] [--jsonl]
                                 List open jobs, or all of them
   psyche fleet job ID             Show one job as JSON
@@ -71,6 +76,15 @@ If a computer falls silent, its job moves to another one, and a late result is
 kept beside the job. Mark a program that acts outside, such as a deploy, with
 --outward. It never runs again until you looked: retry runs it again, abandon
 gives up, and ended says that nothing of it is left on any computer.
+
+Jobs can use the model accounts of this computer. List those accounts in
+PSYCHE_HUB, as psyche hub --help describes, before serve. A job that names models
+and accounts can then run psyche without any sign-in or setting on its computer.
+The first model is its main one and the second its background model. Keys and
+sign-ins stay here, and the access ends with the job, or when you stop it, or
+revoke or rotate its computer. Each run may use 1000000 tokens and 4 requests at
+once unless you choose otherwise. Model calls are answered only on private
+addresses. --no-models turns them off.
 ";
 
 const LISTEN: &str = "127.0.0.1:7433";
@@ -141,11 +155,33 @@ impl Words {
     }
 
     fn number(&mut self, name: &str, usual: u64) -> Result<u64, Failure> {
+        self.up_to(100_000, name, usual)
+    }
+
+    fn up_to(&mut self, most: u64, name: &str, usual: u64) -> Result<u64, Failure> {
         let Some(value) = self.one(name)? else {
             return Ok(usual);
         };
-        let number = value.parse().ok().filter(|n| (1..=100_000).contains(n));
+        let number = value.parse().ok().filter(|n| (1..=most).contains(n));
         number.ok_or_else(|| usage(format!("{name} needs a positive number")))
+    }
+
+    /// The models and accounts of the hub that a job may use.
+    fn loan(&mut self) -> Result<Option<Loan>, Failure> {
+        let (models, accounts) = (self.all("--model"), self.all("--account"));
+        if models.is_empty() && accounts.is_empty() {
+            return Ok(None);
+        }
+        if models.is_empty() || accounts.is_empty() {
+            return Err(usage("give --model and --account together"));
+        }
+        Offered::check(&accounts).map_err(|why| Failure::new(Exit::Config, why))?;
+        Ok(Some(Loan {
+            models,
+            accounts,
+            max_tokens: self.up_to(u64::MAX, "--budget", 1_000_000)?,
+            max_concurrent: self.number("--concurrency", 4)? as usize,
+        }))
     }
 
     fn labels(&mut self) -> Result<Labels, Failure> {
@@ -185,7 +221,7 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
         .worker_threads(2)
         .enable_all()
         .build()?;
-    let flags = ["--jsonl", "--all", "--outward", "--no-local"];
+    let flags = ["--jsonl", "--all", "--outward", "--no-local", "--no-models"];
     let [side, action, rest @ ..] = args else {
         return Err(usage(USAGE));
     };
@@ -321,9 +357,15 @@ async fn own(action: &str, mut words: Words, out: &mut impl Write) -> Result<Exi
             if program.argv.is_empty() {
                 return Err(usage("name a program after --"));
             }
+            let loan = words.loan()?;
+            if loan.is_some() && !psys_model_relay::label(&id) {
+                return Err(usage(
+                    "the ID of a job with models takes 1 to 64 letters, digits, dots, hyphens or underscores",
+                ));
+            }
             let work = NewJob {
                 id: id.clone(),
-                payload: program.into(),
+                payload: lend::payload(program, loan.as_ref()),
                 needs: words.labels()?,
                 node: only,
                 outward: words.flag("--outward"),
@@ -354,6 +396,7 @@ async fn own(action: &str, mut words: Words, out: &mut impl Write) -> Result<Exi
             let job = hub.job(&id).await.map_err(failed)?;
             let mut shown = json!(job);
             shown["state"] = json!(job.shown(hub.policy()));
+            lend::used(&folder, &job, &mut shown)?;
             writeln!(out, "{shown:#}")?;
         }
         "stop" | "retry" | "ended" | "abandon" => {
@@ -402,8 +445,9 @@ fn asked_to_quit() -> io::Result<watch::Receiver<bool>> {
 }
 
 /// Programs of a job do not get the settings of this installation.
-fn runner() -> Arc<Processes> {
-    Arc::new(Processes::without(&["PSYCHE_", "ICARUS_", "RIYA_"]))
+fn runner(hub: String, pin: Option<Digest>) -> Arc<Lending> {
+    let programs = Processes::without(&["PSYCHE_", "ICARUS_", "RIYA_"]);
+    Arc::new(Lending::new(programs, hub, pin))
 }
 
 /// Shows the person what happened. The ledger keeps the jobs themselves.
@@ -430,6 +474,7 @@ async fn host(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> {
     let listen = words.one("--listen")?.unwrap_or_else(|| LISTEN.into());
     let slots = words.number("--slots", 2)?;
     let local = !words.flag("--no-local");
+    let lends = !words.flag("--no-models");
     words.done()?;
     let folder = folder()?;
     let lock = File::options()
@@ -444,7 +489,19 @@ async fn host(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> {
     let listener = TcpListener::bind(&listen)
         .await
         .map_err(|error| failed(format!("cannot listen on {listen}: {error}")))?;
+    let here = listener.local_addr()?;
+    // Jobs matter more than a wrong setting for models.
+    let models = if lends {
+        lend::open(&folder, here.ip()).unwrap_or_else(|why| {
+            eprintln!("psyche: this hub lends no models: {why}");
+            None
+        })
+    } else {
+        None
+    };
+    let (relay, accounts) = models.unzip();
     hub.wake().await.map_err(failed)?;
+    let lender = Arc::new(Lender::new(hub.clone(), relay));
     let tending = hub.clone();
     tokio::spawn(async move { tending.tend().await });
 
@@ -453,7 +510,8 @@ async fn host(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> {
         match hub.join_here(&spool).await {
             Ok(_) => {
                 let slots = slots as usize;
-                let worker = Worker::new(spool, hub.clone(), runner(), slots, Pace::default());
+                let runner = runner(lend::nearby(here), Some(certificate.pin().clone()));
+                let worker = Worker::new(spool, hub.clone(), runner, slots, Pace::default());
                 Some(tokio::spawn(worker.work(quit.clone())))
             }
             Err(error) => {
@@ -464,32 +522,44 @@ async fn host(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> {
     } else {
         None
     };
-    writeln!(out, "listening on {}", listener.local_addr()?)?;
+    writeln!(out, "listening on {here}")?;
     out.flush()?;
+    if let Some(accounts) = accounts {
+        // A reader that leaves after the address must not end the hub.
+        let _ = writeln!(out, "models: {}", accounts.join(", "));
+    }
+    let _ = out.flush();
 
     let (finish, finished) = tokio::sync::oneshot::channel::<()>();
-    let serving = hub.clone();
+    let app = router(hub.clone()).merge(lender.router());
     let server = tokio::spawn(async move {
         let finished = async {
             let _ = finished.await;
         };
-        serve(listener, serving, &certificate, finished).await
+        serve_app(listener, app, &certificate, finished).await
     });
     let mut changes = hub.changes();
     loop {
         changes.borrow_and_update();
         // Whatever fails now is still there for the next round.
         let _ = hub.deliver(&Screen).await;
+        lender.sweep().await;
         tokio::select! {
             _ = quit.wait_for(|quit| *quit) => break,
             _ = changes.changed() => {}
             () = tokio::time::sleep(std::time::Duration::from_secs(1)) => {}
         }
     }
-    // The programs on this computer end first and are recorded as ended.
-    if let Some(worker) = worker {
-        worker.await.map_err(failed)?.map_err(failed)?;
-    }
+    // The programs on this computer end first and are recorded as ended, and
+    // every model call leaves its receipt.
+    let working = async {
+        match worker {
+            Some(worker) => worker.await.map_err(failed)?.map_err(failed).map(drop),
+            None => Ok(()),
+        }
+    };
+    let (worked, ()) = tokio::join!(working, lender.close());
+    worked?;
     let _ = finish.send(());
     server.await.map_err(failed)??;
     let _ = hub.deliver(&Screen).await;
@@ -549,7 +619,8 @@ async fn labour(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure>
     let quit = asked_to_quit()?;
     writeln!(out, "working for {}", who.hub)?;
     out.flush()?;
-    let worker = Worker::new(spool, link, runner(), slots as usize, Pace::default());
+    let runner = runner(who.hub, who.pin);
+    let worker = Worker::new(spool, link, runner, slots as usize, Pace::default());
     match worker.work(quit).await.map_err(failed)? {
         Quit::Asked => Ok(Exit::Success),
         Quit::Removed(refusal) => Err(failed(format!("the hub refused: {refusal}"))),

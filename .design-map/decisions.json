@@ -1515,6 +1515,17 @@
       "item_ids": [
         "core-slot/product-opt-in-approval"
       ]
+    },
+    {
+      "id": "shadow-recall-index",
+      "kind": "changed",
+      "date": "2027-01-01",
+      "title": "원격 임베딩이 끊기면 로컬 384차원 그림자 색인이 대신 찾는다",
+      "was": "세션마다 원격과 로컬 중 하나만 고르고, 장애 때는 키워드로만 찾았다.",
+      "now": "두 색인을 따로 채우고 한 질문에는 하나만 쓴다. 약한 모델을 섞으면 점수가 떨어졌으므로 RRF로 섞지 않는다. 철회는 둘을 같은 트랜잭션에서 지운다.",
+      "item_ids": [
+        "riya/opengateway-korean-embedding"
+      ]
     }
   ]
 }

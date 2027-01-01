@@ -66,6 +66,7 @@ fn history() -> Vec<Item> {
                 view: 0..2,
                 from: vec![],
                 gaps: Vec::new(),
+                files: Vec::new(),
             },
         ),
         note(5),

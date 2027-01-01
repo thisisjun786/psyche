@@ -621,6 +621,28 @@ fn room_to_answer(window: u64, used: u64, request: &Request) -> Option<(u64, u64
     (room >= least).then_some((room, least))
 }
 
+/// Tokens that the files of one step can take. The fixed prompt and the answer
+/// that called for them stay beside them even after everything else is cut,
+/// and the next answer needs its room.
+pub(super) fn room_for_files(
+    key: &psys_types::SessionKey,
+    items: &[Item],
+    window: u64,
+) -> Result<u64, Error> {
+    let model = |item: &&Item| matches!(item.event, Entry::ModelChanged { .. });
+    let front: Vec<_> = items
+        .first()
+        .into_iter()
+        .chain(items.iter().rev().find(model))
+        .cloned()
+        .collect();
+    let (_, request, _) = replay(key, &front).map_err(|_| Error::Invalid("invalid opening"))?;
+    let answer = |item: &&Item| matches!(item.event, Entry::Answer { .. });
+    let answer = items.iter().rev().find(answer);
+    let used = cost::estimate(&request) + answer.map_or(0, |item| Costs::new(items).item(item));
+    Ok(room_to_answer(window, used, &request).map_or(0, |(room, least)| room - least))
+}
+
 /// Estimate the prompt of a request about to be sent.
 pub(super) fn prompt_tokens(items: &[Item], request: &Request, summary: Option<&Summary>) -> u64 {
     match summary {

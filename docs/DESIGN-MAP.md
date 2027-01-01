@@ -3,13 +3,13 @@
 
 - **Repository:** `thisisjun786/psyche`
 - **Policy:** ADR `constitutional-only` · Long spec docs `forbidden` · Verified proof `required`
-- **Totals:** 77 items — 대담 필요 0 · 겉핥기 0 · 구현 중 20 · 구현 전 5 · 검증됨 52
+- **Totals:** 77 items — 대담 필요 0 · 겉핥기 0 · 구현 중 20 · 구현 전 4 · 검증됨 53
 
 ## Status by Tier
 
 | Tier | Shallow | In Progress | Planned | Verified | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| P0 | 0 | 8 | 3 | 22 | 33 |
+| P0 | 0 | 8 | 2 | 23 | 33 |
 | P1 | 0 | 10 | 1 | 30 | 41 |
 | P2 | 0 | 2 | 1 | 0 | 3 |
 
@@ -17,7 +17,7 @@
 
 | Milestone | Verified / Total | Remaining | Note |
 | --- | ---: | ---: | --- |
-| 0.0.1 · First release | 52 / 72 | 20 | 프시케가 단독으로 실행되는 첫 버전 |
+| 0.0.1 · First release | 53 / 72 | 19 | 프시케가 단독으로 실행되는 첫 버전 |
 | 0.0.2 · Second release | 0 / 1 | 1 | 여러 서버의 자동 배치와 원격 승인 전달을 잇는 버전 |
 | 0.1.0 · Next | 0 / 1 | 1 | 0.0.1 다음에 나오는 버전 |
 | Later | 0 / 3 | 3 | 하고 싶지만 아직 버전을 정하지 않은 일 |
@@ -41,7 +41,7 @@
 | `core-slot/inter-app-handoff` | P2 | 대담 완료 | `in_progress` | Later | 프시케 앱 간 에이전트 작업 핸드오프 | 한 컴퓨터에서 문서 앱이 표 계산을 다른 앱에 맡긴다. 필요한 표와 작업 목표만 건네고 받는 앱의 사용자가 승인해 코어가 수락하면 결과와 근거를 돌려받는다. |
 | `core-slot/product-opt-in-approval` | P2 | 대담 완료 | `planned` | Later | 제품이 직접 켜는 외부 발송 승인 | 어떤 제품은 메시지를 보내기 전에 받는 사람을 꼭 확인하고 싶다. 그 제품에서만 확인을 켜며, 같은 엔진을 쓰는 코딩 작업은 멈추지 않는다. |
 | `core-slot/multi-server-control-plane` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 중앙 허브와 바깥으로 접속하는 워커 서버 | 노트북 한 대로 쓰다가 빌드 서버를 초대해 붙인다. 일하던 서버가 끊기면 다른 서버가 이어받고, 뒤늦게 돌아온 옛 결과는 정식 기록이 되지 않는다. |
-| `core-slot/hub-model-relay-integration` | P0 | 대담 완료 | `planned` | 0.0.1 · First release | 허브와 모델 중계를 하나로 잇기 | 빌드 서버를 한 번 초대하면 일을 받고 내 계정의 모델도 쓴다. 제거하면 둘 다 바로 끊긴다. |
+| `core-slot/hub-model-relay-integration` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 허브와 모델 중계를 하나로 잇기 | 빌드 서버를 한 번 초대하면 일을 받고 내 계정의 모델도 쓴다. 제거하면 둘 다 바로 끊긴다. |
 | `core-slot/shared-backend-primitives` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 공용 시계·메신저 계약·원격 승인 전달 | 아침 보고를 정해진 시각에 깨우고 메신저로 한 번만 보낸다. 다른 서버의 에이전트가 승인을 물으면 사람의 화면까지 전하고 답을 돌려준다. |
 | `core-slot/fleet-auto-placement-and-approval` | P0 | 대담 완료 | `planned` | 0.0.2 · Second release | 워커 자동 배치와 원격 승인 전달 연결 | 그래픽카드가 필요한 일을 맡기면 알맞은 서버가 저절로 받고, 그 서버가 물은 승인은 내 화면에 떠서 답하면 이어진다. |
 | `core-slot/core-contract-five-parts` | P0 | 대담 완료 | `in_progress` | 0.0.1 · First release | 코어 계약 다섯 항목과 공용 부품 경계 | 코딩 도구를 만드는 사람이 규칙과 선호만 켜고 도메인 구역 하나를 등록한다. 동반자 앱은 기분과 마을까지 켠다. 엔진 코드는 둘 다 같다. |
@@ -168,7 +168,7 @@ PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고
 | `riya/product-neutral-ui-adapter` | P1 | 대담 완료 | `verified` | 0.0.1 · First release | 역할을 정하지 않는 공급자·모델 어댑터 | 한 제품은 모델 설정을 숨기고 모델을 고정한다. 다른 제품은 모두 보여 준다. 둘 다 같은 RIYA 어댑터를 수정 없이 쓴다. |
 | `riya/remote-worker-model-proxy` | P0 | 대담 완료 | `verified` | 0.0.1 · First release | 원격 워커를 위한 사설망 모델 중계 | 빌드 서버에는 로그인도 키도 없다. 그래도 그 서버의 에이전트는 사설망으로 허브에 물어 내 구독과 API 키로 답을 받고, 사용량은 허브 한 곳에 모인다. |
 | `riya/omp-pass-stencil-accessory` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | OMP Pass(Stencil Cloud) 선택 연동 · 보조 기능은 장애 시 기본 경로로 | 긴 빌드 기록에서 핵심 줄만 골라 읽던 중 Stencil 한도가 끝난다. 작업은 멈추지 않고 원래 방식으로 이어지고, 접힌 원문도 다시 볼 수 있다. |
-| `riya/opengateway-korean-embedding` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | OpenGateway 한국어 임베딩 선택 연동 · 장애 시 로컬·키워드로 계속 | 키를 넣은 사용자가 한국어로 옛 대화를 묻는다. 뜻으로 찾던 중 서비스가 끊겨도 키워드로 계속 찾고, 돌아오면 빠진 벡터만 채운다. |
+| `riya/opengateway-korean-embedding` | P1 | 대담 완료 | `in_progress` | 0.0.1 · First release | OpenGateway 한국어 임베딩 선택 연동 · 장애 시 로컬·키워드로 계속 | 키를 넣은 사용자가 한국어로 옛 대화를 묻는다. 서비스가 끊겨도 이 컴퓨터의 작은 색인이 뜻으로 계속 찾고, 돌아오면 원격의 빈칸만 채운다. |
 
 ### 횡단 개념 · 원칙 (Platform Pillars) — `pillar`
 

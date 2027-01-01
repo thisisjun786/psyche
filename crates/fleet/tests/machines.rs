@@ -883,3 +883,108 @@ async fn a_second_try_waits_until_the_hub_knows_of_the_first() {
     quit.send_replace(true);
     assert_eq!(work.await.unwrap(), Ok(Quit::Asked));
 }
+
+/// Reports the pass of its run and waits.
+struct Bearer(tokio::sync::mpsc::UnboundedSender<String>);
+
+impl Runner for Bearer {
+    fn run(&self, task: Task) -> BoxFuture<'static, Ended> {
+        self.0.send(task.pass().unwrap()).unwrap();
+        Box::pin(async move {
+            task.stopping().await;
+            Ended::Terminated(Exit::note("called back"))
+        })
+    }
+
+    fn recover(&self, _: Left) -> BoxFuture<'static, Ended> {
+        Box::pin(async { Ended::Terminated(Exit::note("gone")) })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pass_ends_with_its_run_its_key_or_its_worker() {
+    let site = Site::new().await;
+    let (send, mut passes) = tokio::sync::mpsc::unbounded_channel();
+    let machine = site.machine("box", Arc::new(Bearer(send))).await;
+    let work = |id: &str| NewJob {
+        id: id.into(),
+        payload: Value::Null,
+        needs: Labels::new(),
+        node: None,
+        outward: false,
+    };
+    let refused = async |pass: &str| {
+        let answer = site.hub.bearer(pass).await;
+        assert_eq!(answer, Err(psys_fleet::Error::Refused(Refusal::Key)));
+    };
+
+    site.hub.assign(work("a b")).await.unwrap();
+    let pass = passes.recv().await.unwrap();
+    assert_eq!(site.hub.bearer(&pass).await.unwrap().work.id, "a b");
+    refused(&pass.replacen(".1.", ".2.", 1)).await;
+    // It cannot speak for the worker.
+    let (node, rest) = pass.split_once('.').unwrap();
+    let poll = Poll {
+        held: vec![],
+        room: 1,
+        wait: 0,
+    };
+    let answer = Link::poll(&*site.hub, Auth::new(node, rest), poll).await;
+    assert_eq!(answer, Err(LinkError::Refused(Refusal::Key)));
+    site.hub.stop("a b").await.unwrap();
+    refused(&pass).await;
+
+    site.hub.assign(work("b")).await.unwrap();
+    let pass = passes.recv().await.unwrap();
+    site.hub.bearer(&pass).await.unwrap();
+    site.hub
+        .change(&machine.node, NodeChange::Rotate)
+        .await
+        .unwrap();
+    until("the new key", async || {
+        site.hub.bearer(&pass).await.is_err()
+    })
+    .await;
+    refused(&pass).await;
+
+    site.hub.assign(work("c")).await.unwrap();
+    let pass = passes.recv().await.unwrap();
+    site.hub.bearer(&pass).await.unwrap();
+    site.hub
+        .change(&machine.node, NodeChange::Revoke)
+        .await
+        .unwrap();
+    refused(&pass).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tunnel_leads_to_the_pinned_hub_alone() {
+    use psys_fleet::tunnel::Tunnel;
+    let site = Site::new().await;
+    let hub = format!("https://{}", site.address);
+    let pin = site.certificate.pin();
+    let tunnel = Tunnel::open(&hub, Some(pin)).await.unwrap();
+    let url = tunnel.url().to_owned();
+    let spool = Spool::open(&site.dir.path().join("far")).unwrap();
+    // The link itself knows no pin. The tunnel checks it.
+    let link = HttpLink::new(&url, None).unwrap();
+    join(&spool, &link, &url, &site.token().await, "far")
+        .await
+        .unwrap();
+
+    let other = Secret::fresh().unwrap().digest();
+    for wrong in [Some(&other), None] {
+        let stranger = Tunnel::open(&hub, wrong).await.unwrap();
+        let link = HttpLink::new(stranger.url(), None).unwrap();
+        let token = site.token().await;
+        let answer = join(&spool, &link, &url, &token, "far").await;
+        assert!(matches!(answer, Err(LinkError::Away(_))), "{answer:?}");
+    }
+    drop(tunnel);
+    let address = url.strip_prefix("http://").unwrap();
+    until("the tunnel closes", async || {
+        TcpStream::connect(address).await.is_err()
+    })
+    .await;
+    assert!(Tunnel::open("http://192.168.0.4:1", None).await.is_err());
+}

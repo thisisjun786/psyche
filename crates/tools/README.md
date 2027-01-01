@@ -87,8 +87,12 @@ and give its line as `offset`.
 
 Without a scorer, without its answer, in a session that has withdrawn something,
 without `look_back`, inside a `run_code` program, or if a single line is longer than
-256 KiB, the call returns the ordinary page. Only UTF-8 text can be read at all, so
-PDF, sound and video files are refused as before.
+256 KiB, the call returns the ordinary page.
+
+A picture, PDF, recording or film comes back whole, up to 45 MiB, as
+`ActResult::Attached`. Its contents decide and not its name, and `offset`, `limit`
+and `about` do not apply. The runtime saves the original and attaches it to the
+result if the model takes that type. Any other file must be UTF-8 text.
 
 ## Kept paths
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{Batch, Cancel, Engine, HashSet, SourceRef, WorkerError, record, running, unsure};
-use crate::mind::recall::until;
-use std::time::Instant;
+use crate::mind::{ports::Embed, recall::until};
+use std::{sync::Arc, time::Instant};
 
 const GROUP: usize = 64;
 
@@ -28,7 +28,7 @@ impl Engine {
         batch: &mut Batch,
         cancel: &Cancel,
         embed_by: Option<Instant>,
-        embed_now: bool,
+        embed: Option<&Arc<dyn Embed>>,
     ) -> Result<(), WorkerError> {
         let mut fallen: HashSet<_> = batch.fallen.iter().map(|r| r.id.clone()).collect();
         let lines = batch.said.iter_mut().map(|(line, vector)| Input {
@@ -69,7 +69,7 @@ impl Engine {
                     fallen.insert(input.source.id.clone());
                 }
             }
-            let Some(embed) = self.embed.as_ref().filter(|_| embed_now) else {
+            let Some(embed) = embed else {
                 continue;
             };
             group.retain(|input| input.vector.is_empty() && !fallen.contains(&input.source.id));
@@ -106,7 +106,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mind::ports::{Embed, PortError, Use};
+    use crate::mind::ports::{PortError, Use};
     use psys_outlets::{BoxFuture, seat_test::block};
 
     /// Answers with these vectors, in one part.

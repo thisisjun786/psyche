@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A thought gets an independent chance to see the best match on each path.
-use super::{order::Numbers, record};
+use super::{follow::in_shadow, order::Numbers, record};
 use crate::mind::{
     claim::Ref,
     period::SAME,
-    ports::{Hit, Item, Kept, Scope, Use, View},
+    ports::{Embed, Hit, Item, Kept, Scope, Use, View},
     thought::Material,
 };
 use psys_outlets::{Cancel, Owner, commit::Unsure, outlets::SourceRef, run::WorkerError};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 // Leave room for the seed, original lines and hits already supplied by another path.
 const PATH_LIMIT: usize = 32;
@@ -111,7 +114,42 @@ pub(super) fn evidence(material: &Material) -> Vec<Ref> {
     lines
 }
 
+/// Whether this can be a vector of the model.
+pub(super) fn fits(embed: &Arc<dyn Embed>, vector: &[f32]) -> bool {
+    !vector.is_empty() && vector.len() == embed.dims() && vector.iter().all(|x| x.is_finite())
+}
+
+/// One vector for each text, or none at all. A misshapen one is left empty.
+async fn vectors(embed: &Arc<dyn Embed>, texts: &[String], purpose: Use) -> Option<Vec<Vec<f32>>> {
+    let answer = embed.embed(texts, purpose, &Cancel::default()).await.ok()?;
+    let keep = |vector: Vec<f32>| if fits(embed, &vector) { vector } else { vec![] };
+    (answer.len() == texts.len()).then(|| answer.into_iter().map(keep).collect())
+}
+
 impl super::Engine {
+    /// The vectors of these texts with the view whose index they belong to.
+    /// The shadow stands in for a main model that gives no answer.
+    async fn compared(
+        &self,
+        owner: &Owner,
+        texts: &[String],
+        purpose: Use,
+    ) -> Result<(Vec<Vec<f32>>, Arc<dyn View>), WorkerError> {
+        let view = self.read_view(owner)?;
+        if let Some(embed) = &self.embed
+            && let Some(vectors) = vectors(embed, texts, purpose).await
+        {
+            return Ok((vectors, view));
+        }
+        if let Some(shadow) = &self.shadow
+            && self.shadow_ready(owner).await.map_err(unsure)?
+            && let Some(vectors) = vectors(shadow, texts, purpose).await
+        {
+            return Ok((vectors, in_shadow(view)));
+        }
+        Ok((vec![], view))
+    }
+
     pub(super) async fn standing_claims(
         &self,
         owner: &Owner,
@@ -164,16 +202,7 @@ impl super::Engine {
             .iter()
             .map(|k| k.claim.text.clone())
             .collect();
-        let vectors = match &self.embed {
-            Some(embed) => embed
-                .embed(&texts, Use::Stored, &Cancel::default())
-                .await
-                .ok()
-                .filter(|v| v.len() == texts.len())
-                .unwrap_or_default(),
-            None => vec![],
-        };
-        let view = self.read_view(owner)?;
+        let (vectors, view) = self.compared(owner, &texts, Use::Stored).await?;
         let mut near = BTreeSet::new();
         for (index, seed) in material.fresh.iter().enumerate() {
             // Identical wording needs no model.
@@ -188,14 +217,7 @@ impl super::Engine {
                     Item::Said(_) => None,
                 })
                 .collect();
-            if let Some(vector) = vectors.get(index)
-                && self
-                    .embed
-                    .as_ref()
-                    .is_some_and(|e| e.dims() == vector.len())
-                && !vector.is_empty()
-                && vector.iter().all(|x| x.is_finite())
-            {
+            if let Some(vector) = vectors.get(index).filter(|v| !v.is_empty()) {
                 let same = same_claims(view.as_ref(), owner, vector).await?;
                 for seq in same.into_iter().filter(|seq| *seq != seed.seq) {
                     material.alike.push((seed.seq, seq));
@@ -244,35 +266,20 @@ impl super::Engine {
             return Ok(material);
         }
 
-        let vectors = if let Some(embed) = &self.embed {
-            let texts: Vec<_> = material
-                .fresh
-                .iter()
-                .map(|k| k.claim.text.clone())
-                .collect();
-            match embed.embed(&texts, Use::Asked, &Cancel::default()).await {
-                Ok(vectors) if vectors.len() == texts.len() => vectors,
-                Ok(_) | Err(_) => Vec::new(),
-            }
-        } else {
-            Vec::new()
-        };
+        let texts: Vec<_> = material
+            .fresh
+            .iter()
+            .map(|k| k.claim.text.clone())
+            .collect();
+        let (vectors, view) = self.compared(owner, &texts, Use::Asked).await?;
 
         let scope = Scope {
             replaced: true,
             ..Scope::default()
         };
         let mut paths = Vec::new();
-        let view = self.read_view(owner)?;
         for (index, seed) in material.fresh.iter().enumerate() {
-            if let Some(vector) = vectors.get(index)
-                && self
-                    .embed
-                    .as_ref()
-                    .is_some_and(|e| e.dims() == vector.len())
-                && !vector.is_empty()
-                && vector.iter().all(|x| x.is_finite())
-            {
+            if let Some(vector) = vectors.get(index).filter(|v| !v.is_empty()) {
                 paths.push(ranked(numbers, |n| view.by_meaning(owner, vector, scope, n)).await?);
             }
             paths.push(

@@ -1155,6 +1155,11 @@ limit of a PDF and the length limit of a recording are the provider's own and
 are not checked before sending. If one refuses a file for that reason, open the
 session in `chat` and use `/forget` on that message to go on.
 
+The `read` tool attaches such a file from the work folder in the same way. If the
+model cannot take it, or it would not fit, the model is told why and goes on.
+After a summary the model can attach a file again with `look_back`. Forgetting the
+message removes that copy too.
+
 Reads in the folder need no approval. `--allow write,shell` permits those tools to pass
 the caller's permission check. `--allow all` covers every tool. Both grants
 expire when this invocation ends. They cover new acts and one recovery

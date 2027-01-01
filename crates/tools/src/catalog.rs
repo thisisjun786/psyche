@@ -128,7 +128,7 @@ pub fn catalog_for(access: Access) -> Vec<Value> {
         ),
         tool(
             "read",
-            "Read UTF-8 text starting at line offset (one-based) for up to limit lines. To find something in a long document or log, say in about what you need, and only the matching lines may come back. Never use about on a file you will edit, because lines can be missing.",
+            "Read UTF-8 text starting at line offset (one-based) for up to limit lines. An image, PDF or recording comes back whole for you to look at or listen to, if you can take that kind. To find something in a long document or log, say in about what you need, and only the matching lines may come back. Never use about on a file you will edit, because lines can be missing.",
             json!({
                 "path": path,
                 "offset": {"type": "integer", "minimum": 1, "default": 1},

@@ -123,6 +123,13 @@ pub enum ActResult {
     Quoted {
         text: String,
         from: alloc::vec::Vec<SourceRef>,
+        /// Files of those lines. The store already has the originals.
+        files: alloc::vec::Vec<FileRef>,
+    },
+    /// Completed with files that no record names yet.
+    Attached {
+        text: String,
+        files: alloc::vec::Vec<Attachment>,
     },
     Failed(String),
     Interrupted,
@@ -140,7 +147,7 @@ pub enum Delivery {
     FollowUp,
 }
 
-/// A file that came with a message. The journal holds only this reference, and
+/// A file that came with a message or a tool result. The journal holds only this reference, and
 /// the session store keeps the original under its hash.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct FileRef {
@@ -150,6 +157,14 @@ pub struct FileRef {
     pub mime: String,
     /// The name a person knows it by. It is never used as a path.
     pub name: String,
+}
+
+/// A file on its way into a record, before the store has it.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct Attachment {
+    pub name: String,
+    pub mime: String,
+    pub bytes: alloc::sync::Arc<[u8]>,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]

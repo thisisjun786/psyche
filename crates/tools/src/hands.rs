@@ -8,7 +8,7 @@ use crate::{
     stencil::StencilSearch,
     tree,
 };
-use psys_outlets::{BoxFuture, Relevance};
+use psys_outlets::{BoxFuture, Relevance, media};
 use psys_record::{
     Begun,
     tools::{
@@ -165,6 +165,19 @@ impl Hands {
     }
 }
 
+/// The result of a `read` whose worker returned a file and no text.
+fn returned(path: &str, bytes: Vec<u8>) -> ActResult {
+    let size = bytes.len();
+    let Some(file) = media::attach(path, bytes) else {
+        return ActResult::Failed("Tool refused: the file changed while it was read".into());
+    };
+    let kind = media::Kind::of(&file.mime).map_or("file", media::Kind::label);
+    ActResult::Attached {
+        text: format!("[{} · {kind} · {size} bytes · attached]", file.name),
+        files: vec![file],
+    }
+}
+
 fn marker(id: &Identity) -> String {
     format!("{:032x}", u128::from_be_bytes(id.launch_id))
 }
@@ -251,6 +264,7 @@ impl Running for Handle {
                     }
                     Ok((
                         ActResult::Quoted { .. }
+                        | ActResult::Attached { .. }
                         | ActResult::Unknown
                         | ActResult::Interrupted
                         | ActResult::Blocked,
@@ -363,6 +377,10 @@ impl Tools for Hands {
                 output: (call.tool == "shell").then(|| process.live.clone()),
                 background: process.background,
             };
+            let path = match catalog::parse(&call.tool, &call.args) {
+                Ok(Action::Read { path, .. }) => Some(path),
+                _ => None,
+            };
             let cloud = cloud.filter(|_| call.tool == "web_search").cloned();
             std::thread::Builder::new()
                 .spawn(move || {
@@ -388,7 +406,10 @@ impl Tools for Hands {
                             text: process.partial(),
                         },
                         Ok(text) if process.failed() => ActResult::Failed(text),
-                        Ok(text) => ActResult::Completed(text),
+                        Ok(text) => match process.take_file() {
+                            Some(bytes) => returned(path.as_deref().unwrap_or_default(), bytes),
+                            None => ActResult::Completed(text),
+                        },
                         Err(_) => ActResult::Stopped {
                             gone: false,
                             text: process.partial(),

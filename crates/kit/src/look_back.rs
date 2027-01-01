@@ -6,20 +6,24 @@
 //! pages through one exactly. It reads this session alone. A result names the
 //! lines it repeats, and a withdrawal of any of them removes it as a whole.
 use crate::evidence;
-use psys_outlets::BoxFuture;
+use psys_outlets::{
+    BoxFuture,
+    media::{Absent, describe, placeholder},
+    replay,
+};
 use psys_record::{
     Begun, Entries, Sessions, SummaryTrace,
     tools::{Effect, Gone, Identity, Pending, Reopened, Tools},
 };
 use psys_types::{
-    ActResult, Block, Entry, How, Item, Json, Seen, SessionKey, SourceRef, Tool,
+    ActResult, Block, Entry, FileRef, How, Item, Json, Message, Seen, SessionKey, SourceRef, Tool,
     output::{LOOK_BACK as NAME, WITHDRAWN, kept},
 };
 use serde::Deserialize;
 use serde_json::json;
 use std::{
     borrow::Cow,
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     ops::Range,
     sync::Arc,
 };
@@ -55,7 +59,8 @@ pub fn tool() -> Tool {
         name: LOOK_BACK.into(),
         about: "Find and read the exact text of earlier parts of this conversation that a summary \
             replaced, and of tool results that were shortened. Give a query to search, or the seq \
-            of a match to read that message or result. Text that is still shown needs no call."
+            of a match to read that message or result, which attaches its files again. Text that \
+            is still shown needs no call."
             .into(),
         schema: Json(
             json!({"type":"object","additionalProperties":false,"properties":{
@@ -88,7 +93,8 @@ pub fn wrap(tools: Arc<dyn Tools>, sessions: Sessions, key: SessionKey) -> Arc<d
         let Ok(entries) = sessions.current(&key) else {
             return ActResult::Failed("The record of this session cannot be read now.".into());
         };
-        answer(entries, &key, asked).unwrap_or_else(ActResult::Failed)
+        let result = answer(entries, &key, asked).unwrap_or_else(ActResult::Failed);
+        attached(result, |file| sessions.holds(&key, file))
     })
 }
 
@@ -112,6 +118,22 @@ impl Tools for Nothing {
     fn check<'a>(&'a self, _: Gone<'a>) -> BoxFuture<'a, Effect> {
         Box::pin(async { Effect::Unknown })
     }
+}
+
+/// Name each file of a result. One whose original is gone stays out.
+fn attached(mut result: ActResult, holds: impl Fn(&FileRef) -> bool) -> ActResult {
+    if let ActResult::Quoted { text, files, .. } = &mut result {
+        files.retain(|file| {
+            let held = holds(file);
+            text.push_str(&if held {
+                format!("\n[file: {}]", describe(file))
+            } else {
+                format!("\n{}", placeholder(file, Absent::Missing))
+            });
+            held
+        });
+    }
+    result
 }
 
 fn answer(entries: Entries, key: &SessionKey, asked: Arguments) -> Result<ActResult, String> {
@@ -141,6 +163,8 @@ struct View<'a> {
     trace: SummaryTrace,
     origins: Vec<(u64, SessionKey)>,
     cut: u64,
+    /// Results before the cut that the request repeats all the same.
+    whole: HashSet<u64>,
     /// How the last cut shortened each result.
     views: HashMap<u64, Range<usize>>,
 }
@@ -153,6 +177,7 @@ struct Original<'a> {
     text: Cow<'a, str>,
     /// Whether the next request no longer shows all of it.
     hidden: bool,
+    files: &'a [FileRef],
 }
 
 impl<'a> View<'a> {
@@ -162,15 +187,20 @@ impl<'a> View<'a> {
             .iter()
             .rev()
             .find_map(|item| match &item.event {
-                Entry::Shortened(s) => Some((s.cut, s.views.iter().cloned().collect())),
+                Entry::Shortened(s) => Some((
+                    s.cut,
+                    s.views.iter().cloned().collect(),
+                    replay::kept(&entries.items, s),
+                )),
                 _ => None,
             });
-        let (cut, views) = last.unwrap_or_default();
+        let (cut, views, whole) = last.unwrap_or_default();
         Self {
             key,
             origins: std::mem::take(&mut entries.origins),
             trace: entries.summary_trace(),
             cut,
+            whole,
             views,
         }
     }
@@ -179,7 +209,7 @@ impl<'a> View<'a> {
         let mut calls = HashMap::new();
         let mut all = Vec::new();
         for (at, item) in self.trace.originals() {
-            let Some((tool, text)) = content(item, &mut calls) else {
+            let Some((tool, text, files)) = content(item, &mut calls) else {
                 continue;
             };
             let whole = match &item.event {
@@ -196,15 +226,36 @@ impl<'a> View<'a> {
                 tool,
                 text,
                 hidden: at <= self.cut || !whole,
+                files,
             });
         }
-        Record { view: self, all }
+        // An earlier result of this tool can hold a file as well.
+        let shown = self
+            .trace
+            .originals()
+            .filter(|(at, item)| *at > self.cut || self.whole.contains(&item.seq));
+        let attached = shown
+            .flat_map(|(_, item)| match &item.event {
+                Entry::Words(Message { files, .. })
+                | Entry::ToolResult { files, .. }
+                | Entry::LateTool { files, .. } => files.as_slice(),
+                _ => &[],
+            })
+            .map(|file| file.sha256.as_str())
+            .collect();
+        Record {
+            view: self,
+            all,
+            attached,
+        }
     }
 }
 
 struct Record<'a> {
     view: &'a View<'a>,
     all: Vec<Original<'a>>,
+    /// Hashes of the files that no summary took out of the request.
+    attached: HashSet<&'a str>,
 }
 
 impl Record<'_> {
@@ -235,9 +286,20 @@ impl Record<'_> {
         if range.end < size {
             head.push_str(&format!(" | next_offset: {}", range.end));
         }
+        let mut text = format!("{head}]\n{}", &item.text[range]);
+        // The first page brings the files, and one that is still there stays.
+        let mut files = Vec::new();
+        for file in item.files.iter().filter(|_| offset == 0) {
+            if self.attached.contains(file.sha256.as_str()) {
+                text.push_str(&format!("\n[{} · still attached]", describe(file)));
+            } else {
+                files.push(file.clone());
+            }
+        }
         Ok(ActResult::Quoted {
-            text: format!("{head}]\n{}", &item.text[range]),
+            text,
             from: self.sources(item),
+            files,
         })
     }
 
@@ -307,6 +369,7 @@ impl Record<'_> {
         ActResult::Quoted {
             text,
             from: from.into_iter().collect(),
+            files: vec![],
         }
     }
 }
@@ -568,10 +631,14 @@ impl Original<'_> {
 fn content<'a>(
     item: &'a Item,
     calls: &mut HashMap<&'a str, &'a str>,
-) -> Option<(&'a str, Cow<'a, str>)> {
+) -> Option<(&'a str, Cow<'a, str>, &'a [FileRef])> {
     let mut tool = "";
+    let mut files: &[FileRef] = &[];
     let text = match &item.event {
-        Entry::Words(words) => Cow::Borrowed(words.text.as_str()),
+        Entry::Words(words) => {
+            files = &words.files;
+            Cow::Borrowed(words.text.as_str())
+        }
         // The trace holds no other note. Check again where it leaves the record.
         Entry::Note(_, note) if note.seen == Seen::Everyone => note.text.as_str().into(),
         Entry::Answer { answer, .. } => {
@@ -593,7 +660,21 @@ fn content<'a>(
                 _ => parts.join("\n").into(),
             }
         }
-        Entry::ToolResult { id, text, from, .. } | Entry::LateTool { id, text, from, .. } => {
+        Entry::ToolResult {
+            id,
+            text,
+            from,
+            files: returned,
+            ..
+        }
+        | Entry::LateTool {
+            id,
+            text,
+            from,
+            files: returned,
+            ..
+        } => {
+            files = returned;
             tool = calls.remove(id.as_str()).unwrap_or("tool");
             if tool == LOOK_BACK || !from.is_empty() {
                 return None;
@@ -606,7 +687,8 @@ fn content<'a>(
         }
         _ => return None,
     };
-    (!text.is_empty() && text != WITHDRAWN).then_some((tool, text))
+    // A person can send a file without a word.
+    ((!text.is_empty() || !files.is_empty()) && text != WITHDRAWN).then_some((tool, text, files))
 }
 
 /// The lines whose withdrawal removes a copy of this item.

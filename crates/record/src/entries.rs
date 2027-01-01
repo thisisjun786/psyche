@@ -492,6 +492,7 @@ impl<S: Store> Session<S> {
                 view,
                 from,
                 gaps,
+                files,
             } if self.checked.deferred.contains(&id) => Entry::LateTool {
                 id,
                 text,
@@ -499,6 +500,7 @@ impl<S: Store> Session<S> {
                 view,
                 from,
                 gaps,
+                files,
             },
             other => other,
         };
@@ -532,6 +534,7 @@ impl<S: Store> Session<S> {
             view,
             from,
             gaps,
+            files,
         }
         | Entry::LateTool {
             id,
@@ -540,6 +543,7 @@ impl<S: Store> Session<S> {
             view,
             from,
             gaps,
+            files,
         } = &mut event
         {
             let call = [batch.as_slice(), self.items.as_slice()]
@@ -550,7 +554,7 @@ impl<S: Store> Session<S> {
             // No later sweep would find a slice of the text that is gone.
             if !from.is_empty() && (lost(from) || call.is_none_or(|(asked, _)| asked <= self.swept))
             {
-                crate::erase::drop_quote((text, view, gaps), from, |s| {
+                crate::erase::drop_quote((text, view, gaps, files), from, |s| {
                     self.checked.fallen.contains(s)
                 });
             }

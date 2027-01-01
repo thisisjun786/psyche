@@ -149,8 +149,11 @@ impl Drop for Tasks {
 
 fn outcome(result: ActResult) -> (Outcome, String) {
     match result {
-        // Only a tool that looks back quotes, and none of those runs here.
-        ActResult::Completed(text) | ActResult::Quoted { text, .. } => (Outcome::Done, text),
+        // Only a tool that looks back quotes and only one that reads returns
+        // files, and none of those runs here.
+        ActResult::Completed(text)
+        | ActResult::Quoted { text, .. }
+        | ActResult::Attached { text, .. } => (Outcome::Done, text),
         ActResult::Failed(text) => (Outcome::Failed, text),
         ActResult::Stopped { gone: true, text } => (Outcome::Cut, text),
         ActResult::Stopped { gone: false, text } => (Outcome::Unknown, text),

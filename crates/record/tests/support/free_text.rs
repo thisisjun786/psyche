@@ -55,6 +55,7 @@ fn events(format: Format, text: &str, grant: &ChildGrant) -> Vec<Entry> {
             view: 0..0,
             from: vec![],
             gaps: Vec::new(),
+            files: Vec::new(),
         },
         Entry::ChildStarted(ChildStarted {
             call_id: "c".into(),

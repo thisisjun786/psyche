@@ -10,6 +10,9 @@ use std::{ops::Range, sync::LazyLock};
 
 /// Hard limit for retained tool data, before masking.
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
+/// The worker of a `read` writes this to its error stream before the unchanged
+/// bytes of a picture, document, recording or film.
+pub const FILE: &str = "\n[psyche: a file follows]\n";
 
 /// Lines at both ends that every fold keeps. They hold the command's own words
 /// about what it does and how it ended.

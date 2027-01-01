@@ -1450,7 +1450,11 @@ async fn withdrawal_after_manual_shortening_rebuilds_from_surviving_history() {
     assert!(prompt.contains("reply 1"));
     assert!(!prompt.contains(r#""next""#));
     assert_eq!(common::input(&sent[2]), "reply 2");
-    assert!(std::str::from_utf8(&sent[2].bytes).unwrap().contains("next"));
+    assert!(
+        std::str::from_utf8(&sent[2].bytes)
+            .unwrap()
+            .contains("next")
+    );
 }
 
 #[tokio::test]

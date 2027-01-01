@@ -6,7 +6,8 @@ async fn withdrawal_uses_an_excerpt_only_if_the_summary_fails() {
     let sent = rebuild(|turn| match turn {
         2 => vec![Err(ModelError::Later { after_ms: None })],
         _ => reply(turn),
-    }).await;
+    })
+    .await;
     assert_eq!(sent.len(), 3);
     assert!(common::input(&sent[1]).contains("NRYHW"));
     let summary = common::input(&sent[2]);
@@ -20,7 +21,8 @@ async fn withdrawal_folds_smaller_pieces_after_a_length_refusal() {
     let sent = rebuild(|turn| match turn {
         2 => vec![Err(ModelError::TooLong)],
         _ => reply(turn),
-    }).await;
+    })
+    .await;
     assert_eq!(sent.len(), 5);
     let body = |index: usize| std::str::from_utf8(&sent[index].bytes).unwrap();
     assert!(body(2).contains("NRYHW"));

@@ -51,6 +51,12 @@ pub(super) struct Costs<'a> {
 }
 
 impl<'a> Costs<'a> {
+    pub(super) fn originals(items: &'a [Item]) -> Self {
+        let mut costs = Self::new(items);
+        costs.display = output::Display::new(None, None);
+        costs
+    }
+
     pub(super) fn new(items: &'a [Item]) -> Self {
         let words = items
             .iter()
@@ -73,7 +79,7 @@ impl<'a> Costs<'a> {
         }
     }
 
-    pub(super) fn item(&self, i: &'a Item) -> u64 {
+    pub(super) fn item(&self, i: &Item) -> u64 {
         match &i.event {
             Entry::Placed(id) => self.words.get(id).copied().unwrap_or_default(),
             Entry::Note(_, n) => tokens(&n.text) + 8,

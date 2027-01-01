@@ -2,6 +2,7 @@
 mod cost;
 mod early;
 mod quotes;
+mod rebuild;
 
 use self::cost::Costs;
 use super::{Commit, Error, driver::Driver, stream::Report};
@@ -185,27 +186,18 @@ impl Driver {
         self.check_storage().await?;
         self.sync_withdrawals(None).await?;
         let seat = self.storage(self.stop.token.clone());
-        history::prepare(
-            &mut self.session,
-            seat.as_ref().map(|seat| seat as &dyn Commit),
-            |part| std::future::ready(Ok(extract(&part))),
-        )
-        .await
-        .map_err(|e| match e {
-            history::Error::Source(_) => Error::Unavailable(crate::Module::Mnemosyne),
-            history::Error::Store(error) => Error::Store(error),
-            other => Error::Failure(format!("request preparation failed: {other:?}")),
-        })
-        .map_err(|error| match &seat {
-            Some(seat) => seat.cause(error),
-            None => error,
-        })
-        .map(|(format, mut request, reset)| {
-            // A file that this model gets only by name must not count as one.
-            let reads = self.app.model(self.session.key()).reads(&request.model);
-            psys_outlets::media::admit(&mut request.messages, reads);
-            (format, request, reset)
-        })
+        self.prepared_request(seat.as_ref().map(|seat| seat as &dyn Commit))
+            .await
+            .map_err(|error| match &seat {
+                Some(seat) => seat.cause(error),
+                None => error,
+            })
+            .map(|(format, mut request, reset)| {
+                // A file that this model gets only by name must not count as one.
+                let reads = self.app.model(self.session.key()).reads(&request.model);
+                psys_outlets::media::admit(&mut request.messages, reads);
+                (format, request, reset)
+            })
     }
 }
 

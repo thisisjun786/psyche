@@ -559,6 +559,44 @@ async fn failures_beside_the_conversation_never_reach_it_and_end_after_two() {
 }
 
 #[tokio::test]
+async fn deleting_words_rebuilds_the_cut_on_the_summary_route_once() {
+    let mut talk = open(meter(0, 99), 64, |parts| {
+        parts.early_summary = false;
+        parts.summary_model = Some(SummaryModel::new("rebuild".into(), parts.model.clone()));
+    })
+    .await;
+    let (gone, _) = talk.say(PLACE).await;
+    talk.say(CODE).await;
+    talk.live.shorten("Stale directions".into()).await.unwrap();
+    talk.live.forget(source(gone)).await.unwrap();
+    assert_eq!(talk.say("Which code?").await.1, "heron-41");
+    assert_eq!(talk.say("Where?").await.1, "Noted.");
+    assert_eq!(talk.summary_calls(), 1);
+    let items = talk.items().await;
+    assert_eq!(record(&items, &[]).summaries.calls, 1);
+    let progress = items
+        .iter()
+        .find_map(|i| match &i.event {
+            Entry::RebuildProgress { summary, .. } => Some(summary),
+            _ => None,
+        })
+        .unwrap();
+    assert!(progress.contains(CODE));
+    assert!(
+        items
+            .iter()
+            .any(|i| matches!(&i.event, Entry::Used(r) if r.beside() && r.model == "rebuild"))
+    );
+    let sent = talk.model.sent.lock().unwrap().clone();
+    for (_, prompt) in &sent[2..] {
+        assert!(!prompt.contains("quayside") && !prompt.contains("Stale directions"));
+        assert!(prompt.contains(CODE));
+    }
+    assert!(!sent[2].1.contains("Which code?"));
+    talk.live.close().await.unwrap();
+}
+
+#[tokio::test]
 async fn exact_words_chosen_by_the_host_stand_beside_a_summary_until_withdrawn() {
     for early in [true, false] {
         let mut talk = open(meter(0, 99), 64, |parts| {

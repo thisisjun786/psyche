@@ -59,7 +59,8 @@ Usage:
   psyche git pull review REPO NUMBER COMMIT --approve|--changes [--note TEXT]
   psyche git pull merge REPO NUMBER COMMIT
   psyche git require REPO [CHECK]...
-                                The checks that a merge needs
+                                The checks that a merge needs. The name approval
+                                asks for a review that approves the commit
 
   psyche git serve [--listen ADDRESS]
                                 Let git and other programs use them
@@ -83,9 +84,10 @@ are beside the large files of conversations, or in the store that
 PSYCHE_LARGE_FILES names. Git LFS works with serve and keeps its bytes there too.
 
 Nothing here needs GitHub or a network. A merge takes the exact COMMIT that pull
-show names. Its checks have to have passed, somebody has to have approved it, and
-a commit that came later blocks it until it is checked too. pull show also lists
-the tests it changed or removed, with what its text says about each.
+show names. Its checks have to have passed, and a commit that came later blocks it
+until it is checked too. Nobody has to approve it, unless require names approval.
+pull show also lists the tests it changed or removed, with what its text says about
+each.
 
 Add --json to get the whole answer. The repositories are in PSYCHE_HOME, or with
 the live data once PSYCHE_RECOVERY names it, and backups hold them too. They use

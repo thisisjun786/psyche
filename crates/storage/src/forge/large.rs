@@ -242,8 +242,8 @@ impl Forge {
         })
     }
 
-    /// Let go of what the history of `repo` no longer points to. Only a history
-    /// that was rewritten after a withdrawal leaves something out.
+    /// Let go of what the history of `repo` does not point to, such as what a push
+    /// held that never came through.
     pub(super) async fn settle(&self, db: &mut Client, repo: &str) -> Result<()> {
         let Some(large) = &self.large else {
             return Ok(());

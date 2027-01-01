@@ -166,6 +166,9 @@ pub(super) fn encode_receipt(x: &Receipt) -> Value {
     if let Some(wait) = x.retry_after_ms {
         line["retry_after_ms"] = json!(wait);
     }
+    if let Some(route) = &x.route {
+        line["route"] = json!(route);
+    }
     line
 }
 
@@ -215,6 +218,10 @@ pub(super) fn decode_receipt(v: &Value) -> Result<Receipt, StoreError> {
         retry_after_ms: match v.get("retry_after_ms") {
             None => None,
             Some(_) => field(v, "retry_after_ms")?,
+        },
+        route: match v.get("route") {
+            None => None,
+            Some(_) => field(v, "route")?,
         },
     })
 }
@@ -325,6 +332,7 @@ mod tests {
             cost_usd: None,
             http_status: None,
             retry_after_ms: None,
+            route: None,
         }
     }
 

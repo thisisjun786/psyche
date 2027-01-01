@@ -57,10 +57,19 @@ impl Endpoint {
         }
     }
 
+    /// What receipts and the journal call this connection.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Http(_) => crate::protocol::GATEWAY,
+            Self::Subscription(subscription) => subscription.provider.name(),
+            Self::Service(service) => service.name(),
+        }
+    }
+
     /// Opening sends nothing and starts no process.
     pub fn open(&self, affinity: &str) -> Result<Gateway, ModelError> {
         let clock = Arc::new(crate::live::Wall);
-        match self {
+        let gateway = match self {
             Self::Http(connection) => {
                 Gateway::open_connection(connection, affinity.into(), clock, |_| {})
             }
@@ -68,7 +77,8 @@ impl Endpoint {
                 Gateway::open_subscription(subscription, affinity.into(), clock, |_| {})
             }
             Self::Service(service) => service.open(affinity),
-        }
+        };
+        Ok(gateway?.named(self.name()))
     }
 
     /// The address and key. A subscription is configured with neither.
@@ -89,6 +99,8 @@ fn background_model(endpoint: Option<&Endpoint>) -> &'static str {
     }
 }
 
+const ONLY_LEVELS: &str = "This provider's official client takes only thinking levels. Use low or default instead of off or a token budget.";
+
 /// Known limits of a model on its connection. `None` is the shared address,
 /// which speaks `shared`. An official client adapts its own requests.
 fn check_model(
@@ -100,6 +112,14 @@ fn check_model(
     match endpoint {
         Some(Endpoint::Subscription(s)) if s.provider == Provider::ChatGpt => {
             psys_model::chatgpt::check_effort(model, effort)
+        }
+        // These clients have no switch to turn thinking off and take no budget,
+        // so they refuse both before anything is sent.
+        Some(Endpoint::Subscription(s))
+            if matches!(s.provider, Provider::Antigravity | Provider::Grok)
+                && (effort == "none" || object.is_some()) =>
+        {
+            Err(ONLY_LEVELS)
         }
         Some(Endpoint::Subscription(_)) => Ok(()),
         endpoint if endpoint.map_or(shared, Endpoint::protocol) == Protocol::Messages => {
@@ -192,13 +212,12 @@ impl Plan {
             Some(Endpoint::Subscription(s)) => match s.provider {
                 Provider::Claude => effort != "minimal",
                 Provider::Codex => psys_model::chatgpt::check_effort(model, effort).is_ok(),
-                Provider::Grok => effort != "none" && thinking.is_none(),
                 Provider::Antigravity => {
                     let highest = model.starts_with("gemini-") && model != "gemini-4-carbon";
                     let known = matches!(effort, "" | "low" | "medium" | "high");
-                    thinking.is_none() && (known || (effort == "xhigh" && highest))
+                    known || (effort == "xhigh" && highest)
                 }
-                Provider::ChatGpt | Provider::GrokDirect => true,
+                Provider::ChatGpt | Provider::Grok | Provider::GrokDirect => true,
             },
             Some(Endpoint::Service(Service::Coral(_))) => thinking.is_none(),
             _ => true,
@@ -551,7 +570,10 @@ impl Calls {
         };
         fits("chat", &chat, max_output)?;
 
-        let resolve = |name: &str, entry: &Entry, usual: &Entry, built: (Thinking, u32)| {
+        let resolve = |name: &str,
+                       entry: &Entry,
+                       (usual, standing_in): (&Entry, bool),
+                       built: (Thinking, u32)| {
             let ((default, limit), protocol, shared) = (built, shared, usual);
             let endpoint = entry
                 .endpoint
@@ -571,14 +593,15 @@ impl Calls {
                 .or(shared.model.as_ref())
                 .cloned()
                 .unwrap_or_default();
-            let (mut effort, object) = thinking.settings();
+            let (mut effort, mut object) = thinking.settings();
             let settings = (effort.as_str(), object.as_ref());
             if let Err(why) = check_model(endpoint.as_ref(), protocol, &model, settings) {
-                if chosen.is_some() {
+                // The owner chose the setting for the service in front of a
+                // spare. Only that choice may stop the session.
+                if chosen.is_some() && !standing_in {
                     return Err(refuse(name, why.into()));
                 }
-                // Only a built-in default may change.
-                effort = "low".into();
+                (effort, object) = ("low".into(), None);
             }
             // The service holds a request back until it has room.
             let queues =
@@ -606,9 +629,9 @@ impl Calls {
             ..spare.clone()
         });
         let resolve = |name: &str, entry: &Entry, built: (Thinking, u32)| {
-            let mut route = resolve(name, entry, &self.background, built.clone())?;
+            let mut route = resolve(name, entry, (&self.background, false), built.clone())?;
             if let Some(spare) = spare.as_ref().filter(|_| entry.endpoint.is_none()) {
-                route.spare = Some(Box::new(resolve(name, entry, spare, built)?));
+                route.spare = Some(Box::new(resolve(name, entry, (spare, true), built)?));
             }
             Ok::<_, String>(route)
         };

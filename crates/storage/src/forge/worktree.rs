@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{
-    Forge, Locked, Scratch, View, clone, diff, git,
+    Forge, ForgeError, Scratch, View, clone, diff, git,
     history::oid,
     large::{Large, Staged},
     name, path,
@@ -17,13 +17,11 @@ use tokio::io::AsyncWriteExt as _;
 use tokio_postgres::Client;
 use uuid::Uuid;
 
-/// A private checkout, with its own index and object database. Reopen it after
-/// a withdrawal. An older checkout must never push the old ancestry back.
+/// A private checkout, with its own index and object database.
 pub struct Worktree {
     forge: Forge,
     repo: String,
     branch: String,
-    blocked: crate::recovery::ledger::Blocked,
     tmp: Scratch,
 }
 
@@ -39,9 +37,8 @@ impl Forge {
         name(branch)?;
         let start = from.unwrap_or(branch);
         name(start)?;
-        let mut guard = self.guard(db).await?;
         let tmp = Scratch::new(&self.root)?;
-        let View { dir, .. } = self.view(db, repo, &guard, &tmp).await?;
+        let View { dir, .. } = self.view(db, repo).await?;
         let work = tmp.0.join("work");
         clone(&dir, &work, start)?;
         if from.is_some() {
@@ -51,7 +48,6 @@ impl Forge {
             forge: self.clone(),
             repo: repo.to_owned(),
             branch: branch.to_owned(),
-            blocked: std::mem::take(&mut guard.blocked),
             tmp,
         })
     }
@@ -82,26 +78,13 @@ impl Worktree {
         large.is_some_and(|large| size > large.threshold.bytes())
     }
 
-    fn check(&self, guard: &Locked) -> Result<()> {
-        if guard.blocked != self.blocked {
-            return Err(Error::Ledger);
-        }
-        Ok(())
-    }
-
-    fn lock(&self) -> Result<Locked> {
-        let guard = self.forge.log()?.lock()?;
-        self.check(&guard)?;
-        Ok(guard)
-    }
-
     /// Write independent content. Use write_from for anything derived from a seat.
     pub fn write(&self, file_name: &str, bytes: &[u8]) -> Result<()> {
-        let guard = self.lock()?;
-        self.save(file_name, bytes, &guard)
+        self.save(file_name, bytes)
     }
 
-    /// Attach the source and all its ancestors before making the bytes available.
+    /// Write what was made from a source, which must still be there. The file is
+    /// one of its own from then on, and only a deletion removes it.
     pub async fn write_from(
         &self,
         db: &Client,
@@ -110,8 +93,6 @@ impl Worktree {
         seat: &str,
         source: &str,
     ) -> Result<()> {
-        let mut guard = self.forge.guard(db).await?;
-        self.check(&guard)?;
         file(file_name)?;
         let roots = db
             .query(include_str!("ancestors.sql"), &[&seat, &source])
@@ -119,24 +100,13 @@ impl Worktree {
         if roots.is_empty() || roots.iter().any(|r| !r.get::<_, bool>(1)) {
             return Err(Error::Ledger);
         }
-        for row in roots {
-            guard.bind(seat, row.try_get(0)?, bytes)?;
-            if self.large(bytes.len() as u64) {
-                // The history holds only this, and it goes the same way.
-                let pointer = Pointer::own(&crate::recovery::digest(bytes), bytes.len() as u64);
-                guard.bind(seat, row.try_get(0)?, pointer.text().as_bytes())?;
-            }
-        }
-        self.save(file_name, bytes, &guard)
+        self.save(file_name, bytes)
     }
 
-    fn save(&self, file_name: &str, bytes: &[u8], guard: &Locked) -> Result<()> {
+    fn save(&self, file_name: &str, bytes: &[u8]) -> Result<()> {
         file(file_name)?;
-        if guard.blocked.contains(bytes) {
-            return Err(Error::Ledger);
-        }
         if self.large(bytes.len() as u64) {
-            return self.point(file_name, bytes, guard);
+            return self.point(file_name, bytes);
         }
         self.place(file_name, bytes)
     }
@@ -152,48 +122,32 @@ impl Worktree {
     /// memory.
     pub fn write_file(&self, file_name: &str, source: &Path) -> Result<()> {
         let source = fs::File::open(source)?;
-        let guard = self.lock()?;
         file(file_name)?;
         if !self.large(source.metadata()?.len()) {
             let mut bytes = Vec::new();
             (&source).read_to_end(&mut bytes)?;
-            return self.save(file_name, &bytes, &guard);
+            return self.save(file_name, &bytes);
         }
-        self.point(file_name, source, &guard)
+        self.point(file_name, source)
     }
 
-    /// Keep the bytes beside the worktree and put a pointer in their place. Both
-    /// the whole content and its pointer can have been withdrawn.
-    fn point(&self, file_name: &str, bytes: impl Read, guard: &Locked) -> Result<()> {
+    /// Keep the bytes beside the worktree and put a pointer in their place.
+    fn point(&self, file_name: &str, bytes: impl Read) -> Result<()> {
         let staged = self.staged();
         let (pointer, _) = staged.add(bytes)?;
-        let (sha256, size) = pointer.stored().ok_or_else(super::invalid)?;
-        let kept = staged.0.join(sha256.to_string());
-        let mut start = Vec::new();
-        fs::File::open(&kept)?.take(64).read_to_end(&mut start)?;
-        let text = pointer.text();
-        if guard.blocked.is(&start, size, sha256) || guard.blocked.contains(text.as_bytes()) {
-            fs::remove_file(kept)?;
-            return Err(Error::Ledger);
-        }
-        self.place(file_name, text.as_bytes())
+        self.place(file_name, pointer.text().as_bytes())
     }
 
     /// The content of a file, also of one that Git only points to.
     pub async fn read(&self, file_name: &str) -> Result<Vec<u8>> {
         file(file_name)?;
-        let bytes = {
-            let _guard = self.lock()?;
-            fs::read(self.work().join(file_name))?
-        };
+        let bytes = fs::read(self.work().join(file_name))?;
         self.follow(bytes).await
     }
 
     /// As [`Self::read`], into a file and piece by piece.
     pub async fn read_into(&self, file_name: &str, out: &mut tokio::fs::File) -> Result<()> {
         file(file_name)?;
-        // A long copy must not keep a withdrawal waiting for the ledger.
-        drop(self.lock()?);
         let source = self.work().join(file_name);
         if fs::metadata(&source)?.len() <= super::pointer::LONGEST
             && let Some((large, pointer)) = self.pointer(&fs::read(&source)?)
@@ -208,14 +162,8 @@ impl Worktree {
     pub async fn show(&self, commit: &str, file_name: &str) -> Result<Vec<u8>> {
         file(file_name)?;
         oid(commit.as_bytes())?;
-        let bytes = {
-            let _guard = self.lock()?;
-            git(
-                &self.work(),
-                &["show", &format!("{commit}:{file_name}")],
-                b"",
-            )?
-        };
+        let object = format!("{commit}:{file_name}");
+        let bytes = git(&self.work(), &["show", &object], b"")?;
         self.follow(bytes).await
     }
 
@@ -253,29 +201,21 @@ impl Worktree {
     }
 
     pub fn diff(&self, base: &str, head: &str) -> Result<String> {
-        let _guard = self.lock()?;
         diff(&self.work(), base, head)
     }
 
-    fn tip(&self) -> Result<String> {
+    pub fn head(&self) -> Result<String> {
         Ok(oid(&git(&self.work(), &["rev-parse", "HEAD"], b"")?)?.to_owned())
     }
 
-    pub fn head(&self) -> Result<String> {
-        let _guard = self.lock()?;
-        self.tip()
-    }
-
     pub fn commit(&mut self) -> Result<String> {
-        let _guard = self.lock()?;
         git(&self.work(), &["add", "--all"], b"")?;
         git(&self.work(), &["commit", "-m", "Save changes"], b"")?;
-        self.tip()
+        self.head()
     }
 
     pub fn revert(&mut self, commit: &str) -> Result<()> {
         oid(commit.as_bytes())?;
-        let _guard = self.lock()?;
         // Only restore entire known blobs. A three-way merge could create an
         // untracked derivative or leave conflict markers for the next commit.
         let work = self.work();
@@ -310,15 +250,8 @@ impl Worktree {
 
     /// Push to a private successor. PostgreSQL publishes the whole generation
     /// in one row change. A snapshot already reading the old row retains its Git history.
-    pub async fn push(&self, db: &mut Client) -> std::result::Result<(), super::ForgeError> {
-        let guard = self.forge.guard(db).await?;
-        self.check(&guard)?;
-        let tmp = Scratch::new(&self.forge.root)?;
-        let View {
-            id: old,
-            dir,
-            rewritten,
-        } = self.forge.view(db, &self.repo, &guard, &tmp).await?;
+    pub async fn push(&self, db: &mut Client) -> std::result::Result<(), ForgeError> {
+        let View { id: old, dir } = self.forge.view(db, &self.repo).await?;
         let next = Uuid::new_v4();
         let dest = std::path::absolute(self.forge.root.join(next.to_string()))?;
         git(
@@ -343,10 +276,14 @@ impl Worktree {
             large.bring(&self.repo, &dest, find).await?;
         }
         let tx = db.transaction().await?;
-        let lock = "SELECT FROM psyche_forge.repositories WHERE name=$1 FOR UPDATE";
-        tx.execute(lock, &[&self.repo]).await?;
+        let lock = "SELECT generation FROM psyche_forge.repositories WHERE name=$1 FOR UPDATE";
+        let now: Uuid = tx.query_one(lock, &[&self.repo]).await?.try_get(0)?;
+        if now != old {
+            let why = format!("{} changed meanwhile; push again", self.repo);
+            return Err(ForgeError::Conflict(why));
+        }
         self.forge.hold(&self.repo, &dest).await?;
-        publish(&tx, old, next, &dest, rewritten).await?;
+        publish(&tx, old, next, &dest).await?;
         #[cfg(unix)]
         self.forge.note(&tx, &self.repo, old).await?;
         tx.commit().await?;

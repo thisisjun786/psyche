@@ -2,8 +2,8 @@
 //! What the agent asks its judge: which memories fit and whether to speak first.
 use super::*;
 use psys_cognition::mind::recall::TypedJudge;
-use psys_kit::judgments::Route;
 pub(crate) use psys_kit::judgments::{CONFIDENCE, Judge};
+use psys_kit::judgments::{Route, Witness};
 use psys_model::judgment::{FailoverJudge, JudgmentGateway};
 
 const OUTAGE: &str = "The judgment server (PSYCHE_JUDGMENT_URL) failed three times in a row. \
@@ -16,6 +16,7 @@ pub(super) fn route(
     tiers: &tiers::Tiers,
     observer: Option<Arc<dyn JudgmentObserver>>,
     seat: Arc<dyn Commit>,
+    witness: Option<Arc<Witness>>,
 ) -> Route {
     Route::new(
         Arc::new(gateway),
@@ -25,6 +26,7 @@ pub(super) fn route(
         seat,
         (OUTAGE, crate::report()),
     )
+    .witnessed(witness)
 }
 
 pub(super) fn attach(route: &Arc<Route>, engine: Mind) -> Mind {
@@ -60,6 +62,7 @@ pub(super) fn judge(
     (tiers, opening): (&tiers::Tiers, &Opening),
     seat: Arc<dyn Commit>,
     owner: psys_types::Owner,
+    witness: Option<Arc<Witness>>,
 ) -> (Judge, Option<Arc<FailoverJudge>>) {
     if let Some(route) = dedicated {
         return (Judge::Dedicated(route), None);
@@ -74,6 +77,7 @@ pub(super) fn judge(
         },
         seat,
         owner,
+        witness,
     };
     (judge, pass)
 }

@@ -1,0 +1,8 @@
+{
+  "ref": "mnemosyne/learning-corpus #686",
+  "kind": "Collection, export and recovery tests",
+  "date": "2027-01-01",
+  "finding": "The real binary answered the same with the table locked, with a newer schema and with collection off, and sent the same number of requests. Nine PostgreSQL tests cover repeated steps, a write-only login, two exports with different criteria, a deleted original, replays, deletion by owner and an upgrade that holds writers back. Backup and restore brought the references back.",
+  "takeaway": "Read existing records by position, so a restart loses nothing. Only judgments pass through a queue.",
+  "limit": "Model replies were scripted. Psyche Core uses the owner's login, so what keeps an agent out there is that no code path reads the schema. Embedding and reranking calls of search and judgments of the T3 bridge are not collected yet."
+}

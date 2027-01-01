@@ -17,6 +17,10 @@ use std::num::NonZeroUsize;
 /// model filled into a requested schema are acceptable after validation.
 pub trait JudgmentProvider: Send + Sync {
     fn model_path(&self) -> &str;
+    /// The host's name for the connection behind `model_path`.
+    fn route(&self) -> &str {
+        self.model_path()
+    }
     fn batch_cap(&self) -> NonZeroUsize;
     fn supports_box(&self) -> bool {
         false

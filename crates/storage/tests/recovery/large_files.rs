@@ -418,32 +418,26 @@ async fn history_keeps_three_lines_for_a_large_file_and_every_read_gives_its_byt
 }
 
 #[tokio::test]
-async fn a_withdrawn_large_file_cannot_come_back_by_any_way_of_writing() {
+async fn a_large_file_outlives_the_source_it_was_made_from() {
     databases(|mut db, target, dir| async move {
         let repo = repo(&mut db, &target, &dir).await;
-        let work = main(&repo, &db).await;
+        let mut work = main(&repo, &db).await;
         let film = &repo.film;
         work.write_from(&db, "film", film, "one", "message")
             .await
             .unwrap();
+        work.commit().unwrap();
+        work.push(&mut db).await.unwrap();
         let log = &repo.log;
         log.withdraw(&log.id().to_string(), "one", "message")
             .unwrap();
-        let work = main(&repo, &db).await;
-        let text = format!(
-            "large-file 1\nsha256 {}\nsize {}\n",
-            repo.sha256,
-            film.len()
-        );
-        assert!(work.write("film", film).is_err());
-        assert!(work.write("film", text.as_bytes()).is_err());
-        let outside = dir.0.join("outside");
-        fs::write(&outside, film).unwrap();
-        assert!(work.write_file("film", &outside).is_err());
-        let mut other = film.clone();
-        other[0] ^= 1;
-        fs::write(&outside, other).unwrap();
-        work.write_file("film", &outside).unwrap();
+        let mut work = main(&repo, &db).await;
+        assert_eq!(&work.read("film").await.unwrap(), film);
+        work.write("copy", film).unwrap();
+        work.commit().unwrap();
+        work.push(&mut db).await.unwrap();
+        let copy = repo.forge.read(&mut db, "design", "copy", None).await;
+        assert_eq!(&copy.unwrap().bytes, film);
     })
     .await;
 }

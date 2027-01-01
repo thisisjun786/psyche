@@ -9,6 +9,8 @@ together, so engines pass results through the ledger or a typed contract.
 - A file that belongs to an engine may name only the schema of that engine.
 - The ledger's own migrations may name none, because they outlive every view.
 - In shared code, no single SQL text may name two.
+- Only the collection for training and its recovery may name `psyche_corpus`, so
+  nothing that runs an agent reads what was collected.
 - `PROJECTIONS` in crates/storage/src/schema.rs and SCHEMAS below have to agree.
 
 The scan is lexical: string literals of Rust files and whole SQL files, without
@@ -50,6 +52,15 @@ OWNERS: tuple[tuple[str, str | None], ...] = (
     ("crates/world/", "clotho"),
     ("apps/psyche-core/src/clotho", "clotho"),
 )
+# What is collected for training. Whoever runs an agent reaches it through a port.
+# `PSYCHE_CORPUS` alone is the setting, and with a dot after it SQL again.
+CORPUS = re.compile(r'\bpsyche_corpus\b|\b(?i:psyche_corpus)"?\s*\.')
+CORPUS_HOMES = (
+    "crates/corpus-pg/",
+    "crates/storage/migrations/corpus/",
+    "crates/storage/src/schema.rs",
+    "crates/storage/src/recovery/",
+)
 REGISTRY = "crates/storage/src/schema.rs"
 NAME = re.compile(r"\b(?:" + "|".join(SCHEMAS) + r")\b", re.IGNORECASE)
 REGISTERED = re.compile(r'engine:\s*"(\w+)",\s*schema:\s*"(\w+)"')
@@ -57,9 +68,12 @@ REGISTERED = re.compile(r'engine:\s*"(\w+)",\s*schema:\s*"(\w+)"')
 SQL_COMMENT = re.compile(r"('(?:[^']|'')*'|\"(?:[^\"]|\"\")*\")|--[^\n]*|/\*.*?\*/", re.DOTALL)
 
 
+def uncommented(text: str) -> str:
+    return SQL_COMMENT.sub(lambda match: match[1] or " ", text)
+
+
 def named(text: str) -> set[str]:
-    code = SQL_COMMENT.sub(lambda match: match[1] or " ", text)
-    return {name.lower() for name in NAME.findall(code)}
+    return {name.lower() for name in NAME.findall(uncommented(text))}
 
 
 def texts(path: Path) -> list[str]:
@@ -87,6 +101,8 @@ def problems(repo: Path) -> list[str]:
         rel = path.relative_to(repo).as_posix()
         owned = next((owner for prefix, owner in OWNERS if rel.startswith(prefix)), "shared")
         for text in texts(path):
+            if not rel.startswith(CORPUS_HOMES) and CORPUS.search(uncommented(text)):
+                found.append(f"{rel}: psyche_corpus is for training and no agent reads it")
             names = named(text)
             if owned == "shared":
                 if len({SCHEMAS[name] for name in names}) > 1:

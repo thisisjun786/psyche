@@ -434,6 +434,7 @@ impl From<Usage> for UsageData {
 impl From<UsageData> for Usage {
     fn from(usage: UsageData) -> Self {
         Self {
+            route: None,
             input: usage.input,
             cache_read: usage.cache_read,
             cache_write: usage.cache_write,

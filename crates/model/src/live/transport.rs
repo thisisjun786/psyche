@@ -177,6 +177,26 @@ pub struct Gateway {
     pub(super) carrier: Carrier,
     pub(crate) format: Format,
     pub(crate) affinity: String,
+    /// The host's name for this connection, written beside every count.
+    route: Option<Arc<str>>,
+}
+
+/// Writes the name of the connection on the counts of an answer.
+struct Named<'a> {
+    answer: Box<dyn Answering + 'a>,
+    route: Arc<str>,
+}
+
+impl Answering for Named<'_> {
+    fn next(&mut self) -> BoxFuture<'_, Option<Result<Piece, ModelError>>> {
+        Box::pin(async {
+            let mut piece = self.answer.next().await;
+            if let Some(Ok(Piece::Usage(usage))) = &mut piece {
+                usage.route = Some(self.route.to_string());
+            }
+            piece
+        })
+    }
 }
 
 impl Model for Gateway {
@@ -252,7 +272,13 @@ impl Model for Gateway {
         wire: &'a Wire,
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
-        Box::pin(self.start(wire, cancel))
+        Box::pin(async move {
+            let answer = self.start(wire, cancel).await?;
+            Ok(match self.route.clone() {
+                Some(route) => Box::new(Named { answer, route }) as Box<dyn Answering>,
+                None => answer,
+            })
+        })
     }
 }
 
@@ -308,6 +334,7 @@ impl Gateway {
             verified: None,
             trial: false,
             previous: None,
+            route: None,
             carrier,
             format: settings.provider.protocol().format(),
             affinity,
@@ -330,6 +357,7 @@ impl Gateway {
             verified: None,
             trial: false,
             previous: None,
+            route: None,
             carrier: Carrier::Direct(Arc::new(lane)),
             format: Format::Responses,
             affinity: "same".into(),
@@ -339,6 +367,13 @@ impl Gateway {
                 emit: Arc::new(emit),
             },
         }
+    }
+
+    /// Name this connection in every receipt. The host chooses the name.
+    #[must_use]
+    pub fn named(mut self, route: &str) -> Self {
+        self.route = Some(route.into());
+        self
     }
 
     /// Pin the route supplied by the core. Rebinding an engine's journal
@@ -357,7 +392,13 @@ impl Gateway {
     /// Bind the caller's journal sink to this attempt while sharing the same HTTP pool.
     pub fn with_observer(&self, emit: impl Fn(Measurement) + Send + Sync + 'static) -> Self {
         let mut route = self.clone();
-        route.recorder.emit = Arc::new(emit);
+        route.recorder.emit = match self.route.clone() {
+            Some(name) => Arc::new(move |mut measurement: Measurement| {
+                measurement.usage.route = Some(name.to_string());
+                emit(measurement);
+            }),
+            None => Arc::new(emit),
+        };
         route
     }
     /// Open a connection chosen by the host. No environment setting applies.
@@ -464,6 +505,7 @@ impl Gateway {
             verified: None,
             trial: false,
             previous: None,
+            route: None,
             carrier,
             format,
             affinity,
@@ -587,6 +629,7 @@ impl Gateway {
             verified: None,
             trial: false,
             previous: None,
+            route: None,
             carrier: Carrier::Http(Http {
                 client,
                 url,

@@ -207,7 +207,7 @@ pub fn memory_engine(
         .with_thought(Arc::new(psys_cognition::mind::period::Duplicate))
 }
 
-fn switch_or(name: &str, default: bool) -> Result<bool, Failure> {
+pub(crate) fn switch_or(name: &str, default: bool) -> Result<bool, Failure> {
     Ok(switch_set(name)?.unwrap_or(default))
 }
 
@@ -987,6 +987,7 @@ impl Backend for App {
             policy,
             index: durable,
             views,
+            corpus,
             db,
         } = rt
             .block_on(crate::seat::select_for_chat(
@@ -1281,6 +1282,10 @@ impl Backend for App {
         let affinity = base16ct::lower::encode_string(&affinity);
         let windows = windows.through(routes.chat.as_ref());
         let tiers = Arc::new(tiers::Tiers::open(dir, &key, routes, &affinity)?);
+        let collection = corpus.map(crate::corpus::Collection::new);
+        let witness = collection
+            .as_ref()
+            .map(|all| all.witness(&key, &items, &db));
         let judgments = dedicated.map(|gateway| {
             Arc::new(judgments::route(
                 gateway,
@@ -1288,6 +1293,7 @@ impl Backend for App {
                 &tiers,
                 self.judgments.clone(),
                 seat.clone(),
+                witness.clone(),
             ))
         });
         let parent = key.clone();
@@ -1331,6 +1337,7 @@ impl Backend for App {
             (&tiers, &opening),
             seat.clone(),
             key.owner.clone(),
+            witness,
         );
         let judges: Arc<dyn psys_behavior::host::Judges> =
             Arc::new(crate::pieria::host::Bench(judge.clone()));
@@ -2022,6 +2029,10 @@ impl Backend for App {
             })
         });
         let minds = mind.is_some();
+        let mut streams = crate::corpus::Streams::new();
+        for engine in [psys_corpus::seat::MEMORY, psys_corpus::seat::COMPLETION] {
+            streams.insert(crate::corpus::stream(engine, &key.owner));
+        }
         if let Some((engine, models)) = mind {
             let engine = models.stopping(engine, background.cancel.clone());
             let learned = originals.clone().filter(|_| learning).map(|originals| {
@@ -2105,6 +2116,10 @@ impl Backend for App {
         }
         for space in kernel.running() {
             let owner = space.owner().clone();
+            streams.insert(crate::corpus::stream(
+                psys_outlets::run::Worker::name(&space),
+                &owner,
+            ));
             background.start(&rt, tiers.world(), seat.clone(), owner, space);
         }
         if let Some(room) = behaving.as_ref().and_then(|own| own.engine.room.clone())
@@ -2140,6 +2155,26 @@ impl Backend for App {
             let cancel = background.cancel.clone();
             let keep = views.clone().keep(seat.clone(), owners, wakes, cancel);
             background.beside(rt.spawn(keep));
+        }
+        if let Some(collection) = collection {
+            let project = psys_kit::project::id(&work_folder);
+            let behaves = product.behaves();
+            let room = psys_types::Owner::new(key.owner.product(), key.owner.person(), "room");
+            let owners = crate::views::owners(&key.owner, behaves.agent(), Some(&project), &[]);
+            let owners = owners.iter().chain(&room).chain([&key.owner]);
+            let engine = psys_outlets::stream::LACHESIS;
+            streams.extend(owners.map(|owner| crate::corpus::stream(engine, owner)));
+            let source = crate::corpus::Source {
+                sessions: db.clone(),
+                current: key.clone(),
+                ledger: seat.clone(),
+                receipts: Arc::new(psys_runtime::drive::receipts::FileReceipts::at(dir)),
+                dir: dir.into(),
+                streams,
+                signals: product.feedback().signals,
+            };
+            let (wakes, cancel) = (background.wake.subscribe(), background.cancel.clone());
+            background.beside(rt.spawn(collection.keep(source, wakes, cancel)));
         }
         // A resumed run can be waiting for a worker to confirm recovery.
         if !active && let Some(note) = update.take() {

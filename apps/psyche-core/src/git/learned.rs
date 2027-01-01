@@ -85,12 +85,11 @@ impl Library {
         let server = self.server().await.map_err(|_| opened())?;
         let mut db = server.service.connect().await?;
         let forge = &server.service.forge;
-        // By its number, as a withdrawal can have rewritten the commit since.
         let version = forge.version_of(&db, &edition.source).await?;
         let (repo, path) = (&version.repository, &version.path);
         let found = forge.read(&mut db, repo, path, Some(&version.commit)).await;
         let found = match found {
-            // A name that is no UTF-8 is not found again, nor is what was withdrawn.
+            // A name that is no UTF-8 is not found again.
             Err(ForgeError::Missing(_)) => return Ok(None),
             found => found?,
         };

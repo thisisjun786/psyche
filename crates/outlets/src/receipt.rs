@@ -60,6 +60,7 @@ impl LaneReceipt {
     #[must_use]
     pub fn usage(&self) -> Usage {
         Usage {
+            route: None,
             input: self.input_tokens,
             cache_read: self.cache_read,
             cache_write: self.cache_write,

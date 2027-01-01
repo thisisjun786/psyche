@@ -300,6 +300,57 @@ pub fn html(markdown: &str) -> String {
     out
 }
 
+/// The words of an answer as someone would read them out, and whether nothing
+/// that matters is missing. Code, tables and addresses are for the eyes.
+pub fn spoken(markdown: &str) -> (String, bool) {
+    let options =
+        Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
+    let (mut out, mut whole) = (String::new(), true);
+    let mut lists: Vec<Option<u64>> = Vec::new();
+    // Inside a code block or a table.
+    let mut silent = false;
+    for event in Parser::new_ext(markdown, options) {
+        match event {
+            Event::Start(Tag::CodeBlock(_) | Tag::Table(_)) => (silent, whole) = (true, false),
+            Event::End(TagEnd::CodeBlock | TagEnd::Table) => silent = false,
+            _ if silent => {}
+            Event::Text(text) | Event::Code(text) => {
+                for word in text.split_inclusive(char::is_whitespace) {
+                    match ["https://", "http://"].iter().find_map(|at| word.find(at)) {
+                        Some(at) => {
+                            out.push_str(&word[..at]);
+                            whole = false;
+                        }
+                        None => out.push_str(word),
+                    }
+                }
+            }
+            Event::SoftBreak | Event::HardBreak => out.push('\n'),
+            Event::Start(Tag::Link { .. } | Tag::Image { .. })
+            | Event::TaskListMarker(_)
+            | Event::Html(_)
+            | Event::InlineHtml(_) => whole = false,
+            Event::Start(Tag::List(first)) => {
+                breaks(&mut out, 1);
+                lists.push(first);
+            }
+            Event::End(TagEnd::List(_)) => drop(lists.pop()),
+            Event::Start(Tag::Item) => {
+                breaks(&mut out, 1);
+                if let Some(Some(number)) = lists.last_mut() {
+                    let _ = write!(out, "{number}. ");
+                    *number += 1;
+                }
+            }
+            Event::End(TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::Item) => {
+                breaks(&mut out, 1);
+            }
+            _ => {}
+        }
+    }
+    (out.trim().to_owned(), whole)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -389,6 +440,21 @@ mod tests {
         );
         assert_eq!(html("|a|b|\n|-|-|\n|1|2|"), "a | b\n1 | 2");
         assert_eq!(html("<script>"), "&lt;script&gt;");
+    }
+
+    #[test]
+    fn speech_leaves_out_what_is_for_the_eyes_and_says_so() {
+        let plain = "# 자두\n\n**세 병** 남았습니다. `plums` 파일을 보세요.\n\n1. 하나\n2. 둘";
+        let words = "자두\n세 병 남았습니다. plums 파일을 보세요.\n1. 하나\n2. 둘";
+        assert_eq!(spoken(plain), (words.into(), true));
+        for (markdown, words) in [
+            ("Run this:\n\n```sh\nls\n```\n\nDone.", "Run this:\nDone."),
+            ("|a|b|\n|-|-|\n|1|2|", ""),
+            ("See [the plan](https://a.example).", "See the plan."),
+            ("See https://a.example/?q=1 now", "See now"),
+        ] {
+            assert_eq!(spoken(markdown), (words.into(), false), "{markdown}");
+        }
     }
 
     #[test]

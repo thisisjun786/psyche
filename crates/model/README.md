@@ -492,7 +492,11 @@ approval.
   transcript there after success, failure, timeout and cancellation. If the
   process ends first or every deletion fails, Soniox deletes them after 30 days.
 
-These calls have no `LaneReceipt` and no budget yet, and no core uses them yet.
+`open` also looks up another address, such as one in another region:
+`PSYCHE_CORALBRICKS_VOICE_URL`, `PSYCHE_SONIOX_URL` or `PSYCHE_ELEVENLABS_URL`.
+
+These calls have no `LaneReceipt` and no budget yet. Psyche Core uses them in its
+[Telegram gateway](../../apps/psyche-core/README.md#voice-messages).
 
 ## Dedicated judgments
 

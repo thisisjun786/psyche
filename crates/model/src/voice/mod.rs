@@ -46,9 +46,11 @@ pub struct VoiceSettings {
 }
 
 /// The first of `names` that has a value, for a host that keeps its keys in the
-/// environment or anywhere else.
+/// environment or anywhere else. `place` is the name of another address, such as
+/// one in another region.
 fn found(
     names: &[&str],
+    place: &str,
     lookup: impl Fn(&str) -> Option<String>,
     url: &str,
     model: &str,
@@ -59,7 +61,7 @@ fn found(
         (!key.is_empty()).then(|| key.to_owned())
     })?;
     Some(VoiceSettings {
-        url: url.into(),
+        url: lookup(place).unwrap_or_else(|| url.into()),
         key,
         model: model.into(),
     })

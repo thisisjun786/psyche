@@ -27,6 +27,10 @@ pub const MENU: &[(&str, &str)] = &[
         "sethome",
         "Send reports promised outside Telegram to this chat",
     ),
+    (
+        "voice",
+        "Answer with text or aloud: /voice text or /voice audio",
+    ),
     ("help", "Show the commands"),
 ];
 
@@ -156,6 +160,30 @@ pub fn addressed(message: &Message, scope: Scope, bot: &User) -> Option<String> 
     })
 }
 
+/// What `/voice` asks for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Voice {
+    Show,
+    /// Say the answers of this chat aloud from now on, or write them.
+    Aloud(bool),
+    /// Say only the answer to this message aloud.
+    Once(String),
+    Unknown,
+}
+
+impl Voice {
+    fn read(rest: &str) -> Self {
+        match rest.to_lowercase().as_str() {
+            "" => Self::Show,
+            "text" | "off" | "글" => Self::Aloud(false),
+            "audio" | "voice" | "on" | "음성" => Self::Aloud(true),
+            // More likely a slip than a message.
+            word if !word.contains(char::is_whitespace) => Self::Unknown,
+            _ => Self::Once(rest.into()),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     New,
@@ -164,6 +192,7 @@ pub enum Command {
     Resume(String),
     Status,
     SetHome,
+    Voice(Voice),
     Help,
     /// A message. It redirects work that is going on.
     Say(String),
@@ -188,6 +217,7 @@ impl Command {
             "resume" => Self::Resume(rest.into()),
             "status" => Self::Status,
             "sethome" => Self::SetHome,
+            "voice" => Self::Voice(Voice::read(rest)),
             // Telegram sends /start when someone opens the bot.
             "help" | "start" => Self::Help,
             "interrupt" if !rest.is_empty() => Self::Say(rest.into()),
@@ -291,6 +321,14 @@ mod tests {
             ("/resume  a-1 ", Command::Resume("a-1".into())),
             ("/start", Command::Help),
             ("/sethome", Command::SetHome),
+            ("/voice", Command::Voice(Voice::Show)),
+            ("/voice Audio", Command::Voice(Voice::Aloud(true))),
+            ("/voice 글", Command::Voice(Voice::Aloud(false))),
+            ("/voice audoi", Command::Voice(Voice::Unknown)),
+            (
+                "/voice how many?",
+                Command::Voice(Voice::Once("how many?".into())),
+            ),
             ("/interrupt a\nb", Command::Say("a\nb".into())),
             ("/follow then b", Command::Follow("then b".into())),
             ("/compact names", Command::Line("/compact names".into())),

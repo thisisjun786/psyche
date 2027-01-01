@@ -7,7 +7,7 @@ use super::{
     core::{Core, End, Launch, Life},
     files,
     outbox::{self, Out, Question},
-    route::{Command, Scope, help},
+    route::{Command, Scope, Voice, help},
     state::Route,
     text,
 };
@@ -67,11 +67,15 @@ pub struct Sent {
     pub album: Option<String>,
     /// In a group only one picture of an album names the bot.
     pub addressed: bool,
+    /// Spoken into Telegram, unlike a sound file.
+    pub voice: bool,
 }
 
 pub enum Job {
     /// Goes to the model now, or after the current work.
     Say(String, When),
+    /// The words of a voice message. They become [`Self::Say`] once they are here.
+    Heard(String, When),
     /// A message sent while nothing ran. It may open a door without a slash.
     Fresh(String),
     Line(String),
@@ -104,7 +108,7 @@ impl Job {
     /// Whether it gives the model work, unlike a setting or a list.
     fn works(&self) -> bool {
         let door = match self {
-            Self::Say(..) | Self::Files { .. } => return true,
+            Self::Say(..) | Self::Heard(..) | Self::Files { .. } => return true,
             Self::Wait { works, .. } => return *works,
             Self::Refresh => return false,
             Self::Fresh(text) => match lines::slashless(text, 1) {
@@ -156,6 +160,8 @@ struct Live {
     /// The latest words of the model beside its tools.
     partial: String,
     retrying: Option<String>,
+    /// Someone asked to hear the next answer, whatever the chat is set to.
+    aloud: bool,
 }
 
 pub struct Worker {
@@ -181,7 +187,7 @@ pub struct Worker {
 /// Serve one conversation until the gateway closes `inbound`.
 pub async fn run(gateway: Arc<Gateway>, scope: Scope, mut inbound: UnboundedReceiver<Inbound>) {
     let (out, queue) = unbounded_channel();
-    let sender = tokio::spawn(outbox::run(gateway.bot.clone(), scope, queue));
+    let sender = tokio::spawn(outbox::run(gateway.clone(), scope, queue));
     let (lives, mut events) = unbounded_channel();
     let mut worker = Worker {
         gateway,
@@ -215,6 +221,7 @@ pub async fn run(gateway: Arc<Gateway>, scope: Scope, mut inbound: UnboundedRece
             jobs = arrived(&mut worker.jobs) => {
                 worker.jobs.pop_front();
                 for job in jobs.into_iter().rev() {
+                    let job = worker.settled(job);
                     worker.jobs.push_front(job);
                 }
                 worker.used = Instant::now();
@@ -339,6 +346,29 @@ impl Worker {
         self.post(Out::Say(text.into()));
     }
 
+    /// An answer of the model, aloud if someone wants that.
+    fn answer(&self, text: String) {
+        let aloud = self.live.aloud || self.gateway.state().aloud(self.scope);
+        self.post(if aloud {
+            Out::Speak(text)
+        } else {
+            Out::Say(text)
+        });
+    }
+
+    /// A voice message is ordinary input. It never answers an open question, which
+    /// stays as it is until someone uses its buttons.
+    fn settled(&self, job: Job) -> Job {
+        let Job::Heard(text, when) = job else {
+            return job;
+        };
+        if self.live.asks.values().all(|ask| ask.sent.is_some()) {
+            return Job::Say(text, when);
+        }
+        self.note("A voice message cannot approve or refuse an action. Use the buttons of the question. What you said follows after that.");
+        Job::Say(text, When::Follow)
+    }
+
     fn note(&self, text: impl Into<String>) {
         self.post(Out::Note(text.into()));
     }
@@ -445,11 +475,13 @@ impl Worker {
             let request = match (&job, &run) {
                 (Job::Refresh, _) => Ok(Request::Status { id }),
                 (Job::Fresh(text), None) if let Some(door) = lines::slashless(text, id) => Ok(door),
-                (Job::Say(text, _) | Job::Fresh(text), None) => Ok(Request::Prompt {
-                    id,
-                    text: text.clone(),
-                    files: Vec::new(),
-                }),
+                (Job::Say(text, _) | Job::Heard(text, _) | Job::Fresh(text), None) => {
+                    Ok(Request::Prompt {
+                        id,
+                        text: text.clone(),
+                        files: Vec::new(),
+                    })
+                }
                 (
                     Job::Files {
                         text, files, when, ..
@@ -471,7 +503,7 @@ impl Worker {
                 }),
                 // It was not taken.
                 (Job::Wait { .. }, _) => return,
-                (Job::Say(text, when), Some(run)) => Ok(Request::Words {
+                (Job::Say(text, when) | Job::Heard(text, when), Some(run)) => Ok(Request::Words {
                     id,
                     run: run.clone(),
                     when: *when,
@@ -521,10 +553,8 @@ impl Worker {
                 Command::SetHome => self.set_home(),
                 Command::Help => self.note(help()),
                 Command::Unknown => self.note("Unknown command. See /help."),
-                Command::Say(text) if self.engaged() => {
-                    self.queue(Job::Say(text, When::Interrupt));
-                }
-                Command::Say(text) => self.queue(Job::Fresh(text)),
+                Command::Voice(wish) => self.voice(wish),
+                Command::Say(text) => self.words(text),
                 Command::Follow(text) => self.queue(Job::Say(text, When::Follow)),
                 Command::Line(line) => self.jobs.push_back(Job::Line(line)),
             },
@@ -534,6 +564,61 @@ impl Worker {
     fn queue(&mut self, job: Job) {
         self.jobs.push_back(job);
         self.post(Out::Typing(self.live.asks.is_empty()));
+    }
+
+    fn words(&mut self, text: String) {
+        self.queue(if self.engaged() {
+            Job::Say(text, When::Interrupt)
+        } else {
+            Job::Fresh(text)
+        });
+    }
+
+    fn voice(&mut self, wish: Voice) {
+        const SILENT: &str =
+            "No speech service is set up on this computer, so answers come as text.";
+        let speaks = self.gateway.voice.speaks();
+        match wish {
+            Voice::Show => {
+                let aloud = self.gateway.state().aloud(self.scope);
+                let mut text = String::from(match (aloud, speaks) {
+                    (true, true) => "Answers in this chat are voice messages.",
+                    (false, _) => "Answers in this chat are text.",
+                    (true, false) => SILENT,
+                });
+                text += if self.gateway.voice.listens() {
+                    " Your voice messages are written down."
+                } else {
+                    " Your voice messages go to the model as recordings."
+                };
+                text += "\n\n/voice audio - answer aloud\n/voice text - answer with text\n/voice MESSAGE - say only the answer to this message aloud";
+                if aloud || speaks {
+                    self.note(text);
+                } else {
+                    self.note(format!("{text}\n\n{SILENT}"));
+                }
+            }
+            Voice::Aloud(on) => {
+                let saved = self.gateway.state().set_aloud(self.scope, on);
+                self.note(match (saved, on) {
+                    (Err(_), _) => "The setting could not be saved. Try again.".into(),
+                    (Ok(()), false) => "Answers in this chat are text now.".into(),
+                    (Ok(()), true) if speaks => {
+                        "Answers in this chat are voice messages now. Code, tables and links still come as text. /voice text switches back.".into()
+                    }
+                    (Ok(()), true) => format!("Saved. {SILENT}"),
+                });
+            }
+            Voice::Once(text) => {
+                if speaks {
+                    self.live.aloud = true;
+                } else {
+                    self.note(SILENT);
+                }
+                self.words(text);
+            }
+            Voice::Unknown => self.note("Use /voice text, /voice audio or /voice MESSAGE."),
+        }
     }
 
     fn set_home(&self) {
@@ -565,17 +650,21 @@ impl Worker {
         all.push(sent);
         let rest = album.is_some().then_some(rest);
         self.album = album.map(|album| (album, more));
-        let (done, jobs) = oneshot::channel();
+        let (mut done, jobs) = oneshot::channel();
         let (gateway, out) = (self.gateway.clone(), self.out.clone());
         tokio::spawn(async move {
-            let jobs = match files::fetch(&gateway, all, rest).await {
-                Ok(job) => vec![job],
-                Err(cause) => {
-                    let _ = out.send(Out::Note(format!("{cause} Nothing was sent to Psyche.")));
-                    vec![]
-                }
-            };
             // After /stop or /new nobody waits, and the files go with their folder.
+            let loaded = tokio::select! {
+                () = done.closed() => return,
+                loaded = files::fetch(&gateway, all, rest) => loaded,
+            };
+            let (jobs, note) = match loaded {
+                Ok(loaded) => (vec![loaded.job], loaded.note),
+                Err(cause) => (vec![], Some(format!("{cause} Nothing was sent to Psyche."))),
+            };
+            if let Some(note) = note {
+                let _ = out.send(Out::Note(note));
+            }
             let _ = done.send(jobs);
         });
         self.queue(Job::Wait { jobs, works: true });
@@ -711,6 +800,9 @@ impl Worker {
         if self.planning {
             text += "\nPlan mode: on";
         }
+        if self.gateway.state().aloud(self.scope) {
+            text += "\nAnswers: aloud";
+        }
         if !self.jobs.is_empty() {
             text += &format!("\nWaiting messages: {}", self.jobs.len());
         }
@@ -814,6 +906,7 @@ impl Worker {
             self.live.steps.clear();
             self.live.partial.clear();
             self.live.retrying = None;
+            self.live.aloud = false;
             self.post(Out::Typing(false));
             self.post(Out::Progress(None));
         }
@@ -997,13 +1090,13 @@ impl Worker {
                     },
                 );
             }
-            Event::Answered { text, .. } => self.say(text),
+            Event::Answered { text, .. } => self.answer(text),
             Event::Done { run, answer, .. } => {
-                self.say(if answer.trim().is_empty() {
-                    "Finished without a text answer.".into()
+                if answer.trim().is_empty() {
+                    self.say("Finished without a text answer.");
                 } else {
-                    answer
-                });
+                    self.answer(answer);
+                }
                 self.finish(&run, "Closed");
             }
             Event::Stopped { run, .. } => {
@@ -1101,6 +1194,7 @@ impl Worker {
         if let Some(run) = run {
             self.finish(&run, "Closed");
         } else {
+            self.live.aloud = self.live.run.is_some() && self.live.aloud;
             self.typing();
         }
     }

@@ -183,6 +183,16 @@ fn a_provider_without_a_key_is_simply_absent() {
             .unwrap()
             .is_some()
     );
+    // Another region of the provider.
+    let moved = |url: &'static str| {
+        SonioxListen::open(move |name: &str| match name {
+            "PSYCHE_KEY_SONIOX" => Some("key".into()),
+            "PSYCHE_SONIOX_URL" => Some(url.into()),
+            _ => None,
+        })
+    };
+    assert!(moved("https://api.eu.soniox.example").unwrap().is_some());
+    assert!(moved("http://api.eu.soniox.example").is_err());
     // A key that is there but cannot be used is a mistake to report.
     assert!(ElevenSpeak::open(|_| Some("two words".into())).is_err());
     let plain = VoiceSettings {

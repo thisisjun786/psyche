@@ -15,6 +15,7 @@ use tokio::{
 };
 
 const URL: &str = "https://api.soniox.com";
+const PLACE: &str = "PSYCHE_SONIOX_URL";
 const KEYS: [&str; 2] = ["PSYCHE_KEY_SONIOX", "SONIOX_API_KEY"];
 const JOBS: &str = "transcriptions";
 /// How often a deletion is tried. A job cannot be deleted while it runs.
@@ -48,7 +49,7 @@ impl SonioxListen {
     /// # Errors
     /// Fails if there is a key that cannot be used.
     pub fn open(lookup: impl Fn(&str) -> Option<String>) -> Result<Option<Self>, PortError> {
-        let settings = found(&KEYS, lookup, URL, Self::MODEL);
+        let settings = found(&KEYS, PLACE, lookup, URL, Self::MODEL);
         settings.as_ref().map(Self::new).transpose()
     }
 

@@ -379,15 +379,16 @@ extension Desktop {
             try await selected(length, in: field)
         }
         let before = try contents(field)
+        // Plain typing goes wherever the cursor goes. A replacement is for this field alone.
+        let target = replace ? field : into
         if replace, text.isEmpty {
             guard let delete = await Keys.stroke("Delete", with: []) else { throw Fail.unsupported("type") }
             try strike(delete, pid, input)
             try await arrive()
         } else {
-            try await typeKeys(text, pid, in: into, input)
+            try await typeKeys(text, pid, in: target, input)
         }
-        // Without a name only a replacement tells what the field has to show.
-        if into != nil || replace { try await arrived(text, in: field, since: before, replace: replace) }
+        if target != nil { try await arrived(text, in: field, since: before, replace: replace) }
     }
 
     /// Waits until the field shows that it took the text, where it shows anything.
@@ -464,14 +465,15 @@ extension Desktop {
         throw Fail.refused("the field does not take the cursor")
     }
 
-    /// With a named field, nothing of the text ever lands in another one.
+    /// With a field, nothing of the text ever lands in another one.
     private func typeKeys(_ text: String, _ pid: pid_t?, in field: Node? = nil, _ input: Input) async throws {
         var moved = false
         for piece in Keys.pieces(text) {
             // Tab and Enter can move the cursor on or send the form.
             if moved, let field {
                 try await arrive()
-                guard (try? field.truth("AXFocused")) == true else {
+                let now = try? Node.app(field.pid).node("AXFocusedUIElement")
+                guard now == field || (try? field.truth("AXFocused")) == true else {
                     throw Fail.unknown("the cursor left the field before the end of the text")
                 }
             }

@@ -202,6 +202,16 @@ async fn pointer_and_keys(mac: &Mac) {
     let left = screen.act(&lease, &enter(secret, "one\tstray")).await;
     assert!(left.unwrap_err().may_have_acted());
     assert!(!look(&screen).await.text.contains("stray"));
+    // The same where the cursor is, without a name.
+    screen.act(&lease, &enter(secret, "")).await.unwrap();
+    let all = Act::Type {
+        text: "one\tstray".into(),
+        into: None,
+        replace: true,
+    };
+    let left = screen.act(&lease, &all).await;
+    assert!(left.unwrap_err().may_have_acted());
+    assert!(!look(&screen).await.text.contains("stray"));
 }
 
 /// Two windows of one app. What is meant for one never lands in the other.

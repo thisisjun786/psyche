@@ -30,18 +30,24 @@ pub(super) fn source(command: &str) -> Source {
 /// `None` if it prints nothing worth a name.
 fn pipeline(stages: &[Vec<String>]) -> Option<Source> {
     let (first, rest) = stages.split_first()?;
-    let mut found = program(first)?;
+    let mut named = program(first);
     for stage in rest {
-        found = match (found, stage.first().map(String::as_str)) {
+        let name = stage.first().map(String::as_str);
+        let Some(found) = named else {
+            // `printf` only hands over words, as in `printf '%s' file | xargs cat`.
+            named = program(stage).filter(|_| name != Some("tee"));
+            continue;
+        };
+        named = Some(match (found, name) {
             // The same text or one end of it.
             (_, Some("head" | "tail" | "tee" | "cat")) => found,
             (Source::File | DIFF | TALK, _) => return Some(found),
             (_, Some("xargs")) => program(stage).unwrap_or(Source::Other),
             // Somebody asked for these very lines.
             _ => Source::Other,
-        };
+        });
     }
-    Some(found)
+    named
 }
 
 fn program(words: &[String]) -> Option<Source> {
@@ -327,6 +333,8 @@ fn a_command_tells_what_it_prints() {
                 "timeout -k 5 60 cargo build --release",
                 "npm ci && npm run build",
                 "yarn test; echo done",
+                "echo y | npm install",
+                "echo start | tee log; cargo test",
                 "python3 -m pytest -q",
                 "./gradlew assemble",
                 "make -j8 test CC=clang",
@@ -349,6 +357,8 @@ fn a_command_tells_what_it_prints() {
                 "find . -name '*.rs' | xargs cat",
                 "find . -name '*.rs' | xargs -n 1 cat",
                 "git ls-files | xargs -I {} head -50 {}",
+                "printf '%s\\n' src/main.rs | xargs cat",
+                "cd app && echo a.rs b.rs | tee list | xargs -n 1 cat | head -500",
                 "find src -name '*.rs' -exec cat {} +",
                 "find src -type f -exec sh -c 'cat \"$1\"' _ {} \\;",
                 "python3 - <<'E'\nprint(open('x').read())\nE",
@@ -368,6 +378,7 @@ fn a_command_tells_what_it_prints() {
                 "diff -u a b",
                 "gh pr diff 12",
                 "cargo build && git diff | cat",
+                "echo HEAD~1 | xargs git diff",
                 "git diff | grep '^+'",
             ],
         ),

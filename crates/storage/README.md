@@ -145,7 +145,7 @@ first and is refused if one is missing. Files that are read and written on the
 An ordinary Git client gets the pointer. In a folder that `forge::folder::prepare`
 set up, Git runs `forge::folder::filter` in the program of the host instead. The
 person or job works with the file, and `git add` makes the pointer. New bytes wait
-in `.git/large-files` until `take` brings them to the store, or go to the server of
+in the Git data of the folder until `take` brings them to the store, or go to the server of
 another computer at once.
 
 The server also answers the batch interface of standard Git LFS, so `git lfs` keeps

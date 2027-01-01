@@ -2572,7 +2572,7 @@
         "0005",
         "0013"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "다섯 단계 작업이 셋째에서 끊겨도 앞의 둘은 다시 하지 않고, 결과를 모르는 발송은 확인부터 한다.",
       "must_keep": [
@@ -2616,7 +2616,12 @@
       ],
       "issues": [
         690
-      ]
+      ],
+      "proof": {
+        "commit": "625247ab7c20339a468e25b88d82cd50af779574",
+        "checked_at": "2027-01-01",
+        "evidence": "27 psys-harness tests and doctests, 29 of second-core and psyche-system, 28 of Psyche Core's file work passed. voyage.rs kills its process in step three and goes on."
+      }
     },
     {
       "id": "pieria/role-prompt-assembly",

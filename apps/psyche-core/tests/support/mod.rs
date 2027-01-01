@@ -3,31 +3,61 @@
 pub mod ahead;
 
 use serde_json::Value;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Seek, Write};
 use std::net::TcpListener;
+use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
+/// Cargo builds the core binary for integration tests but omits binaries of
+/// dependencies. Build its real sibling in the same target directory.
+///
+/// Nextest starts a process for each test, and on macOS Cargo removes and copies
+/// the worker again even if nothing changed. Another test would miss it at that
+/// moment, so one run builds it once.
+fn worker() {
+    let Ok(run) = std::env::var("NEXTEST_RUN_ID") else {
+        return build();
+    };
+    let mut built = File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(Path::new(env!("CARGO_TARGET_TMPDIR")).join("worker-of-run"))
+        .unwrap();
+    built.lock().unwrap();
+    let mut last = String::new();
+    built.read_to_string(&mut last).unwrap();
+    if last != run {
+        build();
+        built.set_len(0).unwrap();
+        built.rewind().unwrap();
+        built.write_all(run.as_bytes()).unwrap();
+    }
+}
+
+fn build() {
+    let mut build = Command::new(env!("CARGO"));
+    build.args([
+        "build",
+        "--locked",
+        "-p",
+        "psys-tools",
+        "--bin",
+        "psyche-worker",
+    ]);
+    if !cfg!(debug_assertions) {
+        build.arg("--release");
+    }
+    assert!(build.status().unwrap().success());
+}
+
 pub fn binary() -> Command {
-    // Cargo builds the core binary for integration tests but omits binaries
-    // of dependencies. Build its real sibling in the same target directory.
     static BUILD: Once = Once::new();
-    BUILD.call_once(|| {
-        let mut build = Command::new(env!("CARGO"));
-        build.args([
-            "build",
-            "--locked",
-            "-p",
-            "psys-tools",
-            "--bin",
-            "psyche-worker",
-        ]);
-        if !cfg!(debug_assertions) {
-            build.arg("--release");
-        }
-        assert!(build.status().unwrap().success());
-    });
+    BUILD.call_once(worker);
     let mut command = Command::new(env!("CARGO_BIN_EXE_psyche"));
     // Most suites follow the companion, whose calls all wait for an answer.
     // tests/coding.rs covers the default.

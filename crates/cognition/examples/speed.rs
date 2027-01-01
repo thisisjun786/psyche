@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! How long memories of watched documents take when there are many. Nothing here asks a model,
 //! and the seat is in memory, so the time is that of the engine:
-//! `cargo test --release -p psys-cognition --test speed -- --ignored --nocapture`
+//! `cargo run --release -p psys-cognition --example speed`
 #[path = "../../world/tests/support/mod.rs"]
 mod support;
 
@@ -69,9 +69,7 @@ fn time(name: &str, count: u64, mut round: impl FnMut(usize) -> u64) {
     );
 }
 
-#[test]
-#[ignore = "a measurement"]
-fn memories_of_many_documents() {
+fn main() {
     let seat = Seat::default();
     block(seat.start(NAME)).unwrap();
     let originals = Originals::new(Arc::new(seat.clone()));

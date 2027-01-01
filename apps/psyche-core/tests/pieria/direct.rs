@@ -219,8 +219,22 @@ fn an_outage_of_the_judge_never_stops_the_conversation() {
     assert!(judge.requests().len() > 3);
     // Speaking first returns with the judge, in the session that saw it fail.
     alive.store(true, Ordering::Relaxed);
-    rpc.ask(json!({"type":"check_in","text":"Hello"}));
-    rpc.wait("check_in");
+    // The judge takes one question at a time. A check-in that meets the reading
+    // of the last turn's mood is dropped, so the host offers it again.
+    let returned = (0..20).any(|_| {
+        rpc.ask(json!({"type":"check_in","text":"Hello"}));
+        let limit = Duration::from_secs(20);
+        let end = rpc.until(
+            |e| e["type"] == "check_in" || e["type"] == "check_in_dropped",
+            limit,
+        );
+        let sent = end.expect("the check-in ends")["type"] == "check_in";
+        if !sent {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        sent
+    });
+    assert!(returned);
     rpc.close();
     let log = fs::read_to_string(log).unwrap();
     // The person learns once what is missing, and nothing blames the model.

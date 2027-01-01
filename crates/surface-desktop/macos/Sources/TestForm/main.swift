@@ -7,6 +7,9 @@ final class Form: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableV
     let window = NSWindow(
         contentRect: NSRect(x: 200, y: 200, width: 480, height: 560), styleMask: [.titled, .closable, .miniaturizable],
         backing: .buffered, defer: false)
+    let second = NSWindow(
+        contentRect: NSRect(x: 720, y: 200, width: 240, height: 120), styleMask: [.titled], backing: .buffered,
+        defer: false)
     let status = NSTextField(labelWithString: "Nothing yet")
     let typed = NSTextField(labelWithString: "City changed 0 times")
     let city = NSTextField(string: "Seoul")
@@ -25,6 +28,7 @@ final class Form: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableV
         let ask = NSButton(title: "Cancel order", target: self, action: #selector(askBeside))
         let block = NSButton(title: "Ask first", target: self, action: #selector(askAndWait))
         let enter = NSButton(title: "Sign in", target: self, action: #selector(signIn))
+        let another = NSButton(title: "Another window", target: self, action: #selector(openAnother))
         size.addItems(withTitles: ["Small", "Large"])
         size.setAccessibilityLabel("Size")
         city.setAccessibilityLabel("City")
@@ -40,7 +44,7 @@ final class Form: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableV
         let rows = NSScrollView()
         rows.documentView = table
         let stack = NSStackView(views: [
-            status, typed, city, size, gift, send, locked, ask, block, account, secret, enter, paper, rows,
+            status, typed, city, size, gift, send, locked, ask, block, another, account, secret, enter, paper, rows,
         ])
         stack.orientation = .vertical
         for (view, height) in [(paper, 60.0), (rows, 90.0)] {
@@ -65,6 +69,15 @@ final class Form: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSTableV
 
     @objc func sendOrder() {
         status.stringValue = "Sent \(city.stringValue), \(size.titleOfSelectedItem ?? "")"
+    }
+
+    @objc func openAnother() {
+        let other = NSTextField(string: "")
+        other.setAccessibilityLabel("Other")
+        second.title = "Another"
+        second.contentView = other
+        second.makeKeyAndOrderFront(nil)
+        second.makeFirstResponder(other)
     }
 
     @objc func signIn() {

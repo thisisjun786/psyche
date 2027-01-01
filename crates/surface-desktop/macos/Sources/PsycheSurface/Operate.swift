@@ -121,18 +121,28 @@ extension Desktop {
 
     // MARK: Bringing forward
 
-    /// Puts the window and its app in front.
-    func bringForward(_ window: Node, _ input: Input) async throws {
+    /// Puts the window and its app in front. With `keys` it also has to take the
+    /// keys, which some panels never do though they can be clicked.
+    func bringForward(_ window: Node, keys: Bool = true, _ input: Input) async throws {
         let app = Node.app(window.pid)
         if try window.truth("AXMinimized") { _ = try input.set("AXMinimized", kCFBooleanFalse, on: window) }
         if window.can("AXRaise") { try input.perform("AXRaise", on: window) }
         _ = try input.set("AXMain", kCFBooleanTrue, on: window)
         if try !app.truth("AXFrontmost") { _ = try input.set("AXFrontmost", kCFBooleanTrue, on: app) }
         for _ in 0..<40 {
-            if try app.truth("AXFrontmost") { return }
+            if try app.truth("AXFrontmost"), try !keys || takesKeys(window) { return }
             try await Task.sleep(for: .milliseconds(25))
         }
-        throw Fail.refused("\(name(window.pid)) does not come to the front")
+        throw Fail.refused("this window of \(name(window.pid)) does not come to the front")
+    }
+
+    /// Whether the keys of its app go to this window or to a sheet on it.
+    private func takesKeys(_ window: Node) throws(Fail) -> Bool {
+        // An app that names no window has no other one to send them to.
+        guard let focused = try Node.app(window.pid).node("AXFocusedWindow") else { return true }
+        if focused == window { return true }
+        if try focused.node("AXParent") == window { return true }
+        return try window.node("AXParent") == focused
     }
 
     /// The app that takes the keys. `nil` leaves it to the system, which then
@@ -143,10 +153,7 @@ extension Desktop {
     }
 
     private func keyboard(in window: Node, _ input: Input) async throws -> pid_t {
-        let app = Node.app(window.pid)
-        let focused = try app.node("AXFocusedWindow")
-        let sheet = try dialog(over: window)?.node
-        if try !app.truth("AXFrontmost") || (focused != window && focused != sheet) {
+        if try !Node.app(window.pid).truth("AXFrontmost") || !takesKeys(window) {
             try await bringForward(window, input)
         }
         return window.pid
@@ -234,7 +241,7 @@ extension Desktop {
             guard let owner else { return point }
             guard let over = try stranger(at: point, to: owner) else { return point }
             if attempt == 1 { throw Fail.covered(over) }
-            try await bringForward(owner, input)
+            try await bringForward(owner, keys: false, input)
             // The window server needs a moment to put it on top.
             try await Task.sleep(for: .milliseconds(150))
         }
@@ -280,6 +287,8 @@ extension Desktop {
     }
 
     private func type(_ text: String, into: Node?, replace: Bool, _ scope: Scope, _ input: Input) async throws {
+        // The cursor of an app is in the window in front, so this one goes there first.
+        if into == nil, scope.window != nil { _ = try await keyboard(scope, input) }
         let app = scope.window.map { Node.app($0.pid) } ?? front()
         guard let field = try into ?? app?.node("AXFocusedUIElement") else {
             guard !replace else { throw Fail.refused("nothing has the focus") }
@@ -419,13 +428,19 @@ extension Desktop {
                 continue
             }
             if try item.get("AXEnabled") as? Bool == false {
-                _ = menu.perform("AXCancel")
+                try close(menu, input)
                 throw Fail.refused("the option is locked")
             }
             return try input.perform("AXPress", on: item)
         }
-        _ = menu.perform("AXCancel")
+        try close(menu, input)
         throw Fail.refused("no such option. There are: \(labels.joined(separator: ", "))")
+    }
+
+    /// Closing counts as input too. The person may be in this menu by now.
+    private func close(_ menu: Node, _ input: Input) throws(Fail) {
+        try input.may()
+        _ = menu.perform("AXCancel")
     }
 
     private func menu(of list: Node) throws(Fail) -> Node? {

@@ -87,6 +87,7 @@ async fn a_window_of_this_mac_takes_the_whole_order() {
         order(desktop, window.id).await;
     }
     pointer_and_keys(&mac).await;
+    two_windows(&mac).await;
     dialog_that_blocks(&mac).await;
     pictures(&mac).await;
     person(&mac).await;
@@ -162,6 +163,39 @@ async fn pointer_and_keys(mac: &Mac) {
         .await
         .unwrap();
     shows(&screen, "Sent , Small").await;
+}
+
+/// Two windows of one app. What is meant for one never lands in the other.
+async fn two_windows(mac: &Mac) {
+    let (_form, first) = mac.form().await;
+    let screen = mac.desktop.window(first.id);
+    let lease = mac.desktop.hands().take("Mara").unwrap();
+    let another = click(find(&look(&screen).await, "button", "Another window"));
+    screen.act(&lease, &another).await.unwrap();
+    let end = tokio::time::Instant::now() + SOON;
+    let second = loop {
+        let windows = mac.desktop.windows().await.unwrap();
+        let other = |w: &Window| w.pid == first.pid && w.title == "Another";
+        if let Some(window) = windows.into_iter().find(other) {
+            break mac.desktop.window(window.id);
+        }
+        assert!(tokio::time::Instant::now() < end, "no second window");
+        sleep(Duration::from_millis(50)).await;
+    };
+    let city = find(&look(&screen).await, "textbox", "City").clone();
+    screen.act(&lease, &enter(&city, "Busan")).await.unwrap();
+    second.focus(&lease).await.unwrap();
+    let on = Act::Type {
+        text: "!".into(),
+        into: None,
+        replace: false,
+    };
+    screen.act(&lease, &on).await.unwrap();
+    let value = |look: &psys_surface::Look, name: &str| find(look, "textbox", name).value.clone();
+    let city = value(&look(&screen).await, "City").unwrap();
+    assert!(city.contains('!'), "{city}");
+    let other = value(&look(&second).await, "Other").unwrap_or_default();
+    assert_eq!(other, "");
 }
 
 /// The button answers only once the dialog is closed.

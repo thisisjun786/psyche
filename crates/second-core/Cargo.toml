@@ -22,6 +22,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 [dev-dependencies]
 psys-fleet = { workspace = true, features = ["full"] }
 psys-backend.workspace = true
+psys-git-sync = { path = "../git-sync" }
 psys-contract = { path = "../contract" }
 psys-storage = { path = "../storage" }
 tempfile = "3"

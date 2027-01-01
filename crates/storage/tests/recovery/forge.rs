@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psys_storage::recovery::forge::{Forge, Mirror};
+use psys_storage::forge::{Caller, Forge, Kind};
 use std::{path::Path, process::Command};
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -13,27 +13,27 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-async fn setup(db: &mut Client, target: &Client, dir: &Temp) -> (Forge, LargeFiles, [Sha256; 2]) {
+async fn setup(
+    db: &mut Client,
+    target: &Client,
+    dir: &Temp,
+) -> (Forge, Ledger, LargeFiles, [Sha256; 2]) {
     let (log, files, hashes) = seed(db, dir).await;
     Forge::prepare(db).await.unwrap();
     Forge::prepare(target).await.unwrap();
-    let forge = Forge::new(dir.0.join("git"), log);
-    forge.create(db, "design").await.unwrap();
-    (forge, files, hashes)
+    let forge = Forge::new(dir.0.join("git"), log.clone());
+    forge.create(db, "design", Kind::Code, None).await.unwrap();
+    (forge, log, files, hashes)
 }
 
 #[tokio::test]
-async fn offline_review_and_revert_are_isolated_from_another_branch() {
+async fn a_revert_is_isolated_from_another_branch() {
     databases(|mut db, target, dir| async move {
-        let (forge, _, _) = setup(&mut db, &target, &dir).await;
+        let (forge, _, _, _) = setup(&mut db, &target, &dir).await;
         let mut main = forge.checkout(&db, "design", "main", None).await.unwrap();
         main.write("map", b"base").unwrap();
         let base = main.commit().unwrap();
-        main.push(&db).await.unwrap();
-        let issue = forge
-            .open_issue(&db, "design", "mnemosyne/local-git-forge")
-            .await
-            .unwrap();
+        main.push(&mut db).await.unwrap();
         let mut a = forge
             .checkout(&db, "design", "one", Some("main"))
             .await
@@ -45,13 +45,11 @@ async fn offline_review_and_revert_are_isolated_from_another_branch() {
         a.write("map", b"first").unwrap();
         b.write("map", b"unfinished").unwrap();
         let head = a.commit().unwrap();
-        a.push(&db).await.unwrap();
-        let patch = forge.review(&db, issue, &base, &head).await.unwrap();
+        a.push(&mut db).await.unwrap();
+        let patch = a.diff(&base, &head).unwrap();
         assert!(patch.contains("-base") && patch.contains("+first"));
-        forge.close_issue(&db, issue).await.unwrap();
-        assert!(forge.review(&db, issue, &base, &head).await.is_err());
         a.revert(&head).unwrap();
-        a.push(&db).await.unwrap();
+        a.push(&mut db).await.unwrap();
         assert_eq!(a.read("map").unwrap(), b"base");
         assert_eq!(b.read("map").unwrap(), b"unfinished");
         assert!(b.write("../escape", b"bad").is_err());
@@ -60,27 +58,14 @@ async fn offline_review_and_revert_are_isolated_from_another_branch() {
                 .is_err()
         );
         assert!(forge.checkout(&db, "design", "--help", None).await.is_err());
-        let remote = dir.0.join("mirror.git");
-        git(&dir.0, &["init", "--bare", "mirror.git"]);
-        forge.sync(&db, "design", None).await.unwrap();
-        assert!(git(&remote, &["branch"]).is_empty());
-        forge
-            .sync(&db, "design", Some(Mirror::Local(&remote)))
-            .await
-            .unwrap();
-        assert_eq!(git(&remote, &["rev-parse", "main"]).trim(), base);
-        assert_eq!(
-            git(&remote, &["rev-parse", "one"]).trim(),
-            a.head().unwrap()
-        );
     })
     .await;
 }
 
 #[tokio::test]
-async fn capture_pins_issues_reviews_git_and_files_and_rejects_mixed_sets() {
+async fn capture_pins_issues_pulls_git_and_files_and_rejects_mixed_sets() {
     databases(|mut db, mut target, dir| async move {
-        let (forge, files, hashes) = setup(&mut db, &target, &dir).await;
+        let (forge, log, files, hashes) = setup(&mut db, &target, &dir).await;
         // A reserved word is legal as a schema-qualified table name.
         let schemas = [(
             "product_docs".into(),
@@ -99,12 +84,22 @@ async fn capture_pins_issues_reviews_git_and_files_and_rejects_mixed_sets() {
             .checkout(&db, "design", "topic", Some("main"))
             .await
             .unwrap();
-        let base = a.head().unwrap();
         a.write("map", b"before").unwrap();
         let first = a.commit().unwrap();
-        a.push(&db).await.unwrap();
-        let id = forge.open_issue(&db, "design", "group/card").await.unwrap();
-        forge.review(&db, id, &base, &first).await.unwrap();
+        a.push(&mut db).await.unwrap();
+        let me = Caller::owner("jo");
+        let id = forge
+            .open_issue(&mut db, &me, "design", "a map", "", Some("group/card"))
+            .await
+            .unwrap();
+        let pull = forge
+            .open_pull(&mut db, &me, "design", "topic", None, "draw it", "", &[id])
+            .await
+            .unwrap();
+        forge
+            .review(&mut db, &me, "design", pull, &first, true, "")
+            .await
+            .unwrap();
         let name: String = db
             .query_one("SELECT current_database()", &[])
             .await
@@ -114,21 +109,27 @@ async fn capture_pins_issues_reviews_git_and_files_and_rejects_mixed_sets() {
             .unwrap()
             .parse()
             .unwrap();
-        let other = connect(config.dbname(&name)).await;
+        let mut other = connect(config.dbname(&name)).await;
         let set = dir.0.join("set");
         let newer = dir.0.join("newer");
         let dest = dir.0.join("dest");
         let plan = plan().with_forge(&forge);
-        let log = forge.ledger();
+        let log = &log;
         let change = async {
             while !set.join("psyche_seat.records.copy").exists() {
                 tokio::task::yield_now().await;
             }
             a.write("map", b"after").unwrap();
             let next = a.commit().unwrap();
-            a.push(&other).await.unwrap();
-            forge.review(&other, id, &first, &next).await.unwrap();
-            forge.close_issue(&other, id).await.unwrap();
+            a.push(&mut other).await.unwrap();
+            forge
+                .review(&mut other, &me, "design", pull, &next, true, "")
+                .await
+                .unwrap();
+            forge
+                .merge(&mut other, &me, "design", pull, &next)
+                .await
+                .unwrap();
             other
                 .batch_execute("DELETE FROM app.files; UPDATE product_docs.order SET title='after'")
                 .await
@@ -153,7 +154,7 @@ async fn capture_pins_issues_reviews_git_and_files_and_rejects_mixed_sets() {
         let good = fs::read(&old).unwrap();
         for part in [
             old.clone(),
-            set.join("psyche_forge.issues.copy"),
+            set.join("psyche_forge.verdicts.copy"),
             set.join("product_docs.order.copy"),
             set.join("files").join(hashes[0].to_string()),
         ] {
@@ -186,15 +187,25 @@ async fn capture_pins_issues_reviews_git_and_files_and_rejects_mixed_sets() {
             fs::read(dest.join("files").join(hashes[0].to_string())).unwrap(),
             b"withdrawn file"
         );
-        let row = target
-            .query_one(
-                "SELECT closed,head FROM psyche_forge.issues JOIN psyche_forge.reviews ON id=issue",
-                &[],
+        let found = restored.pull(&mut target, "design", pull).await.unwrap();
+        assert_eq!(found.issue.state, "open");
+        assert_eq!(found.head.as_ref(), Some(&first));
+        assert!(found.blockers.is_empty(), "{:?}", found.blockers);
+        let issue = restored.issue(&target, "design", id).await.unwrap();
+        assert_eq!(issue.state, "open");
+        // The next number is free, and the restored server goes on.
+        let next = restored
+            .open_issue(
+                &mut target,
+                &Caller::owner("jo"),
+                "design",
+                "later",
+                "",
+                None,
             )
             .await
             .unwrap();
-        assert!(!row.get::<_, bool>(0));
-        assert_eq!(row.get::<_, String>(1), first);
+        assert_eq!(next, 3);
     })
     .await;
 }
@@ -202,7 +213,7 @@ async fn capture_pins_issues_reviews_git_and_files_and_rejects_mixed_sets() {
 #[tokio::test]
 async fn withdrawals_scrub_old_objects_and_stale_worktrees_and_missing_ledger_blocks_exports() {
     databases(|mut db, mut target, dir| async move {
-        let (forge, files, hashes) = setup(&mut db, &target, &dir).await;
+        let (forge, log, files, hashes) = setup(&mut db, &target, &dir).await;
         let mut a = forge.checkout(&db, "design", "main", None).await.unwrap();
         a.write("kept", b"independent").unwrap();
         let base = a.commit().unwrap();
@@ -216,16 +227,16 @@ async fn withdrawals_scrub_old_objects_and_stale_worktrees_and_missing_ledger_bl
         let old = a.commit().unwrap();
         a.write("note", b"public").unwrap();
         let latest = a.commit().unwrap();
-        a.push(&db).await.unwrap();
+        a.push(&mut db).await.unwrap();
         let set = dir.0.join("set");
         let dest = dir.0.join("out");
         let plan = plan().with_forge(&forge);
-        let log = forge.ledger();
+        let log = &log;
         plan.capture(&mut db, &files, &set, log).await.unwrap();
         log.withdraw(&log.id().to_string(), "one", "message")
             .unwrap();
         assert!(a.read("copy").is_err());
-        assert!(a.push(&db).await.is_err());
+        assert!(a.push(&mut db).await.is_err());
         let review = plan.restore(&mut target, &set, &dest, log).await.unwrap();
         assert!(!dest.join("files").join(hashes[0].to_string()).exists());
         assert_eq!(
@@ -252,7 +263,7 @@ async fn withdrawals_scrub_old_objects_and_stale_worktrees_and_missing_ledger_bl
         assert!(work.read("note").is_err());
         let clone = dir.0.join("clone");
         restored
-            .clone_into(&target, "design", &clone)
+            .clone_into(&mut target, "design", None, &clone)
             .await
             .unwrap();
         let history = git(&clone, &["log", "--all", "-p"]);
@@ -265,39 +276,27 @@ async fn withdrawals_scrub_old_objects_and_stale_worktrees_and_missing_ledger_bl
             )
             .contains(&old)
         );
-        let remote = dir.0.join("outbound.git");
-        git(&dir.0, &["init", "--bare", "outbound.git"]);
-        assert!(
-            restored
-                .sync(&target, "design", Some(Mirror::Local(&remote)))
-                .await
-                .is_err()
-        );
         log.confirm(review).unwrap();
         fs::remove_file(dir.0.join("recovery.head")).unwrap();
         assert!(work.read("kept").is_err());
         assert!(
             restored
-                .clone_into(&target, "design", &dir.0.join("blocked"))
+                .clone_into(&mut target, "design", None, &dir.0.join("blocked"))
                 .await
                 .is_err()
         );
-        assert!(
-            restored
-                .sync(&target, "design", Some(Mirror::Local(&remote)))
-                .await
-                .is_err()
-        );
-        assert!(git(&remote, &["branch"]).is_empty());
     })
     .await;
 }
 
 #[tokio::test]
-async fn cross_repository_provenance_survives_a_restore_and_mirror_refresh() {
+async fn cross_repository_provenance_survives_a_restore() {
     databases(|mut db, mut target, dir| async move {
-        let (forge, files, _) = setup(&mut db, &target, &dir).await;
-        forge.create(&db, "notes").await.unwrap();
+        let (forge, log, files, _) = setup(&mut db, &target, &dir).await;
+        forge
+            .create(&mut db, "notes", Kind::Research, None)
+            .await
+            .unwrap();
         let mut original = forge.checkout(&db, "design", "main", None).await.unwrap();
         original
             .write_from(&db, "original", b"withdrawn words", "one", "message")
@@ -309,9 +308,8 @@ async fn cross_repository_provenance_survives_a_restore_and_mirror_refresh() {
             .unwrap();
         original.write("independent", b"data").unwrap();
         original.commit().unwrap();
-        original.push(&db).await.unwrap();
+        original.push(&mut db).await.unwrap();
         let mut notes = forge.checkout(&db, "notes", "main", None).await.unwrap();
-        let base = notes.head().unwrap();
         notes
             .write_from(
                 &db,
@@ -328,37 +326,28 @@ async fn cross_repository_provenance_survives_a_restore_and_mirror_refresh() {
             .unwrap();
         notes.write("public", b"preserved").unwrap();
         let old = notes.commit().unwrap();
-        notes.push(&db).await.unwrap();
-        let issue = forge
-            .open_issue(&db, "notes", "design/notes")
+        notes.push(&mut db).await.unwrap();
+        let (version, commit) = forge
+            .write(
+                &mut db,
+                &Caller::owner("jo"),
+                "notes",
+                None,
+                "later",
+                Some(b"a second document"),
+                None,
+                None,
+            )
             .await
             .unwrap();
-        forge.review(&db, issue, &base, &old).await.unwrap();
-        let mirror = dir.0.join("mirror.git");
-        git(&dir.0, &["init", "--bare", "mirror.git"]);
-        forge
-            .sync(&db, "notes", Some(Mirror::Local(&mirror)))
-            .await
-            .unwrap();
-        assert_eq!(git(&mirror, &["show", "main:copy"]), "withdrawn words");
+        assert_ne!(commit, old);
         let set = dir.0.join("set");
         let dest = dir.0.join("restored");
         let plan = plan().with_forge(&forge);
-        let log = forge.ledger();
+        let log = &log;
         plan.capture(&mut db, &files, &set, log).await.unwrap();
         log.withdraw(&log.id().to_string(), "one", "message")
             .unwrap();
-        forge
-            .sync(&db, "notes", Some(Mirror::Local(&mirror)))
-            .await
-            .unwrap();
-        assert!(
-            !git(
-                &mirror,
-                &["cat-file", "--batch-all-objects", "--batch-check"]
-            )
-            .contains(&old)
-        );
         let review = plan.restore(&mut target, &set, &dest, log).await.unwrap();
         log.confirm(review).unwrap();
         let live = Forge::new(dest.join("git"), log.clone());
@@ -371,15 +360,15 @@ async fn cross_repository_provenance_survives_a_restore_and_mirror_refresh() {
         assert!(notes.read("excerpt").is_err() && notes.read("copy").is_err());
         assert!(notes.read("embedded").is_err());
         assert_eq!(notes.read("public").unwrap(), b"preserved");
-        let row = target
-            .query_one(
-                "SELECT head,visible_head FROM psyche_forge.reviews WHERE issue=$1",
-                &[&issue],
-            )
-            .await
-            .unwrap();
-        assert_eq!(row.get::<_, String>(0), old);
-        assert_eq!(row.get::<_, String>(1), notes.head().unwrap());
+        // A document is found at the commit that took the place of the old one.
+        let versions = live.versions(&mut target, None, 0, 10).await.unwrap();
+        let of = |path: &str| versions.iter().find(|v| v.path == path).unwrap();
+        let (public, later) = (of("public"), of("later"));
+        assert_eq!(later.commit, notes.head().unwrap());
+        assert_ne!(public.commit, old);
+        let read = notes.show(&public.commit, "public").unwrap();
+        assert_eq!(read, b"preserved");
+        assert_eq!(later.blob, version);
     })
     .await;
 }
@@ -387,7 +376,7 @@ async fn cross_repository_provenance_survives_a_restore_and_mirror_refresh() {
 #[tokio::test]
 async fn revert_cannot_synthesize_an_unlinked_copy_or_leave_conflicts() {
     databases(|mut db, target, dir| async move {
-        let (forge, _, _) = setup(&mut db, &target, &dir).await;
+        let (forge, log, _, _) = setup(&mut db, &target, &dir).await;
         let mut work = forge.checkout(&db, "design", "main", None).await.unwrap();
         let mut commits = Vec::new();
         for (first, last) in [("A", "A"), ("A", "B"), ("C", "B")] {
@@ -403,8 +392,8 @@ async fn revert_cannot_synthesize_an_unlinked_copy_or_leave_conflicts() {
         assert!(work.revert(&commits[1]).is_err());
         assert_eq!(work.read("note").unwrap(), before);
         assert!(work.commit().is_err());
-        work.push(&db).await.unwrap();
-        let log = forge.ledger();
+        work.push(&mut db).await.unwrap();
+        let log = &log;
         log.withdraw(&log.id().to_string(), "one", "message")
             .unwrap();
         let clean = forge.checkout(&db, "design", "main", None).await.unwrap();
@@ -415,12 +404,11 @@ async fn revert_cannot_synthesize_an_unlinked_copy_or_leave_conflicts() {
 }
 
 #[tokio::test]
-async fn a_review_between_two_withdrawals_follows_the_surviving_commits() {
+async fn a_server_between_two_withdrawals_serves_only_what_is_left() {
     databases(|mut db, mut target, dir| async move {
-        let (forge, files, _) = setup(&mut db, &target, &dir).await;
-        let log = forge.ledger();
+        let (forge, log, files, _) = setup(&mut db, &target, &dir).await;
+        let log = &log;
         let mut work = forge.checkout(&db, "design", "main", None).await.unwrap();
-        let base = work.head().unwrap();
         work.write_from(&db, "first", b"first private", "one", "message")
             .await
             .unwrap();
@@ -428,8 +416,8 @@ async fn a_review_between_two_withdrawals_follows_the_surviving_commits() {
             .await
             .unwrap();
         work.write("keep", b"kept").unwrap();
-        work.commit().unwrap();
-        work.push(&db).await.unwrap();
+        let old = work.commit().unwrap();
+        work.push(&mut db).await.unwrap();
         log.withdraw(&log.id().to_string(), "one", "message")
             .unwrap();
         let reviewed = forge
@@ -438,9 +426,17 @@ async fn a_review_between_two_withdrawals_follows_the_surviving_commits() {
             .unwrap()
             .head()
             .unwrap();
-        let issue = forge.open_issue(&db, "design", "group/item").await.unwrap();
-        let patch = forge.review(&db, issue, &base, &reviewed).await.unwrap();
-        assert!(patch.contains("second private") && !patch.contains("first private"));
+        let served = forge.read(&mut db, "design", "second", None).await;
+        assert_eq!(served.unwrap().commit, reviewed);
+        assert!(forge.read(&mut db, "design", "first", None).await.is_err());
+        assert!(
+            forge
+                .read(&mut db, "design", "keep", Some(&old))
+                .await
+                .is_err()
+        );
+        let clean = forge.folder(&mut db, "design").await.unwrap();
+        assert_eq!(forge.folder(&mut db, "design").await.unwrap(), clean);
         let plan = plan().with_forge(&forge);
         let set = dir.0.join("set");
         let dest = dir.0.join("restored");
@@ -453,15 +449,7 @@ async fn a_review_between_two_withdrawals_follows_the_surviving_commits() {
             .checkout(&target, "design", "main", None)
             .await
             .unwrap();
-        let row = target
-            .query_one(
-                "SELECT head,visible_head FROM psyche_forge.reviews WHERE issue=$1",
-                &[&issue],
-            )
-            .await
-            .unwrap();
-        assert_eq!(row.get::<_, String>(0), reviewed);
-        assert_eq!(row.get::<_, String>(1), clean.head().unwrap());
+        assert_ne!(clean.head().unwrap(), reviewed);
         assert!(clean.read("first").is_err() && clean.read("second").is_err());
     })
     .await;

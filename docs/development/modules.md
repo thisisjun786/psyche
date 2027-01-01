@@ -6,7 +6,7 @@
 
 ## First public release
 
-The packages carry their public names and version `0.0.1-alpha.1`. On 2026-12-30, 22 packages were published on [crates.io](https://crates.io/crates/psyche-system) with that version. `psys-fleet`, `psys-backend` and `psys-model-relay` are newer than that upload and come with the next one. For what this page describes, build the [local commands](../../README.md#try-it) from this checkout.
+The packages carry their public names and version `0.0.1-alpha.1`. On 2026-12-30, 22 packages were published on [crates.io](https://crates.io/crates/psyche-system) with that version. `psys-fleet`, `psys-backend`, `psys-model-relay` and `psys-git-sync` are newer than that upload and come with the next one. For what this page describes, build the [local commands](../../README.md#try-it) from this checkout.
 
 | To get | Package |
 | --- | --- |
@@ -50,10 +50,11 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | Runtime and adapters | `psys-runtime` with its helper crates, `psys-ledger-pg`, `psys-recall-pg`, `psys-capture-pg` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage. `psys-ledger-pg` also keeps the hub's ledger for `psys-fleet` and the rows of `psys-backend`, which it knows only by the contract `outlets::rows` |
 | Several computers | `psys-fleet` | No other Psyche package |
 | Reading in | `psys-connector-runner`, `psys-ingest`, `psys-ingest-pg` | `psys-ingest` uses the runner, and its adapter uses it and storage |
+| Other Git hosts | `psys-git-sync` | No other Psyche package |
 | Hub | `psys-model-relay` | Contracts and Rhea in `psys-model` |
 | Assembly | `psys-kit`, `psys-backend` | Contracts, the runtime and its helper crates. They name no engine. `psys-backend` uses only the contracts and `psys-permission` |
 | Applications | `psys`, `psys-second-core`, `psys-mind-cli` | Everything they assemble |
-| Umbrella | `psyche-system` | Contracts, the assembly kit, `psys-fleet`, the runtime, `psys-ledger-pg` and every engine. It only re-exports them, and no other package uses it |
+| Umbrella | `psyche-system` | Contracts, the assembly kit, `psys-fleet`, `psys-git-sync`, the runtime, `psys-ledger-pg` and every engine. It only re-exports them, and no other package uses it |
 
 [The layer check](ci.md#the-crates) lists the exact edges of every package. Inside the kernel, use goes one way: `permission → Icarus → kit`, so each part may be used only by those to its right.
 
@@ -63,7 +64,7 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 - **Originals and what is made from them stay apart.** Whatever is derived names its original in `made_from`. It can be dropped and built again. The original cannot.
 - **Icarus is isolated.** It names no module of Moirai or Gaia. They reach it only through Outlets and Plugs.
 - **Mnemosyne keeps three stores of originals of equal rank,** `session`, `ingest` and `capture`, beside the one ledger `psyche_seat`. They are backed up and restored together, and nothing in them expires. The three PostgreSQL schemas are due in `0.0.1`. `psyche_capture` and `psyche_ingest` exist, and Psyche Core opens neither yet. Today the session journal is a file.
-- **Mnemosyne has three axes,** all due in `0.0.1`: one PostgreSQL database, an embedded local central Git server, and one store for large files on a local folder or S3. Today `crates/storage/` has the parts for Git repositories and large files, and the running core uses the Git parts only to back up and restore ([0013](../decisions/0013-twelve-modules-three-axes-four-layers.md#mnemosyne-stands-on-three-axes)).
+- **Mnemosyne has three axes,** all due in `0.0.1`: one PostgreSQL database, an embedded local central Git server, and one store for large files on a local folder or S3. The Git server runs in `crates/storage/`, and Psyche Core uses it for `psyche git`, the agent's `forge` tool and the jobs of a fleet. Large Git files as pointers are still to come ([0013](../decisions/0013-twelve-modules-three-axes-four-layers.md#mnemosyne-stands-on-three-axes)).
 - **Long research documents live in Git.** Atropos holds short pieces and the search index, with a link to the exact commit. Nothing syncs back.
 - **Tethys delivers safely across a restore.** Talking (`channel`) and reading in (`ingest`) are separate. A delivery is `planned`, `dispatching`, and then `uncertain`, `delivered` or `failed`. A restore never winds this back. The ledger of today has other states, and the card `mnemosyne/restore-safe-delivery` brings it here.
 - **Phoebe's workers only connect out.** No worker needs an open port, commits a record or approves an act.
@@ -98,6 +99,7 @@ The **Core Slot** is the contract a product core implements to connect the engin
 | `psys-kit` | [`crates/kit/`](../../crates/kit/README.md) | Core Slot | AGPL-3.0-only | The assembly kit of a core, not a work kit of Themis: privacy exclusions, background supervision, engine rights, withdrawal, memory actions, tool binding, and the measurements and job slots of a worker computer |
 | `psys-fleet` | [`crates/fleet/`](../../crates/fleet/README.md) | Phoebe | AGPL-3.0-only | Hub, roster and workers on other computers: invitations, keys, leases, late results and confirmed stops |
 | `psys-backend` | [`crates/backend/`](../../crates/backend/README.md) | Core Slot, Tethys | AGPL-3.0-only | Parts any core can use in the background: a scheduler clock, a contract for messengers and mail with a delivery ledger, and an approval relay |
+| `psys-git-sync` | [`crates/git-sync/`](../../crates/git-sync/README.md) | Core Slot | AGPL-3.0-only | Keeps branches in step with another Git host without pushing over the work of others, and merges there on the checks of the exact commit. Works without a database |
 | `psys-second-core` | [`crates/second-core/`](../../crates/second-core/README.md) | Core Slot | AGPL-3.0-only | A small product with its own memory and world. CI runs it without Psyche Core on disk |
 | `psyche-system` | [`crates/psyche-system/`](../../crates/psyche-system/README.md) | Core Slot | AGPL-3.0-only | One dependency for the core slot and every module that has code |
 | `psys-contract` | [`crates/contract/`](../../crates/contract/README.md) | Core Slot | AGPL-3.0-only | Product declarations including `made_for`, features, agents, world, texts and methods. Also job placement across computers, outbound policies and the parcel that moves a job |
@@ -131,7 +133,7 @@ Code that only the runtime uses is a module of `psys-runtime`. Two small package
 | `psys-recall-pg` | [`crates/recall-pg/`](../../crates/recall-pg/README.md) | Atropos, Mnemosyne | AGPL-3.0-only | PostgreSQL and pgvector recall store for Atropos |
 | `psys-embed` | [`crates/embed/`](../../crates/embed/README.md) | Rhea | AGPL-3.0-only | Runs embedding and reranking models on this computer |
 | `psys-world` | [`crates/world/`](../../crates/world/README.md) | Clotho | AGPL-3.0-only | Clotho kernel for spaces, rooms, simulation and drawing worker |
-| `psys-storage` | [`crates/storage/`](../../crates/storage/README.md) | Mnemosyne | AGPL-3.0-only | Mnemosyne storage and recovery, large files, moving a job between computers, and Git sync with merge checks |
+| `psys-storage` | [`crates/storage/`](../../crates/storage/README.md) | Mnemosyne | AGPL-3.0-only | Mnemosyne storage and recovery, large files, moving a job between computers, and the [Git server](../../crates/storage/README.md#the-git-server) of an installation |
 | `psys-ledger-pg` | [`crates/seat-pg/`](../../crates/seat-pg/README.md) | Mnemosyne | AGPL-3.0-only | PostgreSQL adapter for the canonical ledger, its receipts and withdrawals. It was `psys-seat-pg` in `0.0.1-alpha.1` |
 | `psys-capture` | [`crates/capture/`](../../crates/capture/README.md) | Theia | AGPL-3.0-only | Originals of what was on a screen or heard by a device, the time they cover and the contract of their store |
 | `psys-capture-pg` | [`crates/capture-pg/`](../../crates/capture-pg/README.md) | Mnemosyne, Theia | AGPL-3.0-only | PostgreSQL store for those originals |

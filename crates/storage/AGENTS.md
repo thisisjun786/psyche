@@ -14,7 +14,7 @@ For a change to that original store, follow `.agents/skills/store-migration/SKIL
 | Withdrawal and the checkpoint after it | `crates/storage/migrations/withdraw.sql`, `crates/storage/src/wal.rs` |
 | Blobs by SHA-256 in a folder or S3 | `crates/storage/src/large_files.rs`, [docs/store.md](../../docs/store.md) |
 | Moving a job between computers | `crates/storage/src/transport.rs` |
-| Git sync, required checks and merging | `crates/storage/src/recovery/forge/` |
+| Repositories, issues, pull requests and checks of an installation | `crates/storage/src/forge/`. Sync with another host is in `crates/git-sync/` |
 | HTTP clients | `crates/storage/src/http_client.rs` |
 | First start: roles, extensions, row security | `crates/storage/postgres/initdb/10-original-store.sh` |
 | Image and settings of the database | `crates/storage/postgres/compose.yaml` |

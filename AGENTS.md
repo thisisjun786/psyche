@@ -53,6 +53,8 @@ These three only group modules. The module is the unit that is replaced, owns re
 | Agent instructions and behavior plugs (Lachesis) | `crates/behavior/` |
 | Memory, recall and PG recall store (Atropos) | `crates/cognition/` (`crates/cognition/src/mind/`, `crates/cognition/src/moirai/`), `crates/recall-pg/` |
 | The living field: domain zone, daily life and world simulation (Clotho) | `crates/world/` (`crates/world/src/life/`, `crates/world/src/draw/`) |
+| Git server: repositories, issues, pull requests, checks (Mnemosyne) | `crates/storage/src/forge/`, `apps/psyche-core/src/git/` |
+| Git sync with GitHub or another host, and merging there | `crates/git-sync/` |
 | Database migrations, PG seat store and large files (Mnemosyne) | `crates/storage/`, `crates/seat-pg/` |
 | Reviewed skills, workflows and scenarios (Themis) | `crates/method/` |
 | Shared schemas, masking and mock gateway | `contracts/`, `crates/masking/`, `crates/mock-gateway/` |
@@ -72,7 +74,7 @@ During local iteration, stay fast with crate-scoped builds instead of rebuilding
 - Type-check a single crate: `cargo check -p <crate>`
 - Run unit tests for one crate: `cargo nextest run -p <crate>` (or `cargo test -p <crate>`)
 - Cache compilations locally when installed: `RUSTC_WRAPPER=sccache`
-- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 32 workspace crates and doctests.
+- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 33 workspace crates and doctests.
 
 See [current gaps](docs/development/not-running-yet.md) for builds and checks that do not run yet.
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Pull requests, checks and merges on GitHub or a GitHub Enterprise server.
-use super::landing::{CheckRun, CheckState, Host, HostError, Proposal, ProposalState};
+use crate::journal::{Act, Ending, Journal, JournalError, Kind};
+use crate::landing::{CheckRun, CheckState, Host, HostError, Proposal, ProposalState};
 use reqwest::{Client, Method, StatusCode, Url};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::time::Duration;
@@ -10,6 +11,7 @@ const PAGE: usize = 100;
 /// One repository. The ID of a proposal is the number of a pull request.
 pub struct GitHub {
     client: Client,
+    owner: String,
     /// Ends in `/repos/<owner>/<repository>/`.
     base: Url,
     token: String,
@@ -64,6 +66,29 @@ struct Merged {
 }
 
 #[derive(Deserialize)]
+struct Numbered {
+    number: u64,
+}
+
+/// What a pull request offers.
+pub struct Offer<'a> {
+    pub branch: &'a str,
+    /// The commit the branch is at there.
+    pub commit: &'a str,
+    pub into: &'a str,
+    pub title: &'a str,
+    pub body: &'a str,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum OfferError {
+    #[error(transparent)]
+    Host(#[from] HostError),
+    #[error(transparent)]
+    Journal(#[from] JournalError),
+}
+
+#[derive(Deserialize)]
 struct Problem {
     message: String,
 }
@@ -77,10 +102,12 @@ impl GitHub {
     pub fn new(api: &str, owner: &str, repository: &str, token: String) -> Result<Self, HostError> {
         let invalid = || HostError::Refused("the address of the repository is not valid".into());
         for part in [owner, repository] {
-            super::name(part).map_err(|_| invalid())?;
+            if !crate::name(part) {
+                return Err(invalid());
+            }
         }
         let base = format!("{}/repos/{owner}/{repository}/", api.trim_end_matches('/'));
-        let client = crate::http_client::builder()
+        let client = crate::http()
             .timeout(Duration::from_secs(60))
             // A redirect could carry the token elsewhere.
             .redirect(reqwest::redirect::Policy::none())
@@ -89,6 +116,7 @@ impl GitHub {
             .map_err(|_| invalid())?;
         Ok(Self {
             client,
+            owner: owner.into(),
             base: Url::parse(&base).map_err(|_| invalid())?,
             token,
         })
@@ -131,6 +159,83 @@ impl GitHub {
                 HostError::Unclear(text)
             },
         )
+    }
+
+    /// The open pull request that offers `branch` to `into`.
+    ///
+    /// # Errors
+    /// Fails if GitHub does not answer.
+    pub async fn pull_of(&self, branch: &str, into: &str) -> Result<Option<u64>, HostError> {
+        let mut url = self.base.clone();
+        url.query_pairs_mut()
+            .append_pair("state", "open")
+            .append_pair("head", &format!("{}:{branch}", self.owner))
+            .append_pair("base", into);
+        let path = format!("pulls?{}", url.query().unwrap_or_default());
+        let found: Vec<Numbered> = self.read(&path).await?;
+        Ok(found.first().map(|pull| pull.number))
+    }
+
+    /// Open a pull request and return its number, or the number of the one that
+    /// is open already. GitHub is asked first, so repeating a call whose answer
+    /// was lost never opens a second one.
+    ///
+    /// # Errors
+    /// [`HostError::Unclear`] means that it may have been opened. Call again.
+    pub async fn offer(
+        &self,
+        journal: &mut Journal,
+        place: &str,
+        offer: &Offer<'_>,
+    ) -> Result<u64, OfferError> {
+        let found = self.pull_of(offer.branch, offer.into).await?;
+        for (id, act) in journal.unsettled(place) {
+            if act.kind == Kind::OpenPull
+                && act.branch == offer.branch
+                && act.before.as_deref() == Some(offer.into)
+            {
+                let how = match found {
+                    Some(_) => Ending::Happened,
+                    None => Ending::DidNotHappen,
+                };
+                journal.end(id, how)?;
+            }
+        }
+        if let Some(number) = found {
+            return Ok(number);
+        }
+        let id = journal.begin(Act {
+            kind: Kind::OpenPull,
+            place: place.into(),
+            branch: offer.branch.into(),
+            before: Some(offer.into.into()),
+            commit: offer.commit.into(),
+        })?;
+        let body = serde_json::json!({
+            "title": offer.title, "body": offer.body, "head": offer.branch, "base": offer.into,
+        });
+        let opened = match self.call(Method::POST, "pulls", Some(body)).await {
+            Ok(answer) => answer.json::<Numbered>().await.map_err(unclear),
+            Err(error) => Err(error),
+        };
+        match opened {
+            Ok(pull) => {
+                journal.end(id, Ending::Happened)?;
+                Ok(pull.number)
+            }
+            Err(refused @ HostError::Refused(_)) => {
+                journal.end(id, Ending::DidNotHappen)?;
+                Err(refused.into())
+            }
+            // The answer was lost, not necessarily the pull request.
+            Err(lost) => match self.pull_of(offer.branch, offer.into).await {
+                Ok(Some(number)) => {
+                    journal.end(id, Ending::Happened)?;
+                    Ok(number)
+                }
+                _ => Err(lost.into()),
+            },
+        }
     }
 
     async fn read<T: DeserializeOwned>(&self, path: &str) -> Result<T, HostError> {

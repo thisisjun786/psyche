@@ -25,6 +25,7 @@ members = [
     "crates/tools",
     "crates/kit",
     "crates/fleet",
+    "crates/git-sync",
     "crates/backend",
     "crates/connector-runner",
     "crates/ingest",
@@ -61,6 +62,7 @@ psys-connector-runner = { path = "crates/connector-runner", version = "=0.0.1-al
 psys-ingest = { path = "crates/ingest", version = "=0.0.1-alpha.1" }
 psys-kit = { path = "crates/kit", version = "=0.0.1-alpha.1" }
 psys-fleet = { path = "crates/fleet", version = "=0.0.1-alpha.1", default-features = false }
+psys-git-sync = { path = "crates/git-sync", version = "=0.0.1-alpha.1" }
 psys-behavior = { path = "crates/behavior", version = "=0.0.1-alpha.1" }
 psys-cognition = { path = "crates/cognition", version = "=0.0.1-alpha.1" }
 psys-embed = { path = "crates/embed", version = "=0.0.1-alpha.1" }

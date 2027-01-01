@@ -685,7 +685,7 @@ async fn no_scorer_gets_a_line_that_the_model_still_has() {
         text: &old,
         parts: &parts,
     }];
-    let found = repeats(GREP, &text, &seen);
+    let found = repeats(GREP, &text, &seen, &focus());
     let [only] = &found[..] else {
         panic!("{found:?}")
     };
@@ -703,7 +703,17 @@ async fn no_scorer_gets_a_line_that_the_model_still_has() {
     assert!(valid_gaps(&text, &(0..text.len()), &all), "{all:?}");
     // Whoever asks for something gets the lines themselves.
     let about = ("read", r#"{"path":"a","about":"line 5"}"#);
-    assert!(repeats(about, &text, &seen).is_empty());
+    assert!(repeats(about, &text, &seen, &focus()).is_empty());
+    // So does a call of a server's tool, once the runtime knows the word is ours.
+    let offered = ("a__b", r#"{"about":"line 5"}"#);
+    assert_eq!(repeats(offered, &text, &seen, &focus()).len(), 1);
+    let ours = Focus {
+        intent: "line 5".into(),
+        ..focus()
+    };
+    assert!(repeats(offered, &text, &seen, &ours).is_empty());
+    let asked = question(offered, &ours, vec![]);
+    assert!(asked.probe.contains("The reader wants to know: line 5"));
 }
 
 #[test]

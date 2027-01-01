@@ -8,14 +8,14 @@
 //! not shown again. The
 //! journal keeps the whole text, and `look_back` reads it.
 use psys_outlets::{
-    BoxFuture, Relevance,
+    BoxFuture, Focus, Relevance,
     receipt::{Fold, Saving, Savings},
 };
 use psys_runtime::{Outline, Printed, Shown};
 use psys_tools::{catalog, output, repeat::Seen, spotlight};
 use psys_types::{
-    Cancel,
-    output::{VIEW, parts},
+    Cancel, How,
+    output::{VIEW, kept, parts, view},
 };
 use std::{
     num::NonZeroU64,
@@ -62,7 +62,7 @@ impl Folded {
     }
 
     /// Report the saving, and whether this one belongs to the control group.
-    fn settle(&self, call: (&str, &str), before: &str, shown: Shown) -> Shown {
+    fn settle(&self, call: (&str, &str), focus: &Focus, before: &str, shown: Shown) -> Shown {
         let text = shown.instead.as_deref().unwrap_or(before);
         let repeats = shown.repeats.iter().map(|repeat| repeat.range.clone());
         let mut gaps: Vec<_> = shown.gaps.iter().cloned().chain(repeats).collect();
@@ -70,7 +70,9 @@ impl Folded {
         if gaps.is_empty() {
             return shown;
         }
-        let asked = catalog::purpose(call.1).is_some();
+        // A description is a purpose as well.
+        let asked = spotlight::asks(call, focus).is_some()
+            || call.0 == "find" && catalog::purpose(call.1).is_some();
         let control = !asked
             && shown.instead.is_none()
             && self.control.as_ref().is_some_and(|(each, count)| {
@@ -80,8 +82,19 @@ impl Folded {
             // What the model would have seen: an ordinary page, as far as it fits.
             let whole = spotlight::ordinary(call, text);
             let whole = whole.as_deref().unwrap_or(text);
-            let whole = &whole[..whole.floor_char_boundary(VIEW)];
-            let parts = parts(&(0..text.len()), &gaps);
+            let whole = &whole[view(Some(call.0), How::Done, whole)];
+            // The runtime shows both ends if all that is left fits, also once
+            // the repeated lines come back, and else the part as without gaps.
+            let all = 0..text.len();
+            let range = if kept(&all, &shown.gaps) <= VIEW {
+                all
+            } else {
+                view(Some(call.0), How::Done, text)
+            };
+            let parts = parts(&range, &gaps);
+            let inside = |gap: &Range<usize>| {
+                (gap.end.min(range.end)).saturating_sub(gap.start.max(range.start))
+            };
             let count = |bytes: usize| u64::try_from(bytes).unwrap_or(u64::MAX);
             savings(Saving::Fold(Fold {
                 tool: call.0.into(),
@@ -89,7 +102,7 @@ impl Folded {
                 before_tokens: count(output::tokens(whole)),
                 after_bytes: count(parts.iter().map(Range::len).sum()),
                 after_tokens: count(parts.iter().map(|p| output::tokens(&text[p.clone()])).sum()),
-                repeated_bytes: count(shown.repeats.iter().map(|r| r.range.len()).sum()),
+                repeated_bytes: count(shown.repeats.iter().map(|r| inside(&r.range)).sum()),
                 control,
             }));
         }
@@ -128,7 +141,7 @@ impl Folded {
                 parts: &result.parts,
             })
             .collect();
-        let repeats = spotlight::repeats(call, text, &seen);
+        let repeats = spotlight::repeats(call, text, &seen, focus);
         match spotlight::fold(scorer, call, text, &repeats, focus, cancel).await {
             Some(gaps) => Shown {
                 gaps,
@@ -144,7 +157,8 @@ impl Outline for Folded {
     fn outline(&self, printed: Printed, cancel: Cancel) -> BoxFuture<'_, Shown> {
         Box::pin(async move {
             let shown = self.shown(&printed, &cancel).await;
-            self.settle((&printed.tool, &printed.args), &printed.text, shown)
+            let call = (&*printed.tool, &*printed.args);
+            self.settle(call, &printed.focus, &printed.text, shown)
         })
     }
 
@@ -257,5 +271,40 @@ mod tests {
             folds[6].repeated_bytes,
             folds[6].before_bytes - folds[6].after_bytes
         );
+    }
+
+    /// Warnings can be more than one request shows. Then the gaps count only
+    /// where the recorded view reaches.
+    #[tokio::test]
+    async fn a_saving_is_measured_on_what_the_journal_shows() {
+        use std::sync::Mutex;
+        let routine = "   Compiling a crate\n".repeat(400);
+        let warnings = "warning: the harbour gate is open\n".repeat(VIEW / 30);
+        let log = format!("{routine}{warnings}{routine}");
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let savings = heard.clone();
+        let folded = Folded::new(None).reporting(Arc::new(move |saving| {
+            savings.lock().unwrap().push(saving);
+        }));
+        let printed = Printed {
+            tool: "shell".into(),
+            args: r#"{"command":"cargo build"}"#.into(),
+            text: log.as_str().into(),
+            focus: Focus::default(),
+            local: false,
+            earlier: vec![],
+        };
+        let shown = folded.outline(printed, Cancel::default()).await;
+        assert_eq!(shown.gaps.len(), 2);
+        let heard = heard.lock().unwrap();
+        let [Saving::Fold(fold)] = &heard[..] else {
+            panic!("{heard:?}")
+        };
+        // The end of a shell log is shown, and only the last gap lies in it.
+        let end = view(Some("shell"), How::Done, &log);
+        assert_eq!(fold.before_bytes, end.len() as u64);
+        assert_eq!(fold.after_bytes, kept(&end, &shown.gaps) as u64);
+        assert!(fold.after_bytes < fold.before_bytes);
+        assert!(fold.after_tokens < fold.before_tokens);
     }
 }

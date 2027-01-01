@@ -82,6 +82,21 @@ fn wish(tool: &str, args: &str) -> Option<String> {
         .flatten()
 }
 
+/// What a call says it looks for. The word can mean something else to the tool
+/// of a server, so there it counts only if the runtime, which knows the schema,
+/// has made it the intent.
+#[must_use]
+pub fn asks((tool, args): (&str, &str), focus: &Focus) -> Option<String> {
+    subject(tool, args)
+        .or_else(|| wish(tool, args))
+        .or_else(|| {
+            (tool.contains("__"))
+                .then(|| catalog::purpose(args))
+                .flatten()
+                .filter(|about| *about == focus.intent)
+        })
+}
+
 /// What the same `read` or `web_fetch` returns without `about`. A worker reads
 /// further for a scorer, so this is for a text that got no scores. `None` if
 /// nothing changes.
@@ -136,9 +151,13 @@ pub fn evidence((tool, args): (&str, &str), failed: bool, text: &str) -> Vec<Ran
 /// something in a text gets the answer there and not a reference to it, and
 /// `find` lists paths in an order of its own.
 #[must_use]
-pub fn repeats((tool, args): (&str, &str), text: &str, seen: &[repeat::Seen<'_>]) -> Vec<Repeat> {
-    let asks = subject(tool, args).or_else(|| wish(tool, args)).is_some();
-    if asks || tool == "find" {
+pub fn repeats(
+    call: (&str, &str),
+    text: &str,
+    seen: &[repeat::Seen<'_>],
+    focus: &Focus,
+) -> Vec<Repeat> {
+    if call.0 == "find" || asks(call, focus).is_some() {
         return Vec::new();
     }
     repeat::find(text, seen)
@@ -146,7 +165,7 @@ pub fn repeats((tool, args): (&str, &str), text: &str, seen: &[repeat::Seen<'_>]
 
 /// What a scorer learns about the text besides its lines.
 fn question((tool, args): (&str, &str), focus: &Focus, items: Vec<String>) -> RelevanceRequest {
-    let about = subject(tool, args).or_else(|| wish(tool, args));
+    let about = asks((tool, args), focus);
     let part = match tool {
         "web_fetch" => "part of the page",
         "read" => "line of the file",

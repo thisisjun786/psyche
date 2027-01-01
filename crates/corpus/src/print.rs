@@ -27,6 +27,12 @@ impl Print {
     }
 }
 
+/// As it is written in a file or a column of text.
+#[must_use]
+pub fn hex(hash: &[u8; 32]) -> String {
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 #[must_use]
 pub fn sha256(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()

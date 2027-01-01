@@ -78,6 +78,7 @@ pub fn start(id: &str, grant: ChildGrant) -> ChildStarted {
         grant,
         carry: None,
         route: None,
+        brief: None,
     }
 }
 

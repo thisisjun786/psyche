@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Between the types of the port and the columns.
-use psys_corpus::{Fault, sha256};
+use psys_corpus::{Fault, hex, sha256};
 use psys_outlets::{
     Owner,
     corpus::{Original, Reaction, Target},
@@ -63,8 +63,7 @@ pub fn target(target: &Target) -> Columns {
         }
         Target::Text(text) => {
             let hash = sha256(text.as_bytes());
-            let hex = hash.iter().map(|byte| format!("{byte:02x}")).collect();
-            ("blob", hex, 0, Some(hash))
+            ("blob", hex(&hash), 0, Some(hash))
         }
     }
 }

@@ -182,7 +182,9 @@ In `chat` and the full screen, switch without leaving the conversation:
 /plan off      return to ordinary permissions
 /skills        list the skills you can ask for
 /skill tdd     give one to the model
+/skill tdd Fix the failing test.   the same, with your message
 /map           show the folder's design map
+/goal          show the open goals of the project
 ```
 
 Four doors cover most work. Type one alone or with your message:
@@ -194,8 +196,16 @@ Four doors cover most work. Type one alone or with your message:
 | `/dg` | finish the agreed work and check it | yes, ends plan mode |
 | `/dc the last change` | fact-check a result | no, turns on plan mode |
 
-Plan mode also blocks commands, so `/dc` names a check it could not run. Use
-`/plan off` to let it run tests.
+A door also writes down how far the work reaches, what it must show and when it
+stops. That envelope is still there after a restart. Every child the agent
+delegates to gets its own piece of it with your request, and one that asks for
+more than the door allows does not start. `/dg` adds no question of its own.
+
+Through `/dc` the agent itself only reads. To run tests or try a change, it
+hands that to a child, which works in a disposable copy of the folder. The copy
+holds your uncommitted changes, but not the files Git ignores, and it goes away
+with the session. A command in it can read the original folder and its Git data,
+but not write to them. Use `/plan off` to run commands in the folder itself.
 
 End a door with `sw` to add the `swarm` skill or with `vs` to add `arena`:
 `/dwsw`, `/dgvs` and so on. The mode stays that of the door.
@@ -217,8 +227,11 @@ leaves the mode to `--mode`. It does not open a single playbook such as
 A project can add its own skills to the working folder, each in a folder with
 the skill's name. They load only when you name them. One with the name of a
 skill of a pack replaces it in that folder, and `/skills` and the reply mark it
-`(project)`. It can never end plan mode. Links within the folder work. A link
-out of it and a file over 64 KiB are skipped.
+`(project)`. `--skill` finds them in the folder you run it in. The model is also
+told where the skill's folder is, so a page can name files beside it. A skill of
+a project can never end plan mode. Links within the folder work. A link out of
+it and a file over 64 KiB are skipped. `/skills` names each skipped folder and
+says why.
 
 ```text
 .agents/skills/deploy/SKILL.md
@@ -366,7 +379,7 @@ stays in their place, and every backup holds issues, commits and files of the sa
 
 ## Work from a design map
 
-A folder with a [design map](../../crates/method/README.md#design-map) in
+A folder with a [design map](../../crates/harness/README.md#design-map) in
 `.design-map/` needs no other program:
 
 ```text
@@ -380,6 +393,57 @@ A folder with a [design map](../../crates/method/README.md#design-map) in
 `/map record` saves only when the changed map passes every check. When a session
 opens, the model learns how many cards there are and which ones still wait for a
 decision. In a folder without a map, nothing is added.
+
+## Open a goal
+
+Work that takes several steps or days can keep a ledger. It belongs to the
+project, so any later conversation in the same repository goes on with it:
+
+```text
+/goal                                   open goals, their cards and what is next
+/goal open quay berths/a berths/b       one step for each card of the design map
+/goal begin quay berths/a               start a step and tell the agent about it
+/goal done quay berths/a --run cargo test -p berths
+/goal skip quay berths/a/tidy REASON    leave out a step that may be left out
+/goal again quay berths/a               run a step that failed once more
+/goal accept quay                       close the goal once all is proved
+/goal close quay REASON                 give the goal up. The reason is optional
+```
+
+A card that the map does not have is named before anything starts. Each line of
+a card needs its own kind of evidence:
+
+| Line ends in | Prove it with |
+|---|---|
+| `(test)`, `(check)` | `--run COMMAND`, which the agent ran here since the step began. It must come last |
+| `(file)` | `--file PATH`. For a named output of a step, use `--file NAME=PATH` |
+| `(receipt)` | `--receipt ID` |
+| nothing | `--seen`, once you looked yourself |
+
+Psyche looks up the run and the file itself, and records nothing while something
+is missing. Name a file from the folder of the conversation or from the top of
+the repository. A run that was cut off proves nothing, even after one that passed. A goal with all its evidence stays open until you accept it. The
+state of a card is the one in the map, and `/goal` shows the same.
+
+You can close a goal at any time. `/goal` then lists what was never delivered,
+and every conversation that worked on it hears so with its next message. The name of a closed
+goal is not used again.
+
+To choose the steps, give a plan as JSON. `method` takes them from a skill that
+brings some, such as `tdd`, and `steps` from your own list:
+
+```text
+/goal open {"name":"quay","cards":["berths/a"],"method":"tdd"}
+/goal open {"name":"letter","goal":"Send the offer","steps":[{"id":"write","task":"Write it","done_when":["It is in offer.md (file)"]}]}
+```
+
+A step `id` is one word. `skills` names up to two skills whose pages come with the
+step. The steps of a method bring the page of that method. A project's own skills for a
+goal are those at the top of the repository.
+
+A child that the agent delegates to under the name of a running step gets that
+step alone, with its skills and the kit that the conversation opened for it. When
+two goals run a step of the same name, the child is named `GOAL:STEP`.
 
 ## Choose a product
 
@@ -588,13 +652,23 @@ With PostgreSQL, Psyche also collects what the agent and its engines did and how
 took it, in the schema `psyche_corpus` of the same database. It is there to train a model
 later. It sends no extra model request, an answer never waits for it, and no running
 agent reads it. Your words stay in the journal and the collection points to them. Only
-the prompts of background judgments are copied, because no journal has them.
+the prompts of background judgments and the questions and candidates of memory search are
+copied, because no journal has them. Once you delete the message that such a copy was made
+from, no export takes the copy.
 
 - `PSYCHE_CORPUS=off` stops it. What was collected stays.
 - `psyche feedback good` or `psyche feedback bad too long` rates the last answer, with
   `--session ID` for another conversation. A later rating replaces the earlier one. A
   product loaded through `PSYCHE_PRODUCT` allows it with
   [`feedback`](../../crates/contract/README.md#learn-what-people-think).
+- `psyche corpus export sft DIR` writes files for training and notes their checksums.
+  `atif`, `dpo` and `reranker` are the other formats. Answers of providers that let no other
+  model learn from them [stay out](../../crates/corpus/README.md#files-for-training), and so
+  does what you deleted.
+- `psyche corpus replay` lets the local reranking model order again what recall ordered
+  earlier. It needs `psyche models fetch`, asks nobody outside and changes no memory.
+- `psyche corpus forget SESSION` or `--all` deletes what was collected. A conversation that
+  still exists is collected again, so delete it first or turn the collection off.
 - `psyche doctor` says so if the collection takes nothing or falls behind. The next
   conversation brings it up to date.
 - With the file seat nothing is collected.
@@ -1749,6 +1823,11 @@ shows that conversation and its children. Add `--jsonl` to inspect each attempt.
 keep their reported counts for inspection and are excluded from totals
 and misses. A question mark indicates a missing count. `cost_usd` holds the
 price the gateway reported for an engine call, or null without one.
+
+Searches through OpenGateway and lines scored by Spotlight leave one receipt for
+each send, also if it failed. `psyche cache` without `--session` lists them
+after the engines, and `--jsonl` marks them `lane_usage`. No total includes
+them, because other models at other prices did that work.
 
 ## Continuing after a forced end
 

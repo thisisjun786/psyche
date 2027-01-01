@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Interactive line input and terminal output for the public protocol.
 use crate::protocol::{
-    Arrives, Event, MapAction, Outcome, QuestionReason, Request, Role, SkillView, When, WorkMode,
-    WorkPart, provider_title,
+    Arrives, Event, GoalAction, GoalPlan, LeftOut, MapAction, Outcome, QuestionReason, Request,
+    Role, SkillView, When, WorkMode, WorkPart, provider_title,
 };
 use psys_tools::catalog::WAITING;
 use psys_types::Door;
@@ -131,21 +131,21 @@ files: Vec::new(),
             Ok(Request::SetMode { id, mode })
         }
         "/skills" if args.is_empty() => Ok(Request::Skills { id }),
-        "/skill" => {
-            if args.is_empty() || args.contains(char::is_whitespace) {
-                return Err("expected /skill NAME (see /skills)");
-            }
-            Ok(Request::UseSkill {
-                id,
-                skill: args.into(),
-                text: None,
-            })
-        }
+        // With a name it went through `door` above.
+        "/skill" => Err("expected /skill NAME or /skill NAME TEXT (see /skills)"),
         "/map" => Ok(Request::Map {
             id,
             action: map_action(args).ok_or(
                 "expected /map, /map check, /map brief ID or /map record [--aligned] followed by a decision as JSON or its file",
             )?,
+        }),
+        "/goal" => Ok(Request::Goal {
+            id,
+            action: Box::new(goal_action(args).ok_or(
+                "expected /goal, /goal open NAME CARD... (or a plan as JSON), /goal begin NAME STEP, \
+                 /goal done NAME STEP [--seen] [--file [OUTPUT=]PATH] [--receipt ID] [--run COMMAND], \
+                 /goal skip NAME STEP REASON, /goal again NAME STEP, /goal accept NAME or /goal close NAME [REASON]",
+            )?),
         }),
         "/case" => {
             let mut fields = args.split_whitespace().map(str::to_owned);
@@ -276,11 +276,17 @@ pub(crate) fn door_skills(name: &str) -> Option<(Door, Option<&'static str>)> {
 }
 
 /// `/dw TEXT` loads the door and sends the text, which can span lines.
-/// `/dw` alone only loads it.
+/// `/dw` alone only loads it. `/skill NAME TEXT` does the same with any skill.
 pub fn door(input: &str, id: u64) -> Option<Request> {
     let input = input.trim();
     let (name, text) = input.split_once(char::is_whitespace).unwrap_or((input, ""));
-    open_door(name.strip_prefix('/')?, text, id)
+    let name = name.strip_prefix('/')?;
+    if name == "skill" {
+        let text = text.trim();
+        let (name, text) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+        return (!name.is_empty()).then(|| use_skill(name, text, id));
+    }
+    open_door(name, text, id)
 }
 
 /// A message whose whole first word is a door, in any case: `dwsw TEXT` or `fw`.
@@ -301,13 +307,17 @@ pub fn slashless(input: &str, id: u64) -> Option<Request> {
 
 fn open_door(name: &str, text: &str, id: u64) -> Option<Request> {
     door_skills(name)?;
-    Some(Request::UseSkill {
+    Some(use_skill(name, text, id))
+}
+
+fn use_skill(name: &str, text: &str, id: u64) -> Request {
+    Request::UseSkill {
         id,
         skill: name.into(),
         text: Some(text.trim())
             .filter(|text| !text.is_empty())
             .map(Into::into),
-    })
+    }
 }
 
 fn map_action(args: &str) -> Option<MapAction> {
@@ -327,6 +337,89 @@ fn map_action(args: &str) -> Option<MapAction> {
             (!entry.is_empty() && !entry.starts_with("--")).then(|| MapAction::Record {
                 entry: entry.into(),
                 aligned,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn goal_action(args: &str) -> Option<GoalAction> {
+    let cut = |text: &str| {
+        let (word, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+        (word.to_owned(), rest.trim().to_owned())
+    };
+    let (word, rest) = cut(args);
+    if word.is_empty() {
+        return Some(GoalAction::Status);
+    }
+    if word == "open" && rest.starts_with('{') {
+        return serde_json::from_str(&rest).ok().map(GoalAction::Open);
+    }
+    let (goal, rest) = cut(&rest);
+    if goal.is_empty() {
+        return None;
+    }
+    match word.as_str() {
+        "open" => {
+            let cards: Vec<_> = rest.split_whitespace().map(str::to_owned).collect();
+            return (!cards.is_empty()).then(|| {
+                GoalAction::Open(GoalPlan {
+                    name: goal,
+                    cards,
+                    ..GoalPlan::default()
+                })
+            });
+        }
+        "close" => {
+            let reason = (!rest.is_empty()).then_some(rest);
+            return Some(GoalAction::Close { goal, reason });
+        }
+        "accept" => return rest.is_empty().then_some(GoalAction::Accept { goal }),
+        _ => {}
+    }
+    let (step, mut rest) = cut(&rest);
+    if step.is_empty() {
+        return None;
+    }
+    match word.as_str() {
+        "begin" if rest.is_empty() => Some(GoalAction::Begin { goal, step }),
+        "again" if rest.is_empty() => Some(GoalAction::Again { goal, step }),
+        "skip" if !rest.is_empty() => Some(GoalAction::Skip {
+            goal,
+            step,
+            reason: rest,
+        }),
+        "done" => {
+            let (mut run, mut files, mut seen, mut receipt) = (None, Vec::new(), false, None);
+            while !rest.is_empty() {
+                let (flag, after) = cut(&rest);
+                if flag == "--seen" {
+                    (seen, rest) = (true, after);
+                    continue;
+                }
+                if after.is_empty() {
+                    return None;
+                }
+                if flag == "--run" {
+                    // A command has words of its own, so it comes last.
+                    run = Some(after);
+                    break;
+                }
+                let (value, after) = cut(&after);
+                match flag.as_str() {
+                    "--file" => files.push(value),
+                    "--receipt" => receipt = Some(value),
+                    _ => return None,
+                }
+                rest = after;
+            }
+            Some(GoalAction::Done {
+                goal,
+                step,
+                run,
+                files,
+                seen,
+                receipt,
             })
         }
         _ => None,
@@ -391,8 +484,9 @@ pub fn skill_added(skill: &str, project: bool) -> String {
     format!("Skill added: {skill}{from}")
 }
 
-/// One line for each skill. The caller escapes the project's own text.
-pub fn skill_lines(skills: &[SkillView], skipped: u64) -> Vec<String> {
+/// One line for each skill and each folder that holds none. The caller escapes
+/// the project's own text.
+pub fn skill_lines(skills: &[SkillView], skipped: u64, left_out: &[LeftOut]) -> Vec<String> {
     let mut lines: Vec<_> = skills
         .iter()
         .map(|skill| {
@@ -402,6 +496,12 @@ pub fn skill_lines(skills: &[SkillView], skipped: u64) -> Vec<String> {
             format!("{command}{}{from}  {}", skill.name, brief(&skill.about))
         })
         .collect();
+    let named = left_out
+        .iter()
+        .map(|LeftOut { folder, why }| format!("Skipped {folder}: {why}."));
+    lines.extend(named);
+    // An older Core only counts them.
+    let skipped = skipped.saturating_sub(left_out.len() as u64);
     if skipped > 0 {
         lines.push(format!(
             "Skipped {skipped} project folders without a valid SKILL.md."
@@ -683,16 +783,19 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
         }
         Event::Mode { mode, .. } => writeln!(out, "{}", mode_line(*mode))?,
         Event::Skills {
-            skills, skipped, ..
+            skills,
+            skipped,
+            left_out,
+            ..
         } => {
-            for line in skill_lines(skills, *skipped) {
+            for line in skill_lines(skills, *skipped, left_out) {
                 writeln!(out, "{}", Safe(&line))?;
             }
         }
         Event::SkillAdded { skill, project, .. } => {
             writeln!(out, "{}", Safe(&skill_added(skill, *project)))?;
         }
-        Event::Map { text, .. } => {
+        Event::Map { text, .. } | Event::Goal { text, .. } => {
             write_answer(out, text)?;
             writeln!(out)?;
         }
@@ -884,7 +987,18 @@ mod tests {
                 text: None
             }
         );
-        for line in ["/plan on", "/skills all", "/skill", "/skill a b"] {
+        for (line, text) in [
+            ("/skill tdd  Fix the  pump. ", "Fix the  pump."),
+            ("/skill\ttdd\n\nFix it\ntoday.", "Fix it\ntoday."),
+        ] {
+            let request = Request::UseSkill {
+                id: 2,
+                skill: "tdd".into(),
+                text: Some(text.into()),
+            };
+            assert_eq!(door(line, 2), Some(request), "{line}");
+        }
+        for line in ["/plan on", "/skills all", "/skill", "/skill "] {
             assert!(command(line, 2, None).is_err(), "{line}");
         }
         let skills = [SkillView {
@@ -896,12 +1010,17 @@ mod tests {
         let event = Event::Skills {
             id: 2,
             skills: skills.into(),
-            skipped: 1,
+            skipped: 2,
+            left_out: vec![LeftOut {
+                folder: ".agents/skills/\u{1b}x".into(),
+                why: "SKILL.md is over 64 KiB".into(),
+            }],
         };
         display(&event, &mut out).unwrap();
         let text = String::from_utf8(out).unwrap();
         assert!(text.starts_with("/skill deploy (project)  Ship"), "{text}");
-        assert!(!text.contains('\u{1b}') && text.contains("Skipped 1"));
+        assert!(!text.contains('\u{1b}') && text.contains("Skipped 1 "));
+        assert!(text.contains("x: SKILL.md is over 64 KiB."), "{text}");
     }
 
     #[test]
@@ -939,6 +1058,64 @@ mod tests {
         ] {
             assert!(ask(name).is_err(), "{name}");
         }
+        let goal = |action| {
+            let action = Box::new(action);
+            Ok(Request::Goal { id: 2, action })
+        };
+        let (name, step) = (|| "quay".to_owned(), || "a/b".to_owned());
+        assert_eq!(ask("/goal"), goal(GoalAction::Status));
+        let plan = GoalPlan {
+            name: name(),
+            cards: vec![step()],
+            ..GoalPlan::default()
+        };
+        assert_eq!(
+            ask("/goal open quay a/b"),
+            goal(GoalAction::Open(plan.clone()))
+        );
+        let line = r#"/goal open {"name": "quay", "cards": ["a/b"]}"#;
+        assert_eq!(ask(line), goal(GoalAction::Open(plan)));
+        let begin = GoalAction::Begin {
+            goal: name(),
+            step: step(),
+        };
+        assert_eq!(ask("/goal begin quay a/b"), goal(begin));
+        let done = GoalAction::Done {
+            goal: name(),
+            step: step(),
+            run: Some("cargo test --seen -p berths".into()),
+            files: vec!["table=a.csv".into(), "b.md".into()],
+            seen: true,
+            receipt: None,
+        };
+        let line = "/goal done quay a/b --file table=a.csv --seen --file b.md --run cargo test --seen -p berths";
+        assert_eq!(ask(line), goal(done));
+        assert_eq!(
+            ask("/goal accept quay"),
+            goal(GoalAction::Accept { goal: name() })
+        );
+        let close = |reason: Option<&str>| GoalAction::Close {
+            goal: name(),
+            reason: reason.map(Into::into),
+        };
+        assert_eq!(ask("/goal close quay"), goal(close(None)));
+        let line = "/goal close quay no boats come";
+        assert_eq!(ask(line), goal(close(Some("no boats come"))));
+        for line in [
+            "/goal x",
+            "/goal close",
+            "/goal open",
+            "/goal open quay",
+            "/goal open {",
+            "/goal begin quay",
+            "/goal begin quay a b",
+            "/goal done quay a/b --file",
+            "/goal done quay a/b --sure",
+            "/goal skip quay a/b",
+            "/goal accept quay now",
+        ] {
+            assert!(ask(line).is_err(), "{line}");
+        }
         let map = |action| Ok(Request::Map { id: 2, action });
         let entry = r#"{"id": "a"}"#;
         let record = |aligned| MapAction::Record {
@@ -969,6 +1146,7 @@ mod tests {
                 project: false,
             }],
             0,
+            &[],
         );
         assert!(lines[0].starts_with("/dw  word") && lines[0].ends_with("word..."));
         assert!(lines[0].len() < 140);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Read-only CLI views of sessions and recorded model usage.
 use crate::{cli::valid_session, protocol::Event};
+use psys_outlets::receipt::LaneReceipt;
 use psys_types::{At, Receipt, Reset, RunId};
 use std::{
     io::{self, Write},
@@ -288,6 +289,53 @@ pub(crate) fn engines(
     if !jsonl {
         summary.write(out, "engines")?;
         total.include(summary);
+    }
+    Ok(())
+}
+
+/// Sends to embedding and scoring services. Their tokens are of other models
+/// and prices, so no total of the conversation includes them.
+pub(crate) fn lanes(out: &mut impl Write, sends: &[LaneReceipt], jsonl: bool) -> io::Result<()> {
+    if sends.is_empty() {
+        return Ok(());
+    }
+    if !jsonl {
+        writeln!(out, "SERVICE\tLANE\tMODEL\tINPUT\tCOST_USD\tOUTCOME")?;
+    }
+    for send in sends {
+        let mut row = serde_json::to_value(send).map_err(io::Error::other)?;
+        if jsonl {
+            row["type"] = "lane_usage".into();
+            serde_json::to_writer(&mut *out, &row).map_err(io::Error::other)?;
+            writeln!(out)?;
+            continue;
+        }
+        let model = send
+            .resolved_model
+            .as_ref()
+            .unwrap_or(&send.requested_model);
+        let input = send.input_tokens.map(|count| count.to_string());
+        writeln!(
+            out,
+            "{}\t{}\t{}\t{}\t{}\t{}",
+            send.account.escape_debug(),
+            send.lane.name(),
+            model.escape_debug(),
+            input.as_deref().unwrap_or("?"),
+            send.cost_usd.as_deref().unwrap_or("?").escape_debug(),
+            row["outcome"].as_str().unwrap_or("?"),
+        )?;
+    }
+    if !jsonl {
+        let known: Vec<_> = sends.iter().filter_map(|send| send.input_tokens).collect();
+        let input: u128 = known.iter().map(|count| u128::from(*count)).sum();
+        // Like the other sums, a partial one says what the services did report.
+        let partial = if known.len() < sends.len() { "+?" } else { "" };
+        writeln!(
+            out,
+            "services\tsent={}\tinput={input}{partial}",
+            sends.len()
+        )?;
     }
     Ok(())
 }

@@ -2,10 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Check the dependencies of every workspace crate.
 
-Contracts sit at the bottom. Engines, the runtime and the harness use only them, so they
-meet nowhere but in an application or the umbrella, which only names them. The assembly kit adds to the runtime what
+Contracts sit at the bottom. The modules use only them, so no module uses another and no
+cycle can run through two. They meet nowhere but in an application or the umbrella, which
+only names them. A PostgreSQL adapter joins the one module it serves to storage. Inside the
+kernel, use goes one way: permission, Icarus, kit. The assembly kit adds to the runtime what
 every application needs and names no engine. Every crate has to be listed in
-contracts/module-graph.json."""
+contracts/module-graph.json and has one place in its invariants: a module, an adapter, the
+Core Slot or an application."""
 
 import argparse
 import json
@@ -16,6 +19,7 @@ from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
 GRAPH = "contracts/module-graph.json"
+CONTRACTS = {"psys-types", "psys-outlets", "psys-contract"}
 
 
 def packages(root: Path) -> list[dict]:
@@ -64,6 +68,55 @@ def core_dependencies(root: Path, workspace: list[dict]) -> list[str]:
     return errors
 
 
+def listed_crates(graph: dict) -> dict[str, dict]:
+    return {name: crate for module in graph["modules"].values() for name, crate in module["crates"].items()}
+
+
+def check_list(graph: dict) -> list[str]:
+    """Judge the list itself, so that no exception can join two modules."""
+    errors = []
+    listed = listed_crates(graph)
+    rules = graph["invariants"]
+    uses = {name: set(crate["uses"]) for name, crate in listed.items()}
+    with_tests = {name: uses[name] | set(crate.get("tests_use", ())) for name, crate in listed.items()}
+    modules = {module: set(crates) for module, crates in rules["separate_modules"].items()}
+    separate = {name: module for module, crates in modules.items() for name in crates}
+    adapters, core_slot, applications = rules["adapters"], rules["core_slot"], rules["applications"]
+
+    def refuse(name: str, target: str, why: str) -> None:
+        errors.append(f"{name} -> {target}: remove this edge from {GRAPH}. {why}")
+
+    for name in sorted(listed):
+        places = [*(name in crates for crates in modules.values()),
+                  name in adapters, name in core_slot, name in applications]
+        if sum(places) != 1:
+            errors.append(f"{name}: give this crate one place in the invariants of {GRAPH}: "
+                          "separate_modules, adapters, core_slot or applications.")
+    for name, module in sorted(separate.items()):
+        for target in sorted(with_tests[name]):
+            if separate.get(target, module) != module and module not in rules["shared_crates"].get(target, ()):
+                refuse(name, target, "Only an application may join the two.")
+            elif target in adapters or target in applications:
+                refuse(name, target, "A module knows no adapter and no application.")
+    for name, served in sorted(adapters.items()):
+        for target in sorted(uses[name] - set(served) - {"psys-storage"} - CONTRACTS):
+            refuse(name, target, "An adapter joins one module to storage.")
+    # Each group may be used only by those after it.
+    order = [CONTRACTS, {"psys-permission"}, modules["Icarus"], {"psys-kit"}]
+    rank = {name: place for place, group in enumerate(order) for name in group}
+    for name in sorted(rank):
+        for target in sorted(with_tests[name]):
+            if rank.get(target, 0) > rank[name]:
+                refuse(name, target, "The kernel is used one way: permission, Icarus, kit.")
+    # A product with engines of its own uses the kit unchanged, and the second core proves it.
+    # Neither may bring an engine along. A core of any product may use the kernel.
+    kernel = modules["Icarus"] | modules["Daedalus"]
+    for name in sorted(rules["without_engines"]):
+        for target in sorted(uses[name] & (separate.keys() - kernel)):
+            refuse(name, target, "A product brings its own engines.")
+    return errors
+
+
 def check_repo(root: Path) -> list[str]:
     root = root.resolve()
     workspace = packages(root)
@@ -71,24 +124,15 @@ def check_repo(root: Path) -> list[str]:
     paths = {name: Path(pkg["manifest_path"]).parent.resolve() for name, pkg in members.items()}
     errors = core_dependencies(root, workspace)
     graph = json.loads((root / GRAPH).read_text(encoding="utf-8"))
-    listed = {name: crate for module in graph["modules"].values() for name, crate in module["crates"].items()}
+    errors += check_list(graph)
+    listed = listed_crates(graph)
     uses = {name: set(crate["uses"]) for name, crate in listed.items()}
-    rules = {name: set(crates) for name, crates in graph["invariants"].items()}
-    # These never see one another. Allowing such an edge is an error too.
-    separate = rules["separate_crates"]
-    for name in sorted(separate):
-        for target in sorted(uses[name] & separate):
-            errors.append(f"{name} -> {target}: remove this edge from {GRAPH}. Only an application may join the two.")
-    # A product with engines of its own uses the kit unchanged, and the second core proves it.
-    # Neither may bring an engine along. A core of any product may use the kernel.
-    for name in sorted(rules["without_engines"]):
-        for target in sorted(uses[name] & (separate - rules["kernel_crates"])):
-            errors.append(f"{name} -> {target}: remove this edge from {GRAPH}. A product brings its own engines.")
+    required, options = set(graph["invariants"]["required_crates"]), graph["invariants"]["core_slot"]
     for name in sorted(members.keys() - listed.keys()):
         errors.append(f"{name}: list this crate in {GRAPH} with the workspace crates it may use.")
     for name, allowed in uses.items():
         if name not in members:
-            if name in rules["required_crates"]:
+            if name in required:
                 errors.append(f"Add {name} to the Cargo workspace members.")
             continue
         if paths[name] != root / listed[name]["path"]:
@@ -99,6 +143,8 @@ def check_repo(root: Path) -> list[str]:
             path = dep.get("path")
             if path and Path(path).resolve() == paths.get(target):
                 if target in allowed:
+                    if target in options.get(name, ()) and not dep["optional"] and dep["kind"] is None:
+                        errors.append(f"{name} -> {target}: make it optional. A core can leave this part out.")
                     continue
                 if target in listed[name].get("tests_use", ()) and dep["kind"] == "dev":
                     continue

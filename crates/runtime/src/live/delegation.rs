@@ -14,6 +14,12 @@ pub type ChildHands =
 /// What the product wants to have back when this child ends. The parent's key and the approved call come in.
 pub type ChildCarry = dyn Fn(&SessionKey, &Call) -> Option<Json> + Send + Sync;
 
+/// Words the child's first message from what the host knows of the whole work. The parent's history and the
+/// request come in. None passes the task on as it is. An error starts nothing, and the model reads it.
+pub type ChildBrief = dyn for<'a> Fn(&'a [Item], &'a WorkerSpec) -> BoxFuture<'a, Result<Option<String>, String>>
+    + Send
+    + Sync;
+
 /// Whether a call to this tool runs in a session of its own.
 pub(super) fn opens_session(tool: &str) -> bool {
     tool == NAME || tool == CODE_TOOL
@@ -26,6 +32,7 @@ pub(super) struct Offer {
     pub resumed: Option<SessionKey>,
     /// The model settings to record, if they are not simply the parent's.
     pub route: Option<ChildRoute>,
+    pub brief: Option<String>,
 }
 
 /// Why a delegation cannot start.
@@ -38,7 +45,9 @@ pub(super) fn key(name: &str, parent: &SessionKey) -> Result<SessionKey, Error> 
     std::fs::File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(&mut nonce))
         .map_err(|_| Error::Invalid("cannot allocate child identity"))?;
-    let label: String = name.chars().filter(char::is_ascii_alphanumeric).collect();
+    let label = name.chars().filter(char::is_ascii_alphanumeric);
+    // The name of the session is also the name of its files.
+    let label: String = label.take(48).collect();
     Ok(SessionKey {
         owner: parent.owner.clone(),
         name: format!("child-{label}-{:032x}", u128::from_be_bytes(nonce)),
@@ -109,13 +118,18 @@ impl Driver {
     }
 
     /// What this call may start, or what to tell the model instead.
-    pub(super) fn child_offer(&self, call: &Call, opening: &Opening) -> Result<Offer, String> {
+    pub(super) async fn child_offer(
+        &self,
+        call: &Call,
+        opening: &Opening,
+    ) -> Result<Offer, String> {
         if call.tool == CODE_TOOL {
             let grant = self.script_grant(call, opening).ok_or(UNAVAILABLE)?;
             return Ok(Offer {
                 grant,
                 resumed: None,
                 route: None,
+                brief: None,
             });
         }
         // A pending approval cannot authorize a different task after erasure.
@@ -130,10 +144,16 @@ impl Driver {
         if let Some(who) = &spec.resume {
             return self.continued(&spec, who, opening);
         }
+        // The host names a request that is too wide. The grant would only say no.
+        let brief = match &self.app.parts.child_brief {
+            Some(word) => word(self.session.items().map_err(|_| UNAVAILABLE)?, &spec).await?,
+            None => None,
+        };
         Ok(Offer {
             grant: self.fresh_grant(&spec, opening).ok_or(UNAVAILABLE)?,
             resumed: None,
             route: self.fresh_route(&spec, opening)?,
+            brief,
         })
     }
 
@@ -309,6 +329,7 @@ impl Driver {
             grant: grant.clone(),
             resumed: Some(last.start.child.clone()),
             route,
+            brief: None,
         })
     }
 
@@ -341,6 +362,7 @@ impl Driver {
             grant: offer.grant,
             carry,
             route: offer.route,
+            brief: offer.brief,
         };
         let mut book = self.children_book(self.session.items()?)?;
         match self.session.begin(vec![allowed]).await {

@@ -155,10 +155,11 @@ def test_mistakes_in_the_graph_are_named(tmp_path: Path) -> None:
     graph["modules"]["fleet"]["crates"]["psys-world"] = {"path": "crates/world", "uses": []}
     graph["modules"]["harness"]["crates"]["psys-harness"]["uses"] = "psys-types"
     graph["modules"]["capture"] = []
-    graph["invariants"]["separate_crates"].append("psys-gone")
+    graph["invariants"]["adapters"] = {"psys-gone-pg": ["psys-gone"]}
     (tmp_path / mod.GRAPH_PATH).write_text(json.dumps(graph))
     errors = "\n".join(mod.check_repo(tmp_path))
     for expected in ("references unknown crate 'psys-typo'", "'psys-world' is in both 'fleet' and 'world-engine'",
                      "crate 'psys-harness' needs", "module 'capture' needs",
-                     "invariant 'separate_crates' names unknown 'psys-gone'"):
+                     "invariant 'adapters' names unknown 'psys-gone'",
+                     "invariant 'adapters' names unknown 'psys-gone-pg'"):
         assert expected in errors, errors

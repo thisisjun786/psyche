@@ -12,12 +12,34 @@ keywords = ["agent", "scheduler", "messaging", "approval"]
 categories = ["asynchronous", "date-and-time"]
 publish = true
 
+[features]
+default = ["channel"]
+# The messengers and mail of Tethys: what comes in, what goes out and the ledger of
+# deliveries. The clock and the approval relay work without them.
+channel = ["dep:psys-channel"]
+
+[[test]]
+name = "delivery"
+required-features = ["channel"]
+
+[[test]]
+name = "ledger"
+required-features = ["channel"]
+
+[[test]]
+name = "properties"
+required-features = ["channel"]
+
+[[test]]
+name = "restored"
+required-features = ["channel"]
+
 [dependencies]
 base16ct = { version = "1", features = ["alloc"] }
 hmac = "0.13"
 # The system's time zones, or the bundled ones on a server without them.
 jiff = { version = "1", default-features = false, features = ["std", "tz-fat", "tzdb-bundle-always", "tzdb-zoneinfo"] }
-psys-channel.workspace = true
+psys-channel = { workspace = true, optional = true }
 psys-outlets = { workspace = true, features = ["rows"] }
 psys-permission.workspace = true
 psys-types.workspace = true

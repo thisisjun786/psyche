@@ -4,6 +4,7 @@
 //! warning and never the session.
 use crate::{
     accessory::{self, Keys},
+    corpus::recall::Recall,
     models::RecallModels,
 };
 use psys_cognition::mind::{
@@ -15,8 +16,10 @@ use psys_model::{judgment::FailoverJudge, stencil::Cloud};
 use psys_outlets::{
     BoxFuture, Cancel, Relevance,
     budget::Allowance,
+    corpus::Called,
     judgment::{Judgment, JudgmentProvider, Primitive},
     outlets::SourceRef,
+    receipt::Receipts,
 };
 use std::{
     ffi::OsString,
@@ -66,7 +69,9 @@ pub(crate) fn pass() -> Option<&'static Pass> {
             None
         });
         // A key that this refused must not serve the web tools either.
-        psys_kit::hands::use_web(pass.as_ref().map(Pass::web).unwrap_or_default());
+        // A session then says where the receipts go.
+        let web = pass.as_ref().map(|pass| pass.web(Arc::new(|_| {})));
+        psys_kit::hands::use_web(web.unwrap_or_default());
         pass
     };
     PASS.get_or_init(read).as_ref()
@@ -135,8 +140,15 @@ impl Pass {
     }
 
     /// The local model stays, and as many memories are compared as before.
-    pub fn rerank(&self, mut models: RecallModels, judge: Arc<FailoverJudge>) -> RecallModels {
+    /// `told` hears every order that the pass gives.
+    pub fn rerank(
+        &self,
+        mut models: RecallModels,
+        judge: Arc<FailoverJudge>,
+        told: Option<Recall>,
+    ) -> RecallModels {
         models.judge = Some(Arc::new(Reranker {
+            told,
             judge,
             local: models.judge.take(),
             wait: self.wait,
@@ -145,20 +157,22 @@ impl Pass {
     }
 
     /// Scores lines, paths and earlier turns. `None` if the owner turned that off.
-    pub fn relevance(&self) -> Option<Arc<dyn Relevance>> {
+    /// Each send leaves its receipt with `receipts`.
+    pub fn relevance(&self, receipts: Receipts) -> Option<Arc<dyn Relevance>> {
         if !self.spotlight {
             return None;
         }
         let clock = Arc::new(crate::live::Wall);
-        let spotlight = self.cloud.spotlight(clock, Arc::new(|_| {})).ok()?;
+        let spotlight = self.cloud.spotlight(clock, receipts).ok()?;
         Some(Arc::new(spotlight))
     }
 
-    fn web(&self) -> WebAccess {
+    /// What the web and file tools use.
+    pub fn web(&self, receipts: Receipts) -> WebAccess {
         let search = || psys_tools::StencilSearch::with_key(self.hidden());
         WebAccess {
             search: self.search.then(search).flatten(),
-            relevance: self.relevance(),
+            relevance: self.relevance(receipts),
         }
     }
 }
@@ -166,6 +180,7 @@ impl Pass {
 /// Orders memories with the pass and the local model side by side. Whatever
 /// happens to the pass, the local scores are then already there.
 struct Reranker {
+    told: Option<Recall>,
     judge: Arc<FailoverJudge>,
     local: Option<Arc<dyn Judge>>,
     wait: Duration,
@@ -208,11 +223,18 @@ impl Reranker {
         let answers = tokio::time::timeout(within + SPARE / 2, answers)
             .await
             .ok()??;
-        let yes = |answer| match answer {
+        let model = answers.first().map(|(_, model)| *model);
+        let yes = |(answer, _)| match answer {
             Judgment::Noul { yes } => Some(yes),
             _ => None,
         };
-        answers.into_iter().map(yes).collect()
+        let scores: Vec<_> = answers.into_iter().map(yes).collect();
+        if let Some(told) = &self.told {
+            let called = Called::new(Some(ACCOUNT), model);
+            let texts = texts.iter().copied();
+            told.ranked(called, q.question, texts, sources, Some(&scores));
+        }
+        scores.into_iter().collect()
     }
 }
 

@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::{env, error, fs, io, process};
 
-use psys_method::design_map::{Checkout, Decision, DesignMap, Format, Issue, Kind};
+use psys_harness::design_map::{Checkout, Decision, DesignMap, Format, Issue, Kind};
 
 const USAGE: &str = "Usage: psyche-design-map <command> [--dir <checkout>]
 

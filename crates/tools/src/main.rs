@@ -3,6 +3,8 @@
 #[cfg(not(target_os = "macos"))]
 mod confine;
 mod files;
+#[cfg(target_os = "linux")]
+mod frozen;
 mod pipeline;
 #[cfg(any(target_os = "macos", test))]
 mod seatbelt;
@@ -379,12 +381,18 @@ fn confined(
 /// Landlock could only protect the paths by blocking writes in the home folder.
 #[cfg(target_os = "linux")]
 fn restrict(required: bool, kept: &Kept) -> Result<(), String> {
-    let covered = !kept.is_empty() && shelter::can_mount(kept);
+    let hidden = kept.files().next().is_some() || kept.folders().next().is_some();
+    let covered = hidden && shelter::can_mount(kept);
     if covered {
         shelter::mount(kept).map_err(|e| format!("cannot protect Psyche's own files: {e}"))?;
     }
     if required {
-        return confine::restrict_shell((!kept.is_empty() && !covered).then_some(kept));
+        return confine::restrict_shell((hidden && !covered).then_some(kept));
+    }
+    // A sandboxed shell reaches nothing outside its own folder anyway.
+    if kept.frozen().next().is_some() {
+        frozen::hold(kept)
+            .map_err(|e| format!("cannot keep the original folder from changes here: {e}"))?;
     }
     Ok(())
 }

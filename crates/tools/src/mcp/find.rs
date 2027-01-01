@@ -2,6 +2,7 @@
 //! Two fixed tools in place of every definition. The opening then keeps its
 //! size and its bytes, and the definitions a task needs arrive as results.
 use super::{Fault, Listed, Server, Servers, shown};
+pub use psys_outlets::catalog::called;
 use psys_types::{ActResult, Json, Tool, structured};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -63,25 +64,6 @@ pub fn discovery<'a>(servers: impl Iterator<Item = &'a Server>) -> Vec<Tool> {
         tool(FIND, about, find),
         tool(CALL, format!("Call one tool that {FIND} returned."), call),
     ]
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Called {
-    name: String,
-    arguments: Value,
-}
-
-/// The tool and arguments inside a [`CALL`].
-#[must_use]
-pub fn called(args: &str) -> Option<(String, String)> {
-    let Called { name, arguments } = serde_json::from_str(args).ok()?;
-    match arguments {
-        Value::Object(_) => Some((name, arguments.to_string())),
-        // Some models send the object as text.
-        Value::String(text) => Some((name, text)),
-        _ => None,
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -469,20 +451,5 @@ mod tests {
         assert_eq!([&*tools[0].name, &*tools[1].name], [FIND, CALL]);
         assert!(tools[0].about.ends_with("- mail: Letters"));
         assert!(!tools.iter().any(|tool| tool.name.contains(BETWEEN)));
-    }
-
-    #[test]
-    fn a_call_names_its_tool_and_its_arguments() {
-        let same = Some(("a__b".to_owned(), r#"{"x":1}"#.to_owned()));
-        assert_eq!(called(r#"{"name":"a__b","arguments":{"x":1}}"#), same);
-        assert_eq!(called(r#"{"name":"a__b","arguments":"{\"x\":1}"}"#), same);
-        for bad in [
-            "",
-            "{}",
-            r#"{"name":"a__b"}"#,
-            r#"{"name":"a","arguments":[]}"#,
-        ] {
-            assert_eq!(called(bad), None);
-        }
     }
 }

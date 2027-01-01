@@ -2,6 +2,31 @@
   "version": 1,
   "entries": [
     {
+      "id": "no-built-in-spend-or-option-gates",
+      "kind": "decided",
+      "date": "2027-01-02",
+      "title": "프시케 기본값에는 지출·일일·구독·옵션·시간·승인 게이트를 두지 않는다",
+      "now": "바닥선 세 가지만 지킨다. 영수증 기록과 연속 실패의 무한 반복 방지는 남긴다. 어떤 게이트를 켤지는 리나 같은 제품이 자기 설정으로 고른다(0010).",
+      "item_ids": [
+        "pillar/cost-model-tier",
+        "icarus/judgment-budget-slot",
+        "icarus/rust-session-loop",
+        "core-slot/compile-time-layers",
+        "psyche-core/judgment-dispatch-expansion",
+        "pieria/online-action-selection",
+        "riya/empirical-capability-probe",
+        "riya/product-neutral-ui-adapter",
+        "pillar/per-task-model-reasoning-config",
+        "riya/official-subscription-lanes",
+        "riya/multimodal-auxiliary-lanes",
+        "riya/remote-worker-model-proxy",
+        "mnemosyne/restore-safe-delivery",
+        "mnemosyne/pg-single-backup",
+        "pillar/safety-isolation",
+        "core-slot/product-opt-in-approval"
+      ]
+    },
+    {
       "id": "batch-design-map-summary",
       "kind": "changed",
       "date": "2027-01-02",
@@ -181,10 +206,11 @@
     },
     {
       "id": "restore-never-rewinds-delivery",
-      "kind": "decided",
-      "date": "2027-01-01",
+      "kind": "changed",
+      "date": "2027-01-02",
       "title": "백업을 되돌려도 발송 장부는 되감지 않는다",
-      "now": "다섯 상태의 장부를 시도 번호로 적는다. 본문과 승인 카드는 그대로 복원하고 장부만 되감지 않는다. 시작했다는 기록을 보냈다는 뜻으로 읽지 않는다.",
+      "was": "다섯 상태의 장부를 시도 번호로 적는다. 본문과 승인 카드는 그대로 복원하고 장부만 되감지 않는다. 시작했다는 기록을 보냈다는 뜻으로 읽지 않는다.",
+      "now": "장부는 시도 번호로 적고 되감지 않는다. 본문과 승인 상태는 백업 그대로 되살리며, 중복은 장부가 막으므로 승인을 지우거나 다시 묻지 않는다. 시작했다는 기록은 보냈다는 뜻이 아니다.",
       "item_ids": [
         "mnemosyne/restore-safe-delivery",
         "tethys/message-gateway"
@@ -590,10 +616,11 @@
     },
     {
       "id": "riya-private-worker-proxy",
-      "kind": "decided",
-      "date": "2027-01-01",
+      "kind": "changed",
+      "date": "2027-01-02",
       "title": "원격 워커의 모델 호출은 사설망에서 허브가 중계한다",
-      "now": "공용 인터넷에는 열지 않는다. 워커마다 단기 토큰을 주고 계정 전환·예산·영수증은 허브가 맡는다. 유료 API 키와 본인 구독을 지원하며 로그인은 복사하지 않는다.",
+      "was": "공용 인터넷에는 열지 않는다. 워커마다 단기 토큰을 주고 계정 전환·예산·영수증은 허브가 맡는다. 유료 API 키와 본인 구독을 지원하며 로그인은 복사하지 않는다.",
+      "now": "공용 인터넷에는 열지 않는다. 워커마다 단기 토큰을 주고 계정 전환과 영수증은 허브가 맡는다. 기본 토큰 상한은 두지 않는다. 유료 API 키와 본인 구독을 지원하며 로그인은 복사하지 않는다.",
       "item_ids": [
         "riya/remote-worker-model-proxy",
         "riya/official-subscription-lanes"
@@ -994,20 +1021,22 @@
     },
     {
       "id": "riya-chatgpt-stream-completion",
-      "kind": "decided",
-      "date": "2026-12-29",
+      "kind": "changed",
+      "date": "2027-01-02",
       "title": "중단된 미리보기와 최종 답변을 구분한다",
-      "now": "비공개 재시도는 최종 답변만 센다. 누락된 사용량은 알 수 없음으로 둔다. ChatGPT Sol 추출의 기본값은 low이며 명시한 off나 minimal은 거절한다.",
+      "was": "비공개 재시도는 최종 답변만 센다. 누락된 사용량은 알 수 없음으로 둔다. ChatGPT Sol 추출의 기본값은 low이며 명시한 off나 minimal은 거절한다.",
+      "now": "비공개 재시도는 최종 답변만 센다. 누락된 사용량은 알 수 없음으로 둔다. ChatGPT Sol 추출의 기본값은 low이며 명시한 off나 minimal도 그대로 보낸다.",
       "item_ids": [
         "riya/official-subscription-lanes"
       ]
     },
     {
       "id": "riya-empirical-capabilities",
-      "kind": "decided",
-      "date": "2026-12-29",
-      "title": "실제 점검으로 입증된 모델 기능만 허용한다",
-      "now": "첫 등록 때 짧은 점검으로 실제 출력을 확인한다. RIYA는 미검증이거나 실패한 옵션을 보내기 전에 거절하며 몰래 빼거나 바꾸지 않는다.",
+      "kind": "changed",
+      "date": "2027-01-02",
+      "title": "모델 기능 점검은 참고 기록이며 전송을 막지 않는다",
+      "was": "첫 등록 때 짧은 점검으로 실제 출력을 확인한다. RIYA는 미검증이거나 실패한 옵션을 보내기 전에 거절하며 몰래 빼거나 바꾸지 않는다.",
+      "now": "첫 등록 때 짧은 점검으로 실제 출력을 확인해 참고용으로 적는다. 미검증이거나 실패한 옵션도 막지 않고 그대로 보내며 몰래 빼거나 바꾸지 않는다.",
       "item_ids": [
         "riya/empirical-capability-probe"
       ]
@@ -1025,10 +1054,11 @@
     },
     {
       "id": "riya-five-lanes",
-      "kind": "decided",
-      "date": "2026-12-29",
+      "kind": "changed",
+      "date": "2027-01-02",
       "title": "RIYA는 text·embed·rerank·decision·image를 제공한다",
-      "now": "rerank는 문서에 점수를 매긴다. decision은 정형 확률 질문에 답하며 글쓰기 모델이 몰래 대신하지 않는다. 모두 키, 점검, 영수증, 예산을 함께 쓴다(0008).",
+      "was": "rerank는 문서에 점수를 매긴다. decision은 정형 확률 질문에 답하며 글쓰기 모델이 몰래 대신하지 않는다. 모두 키, 점검, 영수증, 예산을 함께 쓴다(0008).",
+      "now": "rerank는 문서에 점수를 매긴다. decision은 정형 확률 질문에 답하며 글쓰기 모델이 몰래 대신하지 않는다. 모두 키, 점검, 영수증을 함께 쓰고 사용량으로 막지 않는다.",
       "item_ids": [
         "riya/multimodal-auxiliary-lanes",
         "riya/empirical-capability-probe"
@@ -1189,10 +1219,11 @@
     },
     {
       "id": "pieria-isolated-proactive-draft",
-      "kind": "decided",
-      "date": "2026-12-28",
+      "kind": "changed",
+      "date": "2027-01-02",
       "title": "2-C · 3단계 자율 제안은 읽기 확인과 격리 임시 초안까지",
-      "now": "코어가 허용한 범위와 배경 예산 안에서 이카루스가 자료를 확인하고 격리 초안을 준비하면 피에리아가 제안한다. 승인 전 원본 수정·외부 발송·확정은 금지하고 미채택 초안은 흔적 없이 폐기한다.",
+      "was": "코어가 허용한 범위와 배경 예산 안에서 이카루스가 자료를 확인하고 격리 초안을 준비하면 피에리아가 제안한다. 승인 전 원본 수정·외부 발송·확정은 금지하고 미채택 초안은 흔적 없이 폐기한다.",
+      "now": "코어가 허용한 범위 안에서 이카루스가 자료를 확인하고 격리 초안을 준비하면 피에리아가 제안한다. 승인 전 원본 수정·외부 발송·확정은 금지하고 미채택 초안은 흔적 없이 폐기한다.",
       "item_ids": [
         "pieria/online-action-selection"
       ]
@@ -1399,10 +1430,11 @@
     },
     {
       "id": "session-background-budget",
-      "kind": "decided",
-      "date": "2026-12-28",
-      "title": "배경 모델과 예산을 코어가 세션별로 관리한다",
-      "now": "대화와 배경 경로를 분리하고 판단 묶음도 배경 한도를 공유한다. 세션 또는 고정 시간 구간마다 전송 전에 검사한다. 취소·실패 시 확인한 사용량을 남기고, 한도에 닿으면 대화와 긴급 알림을 유지한 채 배경 작업만 보류한다.",
+      "kind": "changed",
+      "date": "2027-01-02",
+      "title": "배경 모델과 사용량 영수증을 코어가 세션별로 관리한다",
+      "was": "대화와 배경 경로를 분리하고 판단 묶음도 배경 한도를 공유한다. 세션 또는 고정 시간 구간마다 전송 전에 검사한다. 취소·실패 시 확인한 사용량을 남기고, 한도에 닿으면 대화와 긴급 알림을 유지한 채 배경 작업만 보류한다.",
+      "now": "대화와 배경 경로를 분리하고 취소·실패한 호출의 사용량까지 세션별 영수증에 남긴다. 기본값에는 예산이나 시간 구간 한도가 없고, 계속 실패하는 호출의 무한 반복만 막는다.",
       "item_ids": [
         "pillar/cost-model-tier"
       ]
@@ -1497,10 +1529,11 @@
     },
     {
       "id": "judgment-budget-slot",
-      "kind": "decided",
-      "date": "2026-12-28",
-      "title": "판정에 전용 실행 자리와 예산을 준다",
-      "now": "긴 기억·월드·요약 작업이 판정을 미루지 않게 자리를 나누고 비용을 따로 센다. 판정 모델은 회상 확인·명령 삽입 탐지·스킬과 위임 조언에만 쓴다.",
+      "kind": "changed",
+      "date": "2027-01-02",
+      "title": "판정에 전용 실행 자리를 준다",
+      "was": "긴 기억·월드·요약 작업이 판정을 미루지 않게 자리를 나누고 비용을 따로 센다. 판정 모델은 회상 확인·명령 삽입 탐지·스킬과 위임 조언에만 쓴다.",
+      "now": "긴 기억·월드·요약 작업이 판정을 미루지 않게 자리를 나누고 사용량을 따로 기록한다. 예산 몫으로 막지 않는다. 판정 모델은 회상 확인·명령 삽입 탐지·스킬과 위임 조언에만 쓴다.",
       "item_ids": [
         "icarus/judgment-budget-slot",
         "icarus/typed-judgment-core"
@@ -1549,10 +1582,11 @@
     },
     {
       "id": "mnemosyne-recovery",
-      "kind": "decided",
-      "date": "2026-12-28",
+      "kind": "changed",
+      "date": "2027-01-02",
       "title": "저널을 저장소와 함께 복원하고 이후의 철회를 다시 적용한다",
-      "now": "저장본을 뜨는 동안 저널을 잠근다. 복사본을 열기 전에 색인을 다시 만든다. 전달 승인은 권한과 일정 비교에 묶는다.",
+      "was": "저장본을 뜨는 동안 저널을 잠근다. 복사본을 열기 전에 색인을 다시 만든다. 전달 승인은 권한과 일정 비교에 묶는다.",
+      "now": "저장본을 뜨는 동안 저널을 잠근다. 복사본을 열기 전에 색인을 다시 만든다. 복원한 승인과 일정은 그대로 쓰고 중복 발송은 장부로 막는다.",
       "item_ids": [
         "mnemosyne/pg-single-backup"
       ]
@@ -1570,10 +1604,10 @@
     {
       "id": "riya-official-subscription-lanes",
       "kind": "changed",
-      "date": "2026-12-28",
+      "date": "2027-01-02",
       "title": "0.0.1부터 Claude·ChatGPT·Grok·Antigravity 공식 구독을 붙인다",
-      "was": "0.0.1에 Claude·ChatGPT·Grok만 공식 구독으로 붙이고 Google은 API만 유지하기로 했다.",
-      "now": "공식 SDK·CLI와 상주 세션으로 붙이며 한도 팝업 없이 extra usage 과금은 금지한다. 로그인은 허브에만 두고 다계정 전환·device-code·원격 워커 중계까지 프시케가 맡는다(0011). Google은 API 키로도 쓴다.",
+      "was": "한도 팝업 없이 extra usage 과금을 금지하고, 한도에 가까워지면 그 계정을 미리 멈추기로 했다.",
+      "now": "공식 SDK·CLI와 상주 세션으로 붙인다. 98% 선차단과 추가 과금 금지는 없앤다. 로그인은 허브에만 두고 다계정 전환·device-code·원격 워커 중계까지 프시케가 맡는다(0011). Google은 API 키로도 쓴다.",
       "item_ids": [
         "riya/official-subscription-lanes"
       ]

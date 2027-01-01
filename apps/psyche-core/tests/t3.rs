@@ -176,7 +176,7 @@ impl Client {
         let result = if self.acp {
             json!({"outcome":{"outcome":"selected","optionId":if allow {"allow"} else {"deny"}}})
         } else {
-            json!({"action":"accept","content":{"allow":allow}})
+            json!({"action":"accept","content":{"decision":if allow {"allow"} else {"deny"}}})
         };
         self.send(json!({"jsonrpc":"2.0","id":id,"result":result}));
     }
@@ -308,6 +308,76 @@ fn each_protocol_binds_approval_to_one_act_and_denies_shell() {
         assert!(!root.path().join("work/outside").exists());
         assert!(!server.requests()[0]["tools"].to_string().contains("shell"));
     }
+}
+
+/// What T3 Code 0.1.18 sends back when a person presses Approve on the form of
+/// an MCP server. It fills in a choice named like consent or a default, and
+/// cancels a form that needs anything else.
+fn t3_approves(question: &Value) -> Value {
+    let schema = &question["params"]["requestedSchema"];
+    let mut content = serde_json::Map::new();
+    for (name, field) in schema["properties"].as_object().unwrap() {
+        let consent = |value: &&Value| {
+            let value = value.as_str().unwrap_or_default().to_lowercase();
+            ["once", "accept", "approve", "allow"].contains(&value.as_str())
+        };
+        let choices = field["enum"].as_array().into_iter().flatten();
+        if let Some(value) = choices.clone().find(consent) {
+            content.insert(name.clone(), value.clone());
+        } else if let Some(value) = field.get("default").filter(|value| !value.is_null()) {
+            content.insert(name.clone(), value.clone());
+        }
+    }
+    let required = schema["required"].as_array().into_iter().flatten();
+    if required
+        .filter_map(Value::as_str)
+        .any(|name| !content.contains_key(name))
+    {
+        return json!({"action":"cancel"});
+    }
+    json!({"action":"accept","content":content})
+}
+
+#[test]
+fn approve_and_decline_in_t3_code_reach_two_mcp_sessions_apart() {
+    let root = tempfile::tempdir().unwrap();
+    let server = Gateway::new(vec![
+        write("approved"),
+        write("declined"),
+        text("saved"),
+        text("refused"),
+        write("unsure"),
+        text("not saved"),
+    ]);
+    let mut c = Client::start(root.path(), &server, "mcp");
+    let a = c.open(3, root.path());
+    let b = c.open(4, root.path());
+    let ask = |c: &mut Client, id, session: &Value, file: &str| {
+        c.prompt(id, session, file);
+        let question = c.next();
+        assert_eq!(question["method"], "elicitation/create", "{question}");
+        let message = question["params"]["message"].as_str().unwrap();
+        assert!(message.contains(session.as_str().unwrap()) && message.contains(file));
+        question
+    };
+    let first = ask(&mut c, 5, &a, "approved");
+    let second = ask(&mut c, 6, &b, "declined");
+    let answer = t3_approves(&first);
+    assert_eq!(answer["action"], "accept", "T3 Code cannot fill in {first}");
+    c.send(json!({"jsonrpc":"2.0","id":first["id"],"result":answer}));
+    c.finished(5, "saved");
+    assert!(root.path().join("work/approved").exists());
+    // The other session still waits for its own answer.
+    assert!(!root.path().join("work/declined").exists());
+    c.send(json!({"jsonrpc":"2.0","id":second["id"],"result":{"action":"decline"}}));
+    c.finished(6, "refused");
+    assert!(!root.path().join("work/declined").exists());
+    // Sending the form back without choosing to allow is no consent.
+    let third = ask(&mut c, 7, &a, "unsure");
+    let empty = json!({"action":"accept","content":{}});
+    c.send(json!({"jsonrpc":"2.0","id":third["id"],"result":empty}));
+    c.finished(7, "not saved");
+    assert!(!root.path().join("work/unsure").exists());
 }
 
 #[test]

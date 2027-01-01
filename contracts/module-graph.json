@@ -67,7 +67,8 @@
       "allowed_dev_dependencies": ["world-engine"],
       "allowed_dependencies": [
         "contracts",
-        "icarus"
+        "icarus",
+        "channel"
       ]
     },
     "capture": {
@@ -92,6 +93,23 @@
       "allowed_dependencies": [
         "ingest",
         "storage-engine"
+      ]
+    },
+    "channel": {
+      "path": "crates/channel",
+      "allowed_dependencies": [
+        "contracts"
+      ]
+    },
+    "channel-adapters": {
+      "path": "crates/channel-telegram",
+      "additional_paths": [
+        "crates/channel-mail"
+      ],
+      "allowed_dev_dependencies": ["assembly-kit"],
+      "allowed_dependencies": [
+        "contracts",
+        "channel"
       ]
     },
     "fleet": {
@@ -145,7 +163,8 @@
         "assembly-kit",
         "postgres-seat",
         "fleet",
-        "git-sync"
+        "git-sync",
+        "channel-adapters"
       ]
     },
     "apps": {
@@ -217,7 +236,9 @@
         "fleet",
         "fleet-postgres",
         "surface",
-        "git-sync"
+        "git-sync",
+        "channel-adapters",
+        "channel"
       ]
     },
     "mock-gateway": {

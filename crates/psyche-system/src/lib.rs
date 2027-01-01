@@ -41,8 +41,11 @@ pub mod theia {
     pub use psys_surface_browser as surface_browser;
 }
 
-/// Messages in and out. The half that talks is in [`backend`] for now.
+/// Messages in and out.
 pub mod tethys {
+    pub use psys_channel as channel;
+    pub use psys_channel_mail as channel_mail;
+    pub use psys_channel_telegram as channel_telegram;
     pub use psys_ingest as ingest;
 }
 

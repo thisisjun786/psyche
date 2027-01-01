@@ -247,7 +247,7 @@ Before delivering requested work, account for unanswered questions and remove an
 
 ### Put controls in the core
 
-The core decides permissions, prevents duplicate actions, and verifies results. Direct billed spending, delivery to other people or public channels, and actions a backup cannot undo require owner approval. Immediately before execution, match the action to the explicit response on its approval card. A budget the owner approved covers metered use only within its limit. Purchases and subscriptions require separate approval. Delegated work inherits no wider scope. Stored replies and new scenarios cannot exempt an action.
+The core decides permissions, prevents duplicate actions, and verifies results. Direct billed spending, delivery to other people or public channels, and actions a backup cannot undo require owner approval. Immediately before execution, match the action to the explicit response on its approval card. A budget the owner approved covers metered use only within its limit. Purchases and subscriptions require separate approval. Delegated work inherits no wider scope. Stored replies and new scenarios cannot exempt an action. The one exception is a regular delivery or promised report whose recipients and content the owner [agreed to beforehand](README.md#scenario-studio).
 
 Define approval policy once in the host and refer to it across playbooks.
 

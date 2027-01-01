@@ -6,7 +6,7 @@
 
 ## First public release
 
-The packages carry their public names and version `0.0.1-alpha.1`. On 2026-12-30, 22 packages were published on [crates.io](https://crates.io/crates/psyche-system) with that version. `psys-fleet`, `psys-fleet-pg`, `psys-backend`, `psys-model-relay`, `psys-surface`, `psys-surface-browser`, `psys-capture`, `psys-capture-pg`, `psys-git-sync`, `psys-pack-coding` and `psys-pack-general` are newer than that upload and come with the next one. For what this page describes, build the [local commands](../../README.md#try-it) from this checkout.
+The packages carry their public names and version `0.0.1-alpha.1`. On 2026-12-30, 22 packages were published on [crates.io](https://crates.io/crates/psyche-system) with that version. `psys-fleet`, `psys-fleet-pg`, `psys-backend`, `psys-model-relay`, `psys-surface`, `psys-surface-browser`, `psys-capture`, `psys-capture-pg`, `psys-git-sync`, `psys-channel`, `psys-channel-telegram`, `psys-channel-mail`, `psys-pack-coding` and `psys-pack-general` are newer than that upload and come with the next one. For what this page describes, build the [local commands](../../README.md#try-it) from this checkout.
 
 | To get | Package |
 | --- | --- |
@@ -39,7 +39,7 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | Gaia, the foundation engine | **Rhea** | RIYA | The [built-in gateway](../../model-gateway/README.md) in `psys-model` calls OpenAI-compatible providers and signed-in subscriptions. `psys-model-relay` lends them to worker computers. `psys-embed` runs embedding and reranking models on this computer. The mock server supplies scripted replies for tests. |
 | Gaia, the foundation engine | **Theia** | `theia::surface`, `theia::capture` | The contract for seeing and operating a screen, and browser pages over the DevTools protocol. No application uses it yet. `psys-capture` holds the originals of what was on a screen or heard. Desktops are planned. |
 | Gaia, the foundation engine | **Phoebe** | `fleet` | A hub, the workers that connect out to it, leases and confirmed stops. |
-| Gaia, the foundation engine | **Tethys** | `channel`, `delivery`, `ingest` | The contract for messengers and the delivery ledger in `psys-backend`. `psys-ingest` reads messages in and cannot send. No single service has a reader yet. |
+| Gaia, the foundation engine | **Tethys** | `channel`, `delivery`, `ingest` | The contract for messengers and mail in `psys-channel`, Telegram and outgoing mail as adapters of it, and the delivery ledger in `psys-backend`. Psyche Core uses Telegram and has no mail settings yet. `psys-ingest` reads messages in and cannot send. No single service has a reader yet. |
 
 ## Layers
 
@@ -54,8 +54,9 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | Reading in | `psys-connector-runner`, `psys-ingest`, `psys-ingest-pg` | `psys-ingest` uses the runner, and its adapter uses it and storage |
 | Screens | `psys-surface`, `psys-surface-browser` | `psys-outlets`. The browser also uses `psys-surface` |
 | Other Git hosts | `psys-git-sync` | No other Psyche package |
+| Messengers and mail | `psys-channel`, `psys-channel-telegram`, `psys-channel-mail` | `psys-outlets`. An adapter also uses `psys-channel`. None names a model, a permission or the ledger |
 | Hub | `psys-model-relay` | Contracts and Rhea in `psys-model` |
-| Assembly | `psys-kit`, `psys-backend` | Contracts, the runtime and its helper crates. They name no engine. `psys-backend` uses only the contracts and `psys-permission` |
+| Assembly | `psys-kit`, `psys-backend` | Contracts, the runtime and its helper crates. They name no engine. `psys-backend` uses only the contracts, `psys-channel` and `psys-permission` |
 | Applications | `psys`, `psys-second-core`, `psys-mind-cli` | Everything they assemble |
 | Umbrella | `psyche-system` | Contracts, the assembly kit, `psys-fleet`, `psys-fleet-pg`, `psys-surface`, `psys-git-sync`, the runtime, the harness, `psys-ledger-pg`, every engine and, as features, the packs. It only re-exports them, and no other package uses it |
 
@@ -102,7 +103,7 @@ The **Core Slot** is the contract a product core implements to connect the engin
 | `psys-kit` | [`crates/kit/`](../../crates/kit/README.md) | Core Slot | AGPL-3.0-only | The assembly kit of a core, not a work kit of Themis: privacy exclusions, background supervision, engine rights, withdrawal, memory actions, tool binding, and the measurements and job slots of a worker computer |
 | `psys-fleet` | [`crates/fleet/`](../../crates/fleet/README.md) | Phoebe | AGPL-3.0-only | Hub, roster and workers on other computers: invitations, keys, leases, late results and confirmed stops |
 | `psys-fleet-pg` | [`crates/fleet-pg/`](../../crates/fleet-pg/README.md) | Phoebe | AGPL-3.0-only | PostgreSQL ledger of the hub, which commits a transition together with the product's own record |
-| `psys-backend` | [`crates/backend/`](../../crates/backend/README.md) | Core Slot, Tethys | AGPL-3.0-only | Parts any core can use in the background: a scheduler clock, a contract for messengers and mail with a delivery ledger, and an approval relay |
+| `psys-backend` | [`crates/backend/`](../../crates/backend/README.md) | Core Slot, Tethys | AGPL-3.0-only | Parts any core can use in the background: a scheduler clock, the delivery ledger for the messengers and mail of Tethys, and an approval relay |
 | `psys-git-sync` | [`crates/git-sync/`](../../crates/git-sync/README.md) | Core Slot | AGPL-3.0-only | Keeps branches in step with another Git host without pushing over the work of others, and merges there on the checks of the exact commit. Works without a database |
 | `psys-second-core` | [`crates/second-core/`](../../crates/second-core/README.md) | Core Slot | AGPL-3.0-only | A small product with its own memory and world. CI runs it without Psyche Core on disk |
 | `psyche-system` | [`crates/psyche-system/`](../../crates/psyche-system/README.md) | Core Slot | AGPL-3.0-only | One dependency for the core slot and every module that has code |
@@ -142,6 +143,9 @@ Code that only the runtime uses is a module of `psys-runtime`. Two small package
 | `psys-ledger-pg` | [`crates/seat-pg/`](../../crates/seat-pg/README.md) | Mnemosyne | AGPL-3.0-only | PostgreSQL adapter for the canonical ledger, its receipts and withdrawals. It was `psys-seat-pg` in `0.0.1-alpha.1` |
 | `psys-capture` | [`crates/capture/`](../../crates/capture/README.md) | Theia | AGPL-3.0-only | Originals of what was on a screen or heard by a device, the time they cover and the contract of their store |
 | `psys-capture-pg` | [`crates/capture-pg/`](../../crates/capture-pg/README.md) | Mnemosyne, Theia | AGPL-3.0-only | PostgreSQL store for those originals |
+| `psys-channel` | [`crates/channel/`](../../crates/channel/README.md) | Tethys | AGPL-3.0-only | The contract for the messengers and mail an agent talks through. It needs no permission and no ledger |
+| `psys-channel-telegram` | [`crates/channel-telegram/`](../../crates/channel-telegram/README.md) | Tethys | AGPL-3.0-only | Telegram's Bot API, formatting, addressing and gateway state. Sessions, approvals and promises stay in Psyche Core |
+| `psys-channel-mail` | [`crates/channel-mail/`](../../crates/channel-mail/README.md) | Tethys | AGPL-3.0-only | Sends mail over SMTP and looks into the Sent folder before anything is sent again |
 | `psys-ingest` | [`crates/ingest/`](../../crates/ingest/README.md) | Tethys | AGPL-3.0-only | Reads messages in from connector programs, and the port of their store |
 | `psys-ingest-pg` | [`crates/ingest-pg/`](../../crates/ingest-pg/README.md) | Mnemosyne, Tethys | AGPL-3.0-only | The originals of read messages in PostgreSQL, with every version |
 | `psys-connector-runner` | [`crates/connector-runner/`](../../crates/connector-runner/README.md) | Tethys, Theia | AGPL-3.0-only | Runs a connector program that the owner installed and named by its path |

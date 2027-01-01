@@ -4,9 +4,12 @@
 //! dropping them loses nothing. Only the seat's ledger is canonical.
 use crate::{
     At, BoxFuture, Owner,
-    canon::{Address, Aspect, Decay, Event, FULL, Feeling, Growth, Reality, Withdrawal},
+    canon::{
+        self, Aspect, Basis, Closeness, Event, Feeling, Mood, Reality, Register, Terms, Withdrawal,
+        older,
+    },
     commit::{Record, RecordReader, Unsure},
-    stream::EngineId,
+    stream::{self, EngineId, StreamKind},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -88,16 +91,32 @@ impl Section {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StandingRule {
     pub approved_at: u64,
+    /// It waits for the person, because it conflicts with another one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terms: Option<Terms>,
     /// `None` once the person ended it.
     pub text: Option<String>,
     pub version: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Level {
-    pub at: u64,
-    pub decay: Decay,
-    pub level: i32,
+/// How an observer addresses a target now.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Addressed {
+    pub name: Option<String>,
+    pub register: Option<Register>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub way: Option<Way>,
+}
+
+/// How an observer speaks to a target, as the last scene of the two left it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Way {
+    pub basis: Vec<Basis>,
+    /// The record that says it.
+    pub record: u64,
+    pub text: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,6 +161,11 @@ fn feeling(which: Feeling) -> &'static str {
     }
 }
 
+/// How the keys of an agent's own preferences and insights begin.
+pub const TOPIC: &str = "preference/";
+pub const OWN: &str = "own/";
+pub const INSIGHT: &str = "insight/";
+
 /// The place of a row in a view.
 pub type Slot = (Section, String);
 
@@ -150,18 +174,29 @@ struct Touch {
     section: Section,
     key: String,
     event: Event,
+    seq: u64,
     at: At,
 }
 
 /// `None` for a record no view holds.
 fn touch(record: &Record) -> Result<Option<Touch>, Unsure> {
-    let Some(event) = Event::read(&record.proposal.kind, &record.proposal.body) else {
+    let Some(event) = canon::read(record) else {
         return Ok(None);
     };
-    let event = event.map_err(|_| Unsure(format!("unreadable record {}", record.seq)))?;
+    let (_, event) = event.map_err(|_| Unsure(format!("unreadable record {}", record.seq)))?;
+    // Every recipient has a decision of its own.
+    let rule = |id: &str, recipient: Option<&str>| match recipient {
+        Some(recipient) => format!("{id}/{recipient}"),
+        None => id.to_owned(),
+    };
+    // Keys sort as text, and rows without a name keep the order of the seat.
+    let order = || format!("{:020}", record.seq);
     let (section, key) = match &event {
-        Event::Rule(rule) => (Section::Rules, rule.id.clone()),
-        Event::RuleEnded(end) => (Section::Rules, end.id.clone()),
+        Event::Rule(new) => {
+            let recipient = new.terms.as_ref().map(|terms| terms.recipient.as_str());
+            (Section::Rules, rule(&new.id, recipient))
+        }
+        Event::RuleEnded(end) => (Section::Rules, rule(&end.id, end.recipient.as_deref())),
         Event::Shift(shift) => (Section::Levels, feeling(shift.feeling).into()),
         Event::Address(_) => (Section::Address, "address".into()),
         Event::Contact(contact) => (Section::Contacts, contact.id.clone()),
@@ -171,18 +206,22 @@ fn touch(record: &Record) -> Result<Option<Touch>, Unsure> {
                 Aspect::Name => "name".into(),
                 Aspect::Personality => "personality".into(),
                 Aspect::Tone => "tone".into(),
-                Aspect::Preference => format!("preference/{}", growth.topic),
+                Aspect::Preference if growth.topic.is_empty() => {
+                    format!("{OWN}{}", order())
+                }
+                Aspect::Preference => format!("{TOPIC}{}", growth.topic),
+                Aspect::Insight => format!("{INSIGHT}{}", order()),
             },
         ),
         Event::LifeSetting(_) => (Section::Setting, "life_setting".into()),
         Event::SpaceOpened(_) => (Section::Space, "space".into()),
-        // Keys sort as text, and events keep the order of the seat.
-        Event::SpaceEvent(_) => (Section::Events, format!("{:020}", record.seq)),
+        Event::SpaceEvent(_) => (Section::Events, order()),
     };
     Ok(Some(Touch {
         section,
         key,
         event,
+        seq: record.seq,
         at: record.proposal.at,
     }))
 }
@@ -190,17 +229,21 @@ fn touch(record: &Record) -> Result<Option<Touch>, Unsure> {
 /// A row between two records of one batch.
 enum Row {
     Rule(StandingRule),
-    Level(Level),
+    Mood(Mood),
+    Closeness(Closeness),
+    Address(Addressed),
     Space(SpaceRow),
     /// No later record looks inside.
     Whole(Value),
 }
 
 impl Row {
-    fn stored(section: Section, value: Value) -> Result<Self, Unsure> {
+    fn stored(section: Section, key: &str, value: Value) -> Result<Self, Unsure> {
         Ok(match section {
             Section::Rules => Self::Rule(parse(&value)?),
-            Section::Levels => Self::Level(parse(&value)?),
+            Section::Levels if key == feeling(Feeling::Mood) => Self::Mood(Mood::stored(&value)?),
+            Section::Levels => Self::Closeness(Closeness::stored(&value)?),
+            Section::Address => Self::Address(parse(&value)?),
             Section::Space => Self::Space(parse(&value)?),
             _ => Self::Whole(value),
         })
@@ -209,7 +252,9 @@ impl Row {
     fn value(self) -> Value {
         match self {
             Self::Rule(rule) => row(rule),
-            Self::Level(level) => row(level),
+            Self::Mood(mood) => mood.row(),
+            Self::Closeness(closeness) => closeness.row(),
+            Self::Address(address) => row(address),
             Self::Space(space) => row(space),
             Self::Whole(value) => value,
         }
@@ -255,22 +300,23 @@ impl Changes {
                 section,
                 key,
                 event,
+                seq,
                 at,
             } = touch;
             match rows.entry((section, key)) {
                 Entry::Occupied(mut row) => {
                     let old = row.get_mut().take();
-                    row.insert(Some(event.after(old, at)));
+                    row.insert(Some(event.after(old, seq, at)));
                 }
                 Entry::Vacant(slot) => {
                     let old = if event.looks_back() {
                         before(section, &slot.key().1)?
-                            .map(|value| Row::stored(section, value))
+                            .map(|value| Row::stored(section, &slot.key().1, value))
                             .transpose()?
                     } else {
                         None
                     };
-                    slot.insert(Some(event.after(old, at)));
+                    slot.insert(Some(event.after(old, seq, at)));
                 }
             }
         }
@@ -288,23 +334,32 @@ impl Event {
             Self::Rule(_)
             | Self::RuleEnded(_)
             | Self::Shift(_)
+            | Self::Address(_)
             | Self::Contact(_)
             | Self::SpaceOpened(_) => true,
-            Self::Address(_) | Self::Growth(_) | Self::LifeSetting(_) | Self::SpaceEvent(_) => {
-                false
-            }
+            Self::Growth(_) | Self::LifeSetting(_) | Self::SpaceEvent(_) => false,
         }
     }
 
-    fn after(self, before: Option<Row>, at: At) -> Row {
+    fn after(self, before: Option<Row>, seq: u64, at: At) -> Row {
         match (self, before) {
-            (Self::Rule(rule), Some(Row::Rule(old))) if old.version >= rule.version => {
+            (Self::Rule(rule), Some(Row::Rule(old))) if old.version > rule.version => {
                 Row::Rule(old)
+            }
+            // The same version again only holds or releases it, and an ended one
+            // stays ended.
+            (Self::Rule(rule), Some(Row::Rule(old))) if old.version == rule.version => {
+                Row::Rule(StandingRule {
+                    held: rule.held && old.text.is_some(),
+                    ..old
+                })
             }
             (Self::Rule(rule), _) => Row::Rule(StandingRule {
                 version: rule.version,
                 text: Some(rule.text),
                 approved_at: at.0,
+                held: rule.held,
+                terms: rule.terms,
             }),
             (Self::RuleEnded(end), Some(Row::Rule(old))) if old.version > end.version => {
                 Row::Rule(old)
@@ -313,22 +368,49 @@ impl Event {
                 version: end.version,
                 text: None,
                 approved_at: at.0,
+                held: false,
+                terms: None,
             }),
-            (Self::Shift(shift), before) => {
-                let (level, since) = match before {
-                    // A late record never makes time run backwards.
-                    Some(Row::Level(old)) => (old.read(shift.feeling, at), old.at.max(at.0)),
-                    _ => (0, at.0),
+            (Self::Shift(shift), before) => match (shift.feeling, shift.shade, before) {
+                (Feeling::Mood, shade, before) => {
+                    let mut mood = match before {
+                        Some(Row::Mood(mood)) => mood,
+                        _ => Mood::default(),
+                    };
+                    // No seat admits a mood without a shade.
+                    if let Some(shade) = shade {
+                        mood.shift(shade, shift.steps, at, shift.decay);
+                    }
+                    Row::Mood(mood)
+                }
+                (Feeling::Closeness, _, before) => {
+                    let mut closeness = match before {
+                        Some(Row::Closeness(closeness)) => closeness,
+                        _ => Closeness::default(),
+                    };
+                    closeness.shift(shift.steps, at, shift.decay);
+                    Row::Closeness(closeness)
+                }
+            },
+            (Self::Address(change), before) => {
+                let mut address = match before {
+                    Some(Row::Address(old)) => old,
+                    _ => Addressed::default(),
                 };
-                Row::Level(Level {
-                    level: level.saturating_add(shift.delta).clamp(-FULL, FULL),
-                    at: since,
-                    decay: shift.decay,
-                })
+                if change.nameless || change.name.is_some() {
+                    address.name = change.name;
+                }
+                address.register = change.register.or(address.register);
+                if let Some(text) = change.way {
+                    address.way = Some(Way {
+                        basis: change.basis,
+                        record: seq,
+                        text,
+                    });
+                }
+                Row::Address(address)
             }
-            (Self::Address(Address { text }) | Self::Growth(Growth { text, .. }), _) => {
-                Row::Whole(Value::String(text))
-            }
+            (Self::Growth(growth), _) => Row::Whole(Value::String(growth.text)),
             (Self::Contact(_), Some(first)) => first,
             (Self::Contact(_), None) => Row::Whole(Value::from(at.0)),
             (Self::LifeSetting(life), _) => Row::Whole(sorted(life.setting)),
@@ -350,12 +432,108 @@ impl Event {
     }
 }
 
-impl Level {
-    #[must_use]
-    pub fn read(self, which: Feeling, now: At) -> i32 {
-        self.decay
-            .after(which, self.level, now.0.saturating_sub(self.at))
+/// A stream of the ledger that a view reads.
+type Feed = (String, Owner);
+
+/// Where the records of a view stand: in its own stream, and where an earlier
+/// version or an engine with records of its own keeps them.
+fn feeds(engine: EngineId, owner: &Owner) -> Vec<Feed> {
+    let agent = owner.agent();
+    let mut feeds = vec![(engine.name().to_owned(), owner.clone())];
+    let mut add = |engine: &str, agent: &str| {
+        let owner = Owner::new(owner.product(), owner.person(), agent);
+        feeds.extend(owner.map(|owner| (engine.to_owned(), owner)));
+    };
+    match engine {
+        EngineId::Atropos => {}
+        EngineId::Lachesis => {
+            let name = stream::LACHESIS;
+            add(name, agent);
+            match StreamKind::of(owner) {
+                Some(StreamKind::Conversation) => {
+                    add(name, &format!("{}{agent}", older::PERSONA));
+                }
+                Some(StreamKind::Relation) => {
+                    if let Some((observer, _)) = stream::relation(agent) {
+                        add(name, &format!("{}{observer}", older::PERSONA));
+                    }
+                }
+                Some(StreamKind::Project) => {
+                    if let Some(project) = agent.strip_prefix("@project:") {
+                        add(name, &format!("{}{project}", older::PROJECT));
+                    }
+                }
+                Some(StreamKind::Contact) => add(name, older::ROOM),
+                Some(StreamKind::Space) | None => {}
+            }
+        }
+        EngineId::Clotho => {
+            if let Some(space) = agent.strip_prefix("@space:") {
+                add(&format!("{}{space}", stream::SPACE), agent);
+                if space == VILLAGE {
+                    add(stream::WORLD, older::VILLAGE);
+                }
+            }
+        }
     }
+    feeds
+}
+
+/// The ID of the space in which World runs.
+pub const VILLAGE: &str = "village";
+
+/// Whether the view of `owner` holds this record. An older stream mixed what now
+/// has streams of its own.
+fn belongs(owner: &Owner, record: &Record) -> bool {
+    match canon::read(record) {
+        // Let the view stop at it.
+        Some(Err(_)) => true,
+        Some(Ok((toward, event))) => {
+            let kind = StreamKind::of(owner);
+            let target = stream::relation(owner.agent()).map(|(_, target)| target);
+            kind.is_some_and(|kind| event.fits(kind))
+                && toward.is_none_or(|toward| target == Some(toward.as_str()))
+        }
+        None => false,
+    }
+}
+
+/// Everything that stands after `from`, in seat order, and the last number
+/// read. Numbers are given out in the order of commits. So once no stream has
+/// more after its own end, nothing below the highest one can still appear.
+async fn gather(
+    seat: &dyn RecordReader,
+    engine: EngineId,
+    owner: &Owner,
+    from: u64,
+) -> Result<(Vec<Record>, u64), Unsure> {
+    let mut feeds: Vec<_> = feeds(engine, owner)
+        .into_iter()
+        .map(|feed| (feed, from))
+        .collect();
+    let mut records = Vec::new();
+    loop {
+        let mut quiet = true;
+        for ((engine, stream), after) in &mut feeds {
+            loop {
+                let page = seat.read(engine, stream, *after, PAGE).await?;
+                let count = page.len();
+                let Some(last) = page.last() else { break };
+                *after = last.seq;
+                quiet = false;
+                records.extend(page.into_iter().filter(|record| belongs(owner, record)));
+                if count < PAGE {
+                    break;
+                }
+            }
+        }
+        if quiet {
+            break;
+        }
+    }
+    records.sort_by_key(|record| record.seq);
+    let last = feeds.iter().map(|(_, after)| *after).max();
+    Ok((records, last.unwrap_or(from)))
 }
 
 const PAGE: usize = 256;
@@ -390,17 +568,8 @@ pub async fn sync(
                 break;
             }
         }
-        let mut records = Vec::new();
-        let mut after = if reset { 0 } else { from.record };
-        loop {
-            let page = seat.read(store.engine().name(), owner, after, PAGE).await?;
-            let count = page.len();
-            after = page.last().map_or(after, |record| record.seq);
-            records.extend(page);
-            if count < PAGE {
-                break;
-            }
-        }
+        let after = if reset { 0 } else { from.record };
+        let (records, after) = gather(seat, store.engine(), owner, after).await?;
         to.record = to.record.max(after);
         if to == from {
             return Ok(to);
@@ -505,7 +674,7 @@ impl ProjectionStore for MemoryProjection {
     }
 }
 
-/// The standing rules of one stream, by ID.
+/// The rules of one stream that hold now, by ID.
 ///
 /// # Errors
 /// The store could not answer.
@@ -516,35 +685,55 @@ pub async fn rules(
     let mut found = Vec::new();
     for (id, value) in store.rows(owner, Section::Rules).await? {
         let rule: StandingRule = parse(&value)?;
-        if rule.text.is_some() {
+        if rule.text.is_some() && !rule.held {
             found.push((id, rule));
         }
     }
     Ok(found)
 }
 
-/// A feeling at `now`, from -1000 to 1000. For the engine only: no screen shows it.
-///
-/// # Errors
-/// The store could not answer.
-pub async fn level(
+async fn level(
     store: &dyn ProjectionStore,
     owner: &Owner,
     which: Feeling,
-    now: At,
-) -> Result<i32, Unsure> {
+) -> Result<Option<Value>, Unsure> {
     let rows = store.rows(owner, Section::Levels).await?;
-    let own = rows.iter().find(|(key, _)| key == feeling(which));
-    own.map_or(Ok(0), |(_, value)| {
-        Ok(parse::<Level>(value)?.read(which, now))
-    })
+    let mut rows = rows.into_iter();
+    Ok(rows
+        .find(|(key, _)| key == feeling(which))
+        .map(|(_, value)| value))
+}
+
+/// The mood of an agent at `now`.
+///
+/// # Errors
+/// The store could not answer.
+pub async fn mood(store: &dyn ProjectionStore, owner: &Owner, now: At) -> Result<Mood, Unsure> {
+    let row = level(store, owner, Feeling::Mood).await?;
+    let mood = row.as_ref().map(Mood::stored).transpose()?;
+    Ok(mood.unwrap_or_default().at(now))
+}
+
+/// How close the observer of a relation is to its target at `now`.
+///
+/// # Errors
+/// The store could not answer.
+pub async fn closeness(
+    store: &dyn ProjectionStore,
+    owner: &Owner,
+    now: At,
+) -> Result<Closeness, Unsure> {
+    let row = level(store, owner, Feeling::Closeness).await?;
+    let closeness = row.as_ref().map(Closeness::stored).transpose()?;
+    Ok(closeness.unwrap_or_default().at(now))
 }
 
 /// # Errors
 /// The store could not answer.
-pub async fn address(store: &dyn ProjectionStore, owner: &Owner) -> Result<Option<String>, Unsure> {
+pub async fn address(store: &dyn ProjectionStore, owner: &Owner) -> Result<Addressed, Unsure> {
     let rows = store.rows(owner, Section::Address).await?;
-    rows.first().map(|(_, value)| parse(value)).transpose()
+    let found = rows.first().map(|(_, value)| parse(value)).transpose()?;
+    Ok(found.unwrap_or_default())
 }
 
 /// How often anyone reached out first at or after `since`.
@@ -563,7 +752,7 @@ pub async fn contacts(
     Ok(count)
 }
 
-/// What an agent became, by aspect. A preference is `preference/<topic>`.
+/// What an agent became, by aspect. See [`TOPIC`], [`OWN`] and [`INSIGHT`].
 ///
 /// # Errors
 /// The store could not answer.
@@ -611,14 +800,12 @@ mod tests {
     fn a_row_names_its_fields_in_order() {
         let rule = StandingRule {
             approved_at: 1,
+            held: true,
+            terms: None,
             text: None,
             version: 1,
         };
-        let level = Level {
-            at: 1,
-            decay: Decay::V1,
-            level: 1,
-        };
+        let address = Addressed::default();
         let space = SpaceRow {
             reality: Reality::Real,
             withdrawal: Withdrawal::Keep,
@@ -631,7 +818,7 @@ mod tests {
         // Straight to text, as no map can sort the fields on the way.
         for (text, value) in [
             (serde_json::to_string(&rule), row(&rule)),
-            (serde_json::to_string(&level), row(level)),
+            (serde_json::to_string(&address), row(&address)),
             (serde_json::to_string(&space), row(&space)),
             (serde_json::to_string(&event), row(&event)),
         ] {

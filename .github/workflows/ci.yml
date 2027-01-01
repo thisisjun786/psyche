@@ -380,6 +380,10 @@ jobs:
           cargo test --locked -p psys --test gateway_keys engine_setting_is_hidden_on_creation_and_reopen -- --exact --ignored
           cargo test --locked -p psys --test gateway_keys an_opening_refuses_to_go_on_before_the_last_memories_are_stored -- --exact --ignored
           cargo test --locked -p psys --test forget reconnecting_the_store_finishes_and_verifies_a_pending_removal -- --exact --ignored
+      - name: Fill the views of Lachesis and Clotho from a real conversation
+        env:
+          PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
+        run: cargo test --locked -p psys --test declared_core -- --exact --ignored a_conversation_fills_the_views_of_both_engines
       - name: Verify live withdrawal and recovery of a pre-withdrawal snapshot
         env:
           PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres

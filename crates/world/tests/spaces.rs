@@ -129,6 +129,7 @@ impl Voices for Counting {
             )]
             .into(),
             sources: self.source.iter().map(|id| src(id)).collect(),
+            feelings: vec![],
         };
         let voices = scene.agents.iter().map(voice).collect();
         Box::pin(async move { Ok(voices) })

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What Psyche Core does around Lachesis for one conversation: it finds the
-//! project, hands over what was just said and serves the model's own tool.
+//! What Psyche Core does around Lachesis for one conversation: it hands
+//! over what was just said and serves the model's own tool.
 use super::host::Talk;
 use psys_behavior::{
     habits::Taste,
@@ -13,37 +13,12 @@ use psys_outlets::outlets::Cx;
 use psys_record::tools::Tools;
 use psys_types::{ActResult, At, Cancel, Json, Owner, Tool};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
-use std::{
-    path::Path,
-    sync::{Arc, OnceLock},
-};
+use std::sync::{Arc, OnceLock};
 
 /// Separate messages before a taste is worth a question.
 const TASTES: usize = 3;
 /// How long Atropos may look for tastes after a turn.
 const LOOK_MS: u64 = 5_000;
-
-/// A stable name for the project of a folder: its repository, so that every
-/// worktree shares it, or else the folder itself. It holds no part of the path.
-pub(crate) fn project(folder: &str) -> String {
-    let folder = Path::new(folder);
-    let folder = folder.canonicalize().unwrap_or_else(|_| folder.into());
-    let git = folder.ancestors().map(|dir| dir.join(".git"));
-    let root = git.into_iter().find(|git| git.exists()).map(|git| {
-        let shared = std::fs::read_to_string(&git).ok().and_then(|text| {
-            let dir = git
-                .with_file_name("")
-                .join(text.strip_prefix("gitdir:")?.trim());
-            let common = std::fs::read_to_string(dir.join("commondir")).ok()?;
-            dir.join(common.trim()).canonicalize().ok()
-        });
-        shared.unwrap_or(git)
-    });
-    let root = root.unwrap_or(folder);
-    base16ct::lower::encode_string(&Sha256::digest(root.as_os_str().as_encoded_bytes()))[..16]
-        .into()
-}
 
 /// Lachesis in one conversation, and the Atropos engine that counts tastes.
 pub(crate) struct Behaving {
@@ -216,28 +191,5 @@ impl Own {
         let name = format!("record:{record}");
         self.seat.withdraw_source(&name).await.map_err(unsure)?;
         Ok("Forgotten.".into())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn worktrees_share_a_project_and_folders_do_not() {
-        let root = tempfile::tempdir().unwrap();
-        let at = |name: &str| root.path().join(name);
-        let own = at("main/.git/worktrees/side");
-        std::fs::create_dir_all(&own).unwrap();
-        std::fs::create_dir_all(at("main/src")).unwrap();
-        std::fs::create_dir_all(at("side")).unwrap();
-        std::fs::create_dir_all(at("other")).unwrap();
-        std::fs::write(own.join("commondir"), "../..\n").unwrap();
-        std::fs::write(at("side/.git"), format!("gitdir: {}\n", own.display())).unwrap();
-        let name = |folder: &str| project(at(folder).to_str().unwrap());
-        assert_eq!(name("main"), name("main/src"));
-        assert_eq!(name("main"), name("side"));
-        assert_ne!(name("main"), name("other"));
-        assert_eq!(name("other"), name("other"));
     }
 }

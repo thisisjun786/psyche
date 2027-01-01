@@ -12,7 +12,10 @@ use psys_runtime::{
     host::private::PrivateHost,
 };
 use psys_types::{At, Cancel, Committed, Owner, Refusal};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 use tokio::{
     runtime::Runtime,
     sync::watch,
@@ -68,9 +71,35 @@ fn pending(report: &Report, worker: &str, reason: &str, attempts: u32) {
     ));
 }
 
+/// The workers that still run, by the part each stands for. One part can have several: every
+/// space of a world has its own worker.
+#[derive(Clone, Default)]
+struct Running(Arc<Mutex<Vec<Module>>>);
+
+impl Running {
+    fn with<T>(&self, of: impl FnOnce(&mut Vec<Module>) -> T) -> T {
+        of(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn join(&self, module: &Module) {
+        self.with(|all| all.push(module.clone()));
+    }
+
+    /// Whether the part has no other worker.
+    fn alone(&self, module: &Module) -> bool {
+        self.with(|all| all.iter().filter(|one| *one == module).count() <= 1)
+    }
+}
+
 struct WorkerRun {
     live: Option<Live>,
+    /// Stops this worker and no other.
     cancel: Cancel,
+    /// Stops every worker.
+    all: Cancel,
+    running: Running,
+    /// Still counted among the running ones.
+    counted: bool,
     module: Module,
     name: String,
     activities: Activities,
@@ -81,11 +110,30 @@ impl WorkerRun {
         self.activities.update(&self.name, |now| now.doing = doing);
     }
 
-    fn stop(&self, cause: Module) {
-        if let Some(live) = &self.live {
-            live.health().stop(cause);
-        }
+    /// This worker cannot go on. The run ends with it only if its part has no other worker left
+    /// or the records themselves are out of reach.
+    fn stop(&mut self, cause: Module) {
         self.cancel.cancel();
+        let alone = self.leave();
+        if alone || cause == Module::Mnemosyne {
+            if let Some(live) = &self.live {
+                live.health().stop(cause);
+            }
+            self.all.cancel();
+        }
+    }
+
+    /// Two that fail at once leave one after the other, so the later one is alone.
+    fn leave(&mut self) -> bool {
+        if !std::mem::take(&mut self.counted) {
+            return false;
+        }
+        self.running.with(|all| {
+            if let Some(at) = all.iter().position(|one| *one == self.module) {
+                all.swap_remove(at);
+            }
+            !all.contains(&self.module)
+        })
     }
 }
 
@@ -95,12 +143,14 @@ impl Drop for WorkerRun {
         if std::thread::panicking() {
             self.stop(self.module.clone());
         }
+        self.leave();
         self.doing(Doing::Stopped);
     }
 }
 
 /// Runs each engine's worker beside the conversation, retries it with growing
-/// delays and stops the run when a required engine cannot go on.
+/// delays and stops the run when a required engine cannot go on. A worker that fails or is
+/// stopped leaves the others alone, also those of the same engine.
 pub struct Background {
     pub wake: watch::Sender<()>,
     pub cancel: Cancel,
@@ -113,6 +163,8 @@ pub struct Background {
     engines: Engines,
     report: Report,
     jobs: Vec<JoinHandle<()>>,
+    stops: Vec<(String, Cancel)>,
+    running: Running,
     activities: Activities,
 }
 
@@ -128,6 +180,8 @@ impl Background {
             engines,
             report,
             jobs: Vec::new(),
+            stops: Vec::new(),
+            running: Running::default(),
             activities: Activities::default(),
         }
     }
@@ -135,6 +189,14 @@ impl Background {
     /// What the workers are doing, for a status view.
     pub fn activities(&self) -> Activities {
         self.activities.clone()
+    }
+
+    /// Stops the worker of this name alone, like one space whose owner closed it. It finishes
+    /// letting go of its step. Nothing happens without such a worker.
+    pub fn stop(&self, name: &str) {
+        for (_, cancel) in self.stops.iter().filter(|(one, _)| one == name) {
+            cancel.cancel();
+        }
     }
 
     pub fn start(
@@ -175,20 +237,26 @@ impl Background {
         let outlive_outage = self.outlive_outage;
         let window = self.window_seconds;
         let (engines, report) = (self.engines.clone(), self.report.clone());
+        let (cancel, all) = (Cancel::default(), self.cancel.clone());
+        self.stops.push((worker.name().into(), cancel.clone()));
+        let module = engines.module(worker.name());
+        self.running.join(&module);
         let mut run = WorkerRun {
             live: self.live.clone(),
-            cancel: self.cancel.clone(),
-            module: Module::Icarus,
+            cancel: cancel.clone(),
+            all: all.clone(),
+            running: self.running.clone(),
+            counted: true,
+            module: module.clone(),
             name: worker.name().into(),
             activities: self.activities.clone(),
         };
         // Known from here on, even before the runtime first polls the job.
         run.doing(Doing::Idle);
         let job = async move {
-            run.module = engines.module(worker.name());
-            let module = run.module.clone();
-            let cancel = &run.cancel;
-            let live = run.live.as_ref();
+            let cancel = &run.cancel.clone();
+            let live = &run.live.clone();
+            let live = live.as_ref();
             let mut repair = live.is_some_and(|live| live.pending_repair(module.clone()));
             if cancel.is_cancelled() {
                 return;
@@ -461,17 +529,20 @@ impl Background {
                                 ))
                         )
                     {
-                        let attempts = if let Some(live) = live {
-                            match live
-                                .worker_progress(module.clone(), Err(cause.clone()))
-                                .await
-                            {
-                                Ok(attempts) => attempts,
-                                Err(_) => return run.stop(Module::Mnemosyne),
-                            }
-                        } else {
-                            failures.saturating_add(1)
-                        };
+                        // The run counts failures of a whole part. One of several workers
+                        // counts its own, or it would end the others.
+                        let attempts =
+                            if let Some(live) = live.filter(|_| run.running.alone(&module)) {
+                                match live
+                                    .worker_progress(module.clone(), Err(cause.clone()))
+                                    .await
+                                {
+                                    Ok(attempts) => attempts,
+                                    Err(_) => return run.stop(Module::Mnemosyne),
+                                }
+                            } else {
+                                failures.saturating_add(1)
+                            };
                         if attempts >= MAX_FAILURES {
                             return run.stop(cause);
                         }
@@ -507,21 +578,32 @@ impl Background {
             }
         };
         let health = self.live.as_ref().map(Live::health);
-        let cancel = self.cancel.clone();
         self.jobs.push(rt.spawn(async move {
-            let Some(health) = health else {
-                return job.await;
-            };
             // Stop independently of the event reader. Let an in-flight driver
             // release its claim and account for usage after signalling cancellation.
             tokio::pin!(job);
+            let unhealthy = async {
+                match &health {
+                    Some(health) => drop(health.stopped().await),
+                    None => std::future::pending().await,
+                }
+            };
             tokio::select! {
                 biased;
-                _ = health.stopped() => cancel.cancel(),
+                _ = all.cancelled() => {}
+                () = unhealthy => all.cancel(),
                 () = &mut job => return,
             }
+            cancel.cancel();
             job.await;
         }));
+    }
+
+    /// Waits at the end for something that runs beside the workers and is no part of the run's
+    /// health. It has to end by itself once [`Self::cancel`] is set or every sender of
+    /// [`Self::wake`] is gone.
+    pub fn beside(&mut self, job: JoinHandle<()>) {
+        self.jobs.push(job);
     }
 
     /// Wait for the workers if asked to, otherwise stop them. Call this before

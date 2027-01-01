@@ -170,10 +170,10 @@ Two parts of 0005 no longer hold: that affection, friendship, moods and tastes a
 | --- | --- |
 | Names | Screens and commands use them. Code identifiers, settings and stored records partly keep the older ones |
 | Lachesis and Atropos | Split. [`crates/behavior/`](../../crates/behavior/README.md) owns rules, persona, mood, closeness, address and promises, and [`crates/cognition/`](../../crates/cognition/README.md) keeps memory only. `Rules` and `Voice` are separate types, and an approved rule is a record of its own |
-| What a Core declares | The contract and the shared assembly are built and tested. Psyche Core does not assemble a `core` declaration yet and refuses one |
-| One ledger, three views | The three schemas, their rebuild and the same views in memory are built. Lachesis and Clotho still write their earlier records, so real conversations do not fill the new schemas |
-| Clotho | The [kernel](../../crates/world/README.md), the four protocols, the living zone and `psyche advise` run. Clotho keeps no persona, but how people in the field speak still comes from `cradle.json` and not from Lachesis |
-| Domain zone | Only `Observer`, which notices change without a model. No Core connects it. The board, promotion to Atropos and the two background tiers are not built |
+| What a Core declares | Built. [Psyche Core](../../apps/psyche-core/README.md#what-a-core-declaration-does) starts the engines, behavior parts, check-ins and spaces that a product declares. What a room concludes is read with `psyche space` and does not yet reach the agent by itself |
+| One ledger, three views | Built. Real conversations fill the three schemas, and the file seat keeps the same views in memory. Records from earlier versions stay as they are and are read into the same rows |
+| Clotho | The [kernel](../../crates/world/README.md), the four protocols, the living zone and `psyche advise` run. Clotho keeps no persona. How people in the field speak, and how close they are, comes from Lachesis, and `cradle.json` only says how someone starts out |
+| Domain zone | Only `Observer`, which notices change without a model. A declared space with the protocol `observe` watches the folder of the conversation. The board, promotion to Atropos and the two background tiers are not built |
 | Domain alerts | Not built. Speaking first covers promises, deadlines and clear mistakes |
 
 `0.0.1` includes a first connection of the domain zone, from watching to gathering, and one Lachesis persona and mood throughout the field. The [design map](../../.design-map/map.json) holds the mechanisms, tests and research, and its cards for this record are open to implementation.

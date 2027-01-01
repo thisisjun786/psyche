@@ -15,6 +15,7 @@ mod contexts;
 pub mod controller;
 pub mod database;
 mod debug;
+mod declared;
 pub mod doctor;
 mod external;
 pub mod fleet;
@@ -53,6 +54,7 @@ mod t3;
 #[cfg(target_os = "linux")]
 pub mod t3_worker;
 pub mod telegram;
+mod views;
 mod windows;
 mod workflow;
 

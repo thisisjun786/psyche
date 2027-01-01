@@ -310,6 +310,44 @@ work the model can pass `kit` to `delegate`, which gives the child the whole
 kit. The coding agent has one kind of work and gets none of this. Only
 conversations started after the change have it.
 
+### What a `core` declaration does
+
+A product may say in its [`core` block](../../crates/contract/README.md) which engines,
+behavior parts, check-ins and spaces it runs. Psyche Core then starts exactly those.
+
+- **Engines.** The declared ones run without `--engines`. If you choose engines yourself
+  and leave out one that the product requires, the start stops and names it.
+- **Behavior.** The three parts start in any combination. `PSYCHE_GROWTH` still wins for
+  the agent's own tastes. `personality` and the initial `preferences` of an agent stand in
+  its opening instructions as a starting point.
+- **Check-ins.** At its time, each declared check-in becomes one line in the agent's own voice,
+  which waits like any other check-in until Lachesis judges whether to say it. Times that
+  passed while Psyche was closed owe one line, not several. Without `PSYCHE_CONTACTS`
+  only the declared check-ins are on. With it, your policy applies, quiet hours included.
+  A one-shot `run` has none.
+- **Spaces.** Each space has its own records, switch and withdrawal policy, and one can stop
+  without the others. `PSYCHE_SPACES=harbor=off,attic=on` switches single spaces, and
+  `PSYCHE_WORLD=off` all fictional ones. Work, memory and the other spaces go on.
+  A space that was once real cannot come back as fiction, or the other way round.
+
+What a space does follows from its `protocol`. `observe` notices which files in the folder of
+the conversation changed, by name, size and time, without opening one or asking a model.
+It needs an agent with the `read` tool. The other protocols take questions from
+`$PSYCHE_HOME/spaces/<id>.json`, a list in the format of
+[the advisory room](#asking-the-advisory-room) with an optional `at` in Unix milliseconds.
+The product's agents are the members, so it needs two or more, and they speak with their voice
+from Lachesis. The ID `village` stands for the village of `cradle.json`.
+Its events stay when a source is withdrawn, so a village with `withdrawal: remove_derived` does
+not start. A long absence there closes as one gap, whatever its `missed_time` says.
+
+```sh
+psyche space harbor
+psyche space forget harbor server-move-1a2b3c4d
+```
+
+The first command prints what the space recorded, one JSON line each. The second withdraws one
+question with everything made from it. A room's result is a proposal and changes nothing.
+
 ## External tool servers
 
 List servers that speak the Model Context Protocol in `mcp.json` in `PSYCHE_HOME`,
@@ -1254,9 +1292,10 @@ be strictly earlier than `close`. All times are Unix milliseconds.
 ]
 ```
 
-`character`, `voice` and `stance` in this file are how people start out. The core
-hands them to Clotho through its `Voices` port, together with how two people
-have come to speak to each other since. Clotho itself keeps no persona.
+`character`, `voice` and `stance` in this file are how people start out, and optional for
+an agent that the product declares. From then on Lachesis keeps how each
+person speaks, feels and stands with the others, for a conversation and the village alike.
+Clotho reads it once when a scene starts and reports once what happened when it ends.
 
 A missing or repeated day name stops startup when Clotho is enabled.
 Correct the plan before resuming.

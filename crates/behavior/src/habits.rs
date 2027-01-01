@@ -23,9 +23,11 @@ use crate::{
 };
 use psys_outlets::{
     BoxFuture,
+    canon::{Basis, Event, Rule as Approved, RuleEnded, RuleScope, Terms},
     outlets::{Cx, Heard, HeardIn, Outlet, Plug, PlugError},
+    stream::Scope as Stream,
 };
-use psys_types::{Cancel, Note, Owner, Seen, SessionKey, SourceRef};
+use psys_types::{Cancel, Note, Owner, Record, Seen, SessionKey, SourceRef};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -37,6 +39,8 @@ use std::{
 };
 
 const CORRECTION: &str = "pieria_correction";
+/// A decision about a rule that the person has not approved. An approved one
+/// and its end are canonical records.
 const RULE: &str = "pieria_rule";
 const CASE: &str = "pieria_case";
 const ADVICE: &str = "pieria_advice";
@@ -69,6 +73,7 @@ const PASSAGE: usize = 1_000;
 const OFFERS: u8 = 3;
 const ASK: &str = "Ask the person once, at a fitting moment in this answer, whether to keep this as a standing rule. Quote it word for word inside one yes or no question. It is no rule yet, so do not follow or announce it as one";
 const ASK_WHICH: &str = "Two requests from the person may not both hold. Ask once, at a fitting moment in this answer, which one holds. Quote both word for word with their numbers";
+const DAMAGED: &str = "Correction records are damaged.";
 const ONCE: &str = "This asks for one time only, so it was not kept as a correction.";
 
 /// What the person decided about a rule.
@@ -241,6 +246,91 @@ struct SavedRule {
     /// earlier version leans on its corrections alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     words: Option<Words>,
+}
+
+impl SavedRule {
+    /// The rule in an approved record of this version.
+    fn of(rule: Approved, person: &str) -> Result<Self, &'static str> {
+        let Approved {
+            id,
+            version,
+            text,
+            held,
+            terms,
+            ..
+        } = rule;
+        let terms = terms.unwrap_or_else(|| Terms {
+            recipient: person.into(),
+            home: person.into(),
+            task: "conversation".into(),
+            kind: kind_name(Kind::Ambiguous),
+            project: None,
+        });
+        let kind = serde_json::from_value(terms.kind.into()).map_err(|_| DAMAGED)?;
+        Ok(Self {
+            rule: id,
+            recipient: terms.recipient,
+            standing: if held {
+                Standing::Conflict
+            } else {
+                Standing::Approved
+            },
+            words: Some(Words {
+                task: terms.task,
+                home: terms.home,
+                kind,
+                text,
+                version: u32::try_from(version).map_err(|_| DAMAGED)?,
+                project: terms.project,
+            }),
+        })
+    }
+
+    /// The row of this decision. `ends` is the approved version that a
+    /// withdrawal ends, and `shared` says that a project holds the rule.
+    fn row(&self, ends: Option<u32>, shared: bool, basis: Option<&SourceRef>) -> Row {
+        let held = match self.standing {
+            Standing::Approved => Some(false),
+            Standing::Conflict => Some(true),
+            Standing::Noted | Standing::Withdrawn => None,
+        };
+        let approved = self.words.as_ref().filter(|words| words.version > 0);
+        let row = match (held, approved, ends) {
+            (Some(held), Some(words), _) => Row::event(&Event::Rule(Approved {
+                id: self.rule.clone(),
+                version: words.version.into(),
+                scope: if shared {
+                    RuleScope::Project
+                } else {
+                    RuleScope::Conversation
+                },
+                text: words.text.clone(),
+                basis: basis.map(Basis::from).into_iter().collect(),
+                held,
+                terms: Some(Terms {
+                    recipient: self.recipient.clone(),
+                    home: words.home.clone(),
+                    task: words.task.clone(),
+                    kind: kind_name(words.kind),
+                    project: words.project.clone(),
+                }),
+            })),
+            (None, _, Some(version)) if self.standing == Standing::Withdrawn => {
+                Row::event(&Event::RuleEnded(RuleEnded {
+                    id: self.rule.clone(),
+                    version: version.into(),
+                    recipient: Some(self.recipient.clone()),
+                }))
+            }
+            _ => Row::new(RULE, self),
+        };
+        basis.cloned().into_iter().fold(row, Row::based_on)
+    }
+}
+
+fn kind_name(kind: Kind) -> String {
+    let name = serde_json::to_value(kind).expect("a plain name");
+    name.as_str().expect("a plain name").to_owned()
 }
 
 /// A question about a rule, beside the last message it was given with.
@@ -416,6 +506,8 @@ pub struct Habits {
     log: Log,
     /// The stream that the agents of this project share.
     shared: Option<Log>,
+    /// Where an earlier version kept that stream.
+    older: Option<Owner>,
     project: Option<String>,
     talk: Arc<dyn Conversation>,
     key: SessionKey,
@@ -525,6 +617,7 @@ impl Habits {
                 owner: key.owner.clone(),
             },
             shared: None,
+            older: None,
             project: None,
             talk,
             key,
@@ -544,9 +637,13 @@ impl Habits {
     /// [`Habits::open`].
     pub fn with_reach(mut self, reach: Reach) -> Self {
         let Reach { agent, project } = reach;
-        self.shared = project.as_ref().and_then(|project| {
+        self.older = project.as_ref().and_then(|project| {
             let name = format!("project/{project}");
-            let owner = Owner::new(agent.product(), agent.person(), &name)?;
+            Owner::new(agent.product(), agent.person(), &name)
+        });
+        self.shared = project.as_ref().and_then(|project| {
+            let stream = Stream::Project { project };
+            let owner = stream.owner(agent.product(), agent.person())?;
             Some(Log {
                 owner,
                 ..self.log.clone()
@@ -607,7 +704,6 @@ impl Habits {
     }
 
     async fn load(&self) -> Result<Book, &'static str> {
-        const DAMAGED: &str = "Correction records are damaged.";
         let read = self.log.read().await?;
         let mut book = Book {
             latest: read.latest,
@@ -615,7 +711,10 @@ impl Habits {
         };
         let mut rows: Vec<_> = read.rows.into_iter().map(|row| (row, false)).collect();
         if let Some(log) = &self.shared {
-            let read = log.read().await?;
+            let read = match &self.older {
+                Some(older) => log.read_with(older).await?,
+                None => log.read().await?,
+            };
             book.shared = read.latest;
             rows.extend(read.rows.into_iter().map(|row| (row, true)));
             rows.sort_by_key(|(row, _)| row.seq);
@@ -642,16 +741,8 @@ impl Habits {
                     }
                 }
                 RULE => {
-                    let saved: SavedRule = serde_json::from_str(text).map_err(|_| DAMAGED)?;
-                    let decided = Decided {
-                        seq: row.seq,
-                        standing: saved.standing,
-                        words: saved.words,
-                        from: row.proposal.made_from.clone(),
-                        shared,
-                    };
-                    let old = book.standing.insert((saved.rule, saved.recipient), decided);
-                    book.stale.extend(old.map(|old| old.seq));
+                    let saved = serde_json::from_str(text).map_err(|_| DAMAGED)?;
+                    book.decide(saved, &row, shared);
                 }
                 OFFER => {
                     let saved: SavedOffer = serde_json::from_str(text).map_err(|_| DAMAGED)?;
@@ -687,7 +778,21 @@ impl Habits {
                     let from = from.map(|s| (s.id.clone(), (saved.rule.clone(), s)));
                     book.asked.extend(from);
                 }
-                _ => {}
+                kind => {
+                    let person = self.key.owner.person();
+                    let saved = match Event::read(kind, &row.proposal.body).transpose() {
+                        Ok(Some(Event::Rule(rule))) => SavedRule::of(rule, person)?,
+                        Ok(Some(Event::RuleEnded(end))) => SavedRule {
+                            rule: end.id,
+                            recipient: end.recipient.unwrap_or_else(|| person.into()),
+                            standing: Standing::Withdrawn,
+                            words: None,
+                        },
+                        Ok(_) => continue,
+                        Err(_) => return Err(DAMAGED),
+                    };
+                    book.decide(saved, &row, shared);
+                }
             }
         }
         let Book {
@@ -1353,7 +1458,8 @@ impl Habits {
                     return Err("This correction has not been repeated in enough separate cases.");
                 }
             }
-            let ruled = kept.as_ref().is_some_and(|words| words.version > 0);
+            let kept_version = kept.as_ref().map(|words| words.version);
+            let ruled = kept_version.is_some_and(|version| version > 0);
             let words = match wording {
                 Wording::Kept => kept,
                 Wording::Approved | Wording::Settled => Some(book.approved(rule)),
@@ -1372,13 +1478,10 @@ impl Habits {
                 standing,
                 words: words.filter(|_| standing != Standing::Withdrawn),
             };
-            let mut row = Row::new(RULE, &row);
-            if wording != Wording::Kept
-                && let Some((_, source)) = book.newest(rule)
-            {
-                // A message that is forgotten meanwhile gives no words.
-                row = row.based_on(source.clone());
-            }
+            // A message that is forgotten meanwhile gives no words.
+            let newest = book.newest(rule).filter(|_| wording != Wording::Kept);
+            let ends = kept_version.filter(|version| *version > 0);
+            let row = row.row(ends, rule.shared, newest.map(|(_, source)| source));
             let mut rows = vec![from.into_iter().flatten().fold(row, Row::from)];
             if standing == Standing::Withdrawn {
                 // The corrections are erased, but their messages stay.
@@ -1930,6 +2033,19 @@ impl Plug<Heard> for Corrections {
 }
 
 impl Book {
+    /// The latest decision about a rule replaces the one before.
+    fn decide(&mut self, saved: SavedRule, row: &Record, shared: bool) {
+        let decided = Decided {
+            seq: row.seq,
+            standing: saved.standing,
+            words: saved.words,
+            from: row.proposal.made_from.clone(),
+            shared,
+        };
+        let old = self.standing.insert((saved.rule, saved.recipient), decided);
+        self.stale.extend(old.map(|old| old.seq));
+    }
+
     fn noticed(&self, to: &str, after: &SourceRef) -> bool {
         let mut saved = self.switches.iter();
         saved.any(|(_, s, from)| s.to == to && from.contains(after))

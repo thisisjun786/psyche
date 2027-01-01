@@ -68,7 +68,9 @@ backup. A rule changes only after the log has recorded it.
 
 `Background` runs each worker beside the conversation, waits for its planned
 times and retries with growing delays. If a required engine or the storage
-cannot go on, it stops the run under the `Module` from the table. Lines
+cannot go on, it stops the run under the `Module` from the table. Every worker has a
+stop of its own, so `Background::stop` ends one space and leaves the others running.
+`Background::beside` runs a job of the core that ends with the rest. Lines
 for the person go through [`Report`](src/lib.rs) and hold no conversation text.
 
 ## Other parts

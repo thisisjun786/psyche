@@ -30,8 +30,11 @@ pub struct Voice {
     pub tone: String,
     /// Where they stand with the others in the scene. It shows in a fictional space only.
     pub toward: BTreeMap<AgentId, Toward>,
-    /// What can be withdrawn of all this. Once one of these is, the voice is read again.
+    /// What can be withdrawn of the perspective. Once one of these is, the voice is read again.
     pub sources: Vec<SourceRef>,
+    /// The same for the tone and for where they stand. Like those, it never reaches a real
+    /// space: work does not rest on how someone felt.
+    pub feelings: Vec<SourceRef>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -99,7 +102,9 @@ impl Voicing {
         seat: &dyn Commit,
     ) -> Result<Arc<Vec<Voice>>, WorkerError> {
         let fallen = async |voices: &[Voice]| {
-            let sources: Vec<_> = voices.iter().flat_map(|v| v.sources.clone()).collect();
+            let sources: Vec<_> = (voices.iter())
+                .flat_map(|v| v.sources.iter().chain(&v.feelings).cloned())
+                .collect();
             if sources.is_empty() {
                 return Ok(sources);
             }
@@ -120,6 +125,14 @@ impl Voicing {
         };
         read.retain(|voice| scene.agents.contains(&voice.agent));
         let gone = fallen(&read).await?;
+        // Whoever lost a feeling keeps who they are.
+        for voice in &mut read {
+            if voice.feelings.iter().any(|source| gone.contains(source)) {
+                voice.tone.clear();
+                voice.toward.clear();
+                voice.feelings.clear();
+            }
+        }
         read.retain(|voice| !voice.sources.iter().any(|source| gone.contains(source)));
         let read = Arc::new(read);
         *held(&self.scene) = Some((scene.clone(), read.clone()));
@@ -149,9 +162,15 @@ pub(crate) struct Minds {
 }
 
 impl Minds {
-    /// What a step that asks with these voices rests on besides the records.
-    pub(crate) fn sources(voices: &[Voice]) -> impl Iterator<Item = SourceRef> {
-        voices.iter().flat_map(|voice| voice.sources.clone())
+    /// What a step that asks with these voices rests on besides the records: everything a
+    /// space of this reality is shown of them, and nothing else.
+    pub(crate) fn sources(voices: &[Voice], reality: Reality) -> impl Iterator<Item = SourceRef> {
+        voices.iter().flat_map(move |voice| {
+            let feelings = (reality == Reality::Fiction).then_some(&voice.feelings);
+            (voice.sources.iter())
+                .chain(feelings.into_iter().flatten())
+                .cloned()
+        })
     }
 
     pub(crate) fn voice(&self, agent: &str) -> Option<&Voice> {

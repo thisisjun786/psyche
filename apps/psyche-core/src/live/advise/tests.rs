@@ -45,7 +45,10 @@ fn owner(product: &str) -> Owner {
 fn evidence_is_dealt_out_unless_the_file_says_who_has_it() {
     let now = psys_types::At(7);
     let to = |question: &Question| -> Vec<Vec<String>> {
-        let evidence = question.matter(&owner("psyche"), now).evidence.into_iter();
+        let evidence = question
+            .matter(ROOM, &owner("psyche"), now)
+            .evidence
+            .into_iter();
         evidence.map(|item| item.to).collect()
     };
     let item = |id: &str| json!({"id":id,"text":id});
@@ -58,17 +61,20 @@ fn evidence_is_dealt_out_unless_the_file_says_who_has_it() {
     assert_eq!(to(&named), [vec!["second".to_owned()], vec![]]);
 
     // The same words are the same matter whenever they are asked, and other words are not.
-    let id = three.matter(&owner("psyche"), now).id;
-    assert_eq!(three.matter(&owner("psyche"), psys_types::At(8)).id, id);
+    let id = three.matter(ROOM, &owner("psyche"), now).id;
+    assert_eq!(
+        three.matter(ROOM, &owner("psyche"), psys_types::At(8)).id,
+        id
+    );
     assert_ne!(
         ask(json!([item("a"), item("b")]))
-            .matter(&owner("psyche"), now)
+            .matter(ROOM, &owner("psyche"), now)
             .id,
         id
     );
     // Two products can ask the same. Neither can withdraw it from the other.
-    let own = three.matter(&owner("psyche"), now).sources();
-    let other = three.matter(&owner("other"), now).sources();
+    let own = three.matter(ROOM, &owner("psyche"), now).sources();
+    let other = three.matter(ROOM, &owner("other"), now).sources();
     assert!(own.iter().all(|source| !other.contains(source)));
 }
 
@@ -163,7 +169,7 @@ fn the_sample_cases_can_be_grounded_and_give_each_member_something_else() {
                     .any(|words| given.contains(&plain(words)))
             );
         }
-        let matter = case.matter(&owner("psyche"), psys_types::At(0));
+        let matter = case.matter(ROOM, &owner("psyche"), psys_types::At(0));
         for member in &case.members {
             assert!(
                 matter

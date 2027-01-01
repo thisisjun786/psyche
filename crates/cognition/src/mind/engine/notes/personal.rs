@@ -189,7 +189,9 @@ impl Engine {
                 .map(|support| SourceRef::from(&support.line))
                 .collect();
             let told = |one: &Recurring| lines.iter().all(|line| one.lines.contains(line));
+            // What happened in an imagined world is no habit of the person.
             if entry.kind == Facet::Taste
+                && !entry.evidence.iter().any(|support| support.fiction)
                 && lines.len() >= needed
                 && !found.iter().any(|(_, one)| told(one))
             {

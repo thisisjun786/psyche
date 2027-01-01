@@ -6,25 +6,27 @@ use super::{
     steps::{Moved, Routed, Walk, routed, settle_abandoned, stopped},
     tiers::{self, Tiers},
 };
-use crate::{cli::Exit, config, index, pieria::Product, program::Failure};
+use crate::{
+    cli::Exit,
+    config,
+    declared::question::{Expected, Member, Question, source},
+    index,
+    pieria::{Product, people::Cast},
+    program::Failure,
+};
+use psys_behavior::people::Person;
 use psys_model::{Clock, budget::Totals};
 use psys_outlets::{
-    BoxFuture,
     budget::Task,
     commit::{Record, RecordReader},
-    outlets::SourceRef,
     run::{Host, PrivateEnd, WorkerError},
 };
 use psys_types::{CallKind, CallProfile, Owner, Usage};
-use psys_world::{
-    Ended, Scene, Voice, Voices,
-    space::{Advice, Evidence, Kernel, Matter, Protocol, Reality, Room, Space, alone, read_alone},
-};
-use serde::{Deserialize, Serialize};
+use psys_world::space::{Advice, Kernel, Protocol, Reality, Room, Space, alone, read_alone};
+use serde::Serialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, atomic::AtomicBool},
@@ -32,6 +34,8 @@ use std::{
 };
 
 const USAGE: &str = "expected advise FILE [--sessions DIR], advise forget MATTER [--sessions DIR] or advise pair FILE [--max-calls N]";
+/// The names of its sources begin with this.
+const ROOM: &str = "advise";
 /// What a comparison may ask in all, unless the person allows more.
 const MAX_CALLS: u64 = 100;
 /// A model by itself is asked at most this often about one question.
@@ -79,118 +83,15 @@ fn parse(args: &[String]) -> Result<Request, &'static str> {
     Ok(Request { action, sessions })
 }
 
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Member {
-    id: String,
-    /// How they look at things. It is all a real room is told about anyone.
-    #[serde(default)]
-    perspective: String,
-}
-
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Item {
-    id: String,
-    text: String,
-    /// Who sees it before the evidence is compared.
-    #[serde(default)]
-    to: Vec<String>,
-}
-
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Question {
-    id: String,
-    question: String,
-    /// When the decision is due, in Unix milliseconds.
-    #[serde(default)]
-    by: Option<u64>,
-    #[serde(default = "members")]
-    members: Vec<Member>,
-    evidence: Vec<Item>,
-    /// Only for a comparison: what the answer has to mention.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    expect: Vec<Expected>,
-}
-
-/// A condition in the evidence. An answer that uses none of these words has missed it.
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Expected {
-    id: String,
-    any: Vec<String>,
-}
-
-/// The question and each piece of evidence, by the name they can be withdrawn under. Another
-/// product may ask the same in the same store, and keeps its answer.
-fn source(owner: &Owner, matter: &str, part: &str) -> String {
-    let (product, person) = (owner.product(), owner.person());
-    format!("advise/{product}/{person}/{matter}/{part}")
-}
-
-fn members() -> Vec<Member> {
-    let member = |id: &str| Member {
-        id: id.into(),
-        perspective: String::new(),
+/// Where the members start, as the file describes them. One that the product declares is who the
+/// product says, and what any of them became since comes from Lachesis.
+fn starts(members: &[Member]) -> BTreeMap<String, Person> {
+    let start = |member: &Member| {
+        let mut person = Person::default();
+        person.initial.personality.clone_from(&member.perspective);
+        (member.id.clone(), person)
     };
-    vec![member("first"), member("second")]
-}
-
-impl Question {
-    /// The same words make the same matter, so that asking again finds the earlier advice. Any
-    /// change makes a new one.
-    fn matter(&self, owner: &Owner, now: psys_types::At) -> Matter {
-        let digest = Sha256::digest(json!(self).to_string());
-        let id = format!(
-            "{}-{}",
-            self.id,
-            base16ct::lower::encode_string(&digest[..4])
-        );
-        let source = |part: &str| SourceRef {
-            id: source(owner, &id, part),
-            revision: 1,
-        };
-        let shared = self.evidence.iter().all(|item| item.to.is_empty());
-        // Nobody said who knows what. Deal it out, or everyone would say the same.
-        let deal = shared && self.evidence.len() >= self.members.len();
-        let evidence = self.evidence.iter().enumerate().map(|(n, item)| Evidence {
-            id: item.id.clone(),
-            source: source(&item.id),
-            text: item.text.clone(),
-            to: match deal {
-                true => vec![self.members[n % self.members.len()].id.clone()],
-                false => item.to.clone(),
-            },
-        });
-        Matter {
-            at: now,
-            by: self.by.map(psys_types::At),
-            question: self.question.clone(),
-            source: Some(source("question")),
-            evidence: evidence.collect(),
-            id,
-        }
-    }
-}
-
-/// The members as the file describes them. A real room asks for nothing more about anyone.
-struct Described(Vec<Member>);
-
-impl Voices for Described {
-    fn read<'a>(&'a self, _: &'a Scene) -> BoxFuture<'a, Result<Vec<Voice>, WorkerError>> {
-        let voice = |member: &Member| Voice {
-            agent: member.id.clone(),
-            perspective: member.perspective.clone(),
-            ..Voice::default()
-        };
-        let voices = self.0.iter().map(voice).collect();
-        Box::pin(async move { Ok(voices) })
-    }
-    /// Advice changes nobody. The person reads it, and it stays on record as a proposal.
-    fn ended<'a>(&'a self, _: &'a Ended) -> BoxFuture<'a, Result<(), WorkerError>> {
-        Box::pin(async { Ok(()) })
-    }
+    members.iter().map(start).collect()
 }
 
 /// The advisory room as the kernel holds it.
@@ -198,12 +99,16 @@ fn space() -> Space {
     Space::new("advisory", Reality::Real, Protocol::BlindRound).expect("a valid space")
 }
 
-/// Whether this matter was ever taken up here, also if it was withdrawn since.
-async fn asked(seat: &dyn RecordReader, owner: &Owner, matter: &str) -> Result<bool, Failure> {
-    let engine = space().engine();
+/// Whether this matter was ever taken up in this space, also if it was withdrawn since.
+pub(super) async fn asked(
+    seat: &dyn RecordReader,
+    engine: &str,
+    owner: &Owner,
+    matter: &str,
+) -> Result<bool, Failure> {
     let mut after = 0;
     loop {
-        let page = seat.done(&engine, owner, after, 1024).await;
+        let page = seat.done(engine, owner, after, 1024).await;
         let page = page.map_err(|_| Failure::new(Exit::Session, "engine storage unavailable"))?;
         let Some((last, _)) = page.last() else {
             return Ok(false);
@@ -302,6 +207,7 @@ impl Spent {
 }
 
 struct Desk {
+    cast: Cast,
     walk: Walk,
     tiers: Tiers,
     profile: CallProfile,
@@ -341,7 +247,7 @@ impl Desk {
 
     /// Takes one question through the room.
     async fn room(&mut self, question: &Question, on: bool) -> Result<(String, Outcome), Failure> {
-        let matter = question.matter(&self.walk.owner, super::Wall.now());
+        let matter = question.matter(ROOM, &self.walk.owner, super::Wall.now());
         let id = matter.id.clone();
         let ids = question.members.iter().map(|m| m.id.clone()).collect();
         let room = Room::new(
@@ -354,7 +260,7 @@ impl Desk {
         );
         let room = room
             .map_err(|e| invalid(&e))?
-            .with_voices(Arc::new(Described(question.members.clone())));
+            .with_voices(Arc::new(self.cast.voices(starts(&question.members), None)));
         let mut kernel = Kernel::default();
         let owner = self.walk.owner.clone();
         kernel
@@ -410,7 +316,7 @@ impl Desk {
         question: &Question,
         cost: Spent,
     ) -> Result<(Option<Advice>, Spent), Failure> {
-        let matter = question.matter(&self.walk.owner, super::Wall.now());
+        let matter = question.matter(ROOM, &self.walk.owner, super::Wall.now());
         let start = self.mark();
         let mut answer = None;
         let (mut asked, mut failures) = (0, 0_u32);
@@ -635,11 +541,11 @@ pub fn execute(
         // Nothing here needs a model, so it works without one.
         let mut hidden = vec![];
         let seat = rt.block_on(crate::seat::select(&dir, database.as_deref(), &mut hidden))?;
-        if !rt.block_on(asked(seat.as_ref(), &owner, matter))? {
+        if !rt.block_on(asked(seat.as_ref(), &space().engine(), &owner, matter))? {
             let why = "no such question here. Use the matter that its advice was printed with";
             return Err(Failure::new(Exit::Usage, why));
         }
-        let gone = rt.block_on(seat.withdraw_source(&source(&owner, matter, "question")));
+        let gone = rt.block_on(seat.withdraw_source(&source(ROOM, &owner, matter, "question")));
         gone.map_err(|_| Failure::new(Exit::Session, "the withdrawal was not confirmed"))?;
         emit(out, &json!({"matter":matter,"withdrawn":true}))?;
         return Ok(Exit::Success);
@@ -649,7 +555,17 @@ pub fn execute(
         chat,
         mut hidden,
     } = routed(&product)?;
-    let seat = rt.block_on(crate::seat::select(&dir, database.as_deref(), &mut hidden))?;
+    let crate::seat::Selected {
+        seat,
+        policy,
+        views,
+        ..
+    } = rt.block_on(crate::seat::select_for_chat(
+        &dir,
+        database.as_deref(),
+        &mut hidden,
+    ))?;
+    let cast = super::cast(&product, &dir, seat.clone(), policy, views)?;
     // No conversation can have a name with a slash, so none shares this allowance.
     let key = index::session(&product.owner, &space().engine());
     let ledger = dir.join(tiers::budget_name(&key));
@@ -661,6 +577,7 @@ pub fn execute(
     };
     let tiers = Tiers::open_up_to(&dir, &key, plan, "advisory", max_calls)?;
     let mut desk = Desk {
+        cast,
         walk: Walk::new(
             "the advisory room",
             owner,

@@ -77,7 +77,7 @@ const UNKNOWN: &str = "No such open decision. See /undecided.";
 #[serde(bound(deserialize = "D: DeserializeOwned"))]
 struct Saved<D> {
     decision: String,
-    /// Names the folder it belongs to without storing its path.
+    /// Names the project it belongs to without storing a path.
     project: String,
     text: String,
     state: D,
@@ -89,7 +89,7 @@ struct Saved<D> {
 /// What a health check finds, without changing anything.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Overdue {
-    /// Open for too long in this folder: its ID, how many days, and its words
+    /// Open for too long in this project: its ID, how many days, and its words
     /// unless the person has excluded some of them since.
     pub here: Vec<(String, i64, Option<String>)>,
     pub elsewhere: usize,
@@ -98,15 +98,19 @@ pub struct Overdue {
 struct Kept<D> {
     seq: u64,
     saved: Saved<D>,
+    /// The stored row still has an earlier name of this project.
+    renamed: bool,
     /// The message it came from. Forgetting that message erases it.
     source: SourceRef,
 }
 
-/// The open decisions of one agent and folder.
+/// The open decisions of one agent and project.
 pub struct Questions<D> {
     log: Log,
     owner: Owner,
     project: String,
+    /// How an earlier version named the folders of this project.
+    older: Vec<String>,
     lifecycle: PhantomData<fn() -> D>,
 }
 
@@ -115,8 +119,16 @@ fn digest(text: &str) -> String {
 }
 
 impl<D: Lifecycle> Questions<D> {
-    /// Only a digest of `folder` is kept.
-    pub fn new(store: Store, host: Arc<dyn Host>, owner: Owner, folder: &str) -> Self {
+    /// `project` is the stable name that rules and memory use too. An earlier
+    /// version kept a digest of each folder instead. Its decisions of these
+    /// `folders` stay open and take the new name.
+    pub fn new(
+        store: Store,
+        host: Arc<dyn Host>,
+        owner: Owner,
+        project: &str,
+        folders: &[String],
+    ) -> Self {
         Self {
             log: Log {
                 store,
@@ -124,7 +136,8 @@ impl<D: Lifecycle> Questions<D> {
                 owner: owner.clone(),
             },
             owner,
-            project: digest(folder),
+            project: project.into(),
+            older: folders.iter().map(|folder| digest(folder)).collect(),
             lifecycle: PhantomData,
         }
     }
@@ -140,7 +153,19 @@ impl<D: Lifecycle> Questions<D> {
 
     pub async fn open(&self) -> Result<(), &'static str> {
         self.log.start().await?;
-        self.load().await.map(drop)
+        for _ in 0..ATTEMPTS {
+            let (latest, kept) = self.load().await?;
+            let old = kept.iter().filter(|k| k.renamed);
+            let rows: Vec<_> = old
+                .map(|k| Row::new(DECISION, &k.saved).from(k.source.clone()))
+                .collect();
+            if rows.is_empty() {
+                return Ok(());
+            }
+            // The next load erases what these replace.
+            self.log.append(latest, rows).await?;
+        }
+        Err(BUSY)
     }
 
     async fn load(&self) -> Result<(u64, Vec<Kept<D>>), &'static str> {
@@ -161,8 +186,12 @@ impl<D: Lifecycle> Questions<D> {
             if row.proposal.kind != DECISION {
                 continue;
             }
-            let saved: Saved<D> =
+            let mut saved: Saved<D> =
                 serde_json::from_str(&row.proposal.body.0).map_err(|_| DAMAGED)?;
+            let renamed = self.older.contains(&saved.project);
+            if renamed {
+                saved.project.clone_from(&self.project);
+            }
             let [source] = row.proposal.made_from.as_slice() else {
                 return Err(DAMAGED);
             };
@@ -173,6 +202,7 @@ impl<D: Lifecycle> Questions<D> {
             kept.push(Kept {
                 seq: row.seq,
                 saved,
+                renamed,
                 source: source.clone(),
             });
         }
@@ -375,7 +405,7 @@ impl<D: Lifecycle> Questions<D> {
 mod tests {
     use super::*;
     use crate::fixture::{Desk, line, owner};
-    use psys_outlets::seat_test::block;
+    use psys_outlets::{seat::SessionSeat, seat_test::block};
 
     const DAY: i64 = 24 * 60 * 60 * 1_000;
 
@@ -425,7 +455,46 @@ mod tests {
     }
 
     fn at(desk: &Desk, folder: &str) -> Questions<Simple> {
-        Questions::new(desk.store(), desk.host(), owner(), folder)
+        Questions::new(desk.store(), desk.host(), owner(), folder, &[])
+    }
+
+    #[test]
+    fn a_decision_kept_for_a_folder_moves_to_its_project_once() {
+        block(async {
+            let desk = Desk::new();
+            // An earlier version named each folder by its digest.
+            let old = at(&desk, &digest("/work/side"));
+            old.open().await.unwrap();
+            old.note(line("line/1"), "Which bank").await.unwrap();
+            let elsewhere = at(&desk, &digest("/other"));
+            elsewhere.note(line("line/2"), "Which boat").await.unwrap();
+
+            let folders = ["/work/main".to_owned(), "/work/side".into()];
+            let new =
+                || Questions::<Simple>::new(desk.store(), desk.host(), owner(), "p1", &folders);
+            // Looking alone changes nothing, and finds it already.
+            desk.clock.pass(15 * DAY as u64);
+            let found = new().overdue().await.unwrap();
+            assert_eq!((found.here.len(), found.elsewhere), (1, 1));
+            assert!(
+                desk.rows(DECISION)
+                    .iter()
+                    .all(|row| !row.contains("\"p1\""))
+            );
+
+            new().open().await.unwrap();
+            assert_eq!(new().list().await.unwrap()[0].text, "Which bank");
+            // Another worktree of the project no longer needs the old names.
+            let plain = at(&desk, "p1").list().await.unwrap();
+            assert_eq!(plain.len(), 1);
+            let rows = desk.rows(DECISION);
+            assert_eq!(rows.len(), 2);
+            new().open().await.unwrap();
+            assert_eq!(desk.rows(DECISION), rows);
+            assert!(rows.iter().any(|row| row.contains(&digest("/other"))));
+            desk.seat.withdraw_source("line/1").await.unwrap();
+            assert!(new().list().await.unwrap().is_empty());
+        });
     }
 
     #[test]

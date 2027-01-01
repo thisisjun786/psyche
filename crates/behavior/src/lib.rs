@@ -23,6 +23,7 @@ mod judge;
 pub mod lachesis;
 mod log;
 pub mod parts;
+pub mod people;
 pub mod persona;
 mod plugs;
 pub mod promise;

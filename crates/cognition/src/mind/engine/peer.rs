@@ -52,14 +52,23 @@ pub struct Dreamer {
 struct Witnessed {
     seq: u64,
     at: At,
+    fiction: bool,
     what: String,
 }
 
 impl Dreamer {
     /// Bind the public account of a host-verified event to a direct response.
     /// The source remains under its original owner. Never import private sides.
-    pub fn witnessed(&mut self, line: Ref, seq: u64, at: At, what: String) {
-        self.world.insert(line, Witnessed { seq, at, what });
+    /// `fiction` says that it happened in a fictional space. Whatever rests on
+    /// it carries the mark, and a model reads the mark beside the account.
+    pub fn witnessed(&mut self, line: Ref, (seq, at): (u64, At), fiction: bool, what: String) {
+        let event = Witnessed {
+            seq,
+            at,
+            fiction,
+            what,
+        };
+        self.world.insert(line, event);
     }
 
     pub fn new(owner: Owner, now: At) -> Self {
@@ -84,7 +93,7 @@ pub enum Facet {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "SavedSupport")]
 pub struct Support {
     pub claim: u64,
     pub deduction: u64,
@@ -94,6 +103,40 @@ pub struct Support {
     pub experience: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub world_record: Option<u64>,
+    /// The event in `world_record` happened in a fictional space.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fiction: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedSupport {
+    claim: u64,
+    deduction: u64,
+    line: Ref,
+    session: String,
+    reason: String,
+    experience: u64,
+    #[serde(default)]
+    world_record: Option<u64>,
+    #[serde(default)]
+    fiction: Option<bool>,
+}
+
+impl From<SavedSupport> for Support {
+    fn from(saved: SavedSupport) -> Self {
+        Self {
+            claim: saved.claim,
+            deduction: saved.deduction,
+            line: saved.line,
+            session: saved.session,
+            reason: saved.reason,
+            experience: saved.experience,
+            world_record: saved.world_record,
+            // Before the mark, only the village could be cited.
+            fiction: saved.fiction.unwrap_or(saved.world_record.is_some()),
+        }
+    }
 }
 
 impl Support {
@@ -153,6 +196,7 @@ impl PeerEntry {
             && self.evidence.iter().all(|e| {
                 e.claim > 0
                     && e.claim < e.deduction
+                    && (e.world_record.is_some() || !e.fiction)
                     && e.world_record
                         .is_none_or(|id| id > 0 && id < e.deduction && records.insert(id))
                     && records.insert(e.claim)

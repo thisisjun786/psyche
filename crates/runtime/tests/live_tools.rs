@@ -34,6 +34,8 @@ mod no_instructions;
 mod notices;
 #[path = "live_tools/open_work.rs"]
 mod open_work;
+#[path = "live_tools/outline.rs"]
+mod outline;
 #[path = "live_tools/renew.rs"]
 mod renew;
 #[path = "live_tools/required.rs"]

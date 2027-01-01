@@ -4660,7 +4660,7 @@
         "0008",
         "0010"
       ],
-      "status": "planned",
+      "status": "in_progress",
       "dialogue": "aligned",
       "scene": "긴 빌드 기록에서 핵심 줄만 골라 읽던 중 Stencil 한도가 끝난다. 작업은 멈추지 않고 원래 방식으로 이어지고, 접힌 원문도 다시 볼 수 있다.",
       "must_keep": [
@@ -4676,7 +4676,7 @@
         "기본 판정기 대신 일반 글쓰기 모델로 폴백하거나 로컬 재정렬기를 없애는 구현",
         "원문 없이 발췌만 남기거나 사용자의 취소까지 장애로 보고 다시 호출하는 구현"
       ],
-      "current_gap": "판정·기억 재정렬·웹 검색·`web_fetch` 발췌를 코어에 이었고, 장애 폴백을 모의 서버로 확인했다. 접은 웹 원문은 주소로 다시 읽는다. `look_back` 원문 보존과 압축 발췌, 도구 출력 접기 배선, 대화 LLM 배선, 실제 API 시험과 짝비교는 남았다.",
+      "current_gap": "판정·재정렬·웹 검색·발췌·도구 출력 접기(`look_back` 원문 보존)·압축 발췌·경로 순위를 코어에 이었다. 단위·속성·모의 서버 시험만 통과했다. 대화 LLM 배선, 실제 API 시험과 짝비교는 남았다.",
       "evidence": [],
       "decision_lines": [
         {
@@ -4712,6 +4712,7 @@
       "live_paths": [
         "crates/outlets/",
         "crates/model/",
+        "crates/runtime/",
         "crates/tools/",
         "crates/kit/",
         "crates/mock-gateway/",

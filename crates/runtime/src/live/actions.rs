@@ -319,7 +319,11 @@ impl Driver {
             let call = call?;
             let (id, a) = (call.id, call.act);
             if let Some(result) = replies.remove(&a) {
-                entries.push(result.into_entry(id.into()));
+                let mut entry = result.into_entry(id.into());
+                if let Some(workers) = &self.workers {
+                    outline::leave_out(&mut entry, workers.left_out(a));
+                }
+                entries.push(entry);
                 continue;
             }
             if let Some((_, how, text)) = denial.filter(|(act, _, _)| *act == a) {

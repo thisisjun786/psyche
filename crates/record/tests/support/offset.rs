@@ -3,7 +3,7 @@ use super::*;
 use psys_session_journal::Store;
 use serde_json::{Value, json};
 
-async fn open(db: &Sessions) -> Session<FileStore> {
+async fn open(db: &Sessions) -> Session<SessionStore> {
     let mut s = Session::open(
         key(),
         RunId(3),

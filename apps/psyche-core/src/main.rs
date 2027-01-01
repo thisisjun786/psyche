@@ -188,6 +188,9 @@ fn start() -> Result<Exit, Failure> {
         let (mut input, mut out) = (io::stdin().lock(), io::stdout().lock());
         return psys::live::advise::execute(&args, &mut input, &mut out);
     }
+    if args.first().is_some_and(|first| first == "directory") {
+        return psys::directory::execute(&args, &mut io::stdout().lock());
+    }
     if args.first().is_some_and(|first| first == "space") {
         return psys::live::space::execute(&args, &mut io::stdout().lock());
     }

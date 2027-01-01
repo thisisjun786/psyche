@@ -105,6 +105,17 @@ pub trait Past: Send + Sync {
         })
     }
 
+    /// Those of `sources` whose original was deleted or replaced since this
+    /// revision, from one lookup. Ask right before quoting them. A source that
+    /// this past does not hold is not among them.
+    fn gone<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _sources: &'a [SourceRef],
+    ) -> BoxFuture<'a, Result<Vec<SourceRef>, Unsure>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+
     /// Read originals and their grouping from the same snapshot. Stores
     /// without compaction keep their existing single-stretch behavior.
     fn grouped_stretches<'a>(

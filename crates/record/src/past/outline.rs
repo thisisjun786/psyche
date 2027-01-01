@@ -2,19 +2,13 @@
 //! Which lines exist and which are lost depends on every journal of the owner, but never on
 //! the words in them. Keep each journal without its words until its file changes.
 use super::visible;
-use crate::Sessions;
+use crate::{Sessions, journals::Edition};
 use psys_outlets::store::StoreError;
 use psys_types::*;
 use std::{
-    collections::HashMap,
-    fs::Metadata,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, PoisonError},
-    time::{Duration, SystemTime},
 };
-
-/// A second write within one tick of the file clock can leave the time and length as they
-/// were. Files changed this recently are read again. FAT has the coarsest clock, two seconds.
-const TICK: Duration = Duration::from_secs(2);
 
 /// What `Past` needs of one journal.
 #[derive(Clone)]
@@ -41,6 +35,16 @@ impl From<crate::Validated> for Journal {
 }
 
 impl Journal {
+    /// The entries whose text was deleted, as [`super::entry_of`] names them.
+    pub fn cleared(&self, key: &SessionKey) -> Vec<String> {
+        let gone = self.items.iter().filter(|item| crate::cleared(item));
+        gone.map(|item| {
+            let source = super::source_of(key, &self.origins, item.seq, 0, item.revision);
+            super::entry_of(&source).to_owned()
+        })
+        .collect()
+    }
+
     /// Drop the words and everything `Past` skips. Line numbers, revisions and citations stay.
     fn outline(mut self) -> Self {
         self.items.retain_mut(|item| {
@@ -93,35 +97,7 @@ impl Journal {
     }
 }
 
-/// Tells one state of a file from another without reading it.
-#[derive(Clone, PartialEq, Eq)]
-struct Stamp {
-    len: u64,
-    modified: SystemTime,
-    // Unlike the modification time, no caller can set the change time back.
-    #[cfg(unix)]
-    change: (u64, u64, i64, i64),
-}
-
-impl Stamp {
-    /// `None` if a further write could go unnoticed.
-    fn settled(file: &Metadata) -> Option<Self> {
-        #[cfg(unix)]
-        use std::os::unix::fs::MetadataExt;
-        let modified = file.modified().ok()?;
-        if modified.elapsed().ok()? < TICK {
-            return None;
-        }
-        Some(Self {
-            len: file.len(),
-            modified,
-            #[cfg(unix)]
-            change: (file.dev(), file.ino(), file.ctime(), file.ctime_nsec()),
-        })
-    }
-}
-
-type Kept = HashMap<String, (Stamp, Arc<Journal>)>;
+type Kept = HashMap<String, (Edition, Arc<Journal>)>;
 
 /// Shared by clones of one `Sessions`.
 #[derive(Clone, Default)]
@@ -159,11 +135,13 @@ impl Sessions {
         let mut known = self.outlines.of(owner);
         let mut kept = Kept::new();
         let mut journals = Vec::new();
-        for key in self.keys(owner)? {
-            // Before reading. A write in between then shows as a change next time.
-            let stamp = std::fs::metadata(self.path(&key))
-                .ok()
-                .and_then(|file| Stamp::settled(&file));
+        // The editions come before reading. A write in between then shows as a
+        // change next time.
+        for (name, stamp) in self.editions(owner)? {
+            let key = SessionKey {
+                owner: owner.clone(),
+                name,
+            };
             let old = known
                 .remove(&key.name)
                 .filter(|(old, _)| Some(old) == stamp.as_ref())
@@ -190,5 +168,28 @@ impl Sessions {
         }
         self.outlines.keep(owner, kept);
         Ok(journals)
+    }
+
+    fn editions(&self, owner: &Owner) -> Result<Vec<(String, Option<Edition>)>, StoreError> {
+        self.journals().list(owner)
+    }
+
+    /// The revision of these entries in the owner's readable journals, by session
+    /// and sequence. Unchanged journals are not read again.
+    pub(crate) fn revisions(
+        &self,
+        owner: &Owner,
+        wanted: &HashMap<String, HashSet<u64>>,
+    ) -> Result<HashMap<(String, u64), u64>, StoreError> {
+        let mut revisions = HashMap::new();
+        for (key, journal) in self.outlined(owner, |_| false)? {
+            let Some(wanted) = wanted.get(&key.name) else {
+                continue;
+            };
+            for item in journal.items.iter().filter(|i| wanted.contains(&i.seq)) {
+                revisions.insert((key.name.clone(), item.seq), item.revision);
+            }
+        }
+        Ok(revisions)
     }
 }

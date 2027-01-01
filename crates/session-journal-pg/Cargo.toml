@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "psys-session-journal-pg"
+description = "Session journals for agents in PostgreSQL: append, list, resume, fork, look back, lock and delete"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "journal", "session", "postgres"]
+categories = ["database", "artificial-intelligence"]
+publish = true
+
+[dependencies]
+psys-outlets.workspace = true
+psys-session-journal.workspace = true
+psys-storage.workspace = true
+psys-types.workspace = true
+serde_json = { version = "1", features = ["raw_value"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+tokio-postgres = "0.7.18"
+
+[dev-dependencies]
+base64 = "0.23.1"
+psys-permission = { path = "../permission" }
+sha2 = "0.11"
+tempfile = "3"
+tokio = { version = "1", features = ["macros"] }
+uuid = { version = "1", features = ["v4"] }

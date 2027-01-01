@@ -33,6 +33,10 @@ Something that was deleted can still be in an old backup or a log, and can retur
 
 Settings and understanding that came later stay, and so do events in World, unless the person asks for them to go as well.
 
-**Today's code is stricter than this record.** A deletion still follows `made_from`, and a restore applies later deletions before it opens. That code and its tests may stay while they are in nobody's way. New work does not have to support or extend them, and removing them needs no further decision.
+**The tool empties a line and keeps its place.** In a conversation, `delete_messages` removes the text and files of a message in every fork and leaves the line, its number and its time. Summaries, a resumed session and receipts depend on that order, so taking the line out would break what the person did not ask to delete. Before memory quotes an original, one lookup compares the ID and revision of every source, so a deleted line is never quoted again. A sentence that a summary or memory wrote in its own words can stay.
+
+**A restore brings conversations back as they were.** `psyche_session` returns to the moment of the backup, including what was deleted later.
+
+**Part of today's code is stricter than this record.** The older request "Forget message N" still follows `made_from` in the engine records, and a restore applies those withdrawals to the ledger again. That code and its tests may stay while they are in nobody's way. New work does not have to support or extend them, and removing them needs no further decision.
 
 A later change must not bring back automatic expiry, a duty to delete in cascade or a backup that leaves records out, unless the owner asks for it.

@@ -6,8 +6,8 @@ The storage engine owns every PostgreSQL table of an installation: its migration
 
 ## Contents
 
-- `migrations/`: the tables of the [seat](migrations/seat), the views of Atropos ([recall](migrations/recall)), [Lachesis](migrations/lachesis) and [Clotho](migrations/clotho), the [hub's ledger](migrations/fleet), the records of the [shared backend parts](migrations/backend), the [originals of captures](migrations/capture), the [messages that were read in](migrations/ingest), the withdrawal walk (`withdraw.sql`) and the search terms of a memory (`memory_terms.sql`).
-- `src/schema.rs`: the one place that installs those tables, on a new database or from any earlier version. `PostgresSeat`, `PgView`, `PgCapture` and `PgIngest` call it when they open.
+- `migrations/`: the tables of the [seat](migrations/seat), the [conversations](migrations/session), the views of Atropos ([recall](migrations/recall)), [Lachesis](migrations/lachesis) and [Clotho](migrations/clotho), the [hub's ledger](migrations/fleet), the records of the [shared backend parts](migrations/backend), the [originals of captures](migrations/capture), the [messages that were read in](migrations/ingest), the withdrawal walk (`withdraw.sql`) and the search terms of a memory (`memory_terms.sql`).
+- `src/schema.rs`: the one place that installs those tables, on a new database or from any earlier version. `PostgresSeat`, `PgJournals`, `PgView`, `PgCapture` and `PgIngest` call it when they open.
 - `src/pg.rs`: how every PostgreSQL adapter connects, begins a transaction and brings its schema up to date.
 - `src/products.rs`: [tables that a product registers](#product-owned-postgresql-schemas).
 - `src/recovery/`: [backup, restore and upgrade rehearsal](#recovering-a-postgresql-installation).
@@ -23,9 +23,22 @@ The storage engine owns every PostgreSQL table of an installation: its migration
 - `postgres/initdb/`: first-start script of that original store, which creates its roles and extensions.
 - `postgres/renames.tsv`: map of renamed store objects, from before `0206` and later, to their current names.
 
+## The conversations
+
+`psyche_session` holds what was said, line by line, and is the only original of it.
+[`psys-session-journal-pg`](../session-journal-pg/README.md) writes it. A backup
+includes both tables, and a restore brings them back as they were at that moment,
+together with the ledger. What was deleted from a conversation after the
+backup returns with it
+([0001](../../docs/decisions/0001-forget-originals-keep-later-understanding.md)). A source
+that the ledger withdrew leaves its conversation again at the next opening.
+No engine may rebuild or drop this schema.
+
 ## One ledger and three views
 
-`psyche_seat` is the original of everything an agent engine knows. Each engine rebuilds one schema from it:
+`psyche_seat` is the only original of every record an engine commits, such as a memory,
+a correction or an entry of the directory of people. Each agent engine rebuilds one
+schema from it:
 
 | Engine | Schema | Opened by |
 | --- | --- | --- |
@@ -170,7 +183,7 @@ A withdrawal removes the text in one transaction from the seat's records and
 memories, the registered product tables, the registered copies and the schedules,
 deliveries, approvals and waiting messages that were tied to the source. Recall
 erases its documents and index entries on its next synchronization, and Icarus
-removes the text from its session journals. A query, a logical dump or a new
+removes the text from its conversations. A query, a logical dump or a new
 backup made after that no longer contains it. A restore of an older backup
 applies the withdrawal ledger before it opens.
 

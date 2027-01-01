@@ -9,6 +9,8 @@
 //! Every request carries each page again. A page that is still shown is not
 //! repeated, and a result that was shortened a moment ago is not read back gap
 //! by gap. A search and reading on from a page stay open without a limit.
+pub mod delete;
+
 use crate::evidence;
 use psys_outlets::{
     BoxFuture,
@@ -764,7 +766,7 @@ fn content<'a>(
                     Block::Text(text) if !text.is_empty() => parts.push(text.as_str().into()),
                     Block::Call { id, tool, args, .. } => {
                         calls.insert(id, tool);
-                        if tool != LOOK_BACK {
+                        if tool != LOOK_BACK && tool != delete::DELETE_MESSAGES {
                             parts.push(format!("[called {tool} {}]", args.0).into());
                         }
                     }
@@ -792,7 +794,7 @@ fn content<'a>(
         } => {
             files = returned;
             tool = calls.remove(id.as_str()).unwrap_or("tool");
-            if tool == LOOK_BACK || !from.is_empty() {
+            if matches!(tool, LOOK_BACK | delete::DELETE_MESSAGES) || !from.is_empty() {
                 return None;
             }
             text.as_str().into()

@@ -5,6 +5,7 @@ pub mod authority;
 pub mod claim;
 pub mod concept;
 pub mod decision;
+pub mod directory;
 pub mod edit;
 pub mod engine;
 pub mod external;

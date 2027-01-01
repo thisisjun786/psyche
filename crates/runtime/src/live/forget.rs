@@ -45,6 +45,10 @@ impl Driver {
             Some(_) => Cancel::default(),
             None => self.stop.token.clone(),
         };
+        // Someone may have deleted messages, also through a tool of this turn.
+        if self.session.take_edits().await? {
+            self.clean_up()?;
+        }
         // A stop can interrupt the rewrite after its marker is durable.
         let recorded = self.record(source, stop.clone()).await?;
         if !self.app.child {
@@ -118,6 +122,11 @@ impl Driver {
             return Ok(());
         }
         self.purged = self.withdrawn()?;
+        self.clean_up()
+    }
+
+    /// Take out of memory what the journal no longer holds.
+    fn clean_up(&mut self) -> Result<(), Error> {
         // The journal has the clean copy of every end.
         self.tasks.reload();
         // Keep subscriber positions and approval decisions intact. Discard
@@ -134,7 +143,17 @@ impl Driver {
                 {
                     quoted.insert(item.seq);
                 }
+                Entry::Ended {
+                    answer: Some(text), ..
+                } if text == psys_session_journal::WITHDRAWN => {
+                    quoted.insert(item.seq);
+                }
                 Entry::Answer { answer, .. } => {
+                    let gone = psys_session_journal::WITHDRAWN;
+                    let text = |block: &Block| matches!(block, Block::Text(text) if text == gone);
+                    if answer.blocks.iter().any(text) {
+                        quoted.insert(item.seq);
+                    }
                     for block in &answer.blocks {
                         if let Block::Call { id, args, .. } = block
                             && args.0 == psys_session_journal::MASKED_ARGUMENTS
@@ -156,17 +175,17 @@ impl Driver {
         for (_, event) in &mut log.kept {
             match &mut event.kind {
                 EventKind::ToolOutput { text, .. }
-                    if event.seq.is_some_and(|seq| quoted.contains(&seq)) =>
-                {
+                | EventKind::Progress { text }
+                | EventKind::Ended {
+                    answer: Some(text), ..
+                } if event.seq.is_some_and(|seq| quoted.contains(&seq)) => {
                     *text = psys_session_journal::WITHDRAWN.into();
                 }
                 EventKind::ToolStarted {
                     call_id,
                     call,
                     proposed,
-                } if call.tool == psys_types::output::LOOK_BACK
-                    && searched.contains(&(*proposed, call_id.as_str())) =>
-                {
+                } if searched.contains(&(*proposed, call_id.as_str())) => {
                     call.args = psys_session_journal::MASKED_ARGUMENTS.into();
                 }
                 EventKind::ToolOutput { text, .. }

@@ -160,6 +160,7 @@ async fn forgetting_mid_turn_then_restarting_leaves_no_trace() {
         success(
             support::binary()
                 .env("PSYCHE_HOME", &home)
+                .env("PSYCHE_SEAT_POSTGRES", &source.url)
                 .args(["fork", "turn", "branch"]),
         );
         // A note, a reply and a summary in another conversation.
@@ -182,10 +183,15 @@ async fn forgetting_mid_turn_then_restarting_leaves_no_trace() {
         ));
         // The search view with its vectors.
         source.index(true).await;
-        assert_eq!(files(root).len(), 3, "{:?}", files(root));
+        assert!(files(root).is_empty(), "{:?}", files(root));
         assert_eq!(
             source.tables().await,
-            ["app.chat", "app.embeddings", "psyche_seat.records"]
+            [
+                "app.chat",
+                "app.embeddings",
+                "psyche_seat.records",
+                "psyche_session.lines"
+            ]
                 .map(String::from)
                 .into()
         );

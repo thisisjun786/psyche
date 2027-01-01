@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Let the model delete messages when the conversation asks for it. It finds them
+//! by their words, in any conversation of this person, and names what goes. The
+//! text leaves every copy for good, and the order of what happened stays.
+use super::{Phrase, View, around};
+use psys_session_journal::{Sessions, tools::Tools};
+use psys_types::{ActResult, Json, SessionKey, Tool};
+use serde::Deserialize;
+use serde_json::json;
+use std::{collections::BTreeMap, sync::Arc};
+
+/// The tool's name.
+pub const DELETE_MESSAGES: &str = "delete_messages";
+const MATCHES: usize = 20;
+const ITEMS: usize = 200;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Arguments {
+    #[serde(default)]
+    find: Option<String>,
+    #[serde(default)]
+    offset: Option<usize>,
+    #[serde(default)]
+    delete: Vec<Place>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Place {
+    #[serde(default)]
+    session: Option<String>,
+    seq: u64,
+}
+
+/// Add it to a new session's opening and grant only. A saved session keeps
+/// the tools it opened with.
+#[must_use]
+pub fn tool() -> Tool {
+    Tool {
+        name: DELETE_MESSAGES.into(),
+        about: "Delete messages and tool results for good when the person asks you to forget or \
+            remove something they said. First call it with find to see every message with a word \
+            or phrase, in this and earlier conversations. Then call it with delete and the session \
+            and seq of each one that belongs to the request. Judge by meaning and leave the rest. \
+            Tell the person what you deleted, and do not claim more than that."
+            .into(),
+        schema: Json(
+            json!({"type":"object","additionalProperties":false,"properties":{
+                "find":{"type":"string","minLength":1,"maxLength":super::QUERY,
+                    "description":"A word or phrase as it stood there. Leave out delete."},
+                "offset":{"type":"integer","minimum":0,"description":"With find, the matches to skip."},
+                "delete":{"type":"array","maxItems":ITEMS,"description":"What to delete.",
+                    "items":{"type":"object","additionalProperties":false,"required":["seq"],"properties":{
+                        "session":{"type":"string","description":"As find named it. Leave it out for this conversation."},
+                        "seq":{"type":"integer","minimum":1}}}}
+            }})
+            .to_string(),
+        ),
+    }
+}
+
+/// Serve [`DELETE_MESSAGES`] beside the session's other tools.
+#[must_use]
+pub fn wrap(tools: Arc<dyn Tools>, sessions: Sessions, key: SessionKey) -> Arc<dyn Tools> {
+    crate::actions::answered_in(tools, DELETE_MESSAGES, move |session, call| {
+        // A product can hand the same tools to another session by mistake.
+        if *session != key {
+            return ActResult::Failed("This session has no record to delete from.".into());
+        }
+        let asked = match serde_json::from_str::<Arguments>(&call.args) {
+            Ok(asked) => asked,
+            Err(error) => {
+                return ActResult::Failed(format!("invalid {DELETE_MESSAGES} arguments: {error}"));
+            }
+        };
+        let phrase = asked.find.as_deref().map(str::trim).unwrap_or_default();
+        let result = match (phrase, asked.delete.as_slice()) {
+            ("", []) => Err("Give either find or delete.".into()),
+            ("", places) => delete(&sessions, &key, places),
+            (phrase, []) if phrase.len() <= super::QUERY * 4 => {
+                find(&sessions, &key, phrase, asked.offset.unwrap_or(0))
+            }
+            (_, []) => Err("The phrase is too long. Use a short one.".into()),
+            _ => Err("Give find or delete, not both.".into()),
+        };
+        result.unwrap_or_else(ActResult::Failed)
+    })
+}
+
+fn find(
+    sessions: &Sessions,
+    key: &SessionKey,
+    phrase: &str,
+    skip: usize,
+) -> Result<ActResult, String> {
+    let wanted = Phrase::new(phrase);
+    let mut keys = sessions
+        .keys(&key.owner)
+        .map_err(|_| "The conversations cannot be read now.")?;
+    // This conversation first, then the others by name.
+    keys.sort_by_key(|other| other != key);
+    let (mut text, mut from) = (String::new(), Vec::new());
+    let (mut found, mut unread) = (0_usize, 0_usize);
+    for other in &keys {
+        let Ok(entries) = sessions.current(other) else {
+            unread += 1;
+            continue;
+        };
+        let view = View::new(entries, other);
+        let record = view.record();
+        for item in record.all.iter().rev() {
+            let Some(at) = wanted.find(&item.text, 0) else {
+                continue;
+            };
+            found += 1;
+            if found <= skip || found > skip + MATCHES {
+                continue;
+            }
+            let place = match other == key {
+                true => "this conversation".into(),
+                false => format!("session {}", json!(other.name)),
+            };
+            text.push_str(&format!(
+                "[{place} | seq {} | {}]\n{}\n\n",
+                item.item.seq,
+                item.label(),
+                &item.text[around(&item.text, &at)]
+            ));
+            from.extend(record.sources(item));
+        }
+    }
+    if text.is_empty() {
+        text = "No message has these words. Try one distinctive word.\n\n".into();
+    }
+    if found > skip + MATCHES {
+        text.push_str(&format!(
+            "{found} matches in all. Continue with offset {}.\n",
+            skip + MATCHES
+        ));
+    }
+    if unread > 0 {
+        text.push_str(&format!("{unread} conversations could not be read.\n"));
+    }
+    let text = text.trim_end().to_owned();
+    Ok(match from.is_empty() {
+        true => ActResult::Completed(text),
+        // Deleting one of them takes this copy along.
+        false => ActResult::Quoted {
+            text,
+            from,
+            files: vec![],
+        },
+    })
+}
+
+fn delete(sessions: &Sessions, key: &SessionKey, places: &[Place]) -> Result<ActResult, String> {
+    if places.len() > ITEMS {
+        return Err(format!("Delete at most {ITEMS} messages in one call."));
+    }
+    let mut wanted = BTreeMap::<&str, Vec<u64>>::new();
+    for place in places {
+        let name = place.session.as_deref().unwrap_or(&key.name);
+        wanted.entry(name).or_default().push(place.seq);
+    }
+    let (mut done, mut failed) = (Vec::new(), Vec::new());
+    for (name, seqs) in wanted {
+        let holder = SessionKey {
+            owner: key.owner.clone(),
+            name: name.into(),
+        };
+        let gone = sessions.clear(&holder, &seqs).unwrap_or_default();
+        let place = |seq: u64| match name == key.name {
+            true => format!("seq {seq}"),
+            false => format!("seq {seq} of session {}", json!(name)),
+        };
+        for seq in seqs {
+            match gone.contains(&seq) {
+                true => done.push(place(seq)),
+                false => failed.push(place(seq)),
+            }
+        }
+    }
+    let mut text = String::new();
+    if !done.is_empty() {
+        text = format!(
+            "Deleted the text and files of {} for good, with every copy in a fork or a search result. A memory or \
+             summary that was written from them in other words can remain, and so can an old backup.",
+            done.join(", ")
+        );
+    }
+    if failed.is_empty() {
+        return Ok(ActResult::Completed(text));
+    }
+    let failed = format!(
+        "Not deleted: {}. There is no such message, or its conversation cannot be changed now.",
+        failed.join(", ")
+    );
+    match text.is_empty() {
+        true => Err(failed),
+        false => Ok(ActResult::Completed(format!("{text}\n{failed}"))),
+    }
+}

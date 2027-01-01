@@ -683,6 +683,46 @@ async fn a_trace_names_the_first_home_of_every_line() {
 }
 
 #[tokio::test]
+async fn a_trace_counts_the_parts_of_an_answer_as_the_past_does() {
+    let folder = Folder::new("trace-parts");
+    let db = Sessions::at(&folder.0);
+    drop(start(&db).await);
+    let gate = Gate::new(Box::new(Deny));
+    let mut session = Session::open(key(), RunId(4), &gate, db.resume(&key()).unwrap())
+        .await
+        .unwrap();
+    let opaque = |raw: &str| Block::Opaque {
+        provider: Format::Responses.name().into(),
+        model: "model".into(),
+        raw: Json(raw.into()),
+    };
+    let answer = Answer {
+        blocks: vec![
+            opaque(r#"{"type":"reasoning","encrypted_content":"private"}"#),
+            opaque(
+                r#"{"type":"message","role":"assistant","content":[{"type":"output_text","text":"one"},{"type":"output_text","text":"two"}]}"#,
+            ),
+        ],
+        end: Some(Stop::Done),
+        native_stop: None,
+    };
+    let entry = Entry::Answer {
+        request: 9,
+        attempt: 1,
+        answer,
+    };
+    session.record_at(At(7), entry).await.unwrap();
+    let trace = db.trace(&key()).unwrap();
+    let Entry::Answer { answer, .. } = &trace.items.last().unwrap().event else {
+        panic!("no answer");
+    };
+    assert_eq!(
+        answer.blocks,
+        [Block::Text("one".into()), Block::Text("two".into())]
+    );
+}
+
+#[tokio::test]
 async fn ended_runs_are_ordered_by_end_time_and_isolated_by_owner() {
     let folder = Folder::new("ordered");
     let db = Sessions::at(&folder.0);

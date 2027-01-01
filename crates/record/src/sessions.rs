@@ -45,6 +45,7 @@ pub struct SessionInfo {
 
 /// A journal as it stands, for a reader that follows it line by line and needs
 /// no words. Withdrawn lines are in it like any other.
+/// An answer has the blocks that a person can see, as [`Trace::source`] counts them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Trace {
     pub items: Vec<Item>,
@@ -195,7 +196,12 @@ impl Sessions {
     /// # Errors
     /// If the journal is missing or damaged.
     pub fn trace(&self, key: &SessionKey) -> Result<Trace, StoreError> {
-        let journal = self.journal(key)?;
+        let mut journal = self.journal(key)?;
+        for item in &mut journal.items {
+            if let Entry::Answer { answer, .. } = &mut item.event {
+                crate::past::visible(answer);
+            }
+        }
         Ok(Trace {
             inherited: journal.origins.last().map_or(0, |(end, _)| *end),
             items: journal.items,

@@ -105,6 +105,7 @@ const OPTIONAL: [Optional; 5] = [
     Optional {
         tables: &CORPUS,
         local: &["psyche_corpus.migrations"],
+        versions: crate::schema::CORPUS.len(),
         lock: crate::schema::CORPUS_LOCK,
         role: None,
     },

@@ -160,6 +160,11 @@ struct Read<'a> {
 /// first one that something is missing from. What follows that one was said with
 /// something in mind that is not here.
 fn turns(example: &Example) -> Vec<Turn<'_>> {
+    // What a fork said came from words that are steps of another conversation.
+    let forked = |told: &Told| facts(&told.step)["inherited"].is_u64();
+    if example.steps.iter().any(forked) {
+        return Vec::new();
+    }
     let system = example
         .steps
         .iter()

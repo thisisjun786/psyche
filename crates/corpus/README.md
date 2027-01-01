@@ -93,7 +93,10 @@ and counted in `Export::fronts` as unchecked.
   connection and at the model, because a gateway can have any model behind it. A model
   without a name counts as one of these. A turn that read the result of such a task stays
   out as well. All of it stays in the collection.
-- `Bundle::save` never writes over a file.
+- A chat line has the words as the model read them: queued words at their place, a long
+  result as the part it was shown, and after a summary only what that left. What a fork
+  said is in no chat file, because the words before it are steps of another conversation.
+- `Bundle::save` never writes over a file, and writes both files or neither.
 
 ## Run again
 

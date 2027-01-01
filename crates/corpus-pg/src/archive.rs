@@ -17,7 +17,10 @@ use psys_outlets::{
 use psys_storage::{pg, schema};
 use psys_types::Json;
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeSet, HashMap};
+use std::{
+    collections::{BTreeSet, HashMap},
+    path::Path,
+};
 use tokio_postgres::{Config, IsolationLevel, Transaction};
 
 /// Takes rows out and deletes them.
@@ -107,20 +110,22 @@ impl Archive {
         Ok(export)
     }
 
-    /// Make the files of `format` and write down what they are, under the next
-    /// version of this name. [`Bundle::save`] puts them in a folder.
+    /// Put the files of `format` into `folder` and then write down what they are,
+    /// under the next version of this name. No version is without its files.
     ///
     /// Answers of a provider that lets no other model learn from them stay out,
     /// whatever `criteria` say. [`Format::criteria`] is the usual choice.
     ///
     /// # Errors
-    /// Like [`export`](Self::export) and [`freeze`](Self::freeze).
+    /// Like [`export`](Self::export) and [`freeze`](Self::freeze), and if the
+    /// files cannot be written. Then the folder is as it was.
     pub async fn bundle(
         &mut self,
         name: &str,
         format: Format,
         criteria: &Criteria,
         originals: &dyn Originals,
+        folder: &Path,
     ) -> Result<(Dataset, Bundle), Fault> {
         let criteria = Criteria {
             learnable: true,
@@ -138,7 +143,13 @@ impl Archive {
             fingerprint: bundle.fingerprint().to_vec(),
             ..described(name, &criteria, &export)
         };
-        Ok((self.note(dataset).await?, bundle))
+        let unsaved = |why| Fault::Refused(format!("{}: {why}", folder.display()));
+        bundle.save(folder).map_err(unsaved)?;
+        let noted = self.note(dataset).await;
+        if noted.is_err() {
+            bundle.discard(folder);
+        }
+        Ok((noted?, bundle))
     }
 
     /// Write down what an export was, under the next version of this name.

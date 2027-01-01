@@ -1349,6 +1349,13 @@ fn a_child_result_names_its_session_only_where_a_later_call_can_continue_it() {
         assert_eq!(results[2], "no word");
         let late = text(&format!("read (late) Done\nslow{}", hint("late", "\n\n")));
         assert!(blocks().any(|block| *block == late), "{request:?}");
+        // Whoever reads the journal line by line gets the same words.
+        let by_line = psys_outlets::replay::results(&items);
+        let mut lines: Vec<_> = by_line.into_iter().collect();
+        lines.sort_unstable();
+        let lines: Vec<_> = lines.into_iter().map(|(_, text)| text).collect();
+        assert_eq!(lines[..3], results[..3]);
+        assert_eq!(lines[3], format!("slow{}", hint("late", "\n\n")));
     }
 }
 

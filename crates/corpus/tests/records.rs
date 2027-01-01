@@ -251,6 +251,15 @@ fn lines_of_a_fork_stay_steps_of_the_first_conversation() {
         .steps;
     let positions: Vec<_> = steps.iter().map(|step| step.address.position).collect();
     assert_eq!(positions, [7, 8]);
+    // Its answers say that something stands before them.
+    let fork = Session {
+        inherited: 1,
+        ..session(&key, &items)
+    };
+    let batch = fork.pages(None, 100).next().unwrap();
+    let steps = &batch.observations[0].steps;
+    let answer = steps.iter().find(|step| step.kind == StepKind::Answer);
+    assert!(answer.unwrap().body.0.contains(r#""inherited":1"#));
 }
 
 #[test]

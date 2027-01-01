@@ -36,8 +36,8 @@ runs an agent. [`check_projections.py`](../../scripts/ci/check_projections.py) f
 this package and the recovery of Mnemosyne names the schema.
 
 - `export(criteria, originals)` changes nothing.
-- `bundle(name, format, criteria, originals)` makes the
-  [files for training](../corpus/README.md#files-for-training) and notes their format, criteria,
+- `bundle(name, format, criteria, originals, folder)` puts the
+  [files for training](../corpus/README.md#files-for-training) there and then notes their format, criteria,
   counts and checksums under the next version of that name. It always leaves out answers
   that may teach no other model. A kept text that no longer has its hash stays out as
   `altered`.

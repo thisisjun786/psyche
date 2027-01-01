@@ -353,6 +353,47 @@ fn settled(end: &ChildSettled, start: Option<&Started>) -> String {
     text
 }
 
+/// The results of tools and child sessions by their line, each in the words
+/// that a request without a summary carries.
+#[must_use]
+pub fn results(items: &[Item]) -> HashMap<u64, String> {
+    let opening = items.iter().find_map(|item| match &item.event {
+        Entry::Opened(opening) => Some(&**opening),
+        _ => None,
+    });
+    let display = output::Display::new(opening, None);
+    let (mut tools, mut children) = (HashMap::new(), HashMap::new());
+    let mut results = HashMap::new();
+    for item in items {
+        match &item.event {
+            Entry::Answer { answer, .. } => {
+                tools.extend(answer.blocks.iter().filter_map(|block| match block {
+                    Block::Call { id, tool, .. } => Some((id, tool)),
+                    _ => None,
+                }));
+            }
+            Entry::ChildStarted(start) => {
+                let defined = opening.map_or(&[][..], |opening| &opening.tools);
+                let tool = tools.get(&start.call_id);
+                let named = tool.is_some_and(|tool| continues(defined, tool));
+                let started = Started {
+                    session: named.then_some(start.child.name.as_str()),
+                    fallback: start.route.as_ref().and_then(|r| r.fallback.as_deref()),
+                };
+                children.insert(&start.call_id, started);
+            }
+            Entry::ChildSettled(child) => {
+                results.insert(item.seq, settled(child, children.get(&child.call_id)));
+            }
+            _ => {
+                let shown = display.result(item);
+                results.extend(shown.map(|text| (item.seq, text.into_owned())));
+            }
+        }
+    }
+    results
+}
+
 /// A summary can only describe a file, so name the ones it took out of the
 /// request and the entry that holds each.
 fn summarized_files(items: &[Item], cut: u64, keep: &HashSet<u64>) -> Option<Block> {

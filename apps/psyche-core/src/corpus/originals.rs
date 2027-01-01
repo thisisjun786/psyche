@@ -11,6 +11,7 @@ use psys_outlets::{
     corpus::{Episode, Original, Step},
     outlets::SourceRef,
     past::Past as _,
+    replay::results,
     wire::Dialect,
 };
 use psys_session_journal::Sessions;
@@ -83,12 +84,14 @@ fn read(sessions: &Sessions, key: &SessionKey) -> Conversation {
         return Conversation::default();
     };
     let (mut words, mut held) = (HashMap::new(), HashMap::new());
+    // A long result is in the record as a whole, and the model read a part.
+    let mut results = results(&trace.items);
     for item in &trace.items {
         for (part, text) in parts(item) {
             let source = trace.source(item, part);
             let found = match text == WITHDRAWN {
                 true => Found::Gone,
-                false => Found::Text(text),
+                false => Found::Text(results.remove(&item.seq).unwrap_or(text)),
             };
             words.insert(source.id, (source.revision, found));
         }

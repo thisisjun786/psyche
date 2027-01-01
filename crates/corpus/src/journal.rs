@@ -336,10 +336,13 @@ impl Session<'_> {
                     Some(Stop::Done | Stop::Calls) => Outcome::Done,
                     None => Outcome::Unknown,
                 };
-                let body = json!({
+                let mut body = json!({
                     "request": request, "attempt": attempt, "calls": calls, "call_ids": ids,
                     "stop": answer.native_stop, "sealed": so_far.sealed,
                 });
+                if self.inherited > 0 {
+                    body["inherited"] = self.inherited.into();
+                }
                 (StepKind::Answer, outcome, body, refs)
             }
             Entry::Used(receipt) => {

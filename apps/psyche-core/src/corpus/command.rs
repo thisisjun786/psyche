@@ -222,9 +222,8 @@ async fn export(
         let why = format!("{} is there already. Choose another folder", path.display());
         return Err(Failure::new(Exit::Usage, why));
     }
-    let bundle = archive.bundle(name, format, criteria, words).await;
+    let bundle = archive.bundle(name, format, criteria, words, folder).await;
     let (dataset, files) = bundle.map_err(failed)?;
-    files.save(folder)?;
     for (split, path) in Split::ALL.iter().zip(&taken) {
         let file = files.file(*split);
         writeln!(

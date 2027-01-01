@@ -60,15 +60,18 @@ impl Rerun<'_> {
             for place in &ranked {
                 scores[place.index] = place.score;
             }
+            let repeated = &told.step.address;
             let address = Address {
-                stream: id.clone(),
-                position: steps.len() as u64,
-                revision: 1,
+                // Named after the step it repeats, whatever else a later run of
+                // this name leaves out or finds new.
+                stream: format!("replay/{}", json!([self.name, repeated.stream])),
+                position: repeated.position,
+                revision: repeated.revision,
             };
             let same = ranked.first().is_some_and(|top| best.contains(&top.index));
             signals.push(Signal {
-                id: format!("{id}#{}", address.position),
-                revision: 1,
+                id: format!("{}#{}", address.stream, address.position),
+                revision: address.revision,
                 episode: id.clone(),
                 step: Some(address.clone()),
                 reaction: if same {
@@ -80,7 +83,7 @@ impl Rerun<'_> {
             });
             let body = json!({
                 "scores": scores, "asked_by": facts(&told.step)["asked_by"],
-                "replays": hex(&step_id(&told.step.address)),
+                "replays": hex(&step_id(repeated)),
             });
             steps.push(Step {
                 address,

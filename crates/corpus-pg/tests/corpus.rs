@@ -470,15 +470,15 @@ async fn a_file_for_training_is_written_down_with_what_is_in_it() {
                 learnable: false,
                 ..format.criteria()
             };
-            let first = archive.bundle("set", format, &criteria, &shelf);
+            let first = archive.bundle("set", format, &criteria, &shelf, folder.path());
             let (note, files) = first.await.unwrap();
+            let other = tempfile::tempdir().unwrap();
             let (again, same) = archive
-                .bundle("set", format, &criteria, &shelf)
+                .bundle("set", format, &criteria, &shelf, other.path())
                 .await
                 .unwrap();
             assert_eq!(files, same);
             assert_eq!(again.version, note.version + 1);
-            files.save(folder.path()).unwrap();
             let row = db
                 .query_one(
                     "SELECT format, contents, criteria, fingerprint, steps
@@ -489,8 +489,8 @@ async fn a_file_for_training_is_written_down_with_what_is_in_it() {
                 .unwrap();
             assert_eq!(row.get::<_, &str>(0), format.name());
             let contents: serde_json::Value = row.get(1);
-            let criteria: serde_json::Value = row.get(2);
-            assert_eq!(criteria["learnable"], true);
+            let noted: serde_json::Value = row.get(2);
+            assert_eq!(noted["learnable"], true);
             assert_eq!(row.get::<_, Vec<u8>>(3), files.fingerprint());
             assert_eq!(row.get::<_, i64>(4), i64::try_from(note.steps).unwrap());
             for (split, said) in Split::ALL.iter().zip(contents["files"].as_array().unwrap()) {
@@ -505,8 +505,14 @@ async fn a_file_for_training_is_written_down_with_what_is_in_it() {
                 }
                 assert!(!text.contains("line/talk-7/1/0"));
             }
-            // Nothing is ever written over.
-            assert!(files.save(folder.path()).is_err());
+            // Nothing is ever written over, and no version is without its files.
+            std::fs::remove_file(folder.path().join(files.file_name(Split::Train))).unwrap();
+            let versions = count(&db, "datasets").await;
+            let refused = archive.bundle("set", format, &criteria, &shelf, folder.path());
+            assert!(refused.await.is_err());
+            assert_eq!(count(&db, "datasets").await, versions);
+            let left = |split| folder.path().join(files.file_name(split)).exists();
+            assert_eq!(Split::ALL.map(left), [false, true]);
             if format == Format::Atif {
                 assert_eq!(note.left_out["route"], 9);
                 assert_eq!(note.left_out["front"], 3);

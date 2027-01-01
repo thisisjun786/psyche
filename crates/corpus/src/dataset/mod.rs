@@ -200,17 +200,35 @@ impl Bundle {
         self.format.file_name(split)
     }
 
-    /// Write both files into `folder`.
+    /// Write both files into `folder`, or neither.
     ///
     /// # Errors
     /// If one of them is there already or cannot be written.
     pub fn save(&self, folder: &Path) -> io::Result<()> {
-        for split in Split::ALL {
-            let path = folder.join(self.file_name(split));
-            let mut file = std::fs::File::create_new(path)?;
-            io::Write::write_all(&mut file, self.file(split).text.as_bytes())?;
+        let mut made = Vec::new();
+        let mut write = || {
+            for split in Split::ALL {
+                let path = folder.join(self.file_name(split));
+                let mut file = std::fs::File::create_new(&path)?;
+                made.push(path);
+                io::Write::write_all(&mut file, self.file(split).text.as_bytes())?;
+            }
+            Ok(())
+        };
+        let saved = write();
+        if saved.is_err() {
+            for path in made {
+                _ = std::fs::remove_file(path);
+            }
         }
-        Ok(())
+        saved
+    }
+
+    /// Take back what [`save`](Self::save) wrote into `folder`.
+    pub fn discard(&self, folder: &Path) {
+        for split in Split::ALL {
+            _ = std::fs::remove_file(folder.join(self.file_name(split)));
+        }
     }
 
     /// The names, counts and checksums that a frozen dataset is known by.

@@ -532,6 +532,16 @@ async fn a_summary_leaves_open_work_and_a_late_result_follows_its_request() {
 }
 
 #[tokio::test]
+async fn a_fork_without_the_words_before_it_is_no_example() {
+    let mut fork = Talk::new("fork");
+    fork.turn = 1;
+    fork.step(StepKind::Words, json!({}), vec![words("words", "and then")]);
+    let facts = json!({"calls": [], "call_ids": [], "inherited": 6});
+    fork.step(StepKind::Answer, facts, vec![words("answer", "this")]);
+    assert!(lines(&bundle(Format::Sft, vec![fork]).await).is_empty());
+}
+
+#[tokio::test]
 async fn two_answers_to_one_prompt_become_a_pair() {
     let mut first = Talk::new("first");
     first.says("question", "right", USUAL);
@@ -716,6 +726,16 @@ async fn running_a_ranking_again_gives_another_episode_of_its_lineage() {
     assert!(seen.steps.iter().all(Step::complete));
     let said: Vec<_> = batch.signals.iter().map(|one| &one.reaction).collect();
     assert_eq!(said, [&Reaction::Verified, &Reaction::Rejected]);
+    // A ranking keeps its step when another one is gone at the next try.
+    let mut fewer = export.examples[0].clone();
+    let first = fewer
+        .steps
+        .iter()
+        .position(|told| told.step.kind == StepKind::Ranking);
+    fewer.steps.remove(first.unwrap());
+    let later = run.rank(&fewer, &cancel).await.unwrap();
+    assert_eq!(later.observations[0].steps, seen.steps[1..]);
+    assert_eq!(later.signals, batch.signals[1..]);
 }
 
 /// A conversation as the runtime writes it, with the hash of each request.

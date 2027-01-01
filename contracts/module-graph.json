@@ -1,261 +1,582 @@
 {
-  "version": 1,
-  "description": "Allowed dependency DAG for Psyche product modules.",
+  "version": 2,
+  "description": "The one list of Psyche's modules, their crates and the workspace crates each may use. `tests_use` holds for development dependencies only. Which module may use which follows from the crates.",
   "invariants": {
     "isolated_group": [
       "behavior-engine",
       "cognition-engine",
       "world-engine"
+    ],
+    "separate_crates": [
+      "psys-behavior",
+      "psys-cognition",
+      "psys-embed",
+      "psys-harness",
+      "psys-ingest",
+      "psys-method",
+      "psys-model",
+      "psys-runtime",
+      "psys-storage",
+      "psys-surface",
+      "psys-world"
+    ],
+    "kernel_crates": [
+      "psys-harness",
+      "psys-runtime"
+    ],
+    "without_engines": [
+      "psys-kit",
+      "psys-second-core"
+    ],
+    "required_crates": [
+      "psys-loop",
+      "psys-model",
+      "psys-outlets",
+      "psys-permission",
+      "psys-session-journal",
+      "psys-types"
     ]
   },
   "modules": {
-    "contracts": {
-      "path": "contracts",
-      "allowed_dependencies": [],
-      "additional_paths": [
-        "crates/masking",
-        "crates/types",
-        "crates/outlets",
-        "crates/contract"
-      ]
-    },
-    "method-engine": {
-      "path": "crates/method",
-      "allowed_dependencies": [
-        "contracts"
-      ]
-    },
-    "packs": {
-      "path": "crates/packs/psys-pack-coding",
-      "additional_paths": [
-        "crates/packs/psys-pack-general"
+    "apps": {
+      "paths": [
+        "apps"
       ],
-      "allowed_dev_dependencies": ["contracts"],
-      "allowed_dependencies": [
-        "method-engine"
-      ]
-    },
-    "storage-engine": {
-      "path": "crates/storage",
-      "additional_paths": [
-        "crates/corpus",
-        "crates/corpus-pg"
-      ],
-      "allowed_dependencies": [
-        "contracts"
-      ]
-    },
-    "behavior-engine": {
-      "path": "crates/behavior",
-      "allowed_dependencies": [
-        "contracts"
-      ]
-    },
-    "cognition-engine": {
-      "path": "crates/cognition",
-      "allowed_dependencies": [
-        "contracts"
-      ]
-    },
-    "world-engine": {
-      "path": "crates/world",
-      "allowed_dependencies": [
-        "contracts"
-      ]
+      "crates": {
+        "psys-mind-cli": {
+          "path": "crates/mind-cli",
+          "uses": [
+            "psys-cognition",
+            "psys-embed",
+            "psys-model",
+            "psys-outlets",
+            "psys-recall-pg",
+            "psys-runtime"
+          ]
+        }
+      }
     },
     "assembly-kit": {
-      "path": "crates/kit",
-      "additional_paths": [
-        "crates/backend"
-      ],
-      "allowed_dev_dependencies": ["world-engine"],
-      "allowed_dependencies": [
-        "contracts",
-        "icarus",
-        "channel"
-      ]
+      "crates": {
+        "psys-backend": {
+          "path": "crates/backend",
+          "uses": [
+            "psys-channel",
+            "psys-outlets",
+            "psys-permission",
+            "psys-types"
+          ]
+        },
+        "psys-kit": {
+          "path": "crates/kit",
+          "uses": [
+            "psys-contract",
+            "psys-outlets",
+            "psys-permission",
+            "psys-runtime",
+            "psys-session-journal",
+            "psys-tools",
+            "psys-types"
+          ],
+          "tests_use": [
+            "psys-world"
+          ]
+        }
+      }
+    },
+    "behavior-engine": {
+      "crates": {
+        "psys-behavior": {
+          "path": "crates/behavior",
+          "uses": [
+            "psys-outlets",
+            "psys-types"
+          ]
+        }
+      }
     },
     "capture": {
-      "path": "crates/capture",
-      "allowed_dependencies": [
-        "contracts",
-        "connector-runner"
-      ]
-    },
-    "connector-runner": {
-      "path": "crates/connector-runner",
-      "allowed_dependencies": []
-    },
-    "ingest": {
-      "path": "crates/ingest",
-      "allowed_dependencies": [
-        "connector-runner"
-      ]
-    },
-    "postgres-ingest": {
-      "path": "crates/ingest-pg",
-      "allowed_dev_dependencies": ["connector-runner"],
-      "allowed_dependencies": [
-        "ingest",
-        "storage-engine"
-      ]
+      "crates": {
+        "psys-capture": {
+          "path": "crates/capture",
+          "uses": [
+            "psys-connector-runner",
+            "psys-outlets",
+            "psys-types"
+          ]
+        }
+      }
     },
     "channel": {
-      "path": "crates/channel",
-      "allowed_dependencies": [
-        "contracts"
-      ]
+      "crates": {
+        "psys-channel": {
+          "path": "crates/channel",
+          "uses": [
+            "psys-outlets"
+          ]
+        }
+      }
     },
     "channel-adapters": {
-      "path": "crates/channel-telegram",
-      "additional_paths": [
-        "crates/channel-mail"
-      ],
-      "allowed_dev_dependencies": ["assembly-kit"],
-      "allowed_dependencies": [
-        "contracts",
-        "channel"
-      ]
+      "crates": {
+        "psys-channel-mail": {
+          "path": "crates/channel-mail",
+          "note": "Its tests deliver through the real ledger.",
+          "uses": [
+            "psys-channel",
+            "psys-outlets"
+          ],
+          "tests_use": [
+            "psys-backend",
+            "psys-types"
+          ]
+        },
+        "psys-channel-telegram": {
+          "path": "crates/channel-telegram",
+          "note": "Its tests deliver through the real ledger.",
+          "uses": [
+            "psys-channel",
+            "psys-outlets"
+          ],
+          "tests_use": [
+            "psys-backend",
+            "psys-types"
+          ]
+        }
+      }
     },
-    "fleet": {
-      "path": "crates/fleet",
-      "allowed_dependencies": []
+    "cognition-engine": {
+      "crates": {
+        "psys-cognition": {
+          "path": "crates/cognition",
+          "uses": [
+            "psys-outlets",
+            "psys-types"
+          ]
+        }
+      }
     },
-    "fleet-postgres": {
-      "path": "crates/fleet-pg",
-      "allowed_dependencies": [
-        "fleet",
-        "storage-engine"
-      ]
+    "connector-runner": {
+      "crates": {
+        "psys-connector-runner": {
+          "path": "crates/connector-runner",
+          "uses": []
+        }
+      }
     },
-    "surface": {
-      "path": "crates/surface",
-      "additional_paths": [
-        "crates/surface-browser"
-      ],
-      "allowed_dependencies": [
+    "contracts": {
+      "paths": [
         "contracts"
-      ]
-    },
-    "git-sync": {
-      "path": "crates/git-sync",
-      "allowed_dependencies": []
-    },
-    "second-core": {
-      "path": "crates/second-core",
-      "allowed_dev_dependencies": ["storage-engine", "method-engine", "packs", "git-sync"],
-      "allowed_dependencies": [
-        "contracts",
-        "icarus",
-        "harness",
-        "assembly-kit",
-        "fleet"
-      ]
+      ],
+      "crates": {
+        "psys-contract": {
+          "path": "crates/contract",
+          "uses": []
+        },
+        "psys-masking": {
+          "path": "crates/masking",
+          "uses": []
+        },
+        "psys-outlets": {
+          "path": "crates/outlets",
+          "uses": [
+            "psys-types"
+          ]
+        },
+        "psys-types": {
+          "path": "crates/types",
+          "uses": []
+        }
+      }
     },
     "core": {
-      "path": "apps/psyche-core",
-      "allowed_dev_dependencies": ["mock-gateway"],
-      "allowed_dependencies": [
-        "contracts",
-        "storage-engine",
-        "behavior-engine",
-        "cognition-engine",
-        "method-engine",
-        "packs",
-        "world-engine",
-        "icarus",
-        "harness",
-        "assembly-kit",
-        "postgres-seat",
-        "fleet",
-        "git-sync",
-        "channel-adapters",
-        "connector-runner",
-        "ingest",
-        "postgres-ingest",
-        "capture",
-        "surface"
-      ]
+      "crates": {
+        "psys": {
+          "path": "apps/psyche-core",
+          "uses": [
+            "psys-backend",
+            "psys-behavior",
+            "psys-capture",
+            "psys-capture-pg",
+            "psys-channel-mail",
+            "psys-channel-telegram",
+            "psys-cognition",
+            "psys-connector-runner",
+            "psys-contract",
+            "psys-corpus",
+            "psys-corpus-pg",
+            "psys-embed",
+            "psys-fleet",
+            "psys-git-sync",
+            "psys-harness",
+            "psys-ingest",
+            "psys-ingest-pg",
+            "psys-kit",
+            "psys-ledger-pg",
+            "psys-method",
+            "psys-model",
+            "psys-model-relay",
+            "psys-outlets",
+            "psys-pack-coding",
+            "psys-pack-general",
+            "psys-permission",
+            "psys-recall-pg",
+            "psys-runtime",
+            "psys-session-journal",
+            "psys-session-journal-pg",
+            "psys-storage",
+            "psys-surface",
+            "psys-surface-browser",
+            "psys-tools",
+            "psys-types",
+            "psys-world"
+          ],
+          "tests_use": [
+            "psys-mock-gateway"
+          ]
+        }
+      }
     },
-    "apps": {
-      "path": "apps",
-      "allowed_dependencies": [
-        "contracts",
-        "cognition-engine",
-        "icarus",
-        "postgres-seat"
-      ],
-      "additional_paths": [
-        "crates/mind-cli"
-      ]
+    "fleet": {
+      "crates": {
+        "psys-fleet": {
+          "path": "crates/fleet",
+          "uses": []
+        }
+      }
     },
-    "icarus": {
-      "path": "crates/runtime",
-      "additional_paths": [
-        "crates/embed",
-        "crates/loop",
-        "crates/model",
-        "crates/model-relay",
-        "crates/permission",
-        "crates/record",
-        "crates/tools"
-      ],
-      "allowed_dependencies": [
-        "contracts"
-      ]
+    "fleet-postgres": {
+      "crates": {
+        "psys-fleet-pg": {
+          "path": "crates/fleet-pg",
+          "uses": [
+            "psys-fleet",
+            "psys-storage"
+          ]
+        }
+      }
+    },
+    "git-sync": {
+      "crates": {
+        "psys-git-sync": {
+          "path": "crates/git-sync",
+          "uses": []
+        }
+      }
     },
     "harness": {
-      "path": "crates/harness",
-      "allowed_dependencies": [
-        "contracts"
-      ]
+      "crates": {
+        "psys-harness": {
+          "path": "crates/harness",
+          "uses": [
+            "psys-outlets",
+            "psys-types"
+          ]
+        }
+      }
     },
-    "postgres-seat": {
-      "path": "crates/seat-pg",
-      "additional_paths": [
-        "crates/recall-pg",
-        "crates/session-journal-pg",
-        "crates/capture-pg"
-      ],
-      "allowed_dev_dependencies": ["connector-runner"],
-      "allowed_dependencies": [
-        "contracts",
-        "capture",
-        "cognition-engine",
-        "icarus",
-        "storage-engine",
-        "assembly-kit"
-      ]
+    "icarus": {
+      "crates": {
+        "psys-embed": {
+          "path": "crates/embed",
+          "uses": [
+            "psys-outlets"
+          ]
+        },
+        "psys-loop": {
+          "path": "crates/loop",
+          "uses": [
+            "psys-types"
+          ]
+        },
+        "psys-model": {
+          "path": "crates/model",
+          "uses": [
+            "psys-outlets",
+            "psys-types"
+          ]
+        },
+        "psys-model-relay": {
+          "path": "crates/model-relay",
+          "uses": [
+            "psys-model",
+            "psys-outlets",
+            "psys-types"
+          ]
+        },
+        "psys-permission": {
+          "path": "crates/permission",
+          "uses": [
+            "psys-outlets",
+            "psys-types"
+          ]
+        },
+        "psys-runtime": {
+          "path": "crates/runtime",
+          "uses": [
+            "psys-loop",
+            "psys-outlets",
+            "psys-permission",
+            "psys-session-journal",
+            "psys-types"
+          ]
+        },
+        "psys-session-journal": {
+          "path": "crates/record",
+          "uses": [
+            "psys-masking",
+            "psys-outlets",
+            "psys-permission",
+            "psys-types"
+          ]
+        },
+        "psys-tools": {
+          "path": "crates/tools",
+          "uses": [
+            "psys-contract",
+            "psys-outlets",
+            "psys-session-journal",
+            "psys-types"
+          ]
+        }
+      }
     },
-    "umbrella": {
-      "path": "crates/psyche-system",
-      "allowed_dev_dependencies": ["mock-gateway", "postgres-ingest"],
-      "allowed_dependencies": [
-        "contracts",
-        "capture",
-        "connector-runner",
-        "ingest",
-        "storage-engine",
-        "behavior-engine",
-        "cognition-engine",
-        "method-engine",
-        "packs",
-        "world-engine",
-        "icarus",
-        "harness",
-        "assembly-kit",
-        "postgres-seat",
-        "fleet",
-        "fleet-postgres",
-        "surface",
-        "git-sync",
-        "channel-adapters",
-        "channel"
-      ]
+    "ingest": {
+      "crates": {
+        "psys-ingest": {
+          "path": "crates/ingest",
+          "uses": [
+            "psys-connector-runner"
+          ]
+        }
+      }
+    },
+    "method-engine": {
+      "crates": {
+        "psys-method": {
+          "path": "crates/method",
+          "uses": [
+            "psys-outlets",
+            "psys-types"
+          ]
+        }
+      }
     },
     "mock-gateway": {
-      "path": "crates/mock-gateway",
-      "allowed_dependencies": []
+      "crates": {
+        "psys-mock-gateway": {
+          "path": "crates/mock-gateway",
+          "uses": []
+        }
+      }
+    },
+    "packs": {
+      "crates": {
+        "psys-pack-coding": {
+          "path": "crates/packs/psys-pack-coding",
+          "uses": [
+            "psys-method"
+          ],
+          "tests_use": [
+            "psys-types"
+          ]
+        },
+        "psys-pack-general": {
+          "path": "crates/packs/psys-pack-general",
+          "uses": [
+            "psys-method"
+          ]
+        }
+      }
+    },
+    "postgres-ingest": {
+      "crates": {
+        "psys-ingest-pg": {
+          "path": "crates/ingest-pg",
+          "note": "The example in its guide runs a connector.",
+          "uses": [
+            "psys-ingest",
+            "psys-storage"
+          ],
+          "tests_use": [
+            "psys-connector-runner"
+          ]
+        }
+      }
+    },
+    "postgres-seat": {
+      "crates": {
+        "psys-capture-pg": {
+          "path": "crates/capture-pg",
+          "uses": [
+            "psys-capture",
+            "psys-outlets",
+            "psys-storage",
+            "psys-types"
+          ],
+          "tests_use": [
+            "psys-connector-runner"
+          ]
+        },
+        "psys-ledger-pg": {
+          "path": "crates/seat-pg",
+          "note": "The store knows only rows. Its tests fill them with the real parts.",
+          "uses": [
+            "psys-outlets",
+            "psys-storage",
+            "psys-types"
+          ],
+          "tests_use": [
+            "psys-backend"
+          ]
+        },
+        "psys-recall-pg": {
+          "path": "crates/recall-pg",
+          "uses": [
+            "psys-cognition",
+            "psys-outlets",
+            "psys-storage"
+          ]
+        },
+        "psys-session-journal-pg": {
+          "path": "crates/session-journal-pg",
+          "note": "Its tests share the story that files have to pass too.",
+          "uses": [
+            "psys-outlets",
+            "psys-session-journal",
+            "psys-storage",
+            "psys-types"
+          ],
+          "tests_use": [
+            "psys-permission"
+          ]
+        }
+      }
+    },
+    "second-core": {
+      "crates": {
+        "psys-second-core": {
+          "path": "crates/second-core",
+          "note": "Moving work needs a store, and `packs:` needs methods. Only its tests supply them.",
+          "uses": [
+            "psys-backend",
+            "psys-fleet",
+            "psys-harness",
+            "psys-kit",
+            "psys-outlets",
+            "psys-runtime",
+            "psys-session-journal",
+            "psys-types"
+          ],
+          "tests_use": [
+            "psys-contract",
+            "psys-git-sync",
+            "psys-method",
+            "psys-pack-coding",
+            "psys-pack-general",
+            "psys-storage"
+          ]
+        }
+      }
+    },
+    "storage-engine": {
+      "crates": {
+        "psys-corpus": {
+          "path": "crates/corpus",
+          "uses": [
+            "psys-outlets",
+            "psys-types"
+          ]
+        },
+        "psys-corpus-pg": {
+          "path": "crates/corpus-pg",
+          "uses": [
+            "psys-corpus",
+            "psys-outlets",
+            "psys-storage",
+            "psys-types"
+          ]
+        },
+        "psys-storage": {
+          "path": "crates/storage",
+          "uses": [
+            "psys-contract"
+          ]
+        }
+      }
+    },
+    "surface": {
+      "crates": {
+        "psys-surface": {
+          "path": "crates/surface",
+          "uses": [
+            "psys-outlets"
+          ]
+        },
+        "psys-surface-browser": {
+          "path": "crates/surface-browser",
+          "uses": [
+            "psys-outlets",
+            "psys-surface"
+          ]
+        }
+      }
+    },
+    "umbrella": {
+      "crates": {
+        "psyche-system": {
+          "path": "crates/psyche-system",
+          "uses": [
+            "psys-backend",
+            "psys-behavior",
+            "psys-capture",
+            "psys-channel",
+            "psys-channel-mail",
+            "psys-channel-telegram",
+            "psys-cognition",
+            "psys-connector-runner",
+            "psys-contract",
+            "psys-corpus",
+            "psys-fleet",
+            "psys-fleet-pg",
+            "psys-git-sync",
+            "psys-harness",
+            "psys-ingest",
+            "psys-kit",
+            "psys-ledger-pg",
+            "psys-method",
+            "psys-model",
+            "psys-outlets",
+            "psys-pack-coding",
+            "psys-pack-general",
+            "psys-permission",
+            "psys-runtime",
+            "psys-session-journal",
+            "psys-session-journal-pg",
+            "psys-storage",
+            "psys-surface",
+            "psys-surface-browser",
+            "psys-types",
+            "psys-world"
+          ],
+          "tests_use": [
+            "psys-capture-pg",
+            "psys-ingest-pg",
+            "psys-mock-gateway"
+          ]
+        }
+      }
+    },
+    "world-engine": {
+      "crates": {
+        "psys-world": {
+          "path": "crates/world",
+          "uses": [
+            "psys-outlets",
+            "psys-types"
+          ]
+        }
+      }
     }
   }
 }

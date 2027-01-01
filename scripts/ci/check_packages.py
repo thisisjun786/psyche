@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Check that every published package is ready for crates.io.
+"""Check that every published package is ready for crates.io, and that something runs every library.
 
     python3 scripts/ci/check_packages.py            # check the workspace
     python3 scripts/ci/check_packages.py --order    # print the packages in the order to publish them
@@ -17,6 +17,16 @@ from graphlib import TopologicalSorter
 from pathlib import Path
 
 LICENCE = "AGPL-3.0-only"
+LIBRARY = {"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"}
+# What people or CI run. A library that none of them builds in is not wired to anything.
+ROOTS = {"psyche-system", "psys", "psys-second-core"}
+# Libraries on main that no root uses, each with the reason. Wire a new library instead of adding it here.
+UNUSED = {
+    # It passes text through unchanged since automatic masking is off (0010). A rule the owner brings back goes there.
+    "psys-masking",
+    # Only tests talk to it.
+    "psys-mock-gateway",
+}
 
 
 def workspace(root: Path) -> list[dict]:
@@ -79,6 +89,26 @@ def check(root: Path, packages: list[dict]) -> list[str]:
     return errors
 
 
+def check_used(packages: list[dict]) -> list[str]:
+    """A library needs a path of normal or build dependencies from a root. Use in tests alone does not count."""
+    members = {package["name"]: package for package in packages}
+    used: set[str] = set()
+    pending = sorted(ROOTS & members.keys())
+    while pending:
+        name = pending.pop()
+        if name not in used:
+            used.add(name)
+            pending += [dep["name"] for dep in members[name]["dependencies"]
+                        if dep.get("path") and dep["kind"] != "dev" and dep["name"] in members]
+    libraries = {name for name, package in members.items()
+                 if any(LIBRARY & set(target["kind"]) for target in package["targets"])}
+    return [
+        f"{name}: no application uses this library. Call it from {', '.join(sorted(ROOTS))} or a library they use, "
+        "in the same pull request"
+        for name in sorted(libraries - used - UNUSED)
+    ] + [f"{name}: remove it from UNUSED in scripts/ci/check_packages.py" for name in sorted(UNUSED - (libraries - used))]
+
+
 def check_lists(root: Path, packages: list[dict]) -> list[str]:
     """The dependency policies refuse the AGPL, so each names the published packages that may use it."""
     deny = tomllib.loads((root / "deny.toml").read_text(encoding="utf-8"))["licenses"]
@@ -103,7 +133,7 @@ def main() -> int:
     parser.add_argument("--order", action="store_true", help="print the packages in the order to publish them")
     args = parser.parse_args()
     packages = workspace(args.root)
-    errors = check(args.root, packages) + check_lists(args.root, packages)
+    errors = check(args.root, packages) + check_lists(args.root, packages) + check_used(packages)
     for error in errors:
         print(error, file=sys.stderr)
     if args.order and not errors:

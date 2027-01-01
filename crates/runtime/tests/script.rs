@@ -479,6 +479,21 @@ async fn a_program_makes_as_many_calls_as_its_work_needs() {
 }
 
 #[tokio::test]
+async fn a_program_whose_steps_all_fail_ends_and_one_success_lets_it_go_on() {
+    let (scene, end) = Scene::run(Program::new(&[&["spill"][..]; 80], summary)).await;
+    assert_eq!(end.how, ChildHow::Failed);
+    assert!(end.result.contains("last 50 steps"), "{}", end.result);
+    assert_eq!(scene.launched().len(), 50);
+    assert_eq!(scene.program.ended.load(Ordering::SeqCst), 1);
+
+    let mut batches = vec![&["spill"][..]; 80];
+    batches[40] = &["look"];
+    let (scene, end) = Scene::run(Program::new(&batches, summary)).await;
+    assert_eq!(end.how, ChildHow::Done, "{}", end.result);
+    assert_eq!(scene.launched().len(), 80);
+}
+
+#[tokio::test]
 async fn a_stop_ends_the_program_and_its_calls() {
     let scene = Scene::new(Program::new(&[&["wait"]], summary));
     let live = scene.open(Open::Create).await;

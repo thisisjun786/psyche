@@ -391,6 +391,7 @@ impl Driver {
             .map(|call| call.reply(&told))
             .collect();
         let program = match (&self.program, &parts.scripts) {
+            _ if self.spins()? => Err(guards::PROGRAM_SPINS.to_owned()),
             (Some(program), _) => Ok(program.clone()),
             (None, _) if !batches.is_empty() => Err(RESTARTED.to_owned()),
             (None, Some(scripts)) => {

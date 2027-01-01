@@ -101,6 +101,9 @@ fn words(kind: &str, text: &str) -> String {
             line = rest.trim_start();
         }
         let table = line.starts_with('|') || line.contains(" | ") || line.contains('\t');
+        // A row stays apart from the next, and from the text around the table.
+        let row = || table.then(|| "||".to_owned());
+        words.extend(row());
         let inner = line.strip_prefix('|').unwrap_or(line);
         let inner = inner.strip_suffix('|').unwrap_or(inner);
         for (at, cell) in inner.split(|c| table && "|\t".contains(c)).enumerate() {
@@ -109,6 +112,7 @@ fn words(kind: &str, text: &str) -> String {
             }
             words.extend(cell.split_whitespace().map(str::to_owned));
         }
+        words.extend(row());
     }
     let words = words.join(" ").replace(", ", ",");
     if markdown { unmarked(&words) } else { words }
@@ -174,12 +178,33 @@ pub(crate) fn project_of(place: &str) -> &str {
     place.split('/').next().unwrap_or(place)
 }
 
+/// Whether bytes that CP949 can read are Korean. `Ärger` or `20°C` of a western program look
+/// like one of its rare syllables, and real text is mostly made of the common ones.
+fn korean(bytes: &[u8]) -> bool {
+    let (mut common, mut other, mut at) = (0, 0, 0);
+    while let Some(lead) = bytes.get(at) {
+        if lead.is_ascii() {
+            at += 1;
+            continue;
+        }
+        match (lead, bytes.get(at + 1)) {
+            (0xb0..=0xc8, Some(0xa1..)) => common += 1,
+            // Signs such as `·` and `※` say nothing.
+            (0xa1..=0xaf, Some(0xa1..)) | (_, None) => {}
+            _ => other += 1,
+        }
+        at += 2;
+    }
+    common > other
+}
+
 /// Text in the encodings that Korean and older Windows programs save: UTF-16 with its mark, and
 /// CP949, which holds EUC-KR. None for anything else.
 fn decoded(bytes: &[u8]) -> Option<String> {
     let (encoding, bytes) = match encoding_rs::Encoding::for_bom(bytes) {
         Some((encoding, mark)) => (encoding, &bytes[mark..]),
-        None => (encoding_rs::EUC_KR, bytes),
+        None if korean(bytes) => (encoding_rs::EUC_KR, bytes),
+        None => return None,
     };
     let read = |bytes| encoding.decode_without_bom_handling_and_without_replacement(bytes);
     // The limit may have cut the last character.
@@ -418,6 +443,8 @@ mod tests {
             ("| a | | 3 |", "| a | 3 | |"),
             ("a\t\t3", "a\t3\t"),
             ("| 1 | 23 |", "| 12 | 3 |"),
+            ("| A | 1 B |\n| C | 2 |", "| A | 1 |\n| B C | 2 |"),
+            ("| A | 1 B |", "| A | 1 |\nB"),
             ("Keep it", "~~Keep it~~"),
             ("a,1\nb,2", "a,2\nb,1"),
         ] {
@@ -463,7 +490,14 @@ mod tests {
         let cut = [b"a", &long[..BYTES as usize - 1]].concat();
         let read = decoded(&cut).unwrap();
         assert_eq!(read.chars().count(), 1 + (BYTES as usize - 2) / 2);
-        for other in [&b"caf\xe9 noir"[..], b"\xff\x00\x00", b"\x80\x81 \xfe"] {
+        for other in [
+            &b"caf\xe9 noir"[..],
+            b"\xc4rger",
+            b"20\xb0C",
+            b"cr\xe9\xe9e",
+            b"\xff\x00\x00",
+            b"\x80\x81 \xfe",
+        ] {
             assert_eq!(decoded(other), None, "{other:?}");
         }
     }

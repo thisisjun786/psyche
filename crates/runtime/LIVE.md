@@ -383,6 +383,7 @@ stay in that journal. The parent gets what the program printed and returned.
   delegated child never gets them. The gate judges them with
   `Rules::may_program`.
 - It can make any number of calls. Only its own computing time is limited.
+  Like any run it ends when its last 50 steps all failed.
 - If the outcome of a change is unknown, the result names that call even when the
   program hides it, and the call to `run_code` counts as unknown.
 - A tool behind `call_tool` counts under its own name. `Parts::classify_call` can

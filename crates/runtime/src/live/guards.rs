@@ -49,6 +49,8 @@ pub(super) fn own(name: &str) -> bool {
 const FAILURES: u32 = 3;
 /// Steps in a row without one call that worked before a run ends by itself.
 const SPIN: usize = 50;
+/// Why a program that did the same ended.
+pub(super) const PROGRAM_SPINS: &str = "its last 50 steps all failed";
 /// Why such a run ended, as an [`EventKind::Failure`](super::EventKind::Failure) says it.
 pub const SPINS: &str =
     "The last 50 steps all failed, so the run ended. Say what to do next to go on.";

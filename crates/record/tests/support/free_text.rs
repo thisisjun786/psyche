@@ -160,5 +160,8 @@ async fn identifiers_and_backslashes_survive() {
         end: Some(Stop::Calls),
         native_stop: None,
     };
-    assert_eq!(psys_record::mask_answer(&answer), Some((answer, vec![])));
+    assert_eq!(
+        psys_session_journal::mask_answer(&answer),
+        Some((answer, vec![]))
+    );
 }

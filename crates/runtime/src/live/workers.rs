@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use psys_outlets::store::StoreError;
-use psys_record::{
+use psys_session_journal::{
     Begun, Session, Store,
     tools::{Effect, Identity, LaunchError, Launched, Reopened, Running, Tools},
 };
@@ -16,9 +16,12 @@ use tokio::{sync::oneshot, task::JoinHandle};
 // The journal owns the single-use release capability. Check health at
 // delivery, after both tool preparation and the durable receipt write.
 struct Gated<'a>(&'a dyn Tools, &'a crate::RunHealth);
-struct PendingGate(Box<dyn psys_record::tools::Pending>, crate::RunHealth);
+struct PendingGate(
+    Box<dyn psys_session_journal::tools::Pending>,
+    crate::RunHealth,
+);
 
-impl psys_record::tools::Pending for PendingGate {
+impl psys_session_journal::tools::Pending for PendingGate {
     fn final_call(&self) -> Option<&psys_types::Call> {
         self.0.final_call()
     }
@@ -29,8 +32,8 @@ impl psys_record::tools::Pending for PendingGate {
 
     fn release(
         self: Box<Self>,
-        permit: psys_record::tools::Release<'_>,
-    ) -> Option<Box<dyn psys_record::tools::Running>> {
+        permit: psys_session_journal::tools::Release<'_>,
+    ) -> Option<Box<dyn psys_session_journal::tools::Running>> {
         let Self(pending, health) = *self;
         health.release(|| pending.release(permit))
     }
@@ -44,7 +47,7 @@ impl Tools for Gated<'_> {
     fn launch(
         &self,
         begun: Begun,
-    ) -> super::BoxFuture<'_, Result<Box<dyn psys_record::tools::Pending>, String>> {
+    ) -> super::BoxFuture<'_, Result<Box<dyn psys_session_journal::tools::Pending>, String>> {
         Box::pin(async move {
             let pending = tokio::select! {
                 biased;
@@ -52,7 +55,7 @@ impl Tools for Gated<'_> {
                 pending = self.0.launch(begun) => pending?,
             };
             Ok(Box::new(PendingGate(pending, self.1.clone()))
-                as Box<dyn psys_record::tools::Pending>)
+                as Box<dyn psys_session_journal::tools::Pending>)
         })
     }
 
@@ -63,11 +66,14 @@ impl Tools for Gated<'_> {
     fn survivors<'a>(
         &'a self,
         identity: &'a Identity,
-    ) -> super::BoxFuture<'a, psys_record::tools::Survivors> {
+    ) -> super::BoxFuture<'a, psys_session_journal::tools::Survivors> {
         self.0.survivors(identity)
     }
 
-    fn check<'a>(&'a self, act: psys_record::tools::Gone<'a>) -> super::BoxFuture<'a, Effect> {
+    fn check<'a>(
+        &'a self,
+        act: psys_session_journal::tools::Gone<'a>,
+    ) -> super::BoxFuture<'a, Effect> {
         self.0.check(act)
     }
 }

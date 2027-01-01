@@ -7,7 +7,7 @@ use psys_fleet::{
     key::{Digest, Secret},
     records::*,
 };
-use psys_seat_pg::fleet::{FleetLedger, Journal, apply_in, install};
+use psys_ledger_pg::fleet::{FleetLedger, Journal, apply_in, install};
 use serde_json::json;
 use std::{
     future::poll_fn,

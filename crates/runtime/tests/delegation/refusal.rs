@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use psys_record::{Begun, tools::*};
+use psys_session_journal::{Begun, tools::*};
 use psys_types::How as Outcome;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 

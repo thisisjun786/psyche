@@ -10,10 +10,10 @@ license = "AGPL-3.0-only"
 publish = false
 
 [features]
-postgres = ["dep:psys-seat-pg"]
+postgres = ["dep:psys-ledger-pg"]
 
 [dependencies]
-psys-seat-pg = { path = "../../crates/seat-pg", optional = true }
+psys-ledger-pg = { path = "../../crates/seat-pg", optional = true }
 deadpool-postgres = "0.15"
 psys-cognition = { path = "../../crates/cognition" }
 psys-outlets = { path = "../../crates/outlets" }

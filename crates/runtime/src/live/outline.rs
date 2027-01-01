@@ -54,7 +54,7 @@ pub(super) struct Question {
     tool: String,
     args: String,
     focus: Focus,
-    withdrawn: Vec<psys_record::WithdrawalFilter>,
+    withdrawn: Vec<psys_session_journal::WithdrawalFilter>,
 }
 
 impl Question {

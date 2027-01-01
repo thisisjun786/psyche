@@ -3,7 +3,7 @@
 //! describes it and reads the state, for example from
 //! [`Activities`](crate::background::Activities).
 use psys_outlets::BoxFuture;
-use psys_record::tools::Tools;
+use psys_session_journal::tools::Tools;
 use psys_types::ActResult;
 use std::sync::Arc;
 

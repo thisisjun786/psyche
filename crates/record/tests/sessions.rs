@@ -4,7 +4,7 @@ use psys_outlets::{
     store::StoreError,
 };
 use psys_permission::{Gate, Rules};
-use psys_record::{FileStore, Session, Sessions};
+use psys_session_journal::{FileStore, Session, Sessions};
 use psys_types::*;
 use std::{collections::HashMap, env, fs, io::Write, path::PathBuf, process};
 
@@ -306,7 +306,7 @@ async fn reopened_receipts_keep_rejected_counts_separate() {
 
 #[tokio::test]
 async fn only_malformed_json_is_refused() {
-    use psys_record::{MASKED_ARGUMENTS, mask_answer};
+    use psys_session_journal::{MASKED_ARGUMENTS, mask_answer};
     let folder = Folder::new("escaped-json");
     let db = Sessions::at(&folder.0);
     let mut session = start(&db).await;
@@ -412,7 +412,7 @@ async fn code_passes_through_arguments_results_and_the_journal_untouched() {
             native_stop: None,
         };
         assert_eq!(
-            psys_record::mask_answer(&answer),
+            psys_session_journal::mask_answer(&answer),
             Some((answer.clone(), vec![]))
         );
         let entries = [
@@ -1299,7 +1299,7 @@ async fn what_a_run_depends_on_is_saved_beside_the_words_and_copied_by_a_fork() 
 #[tokio::test]
 async fn an_arrival_field_of_another_type_damages_its_line() {
     struct Lines(Vec<Json>);
-    impl psys_record::Store for Lines {
+    impl psys_session_journal::Store for Lines {
         fn open(
             &self,
             key: SessionKey,

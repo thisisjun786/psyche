@@ -420,7 +420,7 @@ impl Driver {
         let parts = &self.app.parts;
         if opening.parent.is_some()
             || call.act.kind != Kind::Child
-            || call.args.contains(psys_record::WITHDRAWN)
+            || call.args.contains(psys_session_journal::WITHDRAWN)
             || parts.external_tool.is_some()
             || parts.scripts.is_none()
         {
@@ -527,7 +527,7 @@ impl Driver {
                     native_stop: None,
                 };
                 // The journal decides which calls it can hold as proposed.
-                if let Some((masked, blocked)) = psys_record::mask_answer(&answer) {
+                if let Some((masked, blocked)) = psys_session_journal::mask_answer(&answer) {
                     self.record_answer(masked, Input::Called { attempt, kinds })
                         .await?;
                     for (offset, cause) in refusals(&answer.blocks, &blocked) {

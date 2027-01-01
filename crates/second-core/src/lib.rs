@@ -23,12 +23,12 @@ use psys_outlets::{
     outlets::{Plugs, Required},
     store::StoreError,
 };
-use psys_record::{Entries, Sessions, tools::Tools};
 use psys_runtime::{
     Decision, EventKind, How, Icarus, Live, Module, Parts,
     drive::seat::FileSeat,
     host::{dispatch::Dispatcher, private::PrivateHost},
 };
+use psys_session_journal::{Entries, Sessions, tools::Tools};
 use psys_types::{
     Call, ChildGrant, Delivery, Entry, Format, Lane, Limits, MessageId, Opening, Owner, RunId,
     SessionKey,

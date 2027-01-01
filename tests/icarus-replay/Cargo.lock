@@ -561,7 +561,7 @@ dependencies = [
  "psys-model",
  "psys-outlets",
  "psys-permission",
- "psys-record",
+ "psys-session-journal",
  "psys-tools",
  "psys-types",
  "regex",
@@ -1037,7 +1037,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "psys-record"
+name = "psys-session-journal"
 version = "0.0.1-alpha.1"
 dependencies = [
  "base64 0.23.1",
@@ -1059,7 +1059,7 @@ dependencies = [
  "libc",
  "psys-contract",
  "psys-outlets",
- "psys-record",
+ "psys-session-journal",
  "psys-types",
  "regex",
  "reqwest",

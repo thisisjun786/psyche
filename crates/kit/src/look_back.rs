@@ -11,7 +11,7 @@ use psys_outlets::{
     media::{Absent, describe, placeholder},
     replay,
 };
-use psys_record::{
+use psys_session_journal::{
     Begun, Entries, Sessions, SummaryTrace,
     tools::{Effect, Gone, Identity, Pending, Reopened, Tools},
 };

@@ -10,7 +10,7 @@ use crate::{
     evidence,
 };
 use psys_outlets::BoxFuture;
-use psys_record::{
+use psys_session_journal::{
     Begun, Sessions,
     tools::{
         Effect, Gone, Identity, Launched, Pending, Release, Reopened, Running, Stopped, Survivors,

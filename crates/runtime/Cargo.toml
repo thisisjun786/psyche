@@ -14,7 +14,7 @@ publish = true
 
 [dependencies]
 psys-types.workspace = true
-psys-record.workspace = true
+psys-session-journal.workspace = true
 psys-outlets = { workspace = true, features = ["projections", "requests"] }
 psys-loop.workspace = true
 serde = { version = "1", features = ["derive"] }

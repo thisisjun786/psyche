@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod support;
 
-use psys_record::Sessions;
+use psys_session_journal::Sessions;
 use psys_types::{Entry, Owner, SessionKey};
 use serde_json::{Value, json};
 use std::io::Write;
@@ -168,7 +168,10 @@ fn a_withdrawn_message_stays_out_of_a_shortened_fork() {
     run("What is left?");
     let request = chat.gateway.requests().pop().unwrap().to_string();
     assert!(request.contains("Keep the schedule."), "{request}");
-    assert!(!request.contains(psys_record::WITHDRAWN), "{request}");
+    assert!(
+        !request.contains(psys_session_journal::WITHDRAWN),
+        "{request}"
+    );
     assert!(!request.contains("4829"), "{request}");
 }
 
@@ -503,7 +506,7 @@ fn an_offline_retry_finishes_a_sweep_interrupted_by_a_busy_fork() {
     let store = db.resume(&branch).unwrap();
     let rt = tokio::runtime::Runtime::new().unwrap();
     let _writer = rt
-        .block_on(psys_record::Store::open(&store, branch.clone()))
+        .block_on(psys_session_journal::Store::open(&store, branch.clone()))
         .unwrap();
     let out = chat
         .command("run")
@@ -519,7 +522,7 @@ fn an_offline_retry_finishes_a_sweep_interrupted_by_a_busy_fork() {
     );
     let store = db.resume(&branch).unwrap();
     let opened = rt
-        .block_on(psys_record::Store::open(&store, branch))
+        .block_on(psys_session_journal::Store::open(&store, branch))
         .unwrap();
     // A record's time can end in the same digits by chance.
     let numbers = |l: &str| l.split(|c: char| !c.is_ascii_digit()).any(|n| n == "4829");
@@ -639,7 +642,7 @@ fn a_confirmed_but_unfinished_withdrawal_is_reported_as_verified_once() {
     let store = db.resume(&branch).unwrap();
     let rt = tokio::runtime::Runtime::new().unwrap();
     let writer = rt
-        .block_on(psys_record::Store::open(&store, branch.clone()))
+        .block_on(psys_session_journal::Store::open(&store, branch.clone()))
         .unwrap();
     let out = chat.command("run").arg(FORGET).output().unwrap();
     assert!(!out.status.success());

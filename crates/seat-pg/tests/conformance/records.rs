@@ -11,7 +11,7 @@ use psys_backend::{
     delivery::{Deliveries, Found, Receipt, Sent, State},
     store::Store,
 };
-use psys_seat_pg::{
+use psys_ledger_pg::{
     PostgresSeat,
     backend::{PgStore, Subject, TxStore},
 };

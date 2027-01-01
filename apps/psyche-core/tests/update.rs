@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Two real builds of Psyche, one migration apart, on a managed PostgreSQL.
 //! Run with tests/update.sh, which makes the later build.
-use psys_seat_pg::PostgresSeat;
+use psys_ledger_pg::PostgresSeat;
 use psys_storage::{
     large_files::Sha256,
     recovery::{Ledger, forge::Forge},

@@ -4,7 +4,7 @@
 use psys_outlets::replay::replay;
 use psys_outlets::seat_test::block;
 use psys_permission::{Decision, Gate, Rules};
-use psys_record::{
+use psys_session_journal::{
     FileStore, Session,
     tools::{Identity, Reopened, Running, Tools},
 };

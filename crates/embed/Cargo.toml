@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "psys-embed"
-description = "Local embedding and judgment models for Psyche memory search"
+description = "Local embedding, reranking and judgment models for Psyche memory search"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

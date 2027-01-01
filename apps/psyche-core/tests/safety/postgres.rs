@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::conversation::{KEPT, PRIVATE};
-use psys_seat_pg::{PostgresSeat, local_config};
+use psys_ledger_pg::{PostgresSeat, local_config};
 use psys_storage::recovery::{Plan, Role};
 use std::env;
 use tokio_postgres::{Client, NoTls};

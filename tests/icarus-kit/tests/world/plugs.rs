@@ -5,12 +5,12 @@ use psys_outlets::{
     BoxFuture, commit::*, model::*, outlets::Plugs, run::WorkerError, store::StoreError,
 };
 use psys_permission::{Gate, Rules};
-use psys_record::{Begun, FileStore, Session, tools::*};
 use psys_runtime::{
     EventKind, How, Icarus, Parts,
     drive::{Driver, Outcome, Runner, seat::FileSeat},
     host::dispatch::Dispatcher,
 };
+use psys_session_journal::{Begun, FileStore, Session, tools::*};
 use psys_types::{
     ActResult, At, Call, Cancel, ChildGrant, Delivery, Entry, Json, Lane, Limits, Opening, Owner,
     RunId, SessionKey, SourceRef,

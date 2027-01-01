@@ -4,8 +4,8 @@
 #[path = "support/index.rs"]
 mod index;
 
+use psys_ledger_pg::PostgresSeat;
 use psys_outlets::{BoxFuture, commit::Commit, outlets::SourceRef, seat_test::Bench};
-use psys_seat_pg::PostgresSeat;
 use std::{env, path::Path};
 use tokio::runtime::{Builder, Runtime};
 use tokio_postgres::Config;

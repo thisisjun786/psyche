@@ -3,7 +3,7 @@
 mod rpc;
 mod support;
 
-use psys_record::{Entries, Sessions};
+use psys_session_journal::{Entries, Sessions};
 use psys_types::{Entry, Format, How, Owner, SessionKey, events::Event};
 use serde_json::{Value, json};
 use std::fs;

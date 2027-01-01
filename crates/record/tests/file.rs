@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use psys_outlets::store::{StoreError, Writer};
-use psys_record::{FileStore, Store};
+use psys_session_journal::{FileStore, Store};
 use psys_types::{Json, Owner, SessionKey};
 use std::{
     env, fs,

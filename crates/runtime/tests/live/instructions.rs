@@ -11,7 +11,7 @@ async fn legacy_opening_requires_the_full_recorded_instructions() {
     let dir = tempfile::tempdir().unwrap();
     let store = FileStore::open(dir.path().join(key().name)).unwrap();
     let gate = Gate::new(Box::new(Deny));
-    let mut old = psys_record::Session::open(key(), RunId(1), &gate, store)
+    let mut old = psys_session_journal::Session::open(key(), RunId(1), &gate, store)
         .await
         .unwrap();
     let mut frozen = opening();

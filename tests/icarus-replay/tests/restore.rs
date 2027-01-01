@@ -2,7 +2,7 @@
 use psys_loop::{Do, Event, Found, Limits, Mark, Run, State};
 use psys_outlets::seat_test::block;
 use psys_permission::{Gate, Rules};
-use psys_record::{FileStore, Session};
+use psys_session_journal::{FileStore, Session};
 use psys_types::{
     Call, ChildGrant, Delivery, Entry, Format, Kind, Lane, Message, MessageId, Opening, Owner,
     RunId, SessionKey,

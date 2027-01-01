@@ -55,7 +55,7 @@ def test_allowed_edges_and_external_library(workspace: Path) -> None:
 
 
 def test_seat_pg_can_use_types_and_outlets(workspace: Path) -> None:
-    crate(workspace / "crates/seat-pg", "psys-seat-pg",
+    crate(workspace / "crates/seat-pg", "psys-ledger-pg",
           'psys-types.workspace = true\npsys-outlets = { path = "../outlets" }')
     assert check_icarus_layers.check_repo(workspace) == []
 
@@ -89,8 +89,8 @@ def test_only_core_tests_can_use_the_mock_gateway(workspace: Path) -> None:
 
 
 def test_core_can_select_the_postgres_seat(workspace: Path) -> None:
-    crate(workspace / "crates/seat-pg", "psys-seat-pg")
-    crate(workspace / "apps/psyche-core", "psys", 'psys-seat-pg = { path = "../../crates/seat-pg" }')
+    crate(workspace / "crates/seat-pg", "psys-ledger-pg")
+    crate(workspace / "apps/psyche-core", "psys", 'psys-ledger-pg = { path = "../../crates/seat-pg" }')
     assert check_icarus_layers.check_repo(workspace) == []
 
 
@@ -103,7 +103,7 @@ def test_core_can_select_the_postgres_seat(workspace: Path) -> None:
 ])
 def test_forbidden_seat_pg_edges(workspace: Path, owner: str, peer: str) -> None:
     crate(workspace / "crates/runtime", "psys-runtime")
-    crate(workspace / "crates/seat-pg", "psys-seat-pg")
+    crate(workspace / "crates/seat-pg", "psys-ledger-pg")
     add(workspace, owner, f'other = {{ package = "psys-{peer}", path = "../{peer}" }}')
     errors = check_icarus_layers.check_repo(workspace)
     assert any(f"psys-{owner} -> psys-{peer} as other" in error for error in errors)
@@ -148,7 +148,7 @@ def test_an_independent_workspace_cannot_import_the_core(workspace: Path) -> Non
 def test_the_showroom_can_assemble_engines_and_core_parts(workspace: Path) -> None:
     crate(workspace / "core", "original-core")
     crate(workspace / "apps/psyche-core", "psys",
-          'psys-model = { path = "../../crates/model" }\npsys-record = { path = "../../crates/record" }')
+          'psys-model = { path = "../../crates/model" }\npsys-session-journal = { path = "../../crates/record" }')
     assert check_icarus_layers.check_repo(workspace) == []
 
 
@@ -193,9 +193,9 @@ def test_path_outside_workspace_even_with_allowed_name(workspace: Path, name: st
 
 
 def test_dev_cycle_through_masking(workspace: Path) -> None:
-    add(workspace, "masking", '[dev-dependencies]\npsys-record = { path = "../record" }')
+    add(workspace, "masking", '[dev-dependencies]\npsys-session-journal = { path = "../record" }')
     errors = check_icarus_layers.check_repo(workspace)
-    assert any("cycle" in e and "psys-record" in e and "psys-masking" in e for e in errors)
+    assert any("cycle" in e and "psys-session-journal" in e and "psys-masking" in e for e in errors)
 
 
 def test_cli_requires_every_layer(workspace: Path) -> None:

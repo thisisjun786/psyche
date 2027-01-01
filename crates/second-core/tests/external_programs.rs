@@ -8,11 +8,11 @@ use psys_outlets::{
     model::{Answering, Format, Model},
     wire::{affinity, wire},
 };
-use psys_record::{
+use psys_second_core::{Core, Desk, Settings, notebook, tide};
+use psys_session_journal::{
     Begun,
     tools::{Effect, Gone, Identity, Pending, Reopened, Tools},
 };
-use psys_second_core::{Core, Desk, Settings, notebook, tide};
 use psys_types::{Block, Cancel, Json, ModelError, Piece, Request, Stop, Wire};
 use serde_json::{Value, json};
 use std::{

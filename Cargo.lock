@@ -2355,6 +2355,7 @@ name = "psys-ingest-pg"
 version = "0.0.1-alpha.1"
 dependencies = [
  "deadpool-postgres",
+ "psys-connector-runner",
  "psys-ingest",
  "psys-storage",
  "serde_json",

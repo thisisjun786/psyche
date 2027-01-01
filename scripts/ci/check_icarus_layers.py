@@ -59,6 +59,8 @@ WITHOUT_ENGINES = {"psys-kit", "psys-second-core"}
 DEV_ONLY = {"psys": {"psys-mock-gateway"}, "psyche-system": {"psys-mock-gateway"}, "psys-kit": {"psys-world"},
             # The store knows only rows. Its tests fill them with the real parts.
             "psys-ledger-pg": {"psys-backend"},
+            # The example in its guide runs a connector.
+            "psys-ingest-pg": {"psys-connector-runner"},
             # Moving work needs a store. Only the test of the second core supplies one.
             "psys-second-core": {"psys-contract", "psys-storage"}}
 

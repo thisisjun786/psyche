@@ -106,6 +106,9 @@ impl PgIngest {
         check_account(account)?;
         check_id(id)?;
         let (from, to) = check_span(query.span)?;
+        if query.limit == 0 {
+            return Err(Error::Invalid("a page holds at least one message"));
+        }
         let mut db = self.db().await?;
         // The messages and what is unread have to belong together.
         let tx = db

@@ -437,6 +437,8 @@ async fn pages_follow_the_time_and_odd_text_is_kept() {
             break;
         }
     }
+    query.limit = 0;
+    assert!(matches!(store.read(&query).await, Err(Error::Invalid(_))));
     let ids: Vec<_> = seen.iter().map(|m| &*m.message).collect();
     assert_eq!(ids, ["m4", "m2", "m3", "m0", "m1", "long", "zero"]);
     assert!(content(&seen[5].latest.state).text == long);

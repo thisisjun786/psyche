@@ -632,3 +632,24 @@ fn the_time_limit_of_a_scenario_covers_the_judgment_of_its_result() {
     let why = run["standing"]["ended"]["why"].as_str().unwrap();
     assert!(why.contains("limit"), "{run}");
 }
+
+#[test]
+fn a_step_that_failed_after_it_acted_is_not_simply_repeated() {
+    let here = Here::new(true);
+    here.count();
+    let gateway = Gateway::routed(2, |bytes| {
+        let text = String::from_utf8_lossy(bytes);
+        if text.contains("function_call_output") {
+            let error = json!({"type":"response.failed","response":{"status":"failed",
+                "error":{"code":"invalid_prompt","message":"no"}}});
+            return Some(format!("event: response.failed\ndata: {error}\n\n"));
+        }
+        let args = json!({"command":"echo counted >> count"});
+        Some(reply(Format::Responses, Some(("count", "shell", args))))
+    });
+    let ran = here.scenario(&gateway, &["start", "weekly"]).output();
+    let run: Value = serde_json::from_slice(&ran.unwrap().stdout).unwrap();
+    let waiting = &run["standing"]["waiting"];
+    assert_eq!(waiting["step"], "count", "{run}");
+    assert!(waiting["why"].to_string().contains("nobody knows"), "{run}");
+}

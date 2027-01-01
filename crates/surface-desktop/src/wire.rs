@@ -22,7 +22,7 @@ pub const VERSION: u64 = 1;
 pub const PATIENCE: Duration = Duration::from_secs(30);
 
 /// Longest wait for the end of input that was told to stop.
-const STOPPING: Duration = Duration::from_secs(5);
+pub const STOPPING: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -116,10 +116,17 @@ struct State {
     closed: bool,
     pending: HashMap<u64, oneshot::Sender<Answer>>,
     /// Acts that nobody waits for and that the app has not ended yet.
-    left: watch::Sender<HashSet<u64>>,
+    left: watch::Sender<Left>,
     /// The last news of the person. It goes along with every input, so that the
     /// app can tell whether this side has heard it.
     person: u64,
+}
+
+#[derive(Default)]
+struct Left {
+    acts: HashSet<u64>,
+    /// The app answers nothing more.
+    closed: bool,
 }
 
 type Shared = Arc<Mutex<State>>;
@@ -165,7 +172,7 @@ impl Drop for Waiting {
             if !state.pending.contains_key(&self.id) {
                 return;
             }
-            state.left.send_modify(|left| _ = left.insert(self.id));
+            state.left.send_modify(|left| _ = left.acts.insert(self.id));
         }
         self.stop();
     }
@@ -268,11 +275,16 @@ impl Link {
     }
 
     /// Wait until the app has ended all input that nobody waits for any longer.
-    /// `false` if it does not say so in time.
+    /// `false` if it does not say so in time, or went away without saying it.
     pub async fn still(&self) -> bool {
         let mut left = lock(&self.state).left.subscribe();
-        let none = left.wait_for(HashSet::is_empty);
-        timeout(STOPPING, none).await.is_ok()
+        let over = left.wait_for(|left| left.closed || left.acts.is_empty());
+        let over = timeout(STOPPING, over).await;
+        over.is_ok_and(|left| left.is_ok_and(|left| left.acts.is_empty()))
+    }
+
+    pub fn closed(&self) -> bool {
+        lock(&self.state).closed
     }
 
     /// The first question. Everything else depends on its answer.
@@ -320,7 +332,7 @@ async fn listen(from: impl AsyncRead + Unpin, state: Shared, hands: Hands) {
             Err(_) => continue,
         };
         let mut state = lock(&state);
-        state.left.send_if_modified(|left| left.remove(&id));
+        state.left.send_if_modified(|left| left.acts.remove(&id));
         if let Some(pending) = state.pending.remove(&id) {
             // Nobody waits any longer when the caller has given up.
             pending.send(answer).ok();
@@ -329,7 +341,8 @@ async fn listen(from: impl AsyncRead + Unpin, state: Shared, hands: Hands) {
     let mut state = lock(&state);
     state.closed = true;
     state.pending.clear();
-    state.left.send_modify(HashSet::clear);
+    // What it was doing may go on, so the acts that are left stay.
+    state.left.send_modify(|left| left.closed = true);
 }
 
 #[cfg(test)]
@@ -352,5 +365,24 @@ mod tests {
         let act = next().await;
         let stop = next().await;
         assert_eq!((&stop["ask"], &stop["of"]), (&json!("stop"), &act["id"]));
+    }
+
+    #[tokio::test]
+    async fn input_is_over_when_the_app_says_so_and_not_when_it_goes_away() {
+        for answers in [true, false] {
+            let (ours, app) = tokio::io::duplex(1 << 12);
+            let (from, to) = tokio::io::split(ours);
+            let link = Link::new(from, to, Hands::default());
+            let limit = Duration::from_millis(30);
+            let late = link.act::<Value>("act", json!({}), limit, || false).await;
+            assert!(matches!(late, Err(Fail::Late)));
+            let (_from, mut to) = tokio::io::split(app);
+            if answers {
+                to.write_all(b"{\"id\":1,\"ok\":null}\n").await.unwrap();
+            } else {
+                drop((_from, to));
+            }
+            assert_eq!(link.still().await, answers);
+        }
     }
 }

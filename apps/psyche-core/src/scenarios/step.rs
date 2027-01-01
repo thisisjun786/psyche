@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One step of a scenario, done by this program itself in a conversation of its own. A step that
 //! only reads or thinks runs in plan mode, which changes nothing.
+use crate::hands::classify;
 use psys_method::studio::{Look, Looked, Probe};
 use psys_outlets::BoxFuture;
+use psys_types::Kind;
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     os::unix::process::ExitStatusExt as _,
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
@@ -218,6 +220,8 @@ impl Steps {
             unreachable!("all three are pipes")
         };
         let (mut answer, mut cause) = (String::new(), String::new());
+        // Calls that may have changed something, whatever the program says at its end.
+        let mut acted = BTreeSet::new();
         let asking = async {
             // One that ended early says why by itself.
             let _ = stdin.write_all(words(ask).as_bytes()).await;
@@ -230,6 +234,14 @@ impl Steps {
                     continue;
                 };
                 match event["type"].as_str() {
+                    Some("tool_started" | "tool_ended") => {
+                        let text = |name: &str| event[name].as_str().unwrap_or_default();
+                        if event["outcome"] == "blocked" {
+                            acted.remove(text("call"));
+                        } else if classify(text("tool")) != Kind::Read {
+                            acted.insert(text("call").to_owned());
+                        }
+                    }
                     Some("done") => answer = event["answer"].as_str().unwrap_or_default().into(),
                     Some("usage") => {
                         let parts = ["plain", "read", "written", "output"];
@@ -258,8 +270,10 @@ impl Steps {
             Some(0) => Ended::Done(answer),
             // It was kept from changing something, and a try has to be.
             Some(6) if !ask.acts && !answer.is_empty() => Ended::Done(answer),
-            Some(6) => Ended::Failed(format!("the step was not allowed to act. {cause}")),
             Some(7) | None => Ended::Unknown(cause.into()),
+            // A new try would do it again.
+            Some(_) if ask.acts && !acted.is_empty() => Ended::Unknown(cause.into()),
+            Some(6) => Ended::Failed(format!("the step was not allowed to act. {cause}")),
             Some(_) => Ended::Failed(cause.into()),
         })
     }

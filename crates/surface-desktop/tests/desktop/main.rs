@@ -287,3 +287,18 @@ async fn an_app_of_another_version_is_refused() {
     let refused = Desktop::over(from, to).await.err();
     assert!(matches!(refused, Some(Error::Unsupported(_))));
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn input_of_an_app_that_has_ended_is_over() {
+    let script = r#"read l; echo '{"id":1,"ok":{"version":1}}'; read l; read l"#;
+    let mut app = tokio::process::Command::new("sh");
+    app.args(["-c", script]);
+    let desktop = psys_surface_desktop::Desktop::launch(app).await.unwrap();
+    let lease = desktop.hands().take("Mara").unwrap();
+    let screen = desktop.window(WindowId(1));
+    let short = Duration::from_millis(30);
+    let given_up = tokio::time::timeout(short, screen.focus(&lease)).await;
+    assert!(given_up.is_err());
+    assert!(desktop.still().await);
+}

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::{
     screen::Screen,
-    wire::{Fail, Link, PATIENCE},
+    wire::{Fail, Link, PATIENCE, STOPPING},
 };
 use psys_outlets::BoxFuture;
 use psys_surface::{Credential, CredentialSource, Error, Hands};
@@ -11,6 +11,8 @@ use std::{process::Stdio, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     process::{Child, Command},
+    sync::Mutex,
+    time::timeout,
 };
 
 /// The person may have to unlock the vault first.
@@ -52,7 +54,7 @@ pub struct Desktop {
     link: Arc<Link>,
     hands: Hands,
     /// Ends with this value.
-    _app: Option<Child>,
+    app: Option<Mutex<Child>>,
 }
 
 impl Desktop {
@@ -77,7 +79,7 @@ impl Desktop {
             return Err(Error::Closed);
         };
         let mut desktop = Self::over(from, to).await?;
-        desktop._app = Some(app);
+        desktop.app = Some(Mutex::new(app));
         Ok(desktop)
     }
 
@@ -95,7 +97,7 @@ impl Desktop {
         Ok(Self {
             link: Arc::new(link),
             hands,
-            _app: None,
+            app: None,
         })
     }
 
@@ -123,9 +125,17 @@ impl Desktop {
     }
 
     /// Wait until input whose call was dropped has ended in the app. `false` if
-    /// the app does not say so in time, and some may still go out.
+    /// the app does not say so in time, and some may still go out. An app that
+    /// went away without a word counts only if its program is known to be gone.
     pub async fn still(&self) -> bool {
-        self.link.still().await
+        if self.link.still().await {
+            return true;
+        }
+        let Some(app) = self.app.as_ref().filter(|_| self.link.closed()) else {
+            return false;
+        };
+        let gone = async { app.lock().await.wait().await.is_ok() };
+        timeout(STOPPING, gone).await.unwrap_or(false)
     }
 
     async fn read<T: serde::de::DeserializeOwned>(&self, ask: &str) -> Result<T, Error> {

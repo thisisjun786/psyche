@@ -7,7 +7,7 @@ mod take;
 
 pub use deadpool_postgres::Pool;
 use psys_ingest::{
-    Account, Ask, BoxFuture, Error, MAX_ID, MessageId, Originals, Page, Query, Read, Room,
+    Account, Arrival, Ask, BoxFuture, Error, MAX_ID, MessageId, Originals, Page, Query, Read, Room,
     RoomNames, Span, Taken, Version,
 };
 use psys_storage::{large_files::LargeFiles, schema};
@@ -250,6 +250,20 @@ impl Originals for PgIngest {
         })
     }
 
+    fn accounts(&self) -> BoxFuture<'_, Result<Vec<Account>, Error>> {
+        Box::pin(async {
+            let sql = "SELECT connector,account FROM psyche_ingest.accounts WHERE holder=$1
+                       ORDER BY connector,account";
+            let db = self.db().await?;
+            let rows = db.query(sql, &[&self.holder]).await.map_err(failed)?;
+            let accounts = rows.iter().map(|row| Account {
+                connector: row.get(0),
+                id: row.get(1),
+            });
+            Ok(accounts.collect())
+        })
+    }
+
     fn rooms<'a>(&'a self, account: &'a Account) -> BoxFuture<'a, Result<RoomNames, Error>> {
         Box::pin(self.list_rooms(account))
     }
@@ -264,6 +278,10 @@ impl Originals for PgIngest {
 
     fn history(&self, message: MessageId) -> BoxFuture<'_, Result<Vec<Version>, Error>> {
         Box::pin(self.versions(message))
+    }
+
+    fn arrived(&self, after: u64, limit: u32) -> BoxFuture<'_, Result<Vec<Arrival>, Error>> {
+        Box::pin(self.news(after, limit))
     }
 
     fn delete<'a>(&'a self, messages: &'a [MessageId]) -> BoxFuture<'a, Result<u64, Error>> {

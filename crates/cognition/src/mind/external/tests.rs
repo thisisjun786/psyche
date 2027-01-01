@@ -12,6 +12,7 @@ use psys_outlets::{
 };
 use std::path::PathBuf;
 
+mod arrivals;
 mod documents;
 
 #[allow(dead_code)]

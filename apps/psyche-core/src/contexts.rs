@@ -49,12 +49,15 @@ fn check(
     servers: &BTreeMap<String, ToolServer>,
 ) -> Result<(), Failure> {
     let tools = hands::tools(psys_tools::Access::Full);
+    // The browser kit of the general pack describes the tool of another host. The names of its
+    // actions differ from `psys_kit::browser`, so it stays refused.
     let known = |name: &str| {
         memory::TOOLS.contains(&name)
             || [
                 psys_kit::status::STATUS,
                 psys_kit::persona::PERSONA,
                 psys_kit::forge::TOOL,
+                psys_kit::originals::TOOL,
             ]
             .contains(&name)
             || tools.iter().any(|t| t.name == name)

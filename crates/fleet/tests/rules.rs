@@ -527,6 +527,38 @@ async fn a_check_of_an_earlier_machine_leaves_the_present_holder_alone() {
 }
 
 #[tokio::test]
+async fn a_check_speaks_only_of_the_machine_that_asked_for_it() {
+    let bench = Bench::new();
+    let (a, b) = (bench.machine(&[]).await, bench.machine(&[]).await);
+    bench.hub.assign(job("build")).await.unwrap();
+    let old = bench.take(&a).await;
+    bench.lapse();
+    let new = bench.take(&b).await;
+    let held = Held {
+        job: "build".into(),
+        epoch: new,
+        ending: true,
+        unconfirmed: Some("no number".into()),
+    };
+    let poll = Poll {
+        version: None,
+        held: vec![held],
+        room: 0,
+        wait: 0,
+    };
+    let (by, first) = (b.0.clone(), true);
+    let ask = Command::Poll { by, poll, first };
+    bench.hub.command(ask).await.unwrap();
+    let job = bench.hub.decide("build", Decision::Ended).await.unwrap();
+    // Nobody looked at the first machine, which may still be at work.
+    assert!(!job.runs[&old].ended && job.runs[&new].ended);
+    bench.hub.stop("build").await.unwrap();
+    assert_eq!(bench.shown("build").await, Shown::Stopping);
+    bench.report(&a, "build", old, 1, ended()).await.unwrap();
+    assert_eq!(bench.shown("build").await, Shown::Stopped);
+}
+
+#[tokio::test]
 async fn work_goes_only_to_designated_open_machines_with_the_right_labels() {
     let bench = Bench::new();
     let plain = bench.machine(&[]).await;

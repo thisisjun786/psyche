@@ -436,8 +436,9 @@ pub enum Decision {
     /// It did happen, with this result.
     Done { result: Value },
     /// Every machine that held it was checked, and nothing of it runs there.
-    /// A worker that could not tell this by itself hears of it and goes on. A
-    /// run that is still at work elsewhere stays as it is.
+    /// A worker that could not tell this by itself hears of it and goes on.
+    /// While the job is held, or needs nothing else, this speaks only of the
+    /// runs that are unconfirmed.
     Ended,
     /// Give up. This does not claim that anything has ended. A job that has its
     /// result keeps it, and only its open stop is given up.

@@ -641,10 +641,13 @@ impl Desk<'_> {
         // Stale runs can keep a stop open after the job went back to the queue.
         let allowed = allowed
             || (*decision == Decision::Ended
-                && ((job.phase == Phase::Queued || job.phase.settled()) && job.stopping()
-                    // Its worker asks for exactly this answer.
-                    || job.loose().any(|(_, run)| run.unconfirmed.is_some())));
-        if !allowed {
+                && (job.phase == Phase::Queued || job.phase.settled())
+                && job.stopping());
+        // Otherwise it answers only the workers that asked for a person.
+        let asked = !allowed
+            && *decision == Decision::Ended
+            && job.loose().any(|(_, run)| run.unconfirmed.is_some());
+        if !allowed && !asked {
             return Err(Refusal::State.into());
         }
         let epoch = job.epoch;
@@ -663,12 +666,11 @@ impl Desk<'_> {
                 job.result = Some(result.clone());
             }
             Decision::Ended => {
-                // A holder that is well speaks for itself.
-                let well = job.phase == Phase::Running && !job.unconfirmed();
-                let checked = job.runs.iter_mut();
-                let checked = checked.filter(|(n, _)| !(well && **n == epoch));
-                checked.for_each(|(_, run)| run.ended = true);
-                if job.phase == Phase::Running && !well {
+                let lost = job.phase == Phase::Running && job.unconfirmed();
+                for run in job.runs.values_mut() {
+                    run.ended |= !asked || run.unconfirmed.is_some();
+                }
+                if lost {
                     job.phase = Phase::Unknown;
                 }
                 self.stopped(&mut job).await?;

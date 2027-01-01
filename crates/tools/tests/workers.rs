@@ -1208,8 +1208,29 @@ fn only_a_search_gets_the_key_of_stencil_and_no_result_repeats_it() {
         worker.interrupt("done").unwrap();
         assert_eq!(known.contains("pass-1234"), given, "{name}");
         assert_eq!(known.contains("STENCIL_"), given, "{name}");
-        assert_eq!(known.contains(excerpt::LONG), name != "read", "{name}");
+        assert!(known.contains(excerpt::LONG), "{name}");
     }
+}
+
+#[test]
+fn a_read_goes_further_only_for_a_scorer_and_a_stated_subject() {
+    let session = Session::new();
+    let text: String = (1..=5000).map(|n| format!("line {n}\n")).collect();
+    fs::write(session.0.join("log"), &text).unwrap();
+    let read = |args, long: bool| {
+        let setting = [(excerpt::LONG, "1")];
+        let (text, failed) = look_up_with(&session, "read", args, &setting[..usize::from(long)]);
+        assert!(!failed, "{text}");
+        text
+    };
+    let usual = read(json!({"path":"log"}), false);
+    assert!(usual.ends_with("line 2000\n[next offset: 2001]"));
+    let about = json!({"path":"log","about":"line 4000"});
+    // Without a scorer, or without a subject, no byte differs.
+    assert_eq!(read(about.clone(), false), usual);
+    assert_eq!(read(json!({"path":"log"}), true), usual);
+    assert_eq!(read(json!({"path":"log","about":" "}), true), usual);
+    assert_eq!(read(about, true), text);
 }
 
 /// Run a shell command that may be silent for at most this long.

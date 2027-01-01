@@ -941,13 +941,14 @@ A key that cannot be used costs one line of warning. The session goes on.
 | Setting | Default | What the pass does, and what happens without it |
 | --- | --- | --- |
 | `PSYCHE_STENCIL_JUDGMENT` | on | Answers typed judgments and orders the 32 best memories. The usual model judges, and the local reranker orders. |
-| `PSYCHE_STENCIL_SPOTLIGHT` | on | Picks the lines of a long page that `web_fetch` asked `about`, and the parts of long tool output, earlier turns and paths described [below](#shorter-tool-output). The ordinary text comes back. |
+| `PSYCHE_STENCIL_SPOTLIGHT` | on | Picks the lines of a long page or file that `web_fetch` or `read` asked `about`, and the parts of long tool output, earlier turns and paths described [below](#shorter-tool-output). The ordinary text comes back. |
 | `PSYCHE_STENCIL_SEARCH` | on | Searches first for `web_search`. DuckDuckGo searches. |
 | `PSYCHE_STENCIL_WAIT_MS` | 1200 | How long recall may wait for the pass, 1 to 60000 milliseconds |
 
 Set one of the first three to `0` to turn off that part alone. Judgments
 send the questions and the passages they are about, such as memories, to Stencil
-Cloud. Spotlight sends the text of the page and `about`. For the session it sends
+Cloud. Spotlight sends the text of the page and `about`. If the model gives `read` an
+`about`, it also sends up to 256 KiB of that local file. A `read` without it sends nothing. For the session it sends
 long output of `shell`, `grep` and MCP tools, long lists of `find`, and earlier turns
 when a summary replaces them, each with your last message, the last answer and the
 last calls. Once something was withdrawn in a session, tool output stays on this
@@ -972,7 +973,10 @@ never changes, so the provider's cache still fits.
   are most of the text. A list of 50 or more paths from `find` starts with the likely ones.
 - A log that reports a failure loses only the tests that passed and the packages
   that were built. Spotlight never sees it.
-- Failed results, `read`, a command that prints a file, and the calls of a
+- A `read` that says what it is `about` covers up to 256 KiB and shows the lines
+  that matter for that. It is for long documents and logs, never for a file to edit.
+  See [the details](../../crates/tools/README.md#reading-a-long-document-or-log).
+- Failed results, any other `read`, a command that prints a file, and the calls of a
   `run_code` program stay as they are. A diff or a pull request stays whole up to
   about 12,000 tokens.
 - When a summary replaces earlier turns, Spotlight picks up to 8,000
@@ -981,7 +985,8 @@ never changes, so the provider's cache still fits.
   no more quotations and sends it no more output.
 
 A result waits at most five seconds for the pass. Without an answer it shows what it
-would have shown before. If it is too long for one request, both ends show.
+would have shown before. If it is too long for one request, both ends show. A `read` shows its
+ordinary page instead.
 
 ### Engine status
 

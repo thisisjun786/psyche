@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 pub const WORKER_HELLO: &[u8] =
     concat!("psyche-worker/2 ", env!("CARGO_PKG_VERSION"), "\n").as_bytes();
 
-const DEFAULT_LIMIT: usize = 2_000;
+/// Lines of a `read` without a limit.
+pub const DEFAULT_LIMIT: usize = 2_000;
 const MAX_LIMIT: usize = 10_000;
 const DEFAULT_TIMEOUT: u64 = 120;
 const MAX_TIMEOUT: u64 = 30 * 60;
@@ -127,13 +128,17 @@ pub fn catalog_for(access: Access) -> Vec<Value> {
         ),
         tool(
             "read",
-            "Read UTF-8 text starting at line offset (one-based) for up to limit lines.",
+            "Read UTF-8 text starting at line offset (one-based) for up to limit lines. To find something in a long document or log, say in about what you need, and only the matching lines may come back. Never use about on a file you will edit, because lines can be missing.",
             json!({
                 "path": path,
                 "offset": {"type": "integer", "minimum": 1, "default": 1},
                 "limit": {
                     "type": "integer", "minimum": 1,
                     "maximum": MAX_LIMIT, "default": DEFAULT_LIMIT
+                },
+                "about": {
+                    "type": "string", "minLength": 1, "maxLength": MAX_QUERY,
+                    "description": "What to find in a long document or log, as a question or topic. The text of the file may leave this computer with it, so leave it out for secrets or private files. Without a limit it covers up to 256 KiB. Leave it out to read every line."
                 }
             }),
             &["path"],
@@ -204,13 +209,11 @@ fn first_line() -> usize {
     1
 }
 
-fn default_limit() -> usize {
-    DEFAULT_LIMIT
-}
-
 /// An explicit null is not an omitted limit.
-fn seconds<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<u64>, D::Error> {
-    u64::deserialize(value).map(Some)
+fn given<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    value: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(value).map(Some)
 }
 
 /// How long a shell call may take. Background work has no limit of its own.
@@ -225,8 +228,10 @@ pub enum Action {
         path: String,
         #[serde(default = "first_line")]
         offset: usize,
-        #[serde(default = "default_limit")]
-        limit: usize,
+        #[serde(default, deserialize_with = "given")]
+        limit: Option<usize>,
+        #[serde(default)]
+        about: Option<String>,
     },
     Write {
         path: String,
@@ -252,7 +257,7 @@ pub enum Action {
     },
     Shell {
         command: String,
-        #[serde(default, deserialize_with = "seconds")]
+        #[serde(default, deserialize_with = "given")]
         timeout: Option<u64>,
         #[serde(default)]
         background: bool,
@@ -310,6 +315,13 @@ impl<'de> Deserialize<'de> for Edit {
     }
 }
 
+fn short(about: Option<&str>) -> Result<(), String> {
+    if about.is_some_and(|about| about.chars().count() > MAX_QUERY) {
+        return Err(format!("about must have at most {MAX_QUERY} characters"));
+    }
+    Ok(())
+}
+
 pub fn parse(name: &str, args: &str) -> Result<Action, String> {
     if !is_read(name) && !matches!(name, "edit" | "shell" | "write") {
         return Err("not available now".into());
@@ -332,13 +344,20 @@ pub fn parse(name: &str, args: &str) -> Result<Action, String> {
         {
             return Err("path must be nonempty".into());
         }
-        Action::Read { offset, limit, .. } => {
-            if *offset == 0 || offset.checked_add(*limit).is_none() {
+        Action::Read {
+            offset,
+            limit,
+            about,
+            ..
+        } => {
+            let limit = limit.unwrap_or(DEFAULT_LIMIT);
+            if *offset == 0 || offset.checked_add(limit).is_none() {
                 return Err("use a positive offset with room for the next page".into());
             }
-            if !(1..=MAX_LIMIT).contains(limit) {
+            if !(1..=MAX_LIMIT).contains(&limit) {
                 return Err(format!("limit must be between 1 and {MAX_LIMIT} lines"));
             }
+            short(about.as_deref())?;
         }
         Action::Edit { edits, .. } => {
             if edits.is_empty() {
@@ -368,12 +387,7 @@ pub fn parse(name: &str, args: &str) -> Result<Action, String> {
             if *offset == 0 {
                 return Err("offset must be positive".into());
             }
-            if about
-                .as_ref()
-                .is_some_and(|about| about.chars().count() > MAX_QUERY)
-            {
-                return Err(format!("about must have at most {MAX_QUERY} characters"));
-            }
+            short(about.as_deref())?;
         }
         Action::WebSearch { query } => {
             if query.trim().is_empty() || query.chars().count() > MAX_QUERY {
@@ -496,10 +510,14 @@ mod tests {
             parse("read", r#"{"path":"f"}"#).unwrap(),
             Action::Read {
                 offset: 1,
-                limit: DEFAULT_LIMIT,
+                limit: None,
+                about: None,
                 ..
             }
         ));
+        let about = |text: &str| parse("read", &json!({"path":"f","about":text}).to_string());
+        assert!(about("").is_ok() && about(&"한".repeat(MAX_QUERY)).is_ok());
+        assert!(about(&"a".repeat(MAX_QUERY + 1)).is_err());
         assert!(matches!(
             parse("shell", r#"{"command":"pwd"}"#).unwrap(),
             Action::Shell {
@@ -532,6 +550,7 @@ mod tests {
             ("ls", r#"{"path":null}"#),
             ("ls", r#"{"path":"a","p\u0061th":"b"}"#),
             ("read", r#"{"path":"f","limit":"2"}"#),
+            ("read", r#"{"path":"f","limit":null}"#),
             ("read", r#"{"path":"f","offset":1.5}"#),
             ("write", r#"{"path":"f"}"#),
             ("write", r#"{"path":"f","content":true}"#),

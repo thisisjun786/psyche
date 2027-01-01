@@ -34,7 +34,13 @@ fn execute(action: Action, reach: Reach) -> Result<(String, bool), String> {
             path,
             offset,
             limit,
-        } => files::read_output(&path, offset, limit, reach)?,
+            about,
+        } => {
+            // Without a scorer the host gets the ordinary page.
+            let long = about.is_some_and(|about| !about.trim().is_empty())
+                && std::env::var_os(excerpt::LONG).is_some();
+            files::read_output(&path, offset, limit, long, reach)?
+        }
         Action::Write { path, content } => files::write_file(&path, &content, reach)?,
         Action::Edit { path, edits } => {
             let replacements = edits

@@ -1429,8 +1429,11 @@ impl Backend for App {
             key.owner.clone(),
             witness,
         );
-        let judges: Arc<dyn psys_behavior::host::Judges> =
-            Arc::new(crate::pieria::host::Bench(judge.clone()));
+        let bench = crate::pieria::host::Bench {
+            judge,
+            last: Default::default(),
+        };
+        let judges: Arc<dyn psys_behavior::host::Judges> = Arc::new(bench.clone());
         let cast = crate::pieria::people::Cast::new(
             product,
             pieria,
@@ -1805,7 +1808,7 @@ impl Backend for App {
                     seat: seat.clone(),
                     host: Arc::new(crate::pieria::host::Desk(exclusions.clone())),
                     talk: talk.clone(),
-                    judges: Arc::new(crate::pieria::host::Bench(judge.clone())),
+                    judges: Arc::new(bench.clone()),
                     agent: product.behaves(),
                     room,
                 };
@@ -2198,7 +2201,7 @@ impl Backend for App {
                 owner,
                 model: tiers.profile(CallKind::World).model,
             }),
-            pieria,
+            pieria: pieria.then_some(bench),
         };
         let mut background = psys_kit::background::Background::new(
             options.wait_engines,

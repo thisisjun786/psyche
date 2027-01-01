@@ -840,6 +840,9 @@ pub struct MoiraiView {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PieriaView {
+    /// The model that judges, or the background model where no judge is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// Rules that apply to the current case.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<u64>,

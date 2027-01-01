@@ -268,6 +268,8 @@ async fn a_paid_failure_stays_on_the_bill_and_an_outage_never_reaches_the_sessio
     let server = MockGateway::answering(move |_| Reply::Status(200, body.to_string()));
     let usual = Usual::with(false, Err(ProviderError::GatewayOutage));
     let judge = judge(&server, &usual);
+    // A screen names the model that is asked first, not the chain.
+    assert_eq!(judge.model(), JEV);
     let response = judge.send(&[noul(1)], &Cancel::default()).await;
     assert_eq!(response.answers, Err(ProviderError::Transient));
     let bill = response.usage.unwrap();

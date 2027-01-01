@@ -2128,7 +2128,9 @@ mod tests {
             json!({"type":"debug","id":look.id(),
                 "moirai":{"state":"running","model":"plum-mini","done":3,"pending":1,
                     "latest":{"model":"plum-mini","step":"form","ended_ms":5,"input":12345,"output":340}},
-                "pieria":{"rules":2,"proposed":1,"correction":"Use commas","initiative":"open"}}),
+                "pieria":{"rules":2,"proposed":1,"correction":"Use commas","initiative":"open",
+                    "model":"fig-judge",
+                    "latest":{"model":"fig-judge","step":"judgment","ended_ms":6,"input":2100,"output":17}}}),
         );
         assert!(screen.session.upkeep(true).is_none());
         let wide = shown(&mut screen, 160, 40);
@@ -2141,6 +2143,8 @@ mod tests {
             "corrections  1 to approve",
             "check-ins    open",
             "last  Use commas",
+            "fig-judge",
+            "judgment, 2.1k in, 17 out",
         ] {
             assert!(wide.contains(text), "{text}: {wide}");
         }

@@ -114,15 +114,14 @@ def test_forbidden_seat_pg_edges(workspace: Path, owner: str, peer: str) -> None
     assert any(f"{package(owner)} -> {package(peer)} as other" in error for error in errors)
 
 
-@pytest.mark.parametrize("name", ["recall-pg", "embed"])
-def test_mind_backends_can_use_outlets_and_cognition_only(workspace: Path, name: str) -> None:
+def test_the_recall_store_can_use_outlets_and_cognition_only(workspace: Path) -> None:
     crate(workspace / "crates/runtime", "psys-runtime")
     crate(workspace / "crates/cognition", "psys-cognition")
-    crate(workspace / f"crates/{name}", package(name),
+    crate(workspace / "crates/recall-pg", "psys-recall-pg",
           'psys-outlets = { path = "../outlets" }\npsys-cognition = { path = "../cognition" }')
     assert check_icarus_layers.check_repo(workspace) == []
-    add(workspace, name, 'other = { package = "psys-runtime", path = "../runtime" }')
-    assert any(f"{package(name)} -> psys-runtime as other" in error
+    add(workspace, "recall-pg", 'other = { package = "psys-runtime", path = "../runtime" }')
+    assert any("psys-recall-pg -> psys-runtime as other" in error
                for error in check_icarus_layers.check_repo(workspace))
 
 
@@ -239,7 +238,7 @@ def test_an_unlisted_crate_fails_even_without_dependencies(workspace: Path) -> N
     assert "psys-newcomer: list this crate in ALLOWED" in errors[0]
 
 
-SEPARATE = ["behavior", "cognition", "world", "model", "storage", "method", "runtime"]
+SEPARATE = ["behavior", "cognition", "world", "model", "embed", "storage", "method", "runtime"]
 
 
 @pytest.mark.parametrize("owner,peer", [(a, b) for a in SEPARATE for b in SEPARATE if a != b])

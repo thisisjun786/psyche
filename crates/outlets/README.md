@@ -206,7 +206,8 @@ calls in the same session. `At` remains an instant for ordering and deadlines.
 * [Embed](src/embed.rs) turns stored text or queries into vectors with a
   host-selected model. `Embedding::similarity` refuses vectors of another
   model or size.
-* [Rerank](src/rerank.rs) scores documents against one question. It is
+* [Rerank](src/rerank.rs) scores documents against one question. `reads` tells
+  whether the model knows their language, and a wrapper has to pass it on. It is
   separate from [typed judgments](src/judgment.rs), which return probabilities.
 * [Relevance](src/relevance.rs) scores the lines of one text for a reader's
   task. `None` means that nothing was learned, so keep every line.

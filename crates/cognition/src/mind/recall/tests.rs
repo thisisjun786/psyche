@@ -2,7 +2,7 @@
 use super::*;
 use crate::mind::{
     claim::{Claim, Kind, Quote, Relation, Replaces, Span, Standing, Verdict, Why},
-    ports::{Batch, Mark, PortError, Said},
+    ports::{Batch, Mark, PortError, RankJudge, Rerank, Said},
 };
 use psys_outlets::outlets::Seen;
 use serde_json::Value;
@@ -321,20 +321,33 @@ fn judge_reorders_text_and_invalid_scores_leave_fusion_intact() {
 fn a_judge_that_cannot_read_a_memory_leaves_the_fused_order() {
     /// Would turn every order around.
     struct English;
-    impl Judge for English {
-        fn score<'a>(
+    impl Rerank for English {
+        fn name(&self) -> &str {
+            "english"
+        }
+        fn cap(&self) -> usize {
+            32
+        }
+        fn reads(&self, query: &str, documents: &[String]) -> bool {
+            query.is_ascii() && documents.iter().all(|text| text.is_ascii())
+        }
+        fn rerank<'a>(
             &'a self,
             _: &'a str,
-            texts: &'a [String],
+            documents: &'a [String],
+            _: Option<usize>,
             _: &'a Cancel,
-        ) -> BoxFuture<'a, Result<Vec<f32>, PortError>> {
-            assert!(texts.iter().all(|text| text.is_ascii()));
-            Box::pin(async { Ok((0_u8..).map(f32::from).take(texts.len()).collect()) })
-        }
-        fn reads(&self, question: &str, passages: &[Passage]) -> bool {
-            question.is_ascii() && passages.iter().all(|passage| passage.text.is_ascii())
+        ) -> BoxFuture<'a, Result<Vec<psys_outlets::Ranked>, PortError>> {
+            assert!(documents.len() <= 32);
+            assert!(documents.iter().all(|text| text.is_ascii()));
+            let places = (0..documents.len()).zip((0_u8..).map(f32::from));
+            let places = places.map(|(index, score)| psys_outlets::Ranked { index, score });
+            let mut ranking: Vec<_> = places.collect();
+            ranking.reverse();
+            Box::pin(async { Ok(ranking) })
         }
     }
+    let english = RankJudge(Arc::new(English));
     let o = owner("a");
     for (lines, question, skipped) in [
         (["빨간 장미를 심었다", "빨간 장미"], "빨간 장미", true),
@@ -345,13 +358,28 @@ fn a_judge_that_cannot_read_a_memory_leaves_the_fused_order() {
         let view = load(lines, vec![]);
         let mut q = Query::new(&o, question, Moment(0));
         let plain = run(recall(&view, &q)).unwrap();
-        q.judge = Some(&English);
+        q.judge = Some(&english);
         let judged = run(recall(&view, &q)).unwrap();
         let skip = judged.ranking.judge == Some(Status::Skipped);
         assert_eq!(skip, skipped, "{question}");
         assert_eq!(judged.ranking.hits == plain.ranking.hits, skipped);
         assert!(!skipped || judged.note == plain.note);
     }
+    // Only the best matches are compared. The model refuses more than its cap.
+    let view = load((1..=40).map(|n| line(n, "red rose")).collect(), vec![]);
+    let mut q = Query::new(&o, "red rose", Moment(0));
+    q.judge = Some(&english);
+    let ranking = run(recall(&view, &q)).unwrap().ranking;
+    assert_eq!(ranking.judge, Some(Status::Complete));
+    assert!(ranking.hits.len() > 32);
+    assert_eq!(
+        ranking
+            .hits
+            .iter()
+            .filter(|hit| hit.judged.is_some())
+            .count(),
+        32
+    );
 }
 
 #[test]

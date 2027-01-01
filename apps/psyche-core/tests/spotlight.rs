@@ -92,7 +92,7 @@ impl Scene {
     }
 
     fn items(&self) -> Vec<Item> {
-        let sessions = psys_record::Sessions::at(self.root.path().join("home/sessions"));
+        let sessions = psys_session_journal::Sessions::at(self.root.path().join("home/sessions"));
         let owner = Owner::new("psyche", "local", "core").unwrap();
         let name = "work".into();
         sessions.entries(&SessionKey { owner, name }).unwrap().items

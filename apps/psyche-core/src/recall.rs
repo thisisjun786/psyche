@@ -10,7 +10,7 @@ use psys_cognition::mind::{
 };
 use psys_outlets::{commit::Commit, embed::Space, past::Past, run::WorkerError};
 use psys_recall_pg::PgView;
-use psys_record::Sessions;
+use psys_session_journal::Sessions;
 use psys_storage::schema::SHADOW_DIMS;
 use psys_types::{Owner, Unsure};
 use std::{fs::File, sync::Arc, time::Duration};

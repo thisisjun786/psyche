@@ -1,4 +1,7 @@
-# psys-record
+# psys-session-journal
+
+This package was `psys-record` in `0.0.1-alpha.1`. That version stays on
+crates.io, and later ones come under the new name. The journal files are unchanged.
 
 Give each session a dedicated file. `FileStore::open` opens the handle and
 `Session::open` takes an exclusive, nonblocking OS lock through `Store::open`.
@@ -289,7 +292,7 @@ The host passes each `Begun` by value to the tool runner.
 
 ```no_run
 use psys_permission::{Decision, Gate};
-use psys_record::{Begun, FileStore, Session};
+use psys_session_journal::{Begun, FileStore, Session};
 use psys_types::{Call, RunId, SessionKey};
 fn run(action: Begun) { let _ = action.call(); }
 async fn dispatch(key: SessionKey, id: RunId, gate: &Gate, store: FileStore, call: Call) {
@@ -304,26 +307,26 @@ async fn dispatch(key: SessionKey, id: RunId, gate: &Gate, store: FileStore, cal
 Neither a raw call nor a permission can enter the runner directly.
 
 ```compile_fail,E0308
-fn run(_: psys_record::Begun) {}
+fn run(_: psys_session_journal::Begun) {}
 fn bypass(call: psys_types::Call) { run(call); }
 ```
 
 ```compile_fail,E0308
-fn run(_: psys_record::Begun) {}
+fn run(_: psys_session_journal::Begun) {}
 fn bypass(token: psys_permission::Allowed) { run(token); }
 ```
 
 Only the journal issues `Begun`.
 
 ```compile_fail,E0451
-use psys_record::Begun;
+use psys_session_journal::Begun;
 fn forge(allowed: psys_permission::Allowed) -> Begun { Begun { allowed } }
 ```
 
 A permission can be spent once, and the journal supplies the record.
 
 ```compile_fail,E0382
-use psys_record::{Session, Store};
+use psys_session_journal::{Session, Store};
 async fn reuse(s: &mut Session<impl Store>, token: psys_permission::Allowed) {
     let _ = s.begin(vec![token]).await;
     let _ = s.begin(vec![token]).await;
@@ -331,7 +334,7 @@ async fn reuse(s: &mut Session<impl Store>, token: psys_permission::Allowed) {
 ```
 
 ```compile_fail,E0061
-use psys_record::{Session, Store};
+use psys_session_journal::{Session, Store};
 async fn substitute(s: &mut Session<impl Store>, token: psys_permission::Allowed) {
     let _ = s.begin(vec![token], "read a file").await;
 }
@@ -340,7 +343,7 @@ async fn substitute(s: &mut Session<impl Store>, token: psys_permission::Allowed
 Every session requires an identity.
 
 ```compile_fail,E0308
-use psys_record::{Session, Store};
+use psys_session_journal::{Session, Store};
 async fn anonymous(gate: &psys_permission::Gate, store: impl Store) {
     let _ = Session::open(None, psys_types::RunId(1), gate, store).await;
 }

@@ -7,7 +7,7 @@ use psys_cognition::{
 };
 use psys_kit::actions::Actions;
 use psys_outlets::{BoxFuture, commit::Commit, past::Line, seat::SourceSeat};
-use psys_record::tools::Effect;
+use psys_session_journal::tools::Effect;
 use psys_types::{At, Call, Json, Owner, Tool};
 use serde::Deserialize;
 use serde_json::json;

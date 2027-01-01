@@ -8,10 +8,10 @@ use psys_outlets::{
     worker::{Progress, Protocol},
 };
 use psys_permission::{Gate, Rules};
-use psys_record::Sessions;
 use psys_runtime::{
     Error, EventKind, How as Open, Icarus, Live, Parts, Stopped, delegate_tool, external,
 };
+use psys_session_journal::Sessions;
 use psys_types::{
     Block, Call, Cancel, ChildGrant, Delivery, Format, How, Json, Kind, Lane, Limits, ModelError,
     Opening, Piece, Request, SessionKey, Stop, Tool, Wire,

@@ -6,8 +6,8 @@ use psys_outlets::{
     store::StoreError,
 };
 use psys_permission::{Gate, Rules};
-use psys_record::{FileStore, Session};
 use psys_runtime::{How, Icarus, Parts};
+use psys_session_journal::{FileStore, Session};
 use psys_types::*;
 use std::{path::Path, sync::Arc};
 

@@ -2135,13 +2135,14 @@ dependencies = [
  "psys-contract",
  "psys-fleet",
  "psys-kit",
+ "psys-ledger-pg",
  "psys-method",
  "psys-mock-gateway",
  "psys-model",
  "psys-outlets",
  "psys-permission",
- "psys-record",
  "psys-runtime",
+ "psys-session-journal",
  "psys-storage",
  "psys-types",
  "psys-world",
@@ -2169,6 +2170,7 @@ dependencies = [
  "psys-embed",
  "psys-fleet",
  "psys-kit",
+ "psys-ledger-pg",
  "psys-method",
  "psys-mock-gateway",
  "psys-model",
@@ -2176,9 +2178,8 @@ dependencies = [
  "psys-outlets",
  "psys-permission",
  "psys-recall-pg",
- "psys-record",
  "psys-runtime",
- "psys-seat-pg",
+ "psys-session-journal",
  "psys-storage",
  "psys-tools",
  "psys-types",
@@ -2332,8 +2333,8 @@ dependencies = [
  "psys-contract",
  "psys-outlets",
  "psys-permission",
- "psys-record",
  "psys-runtime",
+ "psys-session-journal",
  "psys-tools",
  "psys-types",
  "psys-world",
@@ -2343,6 +2344,21 @@ dependencies = [
  "sha2 0.11.3",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "psys-ledger-pg"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "psys-backend",
+ "psys-fleet",
+ "psys-outlets",
+ "psys-storage",
+ "psys-types",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-postgres",
 ]
 
 [[package]]
@@ -2489,7 +2505,44 @@ dependencies = [
 ]
 
 [[package]]
-name = "psys-record"
+name = "psys-runtime"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "jsonschema",
+ "libc",
+ "proptest",
+ "psys-loop",
+ "psys-outlets",
+ "psys-permission",
+ "psys-session-journal",
+ "psys-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "psys-second-core"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "psys-backend",
+ "psys-contract",
+ "psys-fleet",
+ "psys-kit",
+ "psys-outlets",
+ "psys-runtime",
+ "psys-session-journal",
+ "psys-storage",
+ "psys-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "psys-session-journal"
 version = "0.0.1-alpha.1"
 dependencies = [
  "base64 0.23.1",
@@ -2502,58 +2555,6 @@ dependencies = [
  "sha2 0.11.3",
  "tempfile",
  "time",
- "tokio",
-]
-
-[[package]]
-name = "psys-runtime"
-version = "0.0.1-alpha.1"
-dependencies = [
- "jsonschema",
- "libc",
- "proptest",
- "psys-loop",
- "psys-outlets",
- "psys-permission",
- "psys-record",
- "psys-types",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "psys-seat-pg"
-version = "0.0.1-alpha.1"
-dependencies = [
- "psys-backend",
- "psys-fleet",
- "psys-outlets",
- "psys-storage",
- "psys-types",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-postgres",
-]
-
-[[package]]
-name = "psys-second-core"
-version = "0.0.1-alpha.1"
-dependencies = [
- "psys-backend",
- "psys-contract",
- "psys-fleet",
- "psys-kit",
- "psys-outlets",
- "psys-record",
- "psys-runtime",
- "psys-storage",
- "psys-types",
- "serde",
- "serde_json",
- "tempfile",
  "tokio",
 ]
 
@@ -2592,7 +2593,7 @@ dependencies = [
  "libc",
  "psys-contract",
  "psys-outlets",
- "psys-record",
+ "psys-session-journal",
  "psys-types",
  "regex",
  "reqwest",

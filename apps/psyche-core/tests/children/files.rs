@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::support::{self, Gateway};
-use psys_record::Sessions;
+use psys_session_journal::Sessions;
 use psys_types::{Entry, Format, How, Owner, SessionKey};
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::symlink, path::Path, process::Command};

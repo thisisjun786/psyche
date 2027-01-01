@@ -5,8 +5,8 @@ use psys_cognition::mind::{engine::kind, recall::MemoryView};
 use psys_cognition::moirai::Moirai;
 use psys_outlets::commit::RecordReader;
 use psys_outlets::{past::Past, run::Worker};
-use psys_record::Sessions;
 use psys_runtime::drive::seat::FileSeat;
+use psys_session_journal::Sessions;
 use psys_types::{At, Owner};
 use serde_json::{Value, json};
 use std::{
@@ -525,7 +525,7 @@ async fn a_home_with_many_sessions_still_answers_and_recalls() {
         let key = key(format!("day-{i}"));
         let file = from.create(&key).unwrap();
         let mut session =
-            psys_record::Session::open(key.clone(), psys_types::RunId(1), &gate, file)
+            psys_session_journal::Session::open(key.clone(), psys_types::RunId(1), &gate, file)
                 .await
                 .unwrap();
         let mut entries: Vec<_> = first.iter().map(|i| i.event.clone()).collect();
@@ -581,7 +581,7 @@ mod compacted {
         past::Past,
         run::{Asked, Todo, Worker},
     };
-    use psys_record::{Session, SummaryId, SummaryPage};
+    use psys_session_journal::{Session, SummaryId, SummaryPage};
     use psys_types::*;
     use serde_json::{Value, json};
     use std::sync::Arc;

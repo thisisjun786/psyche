@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! How long the views of Lachesis and Clotho take in PostgreSQL.
 use super::{client, config, name};
+use psys_ledger_pg::{PgProjection, PostgresSeat};
 use psys_outlets::{
     At, Owner,
     canon::{Event, Reality, SpaceOpened, Withdrawal},
@@ -9,7 +10,6 @@ use psys_outlets::{
     projection_test::{oracle::Random, stream},
     stream::{EngineId, Scope},
 };
-use psys_seat_pg::{PgProjection, PostgresSeat};
 use std::time::{Duration, Instant};
 use tokio_postgres::NoTls;
 

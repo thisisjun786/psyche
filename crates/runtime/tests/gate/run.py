@@ -181,7 +181,7 @@ def binaries():
     result = {}
     for package, targets in (("psys-runtime", ["live_tools", "live_scenes", "live", "delegation",
                                                 "child_actions", "dispatch"]),
-                             ("psys-record", ["damage"]),
+                             ("psys-session-journal", ["damage"]),
                              # The runtime alone has no model, so the kit assembles the session.
                              ("icarus-kit", ["gate"])):
         command = ["cargo", "test", "--release", "--locked", "--no-run", "--message-format=json",

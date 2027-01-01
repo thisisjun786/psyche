@@ -300,7 +300,7 @@ shown. A reply that came without deltas is shown whole, also beside tool calls. 
 Failed or interrupted attempts can already have shown part of their text. Summaries never emit text previews.
 
 A call whose arguments are not valid JSON keeps its ID and records
-`psys_record::MASKED_ARGUMENTS` in their place. A host can store the same
+`psys_session_journal::MASKED_ARGUMENTS` in their place. A host can store the same
 reserved value to withhold a call it must not keep. The writer returns a
 refusal that names the category and how to retry, before permission checks and
 also after a resume. Other calls keep their own decisions.

@@ -3,7 +3,7 @@
 //! managed server or a server that a person runs, so neither can stand in for
 //! the other. Without it, engine storage stays in a file.
 use crate::{cli::Exit, config, program::Failure};
-use psys_seat_pg::local_config;
+use psys_ledger_pg::local_config;
 use psys_storage::server::{Lease, Server};
 use std::{
     env,

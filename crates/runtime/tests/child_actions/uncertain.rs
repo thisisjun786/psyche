@@ -179,7 +179,7 @@ struct Pause {
 
 struct PausedStore(FileStore, Arc<Pause>);
 
-impl psys_record::Store for PausedStore {
+impl psys_session_journal::Store for PausedStore {
     fn open(
         &self,
         key: SessionKey,

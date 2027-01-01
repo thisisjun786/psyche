@@ -7,8 +7,8 @@ use psys_outlets::{
     store::StoreError,
 };
 use psys_permission::{Gate, Rules};
-use psys_record::Sessions;
 use psys_runtime::{EventKind, How, Icarus, Parts, host::dispatch::Dispatcher};
+use psys_session_journal::Sessions;
 use psys_types::*;
 use std::sync::{Arc, Mutex};
 use tokio::time::{Duration, timeout};

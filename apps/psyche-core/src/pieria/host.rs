@@ -13,7 +13,7 @@ use psys_outlets::{
     BoxFuture,
     judgment::{JudgmentOutlet, JudgmentScope},
 };
-use psys_record::Sessions;
+use psys_session_journal::Sessions;
 use psys_types::{At, Block, Entry, Item, Note, SessionKey, SourceRef, Stop};
 use std::time::Duration;
 
@@ -30,7 +30,7 @@ impl Host for Desk {
     }
 
     fn utc_offset_min(&self, at: At) -> Option<i32> {
-        psys_record::utc_offset_min(at)
+        psys_session_journal::utc_offset_min(at)
     }
 
     fn sleep(&self, ms: u64) -> BoxFuture<'_, ()> {

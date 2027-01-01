@@ -12,7 +12,7 @@ mod refusal;
 mod words;
 
 use model::Sent;
-use psys_record::Entries;
+use psys_session_journal::Entries;
 use psys_types::{Entry, Owner};
 use sha2::{Digest, Sha256};
 use std::{

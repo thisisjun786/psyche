@@ -8,7 +8,7 @@ if [[ ${1:-} == --joint ]]; then
     PSYCHE_JOINT_PROPOSALS="$dir/proposals" cargo test --locked -p psys-cognition --lib \
         mind::engine::crash::joint::joint_proposals -- --exact
 fi
-cargo build --locked -p psys-cognition -p psys-runtime -p psys-seat-pg -p psys-recall-pg --message-format=json > "$dir/build"
+cargo build --locked -p psys-cognition -p psys-runtime -p psys-ledger-pg -p psys-recall-pg --message-format=json > "$dir/build"
 python3 - "$dir" "$(dirname "$0")/live.rs" <<'PY'
 import json, os, subprocess, sys
 out, test = sys.argv[1:]
@@ -18,7 +18,7 @@ for line in open(out + '/build'):
     name = row.get('target', {}).get('name')
     for path in row.get('filenames', []):
         args.extend(['-L', 'dependency=' + os.path.dirname(path)])
-    if name in ('psys_cognition','psys_outlets','psys_runtime','psys_seat_pg','serde_json','tokio','tokio_postgres','psys_recall_pg','deadpool_postgres'):
+    if name in ('psys_cognition','psys_outlets','psys_runtime','psys_ledger_pg','serde_json','tokio','tokio_postgres','psys_recall_pg','deadpool_postgres'):
         for path in row.get('filenames', []):
             if path.endswith('.rlib'):
                 args.extend(['--extern', name + '=' + path])

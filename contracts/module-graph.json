@@ -154,6 +154,7 @@
         "world-engine",
         "icarus",
         "assembly-kit",
+        "postgres-seat",
         "fleet"
       ]
     },

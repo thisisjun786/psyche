@@ -14,7 +14,7 @@ The packages carry their public names and version `0.0.1-alpha.1`. On 2026-12-30
 | The command line with its terminal app | `psys` for `psyche`, `psyche-terminal` and the short name `psys`, and `psys-tools` of the same version for the `psyche-worker` they need |
 | A single engine or part | Its own `psys-*` package from the tables below |
 
-The [package rules](../decisions/0013-twelve-modules-three-axes-four-layers.md#package-names) list the names that are still to come and the two that change.
+The [package rules](../decisions/0013-twelve-modules-three-axes-four-layers.md#package-names) list the names that are still to come. Two packages of that upload have a new name since: `psys-record` is now `psys-session-journal`, and `psys-seat-pg` is now `psys-ledger-pg`. The old uploads are not yanked.
 
 `psys-second-core` and `psys-mock-gateway` serve tests and set `publish = false`.
 
@@ -47,12 +47,12 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | --- | --- | --- |
 | Contracts | `psys-types`, `psys-outlets` | Only a lower contract |
 | Modules of Moirai and Gaia | `psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`, `psys-storage`, `psys-method`, `psys-capture` | Contracts, never another of these modules or the runtime |
-| Runtime and adapters | `psys-runtime` with its helper crates, `psys-seat-pg`, `psys-recall-pg`, `psys-capture-pg`, `psys-embed` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage. `psys-seat-pg` also keeps the hub's ledger for `psys-fleet` and the records of `psys-backend` |
+| Runtime and adapters | `psys-runtime` with its helper crates, `psys-ledger-pg`, `psys-recall-pg`, `psys-capture-pg`, `psys-embed` | Contracts. The runtime uses no engine. An adapter names the one engine it serves and storage. `psys-ledger-pg` also keeps the hub's ledger for `psys-fleet` and the records of `psys-backend` |
 | Several computers | `psys-fleet` | No other Psyche package |
 | Hub | `psys-model-relay` | Contracts and Rhea in `psys-model` |
 | Assembly | `psys-kit`, `psys-backend` | Contracts, the runtime and its helper crates. They name no engine. `psys-backend` uses only the contracts and `psys-permission` |
 | Applications | `psys`, `psys-second-core`, `psys-mind-cli` | Everything they assemble |
-| Umbrella | `psyche-system` | Contracts, the assembly kit, `psys-fleet`, the runtime and every engine. It only re-exports them, and no other package uses it |
+| Umbrella | `psyche-system` | Contracts, the assembly kit, `psys-fleet`, the runtime, `psys-ledger-pg` and every engine. It only re-exports them, and no other package uses it |
 
 [The layer check](ci.md#the-crates) lists the exact edges of every package. Inside the kernel, use goes one way: `permission → Icarus → kit`, so each part may be used only by those to its right.
 
@@ -112,7 +112,7 @@ Shared schemas and the module graph live in [`contracts/`](../../contracts/READM
 | `psys-runtime` | [`crates/runtime/`](../../crates/runtime/README.md) | Icarus | AGPL-3.0-only | Combines the loop, Outlets, journal, permissions and tools. It holds [child sessions](../../crates/runtime/src/children/README.md) and [compaction](../../crates/runtime/src/compact/README.md) |
 | `psys-types` | [`crates/types/`](../../crates/types/README.md) | Core Slot | AGPL-3.0-only | Shared identities, calls, journal entries, child recovery and model data |
 | `psys-loop` | [`crates/loop/`](../../crates/loop/README.md) | Icarus | AGPL-3.0-only | State transitions for run events and host effects |
-| `psys-record` | [`crates/record/`](../../crates/record/README.md) | Icarus | AGPL-3.0-only | The session journal of Icarus: files, crash recovery and durable approval records. Will be `psys-session-journal` |
+| `psys-session-journal` | [`crates/record/`](../../crates/record/README.md) | Icarus | AGPL-3.0-only | The session journal of Icarus: files, crash recovery and durable approval records. It was `psys-record` in `0.0.1-alpha.1` |
 | `psys-model` | [`crates/model/`](../../crates/model/README.md) | Rhea | AGPL-3.0-only | Rhea transport, subscriptions, stream collection, the budget ledger and judgments |
 | `psys-model-relay` | [`crates/model-relay/`](../../crates/model-relay/README.md) | Rhea | AGPL-3.0-only | Answers model calls of worker computers on a private network, with short-lived tokens, budgets and receipts |
 | `psys-tools` | [`crates/tools/`](../../crates/tools/README.md) | Icarus | AGPL-3.0-only | Tool runner and `psyche-worker` helper |
@@ -131,7 +131,7 @@ Code that only the runtime uses is a module of `psys-runtime`. Two small package
 | `psys-embed` | [`crates/embed/`](../../crates/embed/README.md) | Atropos | AGPL-3.0-only | Embeds and reranks text on this computer for recall |
 | `psys-world` | [`crates/world/`](../../crates/world/README.md) | Clotho | AGPL-3.0-only | Clotho kernel for spaces, rooms, simulation and drawing worker |
 | `psys-storage` | [`crates/storage/`](../../crates/storage/README.md) | Mnemosyne | AGPL-3.0-only | Mnemosyne storage and recovery, large files, moving a job between computers, and Git sync with merge checks |
-| `psys-seat-pg` | [`crates/seat-pg/`](../../crates/seat-pg/README.md) | Mnemosyne | AGPL-3.0-only | PostgreSQL adapter for the canonical ledger, its receipts and withdrawals. Will be `psys-ledger-pg` |
+| `psys-ledger-pg` | [`crates/seat-pg/`](../../crates/seat-pg/README.md) | Mnemosyne | AGPL-3.0-only | PostgreSQL adapter for the canonical ledger, its receipts and withdrawals. It was `psys-seat-pg` in `0.0.1-alpha.1` |
 | `psys-capture` | [`crates/capture/`](../../crates/capture/README.md) | Theia | AGPL-3.0-only | Originals of what was on a screen or heard by a device, the time they cover and the contract of their store |
 | `psys-capture-pg` | [`crates/capture-pg/`](../../crates/capture-pg/README.md) | Mnemosyne, Theia | AGPL-3.0-only | PostgreSQL store for those originals |
 | `psys-method` | [`crates/method/`](../../crates/method/README.md) | Daedalus, Themis | AGPL-3.0-only | Themis method selection, package review, kit checks and the design map |
@@ -151,7 +151,7 @@ These parts predate the current engines. Each still reads stored data or serves 
 
 The code follows [0005](../decisions/0005-psyche-proposes-core-commits.md) and the boundary of 0012 between Lachesis and Atropos. A shared event belongs to the world engine (Clotho). Atropos keeps facts, the past and what the person likes. Lachesis keeps rules, mood, closeness and the agent's own tastes. The core checks access and provenance, commits each record and passes events on. Storage (Mnemosyne) preserves the resulting data. Stopping simulation leaves identity and work available.
 
-[0012](../decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md) sets where these records go next. The names and boundaries are final. The split between Lachesis and Atropos is built in the engines. The records, the three views and their file seat counterpart exist in `psys-outlets`, `psys-seat-pg` and `psys-storage`. Psyche Core still writes the records of its earlier engines until they move over. The kernel for spaces, its first room and the `Voices` port run in `psys-world`.
+[0012](../decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md) sets where these records go next. The names and boundaries are final. The split between Lachesis and Atropos is built in the engines. The records, the three views and their file seat counterpart exist in `psys-outlets`, `psys-ledger-pg` and `psys-storage`. Psyche Core still writes the records of its earlier engines until they move over. The kernel for spaces, its first room and the `Voices` port run in `psys-world`.
 
 | Module | Records it will own |
 | --- | --- |

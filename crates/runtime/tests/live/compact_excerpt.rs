@@ -32,7 +32,7 @@ async fn compact(earlier: &str) -> String {
 
     let gate = Gate::new(Box::new(Deny));
     let session =
-        psys_record::Session::open(key(), RunId(1), &gate, FileStore::open(path).unwrap())
+        psys_session_journal::Session::open(key(), RunId(1), &gate, FileStore::open(path).unwrap())
             .await
             .unwrap();
     let items = session.items().unwrap();

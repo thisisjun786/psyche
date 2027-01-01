@@ -180,7 +180,7 @@ impl Year {
 }
 
 async fn sql(url: &str, text: &str) -> Vec<tokio_postgres::SimpleQueryMessage> {
-    let (config, _) = psys_seat_pg::local_config(url).unwrap();
+    let (config, _) = psys_ledger_pg::local_config(url).unwrap();
     let (db, driver) = config.connect(NoTls).await.unwrap();
     tokio::spawn(driver);
     db.simple_query(text).await.unwrap()

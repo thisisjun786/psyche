@@ -10,7 +10,7 @@ use psys_outlets::{
     wire::{affinity, wire},
 };
 use psys_permission::{Gate, Rules};
-use psys_record::{FileStore, Session};
+use psys_session_journal::{FileStore, Session};
 use psys_types::{
     events::{Event, ModelError as RunError, for_run},
     *,

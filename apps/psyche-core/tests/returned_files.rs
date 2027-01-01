@@ -136,7 +136,7 @@ impl Scene {
             owner: Owner::new("psyche", "local", "core").unwrap(),
             name: session.into(),
         };
-        let sessions = psys_record::Sessions::at(self.path("home/sessions"));
+        let sessions = psys_session_journal::Sessions::at(self.path("home/sessions"));
         sessions.entries(&key).unwrap().items
     }
 

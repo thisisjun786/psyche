@@ -9,7 +9,7 @@ use psys::protocol::{self, Event, Outcome, QuestionReason, Request};
 use psys::session::Input;
 use psys_outlets::{replay::replay, store::StoreError, usage, wire};
 use psys_permission::{Gate, Rules};
-use psys_record::{FileStore, Session};
+use psys_session_journal::{FileStore, Session};
 use psys_types::{
     Act, Answer, Block, Call, ChildGrant, Delivery, Entry, Format, How, Item, Json, Kind, Lane,
     Limits, Message, MessageId, Opening, Owner, QuestionId, RunId, SessionKey, Stop, Usage, Wire,
@@ -285,7 +285,9 @@ fn offline_cache_reports_exact_positions_while_the_writer_is_open() {
         owner: Owner::new("psyche", "local", "core").unwrap(),
         name: "offline".into(),
     };
-    let store = psys_record::Sessions::at(&script.dir).create(&key).unwrap();
+    let store = psys_session_journal::Sessions::at(&script.dir)
+        .create(&key)
+        .unwrap();
     let runtime = Builder::new_current_thread().build().unwrap();
     let gate = Gate::new(Box::new(Deny));
     let session = runtime

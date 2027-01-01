@@ -355,7 +355,7 @@ pub(crate) fn serve(
     if let Ok(address) = std::env::var(crate::database::SETTING)
         && address != crate::database::MANAGED
     {
-        psys_seat_pg::local_config(&address).map_err(|_| config(crate::database::INVALID))?;
+        psys_ledger_pg::local_config(&address).map_err(|_| config(crate::database::INVALID))?;
     }
     let cwd = cwd.canonicalize()?;
     let home = crate::config::home().map_err(config)?;

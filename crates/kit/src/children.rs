@@ -55,8 +55,10 @@ pub struct ChildGuidance<M> {
     pub parent: SessionKey,
 }
 
+const DENIED: &str = "Permission denied.";
+
 fn denied(block: &Block) -> bool {
-    matches!(block, Block::Result { error: true, text, .. } if text == "Permission denied.")
+    matches!(block, Block::Result { error: true, text, .. } if text == DENIED)
 }
 
 /// What a delegated task reads in place of a plain refusal.
@@ -64,8 +66,15 @@ pub fn guide(request: &mut Request) {
     let blocks = request.messages.iter_mut().flat_map(|m| &mut m.blocks);
     for block in blocks.filter(|block| denied(block)) {
         if let Block::Result { text, .. } = block {
-            text.push_str(" The parent must perform this action. Report it to the parent.");
+            guide_result(text);
         }
+    }
+}
+
+/// The same for the words of one failed result. Others stay as they are.
+pub fn guide_result(text: &mut String) {
+    if text == DENIED {
+        text.push_str(" The parent must perform this action. Report it to the parent.");
     }
 }
 

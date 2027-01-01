@@ -14,7 +14,7 @@ use psys_outlets::{
     wire::Dialect,
 };
 use psys_session_journal::Sessions;
-use psys_types::{Entry, FileRef, Item, SessionKey, output::WITHDRAWN};
+use psys_types::{Entry, FileRef, How, Item, SessionKey, output::WITHDRAWN};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -52,13 +52,29 @@ fn files(item: &Item) -> &[FileRef] {
     }
 }
 
+/// The words at each address as this host sends them.
+fn told(items: &[Item]) -> Vec<(&Item, usize, String)> {
+    let mut words = journal::words(items);
+    let first = items.first().map(|item| &item.event);
+    if !matches!(first, Some(Entry::Opened(opening)) if opening.parent.is_some()) {
+        return words;
+    }
+    for (item, _, text) in &mut words {
+        // A late one comes as a message, which gets no guidance.
+        if matches!(&item.event, Entry::ToolResult { how, .. } if *how != How::Done) {
+            psys_kit::children::guide_result(text);
+        }
+    }
+    words
+}
+
 fn read(sessions: &Sessions, key: &SessionKey) -> Conversation {
     // One that was deleted or cannot be read has nothing at any address.
     let (Ok(trace), Ok(items)) = (sessions.trace(key), sessions.recorded(key)) else {
         return Conversation::default();
     };
     let (mut words, mut held) = (HashMap::new(), HashMap::new());
-    for (item, part, text) in journal::words(&trace.items) {
+    for (item, part, text) in told(&trace.items) {
         let source = trace.source(item, part);
         let found = match text == WITHDRAWN {
             true => Found::Gone,
@@ -185,5 +201,54 @@ impl Originals for Folder {
             };
             journal::front(&key, items, call.address.position, &sender)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use psys_types::{At, ChildFirst, Owner, RunId};
+
+    #[test]
+    fn a_refusal_of_a_delegated_task_says_what_the_task_was_told() {
+        let key = SessionKey {
+            owner: Owner::new("desk", "person", "mara").unwrap(),
+            name: "talk".into(),
+        };
+        let said = |delegated: bool, how: How| {
+            let mut first = crate::live::talks::opening(&key);
+            let Entry::Opened(opening) = &mut first else {
+                unreachable!()
+            };
+            opening.parent = delegated.then(|| ChildFirst {
+                parent: key.clone(),
+                call_id: "call".into(),
+                grant: opening.grant.clone(),
+            });
+            let result = Entry::ToolResult {
+                id: "c1".into(),
+                text: "Permission denied.".into(),
+                how,
+                view: 0..18,
+                from: Vec::new(),
+                gaps: Vec::new(),
+                files: Vec::new(),
+            };
+            let items: Vec<_> = (1..)
+                .zip([first, result])
+                .map(|(seq, event)| Item {
+                    seq,
+                    revision: 1,
+                    at: At(seq),
+                    run: RunId(1),
+                    event,
+                })
+                .collect();
+            told(&items).pop().unwrap().2
+        };
+        let guided = said(true, How::Blocked);
+        assert!(guided.contains("Report it to the parent."), "{guided}");
+        assert_eq!(said(true, How::Done), "Permission denied.");
+        assert_eq!(said(false, How::Blocked), "Permission denied.");
     }
 }

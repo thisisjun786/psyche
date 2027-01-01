@@ -45,6 +45,10 @@ pub(super) struct Driver {
     pub(super) summary: Option<compact::Summary>,
     /// The next summary, prepared while the conversation goes on.
     pub(super) early: Option<compact::Early>,
+    /// Scores for the turns that the next cut replaces.
+    pub(super) quotes: Option<compact::Quotes>,
+    /// What the parent of a child session has withdrawn.
+    pub(super) parent_filter: Option<psys_record::WithdrawalFilter>,
     /// A request that has no room left and waits for `early`.
     pub(super) waiting: Option<u64>,
     /// The person asked for a summary before the next answer, with this focus.

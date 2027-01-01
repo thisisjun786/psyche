@@ -18,6 +18,8 @@ pub use forget::{SessionSeat, forget_message};
 use journal::Journal;
 mod model;
 mod opening;
+mod outline;
+pub use outline::{Outline, Printed, Shown};
 mod progress;
 mod publication;
 use psys_record::publication::Publication;
@@ -208,6 +210,13 @@ pub struct Parts {
     /// Exact words to keep beside each summary, within an eighth of the window
     /// that all such notes share. None keeps none.
     pub excerpts: Option<Arc<crate::compact::Excerpts>>,
+    /// Scores earlier turns while a summary of them is written. The best stay
+    /// beside it word for word, in the same room as `excerpts` and each with its
+    /// sources. None, or a scorer without an answer, leaves the summary alone.
+    pub relevance: Option<Arc<dyn psys_outlets::Relevance>>,
+    /// Chooses what the model sees of a finished tool's output. None shows all
+    /// that fits.
+    pub outline: Option<Arc<dyn Outline>>,
     pub gate: Gate,
     pub hands: Option<Arc<dyn Tools>>,
     /// Create a fresh adapter bound to this child's key and restricted root.
@@ -284,6 +293,8 @@ impl Parts {
             known_window: None,
             early_summary: true,
             excerpts: None,
+            relevance: None,
+            outline: None,
             gate,
             hands: None,
             child_hands: None,

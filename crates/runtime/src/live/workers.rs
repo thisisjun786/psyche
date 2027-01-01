@@ -8,6 +8,7 @@ use psys_types::{Act, ActResult, Entry, Item, Json, RunId, SessionKey, events::E
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     future::pending,
+    ops::Range,
     sync::{Arc, Mutex},
 };
 use tokio::{sync::oneshot, task::JoinHandle};
@@ -75,7 +76,7 @@ struct Worker {
     act: Act,
     identity: Option<Identity>,
     stop: Option<oneshot::Sender<()>>,
-    task: JoinHandle<ActResult>,
+    task: JoinHandle<(ActResult, Vec<Range<usize>>)>,
 }
 
 /// Commands that lost their worker and may still run. A child shares the list
@@ -140,6 +141,8 @@ pub(super) struct Workers {
     /// What is left of the parent's commands holds back a child as well.
     above: Option<Left>,
     launches: LaunchIndex,
+    /// Parts of the last result of each act that the model does not see.
+    left_out: HashMap<u64, Vec<Range<usize>>>,
 }
 
 impl Workers {
@@ -156,7 +159,12 @@ impl Workers {
             stopped: Vec::new(),
             uncertain: Vec::new(),
             launches: LaunchIndex::default(),
+            left_out: HashMap::new(),
         }
+    }
+
+    pub(super) fn left_out(&self, act: Act) -> &[Range<usize>] {
+        self.left_out.get(&act.id).map_or(&[], Vec::as_slice)
     }
 
     pub(super) fn left(&self) -> Left {
@@ -177,6 +185,7 @@ impl Workers {
         health: &crate::RunHealth,
         stop: &psys_types::Cancel,
         preview: Option<super::progress::Preview>,
+        question: Option<super::outline::Question>,
     ) -> Result<Option<(Launched, Box<dyn Running>)>, LaunchError> {
         let act = begun.call().act;
         let launch = session
@@ -191,7 +200,7 @@ impl Workers {
         }
         // Dropping the sender on a driver error also requests a stop. The
         // detached task still owns the handle and can finish the cleanup.
-        let (stop, cancelled) = oneshot::channel();
+        let (stop, mut cancelled) = oneshot::channel();
         let printed = worker.output();
         let task = tokio::spawn(async move {
             let show = async {
@@ -200,16 +209,27 @@ impl Workers {
                     _ => pending().await,
                 }
             };
-            tokio::select! {
+            let mut result = tokio::select! {
                 biased;
-                _ = cancelled => {
+                _ = &mut cancelled => {
                     let handed_over = worker.handed_over();
                     let stopped = worker.stop().await;
-                    if handed_over { ActResult::Unknown } else { stopped.into_result() }
+                    let result = if handed_over { ActResult::Unknown } else { stopped.into_result() };
+                    return (result, Vec::new());
                 }
                 result = worker.finish() => result,
                 () = show => ActResult::Unknown,
-            }
+            };
+            let gaps = match question {
+                // A stop never waits for advice about a finished result.
+                Some(question) => tokio::select! {
+                    biased;
+                    _ = cancelled => Vec::new(),
+                    gaps = question.ask(&mut result) => gaps,
+                },
+                None => Vec::new(),
+            };
+            (result, gaps)
         });
         self.queue.push_back(Worker {
             act,
@@ -228,11 +248,12 @@ impl Workers {
     ) {
         let (stop, cancelled) = oneshot::channel::<()>();
         let task = tokio::spawn(async move {
-            tokio::select! {
+            let result = tokio::select! {
                 biased;
                 result = answer => result,
                 _ = cancelled => ActResult::Interrupted,
-            }
+            };
+            (result, Vec::new())
         });
         self.queue.push_back(Worker {
             act,
@@ -267,7 +288,7 @@ impl Workers {
             act,
             identity: None,
             stop: None,
-            task: tokio::spawn(async move { result }),
+            task: tokio::spawn(async move { (result, Vec::new()) }),
         });
     }
 
@@ -280,14 +301,20 @@ impl Workers {
         let result = (&mut first.task).await;
         if matches!(
             &result,
-            Ok(ActResult::Stopped { gone: false, .. } | ActResult::Unknown) | Err(_)
+            Ok((
+                ActResult::Stopped { gone: false, .. } | ActResult::Unknown,
+                _
+            )) | Err(_)
         ) && let Some(identity) = &first.identity
         {
             self.uncertain.push(identity.clone());
         }
         let act = first.act;
         self.queue.pop_front();
-        (act, result.unwrap_or(ActResult::Unknown))
+        let (result, gaps) = result.unwrap_or((ActResult::Unknown, Vec::new()));
+        // Another run counts its acts from the start again.
+        self.left_out.insert(act.id, gaps);
+        (act, result)
     }
 
     pub(super) fn signal(&mut self) {

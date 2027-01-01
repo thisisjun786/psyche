@@ -10,6 +10,7 @@ pub mod mcp;
 pub mod outbound;
 pub mod output;
 mod process;
+pub mod spotlight;
 #[doc(hidden)]
 pub mod stencil;
 mod tree;

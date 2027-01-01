@@ -11,10 +11,14 @@ const POLL: u64 = 50;
 /// The request never left, so it cannot have taken effect.
 pub const UNREACHABLE: &str = "cannot connect to Telegram";
 const SLOWEST: Duration = Duration::from_secs(30);
+/// A file of the largest size on a slow line.
+const LOADS_WITHIN: Duration = Duration::from_secs(300);
 
 pub struct Bot {
     http: reqwest::Client,
     root: String,
+    /// Where files are, which is another address than that of the calls.
+    files: String,
     token: String,
 }
 
@@ -77,32 +81,57 @@ pub struct Message {
     /// Replies in ordinary groups have a thread too, but no topic.
     #[serde(default)]
     pub is_topic_message: bool,
+    #[serde(default)]
+    pub message_id: i64,
     pub text: Option<String>,
+    /// The words below a picture or another file.
+    pub caption: Option<String>,
+    /// The same for every picture that was sent together.
+    pub media_group_id: Option<String>,
     pub reply_to_message: Option<Box<Message>>,
     /// The first message of a topic counts as replied to by all others in it.
     pub forum_topic_created: Option<IgnoredAny>,
-    pub photo: Option<IgnoredAny>,
-    pub document: Option<IgnoredAny>,
-    pub audio: Option<IgnoredAny>,
-    pub voice: Option<IgnoredAny>,
-    pub video: Option<IgnoredAny>,
-    pub video_note: Option<IgnoredAny>,
+    /// The same picture in several sizes.
+    #[serde(default)]
+    pub photo: Vec<File>,
+    pub document: Option<File>,
+    pub audio: Option<File>,
+    pub voice: Option<File>,
+    pub video: Option<File>,
+    pub video_note: Option<File>,
     pub sticker: Option<IgnoredAny>,
 }
 
+/// A file on Telegram's servers. All but its ID can be missing.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct File {
+    pub file_id: String,
+    pub file_size: Option<u64>,
+    pub file_name: Option<String>,
+}
+
 impl Message {
-    pub fn has_media(&self) -> bool {
-        [
-            &self.photo,
-            &self.document,
-            &self.audio,
-            &self.voice,
-            &self.video,
-            &self.video_note,
-            &self.sticker,
+    /// The file of this message, under the name that the sender or else its kind
+    /// gives it.
+    pub fn file(&self) -> Option<File> {
+        let photo = self.photo.iter().max_by_key(|size| size.file_size);
+        let (file, kind, end) = [
+            (photo, "photo", "jpg"),
+            // An animation is a document too, in its plain form.
+            (self.document.as_ref(), "document", ""),
+            (self.audio.as_ref(), "audio", "mp3"),
+            (self.voice.as_ref(), "voice", "ogg"),
+            (self.video.as_ref(), "video", "mp4"),
+            (self.video_note.as_ref(), "video", "mp4"),
         ]
-        .iter()
-        .any(|media| media.is_some())
+        .into_iter()
+        .find_map(|(file, kind, end)| Some((file?, kind, end)))?;
+        let mut file = file.clone();
+        file.file_name.get_or_insert_with(|| {
+            let dot = if end.is_empty() { "" } else { "." };
+            format!("{kind}-{}{dot}{end}", self.message_id)
+        });
+        Some(file)
     }
 }
 
@@ -172,6 +201,7 @@ impl Bot {
         }
         Ok(Self {
             http: http.build().map_err(|_| "cannot start an HTTP client")?,
+            files: format!("{root}/file/bot{token}"),
             root: format!("{root}/bot{token}"),
             token: token.into(),
         })
@@ -284,6 +314,73 @@ impl Bot {
             .body(body)
             .timeout(SLOWEST);
         self.answer(request).await.map(|_| ())
+    }
+
+    /// Load a file of at most `limit` bytes.
+    ///
+    /// # Errors
+    /// Says why there is none, for the person who sent it.
+    pub async fn load(&self, file: &File, limit: u64) -> Result<Vec<u8>, String> {
+        let large = || format!("it is larger than {} MiB", limit >> 20);
+        if file.file_size.is_some_and(|size| size > limit) {
+            return Err(large());
+        }
+        let mut pause = Backoff::default();
+        for last in [false, false, true] {
+            match self.load_once(file, limit).await {
+                Ok(Some(bytes)) => return Ok(bytes),
+                Ok(None) => return Err(large()),
+                // A cloud server hands bots no file above 20 MB.
+                Err(Error::Refused(_, cause)) if cause.contains("too big") => {
+                    return Err("Telegram gives bots no file of this size (at most 20 MB)".into());
+                }
+                Err(error @ Error::Refused(..)) => return Err(error.to_string()),
+                Err(error) if last => return Err(error.to_string()),
+                Err(error) => tokio::time::sleep(pause.after(&error)).await,
+            }
+        }
+        unreachable!("the last attempt returns")
+    }
+
+    /// `None` if the file is larger than `limit`, whatever Telegram said before.
+    async fn load_once(&self, file: &File, limit: u64) -> Result<Option<Vec<u8>>, Error> {
+        const CUT: Error = Error::Network("the file did not arrive whole");
+        let found = self
+            .call("getFile", &json!({"file_id": file.file_id}))
+            .await?;
+        let path = found["file_path"].as_str().unwrap_or_default();
+        let plain = |part: &str| {
+            !matches!(part, "" | "." | "..")
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        };
+        // The path becomes part of an address that holds the token.
+        if !path.split('/').all(plain) {
+            return Err(Error::Refused(
+                404,
+                "there is no address for this file".into(),
+            ));
+        }
+        let request = self.http.get(format!("{}/{path}", self.files));
+        let sent = request.timeout(LOADS_WITHIN).send().await;
+        let mut response = sent.map_err(|_| Error::Network("the file could not be loaded"))?;
+        let status = response.status();
+        if status.is_server_error() {
+            return Err(Error::Network("Telegram is unavailable"));
+        }
+        if !status.is_success() {
+            let cause = "the file could not be loaded";
+            return Err(Error::Refused(status.as_u16(), cause.into()));
+        }
+        let mut bytes = Vec::new();
+        while let Some(part) = response.chunk().await.map_err(|_| CUT)? {
+            if (bytes.len() + part.len()) as u64 > limit {
+                return Ok(None);
+            }
+            bytes.extend_from_slice(&part);
+        }
+        Ok(Some(bytes))
     }
 
     /// Wait for updates after `offset`, each with its number. An update of an

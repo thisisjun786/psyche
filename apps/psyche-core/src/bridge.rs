@@ -1172,6 +1172,33 @@ impl Bridge {
         .map_err(Error::Invalid)
     }
 
+    /// Send a message with its files, or nothing of it.
+    fn send_files(
+        &mut self,
+        id: u64,
+        text: String,
+        files: &[std::path::PathBuf],
+        request: impl FnOnce(String) -> Request,
+    ) -> io::Result<Vec<Event>> {
+        let first = match crate::input::with_files(files, text, &self.forget.files) {
+            Ok(first) => first,
+            Err(cause) => {
+                return Ok(vec![Event::Error {
+                    id: Some(id),
+                    run: None,
+                    code: "invalid".into(),
+                    cause,
+                }]);
+            }
+        };
+        *self.attachments.lock().expect("attached files") = first.files;
+        let sent = self.send(request(first.text));
+        // A refused message leaves nothing behind for the next one.
+        self.attachments.lock().expect("attached files").clear();
+        self.forget.files.discard_pending();
+        sent
+    }
+
     async fn say(&self, id: u64, text: String, delivery: Delivery) -> Result<Vec<Event>, Error> {
         let (text, notice) = self
             .exclusions
@@ -1193,8 +1220,11 @@ impl Bridge {
                 eprintln!("psyche: cannot book what the last answer promised ({cause})");
             }
             let result = match room.room.heard(&text).await {
-                Ok(true) => room.view(id).await.map(Some),
-                Ok(false) => Ok(None),
+                // Without check-ins there is nothing that this could cancel.
+                Ok(closed) if closed && room.room.policy().check_ins() => {
+                    room.view(id).await.map(Some)
+                }
+                Ok(_) => Ok(None),
                 Err(cause) => Err(cause),
             };
             closed = result
@@ -1421,9 +1451,35 @@ impl Connection for Bridge {
                     text: None,
                 })?;
                 if !events.iter().any(|e| matches!(e, Event::Error { .. })) {
-                    events.extend(self.send(Request::Prompt { id, text })?);
+                    events.extend(self.send(Request::Prompt {
+                        id,
+                        text,
+                        files: Vec::new(),
+                    })?);
                 }
                 return Ok(events);
+            }
+            Request::Prompt { id, text, files } if !files.is_empty() => {
+                return self.send_files(id, text, &files, |text| Request::Prompt {
+                    id,
+                    text,
+                    files: Vec::new(),
+                });
+            }
+            Request::Words {
+                id,
+                run,
+                when,
+                text,
+                files,
+            } if !files.is_empty() => {
+                return self.send_files(id, text, &files, |text| Request::Words {
+                    id,
+                    run,
+                    when,
+                    text,
+                    files: Vec::new(),
+                });
             }
             request => request,
         };

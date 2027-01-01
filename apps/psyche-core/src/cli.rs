@@ -210,7 +210,7 @@ Use /history in chat to choose an exact user message, then /forget SEQ.
 Chat also accepts /model [NAME], /effort [LEVEL], /compact [NOTE] and /exit. In the
 full screen, type / to choose from every command, or /help to list them.
 Unless PSYCHE_ADAPTATION=off, chat accepts /case, /correct, /rules and /rule.
-With PSYCHE_CONTACTS set, /contacts shows or changes how agents may reach you.
+Unless PSYCHE_CONTACTS=off, /contacts shows or changes how agents may reach you.
 With PSYCHE_DECISIONS=on, /undecided and /decide keep and settle open decisions.
 RPC reserves stdin for protocol requests.
 SESSION is an existing ID, name or list number.

@@ -133,12 +133,19 @@ async fn a_direct_question_asks_no_judge_and_carries_what_applies_in_order() {
     let instructions = sent[1]["instructions"].as_str().unwrap();
     assert!(instructions.contains("You are Mara.") && instructions.contains("Tease gently."));
     let turn = latest(&writer, question);
-    let at = ["put commas in every total", "Audit report ready.", FACT].map(|text| {
+    let at = [
+        "put commas in every total",
+        "was posted to the person in this conversation by itself",
+        "Audit report ready.",
+        FACT,
+    ]
+    .map(|text| {
         turn.find(text)
             .unwrap_or_else(|| panic!("no {text} in {turn}"))
     });
     assert!(at.is_sorted(), "{turn}");
-    assert!(!turn.contains("Backup report"), "{turn}");
+    let (_, owed) = turn.split_once("that is still open").unwrap();
+    assert!(!owed.contains("Backup report"), "{turn}");
     rpc.close();
     assert!(judge.requests().is_empty());
 }

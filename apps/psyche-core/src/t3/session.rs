@@ -169,7 +169,11 @@ impl<C: Connection> Session<C> {
         text: String,
         progress: Value,
     ) -> io::Result<()> {
-        let request = Request::Prompt { id: 1, text };
+        let request = Request::Prompt {
+            id: 1,
+            text,
+            files: Vec::new(),
+        };
         if self.turn.is_some() || self.state.check(&request).is_err() {
             return wire.error(id, -32000, "Session is busy");
         }

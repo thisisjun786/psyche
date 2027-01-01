@@ -7,7 +7,7 @@ use crate::{
 };
 use psys_behavior::{
     advice::Change,
-    contacts::{Held, Notice, Room, View},
+    contacts::{Held, Notice, Room, Shown, View},
 };
 use psys_kit::exclusions::Exclusions;
 use psys_runtime::host::preview::ReadGrant;
@@ -31,6 +31,7 @@ pub(crate) struct Contacts {
     pub folder: PathBuf,
     pub may_read: bool,
     pub exclusions: Exclusions,
+    pub postman: Arc<super::reports::Postman>,
 }
 
 impl Contacts {
@@ -47,6 +48,7 @@ impl Contacts {
                 text,
             } => {
                 let view = self.room.promise(&promise, due_ms, &text).await?;
+                self.postman.plan(&self.room).await;
                 Ok(seen(id, view))
             }
             Request::CheckIn { id, text, activity } => {
@@ -130,10 +132,24 @@ impl Contacts {
 
     /// Runs beside an open conversation until the caller aborts it.
     pub async fn run(self: Arc<Self>, events: SyncSender<Input>, cancel: Cancel) {
+        self.postman.plan(&self.room).await;
         let show = |notice| {
-            let events = events.clone();
-            let input = Input::Live(Box::new(event(notice)));
-            Box::pin(async move { hand(&events, input).await }) as psys_outlets::BoxFuture<'_, _>
+            let (events, postman) = (events.clone(), self.postman.clone());
+            let show = async move {
+                if let Notice::Report {
+                    promise, origin, ..
+                } = &notice
+                {
+                    let (promise, origin) = (promise.clone(), origin.clone());
+                    let event = event(notice);
+                    return postman.show(&promise, origin.as_deref(), event).await;
+                }
+                match hand(&events, Input::live(event(notice))).await {
+                    true => Shown::Yes,
+                    false => Shown::Gone,
+                }
+            };
+            Box::pin(show) as psys_outlets::BoxFuture<'_, _>
         };
         self.room.run(&cancel, show).await;
     }
@@ -172,6 +188,7 @@ fn event(notice: Notice) -> Event {
             due_ms,
             text,
             notify,
+            origin: _,
         } => Event::Report {
             promise,
             agent,

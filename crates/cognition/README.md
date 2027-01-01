@@ -197,7 +197,8 @@ and the note then lists its entries from oldest to newest with their dates.
 - One copy of what was said is enough. A statement and the original it was drawn
   from never stand side by side. The original stands if only it mentions a part
   of the question, or if it is about as short and leaves no part out. The person's
-  own words also stand where they rank first. Otherwise the statement does. A change
+  own words also stand where they rank first. Otherwise the statement does. If the
+  original had to be shortened and lost what the statement says, both stay. A change
   or a dispute is always shown as statements.
 - A greeting, a goodbye or a command such as `/exit` asks for nothing, so it
   brings no note along. The live note leaves such lines out too. A direct

@@ -830,6 +830,15 @@ fn work_promises_and_accepted_proposals_of_the_agent_stay() {
         kept(&worked, 3, "fact", "배포 실패의 원인은 만료된 인증서였다."),
         Ok(())
     );
+    for text in [
+        "The assistant added a retry handler.",
+        "어시스턴트가 재시도 처리를 추가했다.",
+        "어시스턴트는 인증서 만료를 확인했다.",
+    ] {
+        for kind in ["fact", "event"] {
+            assert_eq!(kept(&worked, 3, kind, text), Ok(()), "{kind} {text}");
+        }
+    }
     let alone = told(&[
         ("local", "고쳐 줘"),
         ("core", "고쳤고 내일 다시 확인하겠습니다."),

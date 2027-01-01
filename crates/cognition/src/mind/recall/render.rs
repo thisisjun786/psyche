@@ -13,6 +13,7 @@ use super::{
 };
 use crate::mind::{
     claim::{Claim, Kind, Moment, Ref, Standing, Why},
+    korean::stem,
     ports::{Item, Kept, Said},
 };
 use psys_outlets::outlets::{Note, Seen, SourceRef};
@@ -555,6 +556,9 @@ struct Pack<'a> {
     lines: BTreeSet<Ref>,
     /// What a shortened original still shows, by its place in `entries`.
     cut: BTreeMap<Ref, (usize, Vec<Quote>)>,
+    /// Shortened originals beside a statement that they do not show. They must
+    /// not grow into a repetition of it.
+    beside: BTreeSet<Ref>,
     /// The entries that `zoom` added, and what is left of their share.
     around: (Range<usize>, usize),
 }
@@ -584,6 +588,25 @@ impl Pack<'_> {
         let shown = self.items > 0 && self.push(place, value);
         self.items -= usize::from(shown);
         shown
+    }
+
+    /// Whether an original in the note already says what this statement does. A
+    /// shortened one can lack it, and then has to name each of its numbers and
+    /// at least half of its words.
+    fn says(&self, line: &Ref, claim: &Claim) -> bool {
+        let Some((at, _)) = self.cut.get(line) else {
+            return self.lines.contains(line);
+        };
+        let shown = wording::words(&self.entries[*at].text);
+        let words = wording::words(&claim.text);
+        let found = |word: &&String| {
+            let stem = stem(word);
+            shown.contains(*word)
+                || stem.chars().nth(1).is_some() && shown.iter().any(|w| w.starts_with(stem))
+        };
+        let number = |word: &&String| word.contains(|c: char| c.is_ascii_digit());
+        words.iter().filter(number).all(|word| shown.contains(word))
+            && words.iter().filter(found).count() * 2 >= words.len()
     }
 
     /// The most that an original may take, whatever its turn allows.
@@ -675,6 +698,7 @@ impl Pack<'_> {
         let mut cut: Vec<_> = self
             .cut
             .iter()
+            .filter(|(id, _)| !self.beside.contains(*id))
             .map(|(id, (at, _))| (self.asked.as_ref() != Some(id), *at, id.clone()))
             .collect();
         cut.sort_unstable();
@@ -873,8 +897,8 @@ fn extracted(claim: &Claim) -> bool {
 const SHORT: usize = 200;
 
 /// The originals that a plain statement says in fewer words. The person's own
-/// words may go first by rank, and the statement then adds nothing. Any other
-/// original leaves its turn to the statement, unless it outweighs it.
+/// words may go first by rank if they fit whole, and the statement then adds
+/// nothing. Any other original leaves its turn to the statement, unless it outweighs it.
 fn stated<'a>(
     data: &'a Evidence,
     query: &Query<'_>,
@@ -886,7 +910,7 @@ fn stated<'a>(
         let group = order[at];
         if group.claims.is_empty()
             && let Some(line) = group.lines.first().and_then(|id| data.lines.get(id))
-            && !line.person
+            && (!line.person || line.text.chars().nth(query.limits.person_chars).is_some())
             && let Some(later) = (at + 1..order.len()).find(|&next| {
                 order[next].plain(data).is_some_and(|claim| {
                     claim.evidence.iter().any(|q| q.line == line.source)
@@ -1028,6 +1052,7 @@ pub(super) fn select(
         held: 0,
         ahead: 0,
         cut: BTreeMap::new(),
+        beside: BTreeSet::new(),
         around: (0..0, 0),
         left: chars.checked_sub(OPEN.len() + close.len())?,
         entries: vec![],
@@ -1146,12 +1171,14 @@ pub(super) fn select(
             if let Some(claim) = group.plain(data) {
                 let single = claim.evidence.len() == 1 && !data.connects(group.claims[0], claim);
                 let whole = claim.evidence.iter().all(|q| {
-                    pack.lines.contains(&q.line)
-                        || single
+                    if !pack.lines.contains(&q.line) {
+                        let _ = single
                             && !protected.contains(&q.line)
                             && data.lines.get(&q.line).is_some_and(|line| {
                                 data.outweighs(line, claim, query.question) && pack.hit(data, line)
-                            })
+                            });
+                    }
+                    pack.says(&q.line, claim)
                 });
                 if whole {
                     pack.from.insert((&record(group.claims[0])).into());
@@ -1164,6 +1191,8 @@ pub(super) fn select(
                     continue;
                 }
             }
+            let partly = group.lines.iter().filter(|id| pack.cut.contains_key(id));
+            let partly: Vec<_> = partly.cloned().collect();
             // Extraction keeps statements short. An imported one can still be
             // long, and its shortened original then stands in for it.
             let value = group.value(data);
@@ -1205,6 +1234,7 @@ pub(super) fn select(
                 }
                 continue;
             }
+            pack.beside.extend(partly);
             shown.extend(&group.claims);
             for id in &group.claims {
                 let c = &data.claims[id].claim;

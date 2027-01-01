@@ -46,7 +46,8 @@ fn an_original_and_what_was_drawn_from_it_never_stand_side_by_side() {
             &format!("아트로포스 회상 {n}번 상태는 정상이다. {more}"),
         );
         for part in 0..n % 3 + 1 {
-            let text = format!("아트로포스 {n}번 요약 {part}");
+            let end = ["정상", "이상 없음", "회상 정상"][part as usize];
+            let text = format!("아트로포스 {n}번 상태 {end}");
             claims.push((n * 10 + part, of(&line, &text)));
         }
         lines.push(line);
@@ -157,4 +158,27 @@ fn what_an_earlier_version_laid_in_the_persons_mouth_is_not_recalled() {
     let hits: Vec<_> = found.ranking.hits.iter().map(|hit| &hit.item).collect();
     assert!(!hits.contains(&&Item::Claim(1)) && hits.contains(&&Item::Claim(5)));
     assert!(!found.note.unwrap().text.contains("설명했다"));
+}
+
+#[test]
+fn a_fact_that_was_cut_out_of_its_original_still_has_its_say() {
+    let filler = "그날은 이런저런 이야기를 오래 나눴다. ".repeat(40);
+    let said = format!("아트로포스 배포 이야기. {filler}회의실 번호는 8123이다. {filler}");
+    for speaker in ["reader", "a"] {
+        let source = by(1, speaker, &said);
+        let fact = of(&source, "아트로포스 회의실은 8123호다");
+        let view = load(vec![source], vec![(1, fact)]);
+        let o = owner("a");
+        // Only the original mentions the deployment, so it has to be there.
+        let mut q = live(&o, "아트로포스 배포");
+        q.limits.full_chars = 300;
+        q.limits.person_chars = 300;
+        q.limits.preview_chars = 300;
+        let found = run(recall(&view, &q)).unwrap();
+        let text = found.note.unwrap().text;
+        assert!(
+            text.contains("배포 이야기") && text.contains("8123"),
+            "{text}"
+        );
+    }
 }

@@ -18,15 +18,12 @@ const AGENT_KO: &[&str] = &[
     "ai",
 ];
 
-/// Verbs of saying and looking. They tell about a reply, not about work.
+/// Verbs of saying. They tell about a reply, not about work.
 const REPORTS: &[&str] = &[
-    "added",
     "advised",
     "answered",
     "asked",
-    "checked",
     "clarified",
-    "confirmed",
     "described",
     "explained",
     "greeted",
@@ -34,10 +31,8 @@ const REPORTS: &[&str] = &[
     "listed",
     "mentioned",
     "noted",
-    "observed",
     "offered",
     "outlined",
-    "pointed",
     "presented",
     "proposed",
     "recalled",
@@ -53,10 +48,15 @@ const REPORTS: &[&str] = &[
     "told",
     "warned",
 ];
+/// Verbs of looking. What came of it is worth keeping if a tool really ran.
+const LOOKS: &[&str] = &["checked", "confirmed", "observed", "verified"];
+const LOOKS_KO: &[&str] = &["확인", "점검"];
+/// Verbs that tell of a remark only with the word after them.
+const REMARKS: &[(&str, &str)] = &[("added", "that"), ("pointed", "out")];
 const REPORTS_KO: &[&str] = &[
     "설명", "안내", "보고", "말했", "말함", "답변", "답했", "대답", "언급", "제안", "추천", "권장",
-    "주장", "알렸", "알려", "밝혔", "소개", "요약", "제시", "덧붙", "강조", "전했", "확인", "점검",
-    "회상", "조회", "물었", "인사",
+    "주장", "알렸", "알려", "밝혔", "소개", "요약", "제시", "덧붙", "강조", "전했", "회상", "조회",
+    "물었", "인사",
 ];
 /// What follows a verb of saying that was written as a noun: "설명을 했다".
 const LIGHT_KO: &[&str] = &["했다", "하였다", "함", "드렸다", "주었다", "줬다"];
@@ -167,8 +167,10 @@ fn accepts(text: &str) -> bool {
 enum Act {
     Promised,
     Done,
-    /// It only said or looked something up.
+    /// It only said something.
     Reported,
+    /// It looked into something, which is work only if a tool ran.
+    Looked,
     Unknown,
 }
 
@@ -186,17 +188,23 @@ fn act(text: &str, agent: &str) -> Act {
             if subject.ends_with("'ll") {
                 return Act::Promised;
             }
-            let verb = rest.iter().find(|word| {
+            let at = rest.iter().position(|word| {
                 !word.ends_with("ly")
                     && !["also", "already", "has", "have", "had", "just", "then"]
                         .contains(&word.as_str())
             });
-            if let Some(verb) = verb.map(String::as_str) {
+            if let Some(at) = at {
+                let verb = rest[at].as_str();
+                let next = rest.get(at + 1).map(String::as_str);
                 if PROMISES.contains(&verb) {
                     return Act::Promised;
                 }
-                if REPORTS.contains(&verb) {
+                let remark = |(said, after): &(&str, &str)| *said == verb && Some(*after) == next;
+                if REPORTS.contains(&verb) || REMARKS.iter().any(remark) {
                     return Act::Reported;
+                }
+                if LOOKS.contains(&verb) {
+                    return Act::Looked;
                 }
                 if verb.ends_with("ed") || DONE.contains(&verb) {
                     return Act::Done;
@@ -207,10 +215,16 @@ fn act(text: &str, agent: &str) -> Act {
     let Some(last) = words.last() else {
         return Act::Unknown;
     };
-    let reports = |word: &str| REPORTS_KO.iter().any(|stem| word.contains(stem));
     let before = words.len().checked_sub(2).map(|at| words[at].as_str());
-    if reports(last) || LIGHT_KO.contains(&last.as_str()) && before.is_some_and(reports) {
+    let names = |stems: &[&str]| {
+        let has = |word: &str| stems.iter().any(|stem| word.contains(stem));
+        has(last) || LIGHT_KO.contains(&last.as_str()) && before.is_some_and(has)
+    };
+    if names(REPORTS_KO) {
         return Act::Reported;
+    }
+    if names(LOOKS_KO) {
+        return Act::Looked;
     }
     // "로그인 오류를 고쳤다". With another subject it is a state, not an act.
     let past = last.ends_with('함')
@@ -266,11 +280,11 @@ impl Chunk<'_> {
         let act = act(text, agent);
         let stands = match kind {
             Kind::Hearsay => act == Act::Promised,
-            Kind::Event => act != Act::Reported,
+            Kind::Event if act == Act::Unknown => true,
             _ => match act {
                 Act::Promised | Act::Done => true,
                 Act::Reported => false,
-                Act::Unknown => worked(),
+                Act::Looked | Act::Unknown => worked(),
             },
         };
         if stands {
@@ -289,6 +303,14 @@ mod tests {
     fn work_and_promises_differ_from_explanations_and_reports() {
         for (text, expected) in [
             ("Vexa fixed the login bug.", Act::Done),
+            ("The assistant added a retry handler.", Act::Done),
+            ("The assistant added that it is slow.", Act::Reported),
+            (
+                "The assistant confirmed that the build passes.",
+                Act::Looked,
+            ),
+            ("재시도 처리를 추가했다.", Act::Done),
+            ("빌드가 통과하는 것을 확인했다.", Act::Looked),
             ("The assistant has already sent the invoice.", Act::Done),
             ("I'll send the list tomorrow.", Act::Promised),
             (

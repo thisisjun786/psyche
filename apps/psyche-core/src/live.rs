@@ -1318,13 +1318,22 @@ impl Backend for App {
             .world_at
             .map(|at| crate::clotho::Shift::to(At(at), Wall.now()))
             .unwrap_or_default();
+        let (judge, pass_judge) = judgments::judge(
+            judgments.clone(),
+            (&tiers, &opening),
+            seat.clone(),
+            key.owner.clone(),
+        );
+        let judges: Arc<dyn psys_behavior::host::Judges> =
+            Arc::new(crate::pieria::host::Bench(judge.clone()));
         let cast = crate::pieria::people::Cast::new(
             product,
             pieria,
             seat.clone(),
             exclusions.clone(),
             views.clone(),
-        )?;
+        )?
+        .judged_by(judges.clone());
         let village = if village_on {
             load_village(
                 JournalTalks {
@@ -1345,7 +1354,7 @@ impl Backend for App {
             return Err(Failure::new(Exit::Config, why));
         }
         let mut kernel = psys_world::space::Kernel::default();
-        let mut spaces_run = false;
+        let mut attached = crate::declared::spaces::Attached::default();
         if !spaces.is_empty() {
             let folder = Path::new(&opening.grant.folder);
             let may_read = opening.grant.tools.iter().any(|tool| tool == "read");
@@ -1359,8 +1368,8 @@ impl Backend for App {
                 folder: may_read.then_some(folder),
                 exclusions: exclusions.clone(),
             };
-            let attached = ground.attach(&mut kernel, &spaces, Wall.now());
-            spaces_run = rt.block_on(crate::seat::announced(attached))? > 0;
+            let attaching = ground.attach(&mut kernel, &spaces, Wall.now());
+            attached = rt.block_on(crate::seat::announced(attaching))?;
         }
         let routes = connections.clone();
         let mut parts = Parts::new(model, gate, move |requested| {
@@ -1466,14 +1475,6 @@ impl Backend for App {
         }
         parts.hands = Some(external.wrap(hands, key.clone()));
         let pieria_error = |cause: &str| Failure::new(Exit::Session, cause);
-        let (judge, pass_judge) = judgments::judge(
-            judgments.clone(),
-            (&tiers, &opening),
-            seat.clone(),
-            key.owner.clone(),
-        );
-        let judges: Arc<dyn psys_behavior::host::Judges> =
-            Arc::new(crate::pieria::host::Bench(judge.clone()));
         let desk: Arc<dyn psys_behavior::host::Host> =
             Arc::new(crate::pieria::host::Desk(exclusions.clone()));
         let talk = Arc::new(crate::pieria::host::Talk {
@@ -1534,6 +1535,29 @@ impl Backend for App {
             })),
             None => None,
         };
+        // News needs somebody who watches, a voice and a screen to say it on afterwards.
+        let mut news = None;
+        if let (false, true, Some(engine)) = (attached.watching.is_empty(), outlive_outage, &engine)
+        {
+            news = Some(
+                rt.block_on(crate::seat::announced(crate::pieria::notices::News::open(
+                    engine,
+                    crate::pieria::notices::Ground {
+                        seat: seat.clone(),
+                        host: Arc::new(crate::pieria::host::Desk(exclusions.clone())),
+                        talk: talk.clone(),
+                        judges: Arc::new(crate::pieria::host::Bench(judge.clone())),
+                        agent: product.behaves(),
+                    },
+                )))
+                .map_err(pieria_error)?,
+            );
+        }
+        if let Some(news) = &news {
+            plugs.heard.push(Box::new(psys_behavior::notices::Untold(
+                news.notices.clone(),
+            )));
+        }
         tidying.bind(
             engine.as_ref().and_then(|engine| engine.persona.clone()),
             seat.clone(),
@@ -1542,15 +1566,29 @@ impl Backend for App {
             working,
         );
         let mut mind = None;
-        let past: Arc<dyn psys_outlets::past::Past> = Arc::new(db.clone());
+        // Only a product that watches something has memories from outside of every conversation.
+        let originals = (declared.as_ref()).is_some_and(|declared| declared.watches());
+        let originals = originals.then(|| {
+            let seat = seat.clone();
+            Arc::new(psys_cognition::mind::external::Originals::new(seat))
+        });
+        let talks: Arc<dyn psys_outlets::past::Past> = Arc::new(db.clone());
+        let past = match &originals {
+            Some(originals) => Arc::new(psys_cognition::mind::external::WithOriginals {
+                talks,
+                originals: originals.clone(),
+            }),
+            None => talks,
+        };
         let mut hygiene = None;
         let mut short_facts = None;
         if moirai {
             rt.block_on(crate::seat::announced(seat.start("moirai")))
                 .map_err(|_| Failure::new(Exit::Session, Module::Mnemosyne.cause()))?;
             // The folder this session recorded, not the one it is resumed from.
-            let workspace = crate::memory::workspace::scope(&db, &opening.grant.folder)
-                .ok_or_else(|| Failure::new(Exit::Session, "session has no folder"))?;
+            let workspace =
+                crate::memory::workspace::scope(&db, &opening.grant.folder, originals.clone())
+                    .ok_or_else(|| Failure::new(Exit::Session, "session has no folder"))?;
             if switch_or("PSYCHE_MIND", true)? {
                 let own = |remote| {
                     // A typed judge takes the place of the local one.
@@ -1599,7 +1637,7 @@ impl Backend for App {
                 };
                 let mut engine = memory_engine(
                     seat.clone(),
-                    Arc::new(db.clone()),
+                    past.clone(),
                     view,
                     tiers.profile(CallKind::Extract).model,
                 )
@@ -1726,7 +1764,7 @@ impl Backend for App {
             }));
             crate::clotho::require(&mut plugs);
         }
-        parts.world = village.worker.is_some() || spaces_run;
+        parts.world = village.worker.is_some() || attached.running > 0;
         // The check may show no more than the agent could read for itself.
         if checks
             && self.bridge_scope.is_none()
@@ -1953,6 +1991,7 @@ impl Backend for App {
                 owner: key.owner.clone(),
             })
         });
+        let minds = mind.is_some();
         if let Some((engine, models)) = mind {
             let engine = models.stopping(engine, background.cancel.clone());
             let engine = crate::hygiene::Tended::new(engine, past, hygiene, Wall.now());
@@ -1979,6 +2018,47 @@ impl Backend for App {
                 }
             };
             attached.map_err(|_| Failure::new(Exit::Session, Module::CRADLE.cause()))?;
+        }
+        let told = Arc::new(tokio::sync::Notify::new());
+        let later = match attached.watching.is_empty() {
+            true => None,
+            false => crate::clotho::later::plan(crate::cloud::services(), &tiers.budget)?,
+        };
+        for (space, owner, landed) in attached.watching {
+            use psys_world::space::{board::Reader, research::Research};
+            let seat = seat.clone();
+            let research = later.clone().map(|(provider, plan)| {
+                Research::new(space.clone(), owner.clone(), seat.clone(), provider, plan)
+            });
+            let field = crate::clotho::field::Field {
+                space: space.id().into(),
+                board: Reader::new(space, owner, seat.clone()),
+                seat,
+                memory: (originals.clone().filter(|_| minds))
+                    .map(|originals| (originals, key.owner.clone())),
+                notices: news.as_ref().map(|news| news.notices.clone()),
+                landed,
+                told: told.clone(),
+                research,
+                done: Default::default(),
+            };
+            let (wakes, cancel) = (background.wake.subscribe(), background.cancel.clone());
+            background.beside(rt.spawn(field.run(wakes, cancel)));
+        }
+        if let (Some(news), Some(own)) = (news, &behaving) {
+            let desk = crate::pieria::notices::Desk {
+                news,
+                engine: own.engine.clone(),
+                talk: beside.clone(),
+                owner: key.owner.clone(),
+                person: product.introduction(),
+                profile: tiers.profile(CallKind::Reaction),
+                host: tiers.memory(),
+                events: events.clone(),
+                told,
+            };
+            let (wakes, cancel) = (background.wake.subscribe(), background.cancel.clone());
+            background.beside(rt.spawn(desk.run(wakes, cancel)));
         }
         for space in kernel.running() {
             let owner = space.owner().clone();

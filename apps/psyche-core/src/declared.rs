@@ -20,6 +20,7 @@ use psys_types::At;
 use psys_world::space::{self, Missed, Protocol};
 use std::{collections::BTreeMap, env};
 
+pub(crate) mod documents;
 pub(crate) mod folder;
 pub(crate) mod question;
 pub(crate) mod rhythm;
@@ -114,6 +115,15 @@ impl Declared {
         };
         this.settle(&BTreeMap::new())?;
         Ok(this)
+    }
+
+    /// Whether a space watches real work, also one that is off now. What it found before is in
+    /// the memory.
+    pub fn watches(&self) -> bool {
+        use psys_contract::core::Protocol as Way;
+        let real = |s: &psys_contract::core::Space| s.reality == Reality::Real;
+        let mut all = self.core.spaces.iter();
+        all.any(|space| real(space) && space.protocol == Way::Observe)
     }
 
     /// The spaces that are on.

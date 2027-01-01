@@ -4,12 +4,13 @@
 use super::{Product, host::Desk};
 use crate::views::Views;
 use psys_behavior::{
-    host::{Host, Store},
-    people::{People, Person, Presence},
+    host::{Host, Judges, Store},
+    people::{Lived, People, Person, Presence},
 };
 use psys_kit::exclusions::Exclusions;
 use psys_outlets::{BoxFuture, Owner, conduct::Parts, run::WorkerError, seat::SessionSeat};
-use psys_world::{Ended, Scene, Toward, Voice, Voices};
+use psys_types::Cancel;
+use psys_world::{Ended, Scene, Toward, Voice, Voices, space::Reality};
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::OnceCell;
 
@@ -24,6 +25,8 @@ pub(crate) struct Cast {
     own: String,
     parts: Parts,
     declared: BTreeMap<String, Person>,
+    /// Who weighs what a talk did to them. Without one it changes nobody.
+    judges: Option<Arc<dyn Judges>>,
 }
 
 impl Cast {
@@ -48,7 +51,14 @@ impl Cast {
                 feelings: lachesis && parts.mood_and_closeness,
             },
             declared: product.people.clone(),
+            judges: None,
         })
+    }
+
+    #[must_use]
+    pub fn judged_by(mut self, judges: Arc<dyn Judges>) -> Self {
+        self.judges = Some(judges);
+        self
     }
 
     /// A product that declares nobody, with every part on.
@@ -66,6 +76,7 @@ impl Cast {
                 feelings: true,
             },
             declared: BTreeMap::new(),
+            judges: None,
         }
     }
 
@@ -107,6 +118,10 @@ impl Cast {
             self.parts,
             self.starts(seeds),
         );
+        let people = match &self.judges {
+            Some(judges) => people.with_judges(judges.clone()),
+            None => people,
+        };
         Spoken {
             people: people.known_as(self.home.agent(), &self.own),
             seat: self.seat.clone(),
@@ -162,6 +177,7 @@ fn voice(one: Presence) -> Voice {
         let toward = Toward {
             closeness: stance.closeness,
             spoke: stance.spoke,
+            at_work: stance.at_work,
         };
         (other, toward)
     });
@@ -191,6 +207,22 @@ impl Voices for Spoken {
                     .people
                     .spoke(&ended.record, &one.from, &one.toward, &one.how);
                 told.await.map_err(failed)?;
+            }
+            // Real work is no reason to become somebody else.
+            let fiction = ended.scene.reality == Reality::Fiction;
+            if let Some(what) = ended.what.as_ref().filter(|_| ended.held && fiction) {
+                let took = ended.took.iter();
+                let took: Vec<_> = took
+                    .map(|one| (one.agent.clone(), one.text.clone()))
+                    .collect();
+                let lived = Lived {
+                    scene: &ended.record,
+                    agents: &ended.scene.agents,
+                    what,
+                    took: &took,
+                };
+                let cancel = Cancel::default();
+                self.people.lived(lived, &cancel).await.map_err(failed)?;
             }
             Ok(())
         })

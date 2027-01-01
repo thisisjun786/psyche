@@ -213,7 +213,15 @@ fn the_declared_spaces_run_with_the_people_of_the_product() {
     assert_eq!(advice["body"]["answer"], "Leave on the 15th.");
     assert!(desk.iter().all(|r| r["body"]["reality"] == "real"));
     let watch = kept(home, &gateway, "watch");
-    assert_eq!(watch.last().unwrap()["kind"], "space_change", "{watch:?}");
+    assert!(
+        watch.iter().any(|r| r["kind"] == "space_change"),
+        "{watch:?}"
+    );
+    // What lay there before anyone watched is no news.
+    assert!(
+        watch.iter().all(|r| r["kind"] != "space_material"),
+        "{watch:?}"
+    );
     assert!(kept(home, &gateway, "attic").is_empty());
 
     // Withdrawing the question takes all of it along.

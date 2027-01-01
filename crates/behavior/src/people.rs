@@ -486,8 +486,9 @@ impl People {
                         text: text.clone(),
                         basis: vec![basis.clone()],
                     });
-                    // These are words about the scene, so they are gone once it is.
-                    rows.push(Row::event(&growth).from(scene.clone()));
+                    // Only a hint led to it: the scene belongs to Clotho, and no record of
+                    // one engine is an original for another.
+                    rows.push(Row::event(&growth).based_on(scene.clone()));
                 }
                 rows
             })

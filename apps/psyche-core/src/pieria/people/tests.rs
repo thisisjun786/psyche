@@ -63,6 +63,11 @@ async fn close(seat: &dyn Commit, world: &Owner, at: u64, field: &str, how: &str
     rows.last().unwrap().seq
 }
 
+/// The words of an agent for a room that others share.
+fn in_a_space(tone: &str) -> String {
+    format!("You are speaking in a space that you share with others.\n{tone}")
+}
+
 fn person(perspective: &str, tone: &str, toward: &[(&str, &str)]) -> Person {
     Person {
         initial: Initial {
@@ -84,7 +89,8 @@ fn gardener() -> BTreeMap<String, Person> {
 
 async fn of_a(voices: &Spoken) -> Voice {
     let read = voices.read(&scene(&["a", "b"])).await.unwrap();
-    let [a] = read.try_into().unwrap();
+    let a = read.into_iter().next().unwrap();
+    assert_eq!(a.agent, "a");
     a
 }
 
@@ -98,7 +104,10 @@ async fn everyone_speaks_as_the_last_meeting_left_them_and_lachesis_keeps_it() {
     let open = || Cast::bare(seat.clone(), &home).voices(gardener(), Some(world.clone()));
     let voices = open();
     let a = of_a(&voices).await;
-    assert_eq!((&*a.perspective, &*a.tone), ("Gardener.", "Plain."));
+    assert_eq!(
+        (&*a.perspective, &*a.tone),
+        ("Gardener.", &*in_a_space("Plain."))
+    );
     assert_eq!(a.toward["b"].closeness.as_deref(), Some("Old friends."));
     assert_eq!(a.toward["b"].spoke, None);
     let b = voices.read(&scene(&["b"])).await.unwrap();
@@ -124,6 +133,8 @@ async fn everyone_speaks_as_the_last_meeting_left_them_and_lachesis_keeps_it() {
             toward: "b".into(),
             how: "Nicknames.".into(),
         }],
+        took: vec![],
+        held: true,
     };
     assert_eq!(spoke(&voices).await.as_deref(), Some("First names."));
     voices.ended(&ended).await.unwrap();
@@ -159,7 +170,10 @@ async fn a_product_decides_who_its_agents_are_and_a_file_only_fills_in() {
     let voices = cast.voices(seeds, None);
     let read = voices.read(&scene(&["a", "b", "c"])).await.unwrap();
     let [a, b] = read.try_into().unwrap();
-    assert_eq!((&*a.perspective, &*a.tone), ("Keeps the harbor.", "Plain."));
+    assert_eq!(
+        (&*a.perspective, &*a.tone),
+        ("Keeps the harbor.", &*in_a_space("Plain."))
+    );
     assert_eq!(a.toward["b"].closeness.as_deref(), Some("Old friends."));
     assert_eq!(b.perspective, "Mends nets.");
 
@@ -179,6 +193,8 @@ async fn a_product_decides_who_its_agents_are_and_a_file_only_fills_in() {
             toward: "b".into(),
             how: "Nicknames.".into(),
         }],
+        took: vec![],
+        held: true,
     };
     voices.ended(&ended).await.unwrap();
     assert_eq!(of_a(&voices).await.toward["b"].spoke, None);
@@ -189,4 +205,104 @@ async fn a_product_decides_who_its_agents_are_and_a_file_only_fills_in() {
             .unwrap()
             .is_empty()
     );
+}
+
+/// Finds everything between agents good, and every trait theirs.
+struct Fond;
+impl psys_outlets::judgment::JudgmentOutlet for Fond {
+    fn judge<'a>(
+        &'a self,
+        request: psys_outlets::judgment::JudgmentBatchRequest,
+        _: &'a Cancel,
+    ) -> BoxFuture<
+        'a,
+        Result<Vec<psys_outlets::judgment::JudgmentOutcome>, psys_outlets::judgment::JudgmentError>,
+    > {
+        use psys_outlets::judgment::Judgment;
+        let yes = |prompt: &str| {
+            let good = ["gladden", "closer to", "a taste"];
+            f32::from(u8::from(good.iter().any(|word| prompt.contains(word))))
+        };
+        let answers = request.questions.iter();
+        let answers = answers.map(|q| {
+            Ok(Judgment::Noul {
+                yes: yes(&q.prompt),
+            })
+        });
+        let answers = answers.collect();
+        Box::pin(async { Ok(answers) })
+    }
+}
+impl Judges for Fond {
+    fn snapshot(
+        &self,
+        visibility_scope: String,
+        _: Vec<SourceRef>,
+    ) -> (
+        psys_outlets::judgment::JudgmentScope,
+        Box<dyn psys_outlets::judgment::JudgmentOutlet>,
+    ) {
+        let scope = psys_outlets::judgment::JudgmentScope {
+            owner: Owner::new("psyche", "local", "core").unwrap(),
+            visibility_scope,
+            reference_timestamp: At(0),
+            source_revision: 1,
+            model_path: "judge".into(),
+            deadline: At(u64::MAX),
+        };
+        (scope, Box::new(Self))
+    }
+    fn min_confidence(&self) -> f32 {
+        0.7
+    }
+}
+
+#[tokio::test]
+async fn only_a_held_talk_in_a_story_changes_who_they_are() {
+    let dir = tempfile::tempdir().unwrap();
+    let seat = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
+    let home = Owner::new("psyche", "local", "core").unwrap();
+    let cast = Cast::bare(seat.clone(), &home).judged_by(Arc::new(Fond));
+    let voices = cast.voices(gardener(), None);
+    let of = |n: u64, held: bool, reality: Reality| Ended {
+        scene: Scene {
+            reality,
+            ..scene(&["a", "b"])
+        },
+        record: SourceRef {
+            id: format!("record:{n}"),
+            revision: 1,
+        },
+        what: Some("They mended a clock together.".into()),
+        spoke: vec![],
+        took: vec![psys_world::Took {
+            agent: "a".into(),
+            text: "I like old clocks.".into(),
+        }],
+        held,
+    };
+    seat.start("world").await.unwrap();
+    let world = Owner::new("psyche", "local", "world").unwrap();
+    let mut ends = vec![];
+    for at in 1..4 {
+        ends.push(close(seat.as_ref(), &world, at, "spoke", "Plainly.").await);
+    }
+    let before = of_a(&voices).await;
+    for ended in [
+        of(ends[0], false, Reality::Fiction),
+        of(ends[1], true, Reality::Real),
+    ] {
+        voices.ended(&ended).await.unwrap();
+        assert_eq!(of_a(&voices).await, before);
+    }
+    voices
+        .ended(&of(ends[2], true, Reality::Fiction))
+        .await
+        .unwrap();
+    let after = of_a(&voices).await;
+    assert!(
+        after.perspective.contains("I like old clocks."),
+        "{after:?}"
+    );
+    assert_ne!(after.tone, before.tone, "a glad voice");
 }

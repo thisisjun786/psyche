@@ -416,5 +416,10 @@ fn news_that_was_held_back_is_there_when_the_person_asks() {
         assert!(notes[0].from.contains(&line("external/prices")));
         let other = plug.at(&input("Fix the test"), &cx).await.unwrap();
         assert!(other.is_empty());
+        let wish = plug
+            .at(&input("30분마다 정리해서 알려줘"), &cx)
+            .await
+            .unwrap();
+        assert!(wish[0].text.contains("followed from now on"), "{wish:?}");
     });
 }

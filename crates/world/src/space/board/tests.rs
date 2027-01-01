@@ -15,7 +15,7 @@ use std::sync::Mutex;
 
 /// A folder that a test edits. An edit changes the version, like a digest would.
 #[derive(Default)]
-pub(in crate::space) struct Desk(Mutex<BTreeMap<String, String>>);
+pub(in crate::space) struct Desk(Mutex<BTreeMap<String, String>>, &'static str);
 
 impl Desk {
     pub fn write(&self, id: &str, text: &str) {
@@ -24,6 +24,9 @@ impl Desk {
 }
 
 impl Materials for Desk {
+    fn place(&self) -> String {
+        self.1.into()
+    }
     fn versions(&self, _: At) -> BoxFuture<'_, Result<Option<Versions>, WorkerError>> {
         let all = self.0.lock().unwrap().clone();
         let all = all
@@ -156,6 +159,51 @@ fn nothing_asks_a_model_until_something_changes_and_a_change_lands_once() {
             .collect();
         assert_eq!(ids, ["external/ferry", "external/ferry/1"]);
     }
+}
+
+#[test]
+fn a_place_that_joins_later_brings_no_news_by_joining() {
+    let place = place();
+    let seat = &place.1;
+    let (home, attic) = (Desk::default(), Desk(Mutex::default(), "attic"));
+    let (home, attic) = (Arc::new(home), Arc::new(attic));
+    let never = |_: &Value| panic!("nothing changed");
+    work(seat, &board(seat, &home), &never);
+    attic.write("ferry", "An old plan.");
+    work(seat, &board(seat, &attic), &never);
+    assert!(block(reader(seat).pinned()).unwrap().is_empty());
+    attic.write("ferry", MONDAY);
+    work(seat, &board(seat, &attic), &|_| grasped(json!([])));
+    let pinned = block(reader(seat).pinned()).unwrap();
+    assert_eq!((pinned.len(), pinned[0].place.as_str()), (1, "attic"));
+    // The first place still knows where it began.
+    work(seat, &board(seat, &home), &never);
+}
+
+#[test]
+fn a_day_has_a_limit_of_questions_and_what_is_left_waits() {
+    let place = place();
+    let seat = &place.1;
+    let desk = Arc::new(Desk::default());
+    let rang = Arc::new(Mutex::new(0));
+    let bell = rang.clone();
+    let board = board(seat, &desk).with_per_day(2);
+    let board = board.on_landed(move || *bell.lock().unwrap() += 1);
+    work(seat, &board, &|_| panic!());
+    for id in ["a", "b", "c"] {
+        desk.write(id, MONDAY);
+    }
+    let before = *rang.lock().unwrap();
+    let asked = work(seat, &board, &|_| grasped(json!([])));
+    assert_eq!(asked.len(), 2);
+    // Three were gathered and two were read, and each told the reader of the board.
+    assert_eq!(*rang.lock().unwrap() - before, 5);
+    let pinned = block(reader(seat).pinned()).unwrap();
+    assert_eq!(pinned.iter().filter(|one| one.grasp.is_none()).count(), 1);
+    let soon = block(board.next(&owner(), At(DAY))).unwrap();
+    assert!(soon.is_none(), "still the same day");
+    let next = block(board.next(&owner(), At(10 + DAY))).unwrap();
+    assert!(matches!(next, Some(Todo::Ask(..))));
 }
 
 #[test]

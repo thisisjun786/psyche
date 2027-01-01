@@ -1278,11 +1278,12 @@ fn a_talk_among_agents_changes_mood_closeness_and_rarely_who_they_are() {
         // Closeness grew toward each other and not toward the person.
         let state = persona.state(At(NOON)).await.unwrap();
         assert_eq!(format!("{:?}", state.closeness), "Closeness(New)");
-        // A forgotten scene takes the words it brought, and leaves how it felt.
-        let felt = desk.rows("lachesis_shift").len();
+        // The scene is Clotho's. It is named as what led to this, and never as the original, so
+        // what she became stands like the event does.
         desk.seat.withdraw_source("scene/1").await.unwrap();
-        assert!(desk.rows("lachesis_growth").is_empty());
-        assert_eq!(desk.rows("lachesis_shift").len(), felt);
+        for kind in ["lachesis_growth", "lachesis_shift"] {
+            assert!(desk.rows(kind)[0].contains("scene/1"), "{kind}");
+        }
     });
 }
 

@@ -35,6 +35,11 @@ const FEEDBACK: &str = "pieria_notice_feedback";
 /// Names the notes about news that was not told.
 pub const NOTE: &str = "pieria.notices";
 
+/// Beside a message that says when to be told.
+const WISH: &str = "If the person says here when or how often they want to hear news from the \
+    watched work, that wish is followed from now on without any tool, promise or schedule of \
+    yours. Just acknowledge it. Anything else they ask for stays yours.";
+
 const MINUTE: u64 = 60_000;
 /// Look again this soon while an answer is still being written.
 const BUSY_MS: u64 = 1_000;
@@ -210,6 +215,8 @@ struct Book {
     last_told: Option<(Vec<u64>, At)>,
     rhythm: Option<(String, At)>,
     feedback: Vec<(Vec<u64>, Wish, String)>,
+    /// The messages that changed something.
+    heard: BTreeSet<String>,
 }
 
 impl Book {
@@ -322,10 +329,14 @@ impl Notices {
                     book.last_told = Some((told.notices, at));
                 }
                 RHYTHM => {
+                    book.heard
+                        .extend(row.proposal.made_from.into_iter().map(|s| s.id));
                     let rhythm: Rhythm = read(text)?;
                     book.rhythm = rhythm.words.map(|words| (words, at));
                 }
                 FEEDBACK => {
+                    book.heard
+                        .extend(row.proposal.made_from.into_iter().map(|s| s.id));
                     let Feedback {
                         notices,
                         wish,
@@ -397,7 +408,8 @@ impl Notices {
     }
 
     /// Reads what the person says about news: a rhythm, taking it back, or how they took what
-    /// they were told. Words that clearly name an interval count without a judge.
+    /// they were told. Words that clearly name an interval count without a judge. Hearing a
+    /// message again changes nothing.
     ///
     /// # Errors
     /// The engine's storage could not be used.
@@ -408,6 +420,9 @@ impl Notices {
         cancel: &Cancel,
     ) -> Result<(), &'static str> {
         let book = self.load().await?;
+        if book.heard.contains(&source.id) {
+            return Ok(());
+        }
         let moment = self.talk.moment()?;
         // The message right after news may be about it whatever its words are.
         let replies = book
@@ -451,8 +466,11 @@ impl Notices {
             Meant::Nothing => None,
         };
         // Forgetting the message takes back what it asked for.
-        self.commit(|_| row().map(|row| row.from(source.clone())))
-            .await?;
+        self.commit(|book| {
+            let row = row().filter(|_| !book.heard.contains(&source.id));
+            row.map(|row| row.from(source.clone()))
+        })
+        .await?;
         Ok(())
     }
 
@@ -818,7 +836,8 @@ fn plainly(news: &[Notice]) -> String {
     lines.collect::<Vec<_>>().join("\n")
 }
 
-/// News that was not told, beside a message that asks for it.
+/// News that was not told, beside a message that asks for it, and a word about who follows a
+/// wish for news beside one that has it.
 pub struct Untold(pub Arc<Notices>);
 
 impl Plug<Heard> for Untold {
@@ -834,8 +853,19 @@ impl Plug<Heard> for Untold {
         Box::pin(async move {
             let Self(notices) = self;
             let ours = input.owner == notices.key.owner && input.session == notices.key.name;
-            if !ours || !words::asks_for_news(&input.words) {
+            if !ours {
                 return Ok(vec![]);
+            }
+            if !words::asks_for_news(&input.words) {
+                // The queue hears the same message. The reply should fit what it does.
+                let wish = words::plain(&input.words).is_some();
+                return Ok((wish.then(|| WISH.to_owned()).into_iter())
+                    .map(|text| Note {
+                        text,
+                        from: vec![],
+                        seen: Seen::ModelOnly,
+                    })
+                    .collect());
             }
             let waiting = notices.waiting().await;
             let waiting = waiting.map_err(|cause| PlugError(cause.into()))?;

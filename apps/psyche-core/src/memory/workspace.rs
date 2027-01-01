@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Which project a remembered line was said in. The opening of its session
 //! records the folder, so no memory needs a copy of it and older sessions have one too.
-use psys_cognition::mind::workspace::{Workspace, WorkspaceScope, Workspaces};
+use psys_cognition::mind::{
+    external::Originals,
+    workspace::{Workspace, WorkspaceScope, Workspaces},
+};
 use psys_kit::project;
 use psys_outlets::BoxFuture;
 use psys_record::Sessions;
@@ -11,10 +14,19 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-/// A session reads its own project's memories, wherever it is resumed from.
-pub(crate) fn scope(db: &Sessions, folder: &str) -> Option<WorkspaceScope> {
+/// A session reads its own project's memories, wherever it is resumed from. What comes from
+/// `originals` outside of every conversation says itself where it belongs.
+pub(crate) fn scope(
+    db: &Sessions,
+    folder: &str,
+    originals: Option<Arc<Originals>>,
+) -> Option<WorkspaceScope> {
     let here = workspace(folder)?;
-    Some(WorkspaceScope::new(here, Arc::new(Folders::new(db))))
+    let folders = Folders {
+        originals,
+        ..Folders::new(db)
+    };
+    Some(WorkspaceScope::new(here, Arc::new(folders)))
 }
 
 /// The name that rules and open questions use for the same project.
@@ -26,6 +38,7 @@ fn workspace(folder: &str) -> Option<Workspace> {
 
 struct Folders {
     db: Sessions,
+    originals: Option<Arc<Originals>>,
     /// The first entry of a journal never changes. Failures are not kept.
     known: Mutex<HashMap<SessionKey, Workspace>>,
 }
@@ -52,6 +65,7 @@ impl Folders {
     fn new(db: &Sessions) -> Self {
         Self {
             db: db.clone(),
+            originals: None,
             known: Mutex::default(),
         }
     }
@@ -75,7 +89,20 @@ impl Workspaces for Folders {
         owner: &'a Owner,
         lines: &'a [String],
     ) -> BoxFuture<'a, Result<Vec<Option<Workspace>>, Unsure>> {
-        Box::pin(async move { Ok(lines.iter().map(|line| self.folder(owner, line)).collect()) })
+        Box::pin(async move {
+            let mut all = Vec::with_capacity(lines.len());
+            for line in lines {
+                let known = self.folder(owner, line);
+                all.push(match (known, &self.originals) {
+                    (None, Some(originals)) => {
+                        let named = originals.workspace(owner, line).await?;
+                        named.and_then(Workspace::from_id)
+                    }
+                    (known, _) => known,
+                });
+            }
+            Ok(all)
+        })
     }
 }
 

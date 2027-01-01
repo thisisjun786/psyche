@@ -132,7 +132,7 @@ target-specific dependencies. The showroom can depend on the engines it assemble
 | `psys-backend` | The contracts and `psys-permission` |
 | `psys-second-core` | The contracts, `psys-record`, `psys-runtime`, `psys-kit`, `psys-backend` and `psys-fleet`. Its tests also use `psys-contract` and `psys-storage` |
 | `psys`, `psys-mind-cli` | The packages they assemble |
-| `psyche-system` | The contracts, `psys-permission`, `psys-record`, `psys-kit`, `psys-backend`, `psys-fleet` and all seven engines, which it only re-exports. Its tests also use `psys-mock-gateway` |
+| `psyche-system` | The contracts, `psys-permission`, `psys-record`, `psys-kit`, `psys-backend`, `psys-fleet` and every module that has code, which it only re-exports. Its tests also use `psys-mock-gateway` |
 
 `psys-behavior`, `psys-cognition`, `psys-world`, `psys-model`,
 `psys-storage`, `psys-method` and `psys-runtime` never depend on one

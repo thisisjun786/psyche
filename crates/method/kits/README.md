@@ -1,6 +1,6 @@
 # Work kits
 
-> [Larnax](../README.md)
+> [Themis](../README.md)
 
 These manifests describe how a host packages work for a worker. Call [`Manifest::parse`](../src/format/manifest.rs) with the folder name and manifest text. Each kit is one folder, `crates/method/kits/<kind>/`, with four parts.
 

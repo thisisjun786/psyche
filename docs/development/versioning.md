@@ -19,7 +19,26 @@ A release has three parts, and its tag is `v1.4.27`. What happened to the contra
 - `2.x` also speaks contract 1 for a time.
 - There is no other way to number a release from `0.0.1` on: no alpha and no candidate.
 - The date of a release stands on its release page.
+- A tag holds only the number, such as `v0.0.1` or `v1.0.0`. The [code name](#code-names) stands on the milestone and the release page.
 - A tag is never moved or deleted. A release that turns out wrong is followed by the next one.
+
+## Code names
+
+Each generation, which is the first part of the number, has the name of a real island or place in Greece. The names travel north across the Aegean, from 35°N to Pieria at 40.7°N.
+
+| Generation | Code name | Latitude |
+| --- | --- | --- |
+| `v0.x.x` | **Creta** | 35.3°N |
+| Each next one | Chosen when that generation begins, and further north than the last | Up to 40.7°N · Pieria |
+
+- **Milestone.** `v0.0.1 · Creta`, then `v0.1.0 · Creta`. The first line of its description is:
+
+  `35.3°N Creta` — *Where the wings are built before the first flight.*
+- **Release title.** `Psyche v0.0.1 — Creta`.
+- **The story is told once.** Later releases of a generation carry the name in the title and nothing more. Only the first release of a new generation opens with one line that gives the move from the old latitude to the new one.
+- The name says nothing about the contract. Only the number does.
+
+The milestones on GitHub are still called First release and Next. They become `v0.0.1 · Creta` and `v0.1.0 · Creta`.
 
 ## Before the first release
 

@@ -1,18 +1,20 @@
 # 0012. Atropos knows, Lachesis acts, Clotho is the living field, and one ledger keeps all three
 
-**Final and locked, partly built** · 2027-01-01 · [Decision index](README.md) · Partially supersedes [0005](0005-psyche-proposes-core-commits.md) and amends [0006](0006-lina-is-built-on-psyche.md)
+**Final and locked, partly built** · 2027-01-01 · [Decision index](README.md) · Partially supersedes [0005](0005-psyche-proposes-core-commits.md) and amends [0006](0006-lina-is-built-on-psyche.md) · Amended by [0013](0013-twelve-modules-three-axes-four-layers.md)
 
-The architecture and the names of Psyche System Brand v1.1 are both settled. [What is built](#what-is-built) says how far the code has come.
+**Brand v1.2 in [0013](0013-twelve-modules-three-axes-four-layers.md) replaces the axes and module names below.** Gaia grows to six modules, Larnax is called Themis and RIYA is called Rhea. Pieria gains Daedalus. The boundaries between Atropos, Lachesis and Clotho, and the one ledger, stand as written here.
+
+The architecture and the names of Psyche System Brand v1.1 were both settled here. [What is built](#what-is-built) says how far the code has come.
 
 ## The names
 
-Psyche has three axes.
+Psyche has three axes. This is how v1.1 filled them.
 
 | Axis | What it holds |
 | --- | --- |
-| **`PIERIA · HOST`** | The replaceable **`CORE SLOT`**, filled by Psyche Core unless a product brings its own, and the shared agent runtime **`ICARUS`**: session loop, tool execution and background workers. Also the contracts, the safety baseline, the hub for several servers, the scheduler clock and connections to messengers |
+| **`PIERIA · HOST`** | The replaceable **`CORE SLOT`**, filled by Psyche Core unless a product brings its own, and the shared agent runtime **`ICARUS`**: session loop, tool execution and background workers. Also the contracts, the safety baseline and the scheduler clock. The hub for several servers and connections to messengers were here too and are now Phoebe and Tethys in Gaia |
 | **`MOIRAI · AGENT ENGINES`** | **`CLOTHO`**, **`LACHESIS`** and **`ATROPOS`**, which run on the Icarus runtime |
-| **`GAIA · FOUNDATION ENGINES`** | **`MNEMOSYNE`** for storage, **`LARNAX`** for methods and **`RIYA`**, the model gateway |
+| **`GAIA · FOUNDATION ENGINES`** | **`MNEMOSYNE`** for storage, **`LARNAX`** for methods, now Themis, and **`RIYA`**, the model gateway, now Rhea |
 
 Three engines change their names, and two of the old names move up to an axis.
 
@@ -26,9 +28,9 @@ Three engines change their names, and two of the old names move up to an axis.
 | --- | --- | --- |
 | **Pieria** | The behavior engine | The host layer |
 | **Moirai** | The memory and cognition engine | The bundle of the three agent engines |
-| **Gaia** | Not used | The bundle of the three foundation engines |
+| **Gaia** | Not used | The bundle of the foundation engines, three then and six from v1.2 |
 
-Icarus, Mnemosyne, Larnax, RIYA, Core Slot and Psyche Core keep their names. Package names such as `psys-behavior` describe a role, so this map leaves them alone.
+Icarus, Mnemosyne, Core Slot and Psyche Core keep their names. Larnax and RIYA kept theirs until v1.2. Package names such as `psys-behavior` describe a role, so this map leaves them alone.
 
 Until the code changes, an identifier `cradle`, `pieria` or `moirai` in a command, setting, module or stored record means the engine in the first table. Applied migrations never change, so they keep the old names for good. Records before this one also use the old names.
 
@@ -87,9 +89,9 @@ Clotho is a thin kernel under both, and a Core attaches the spaces it needs.
 
 - **Each space has its own settings:** its reality, fixed when it is created, a protocol, its own switch, a withdrawal policy and a policy for missed time. Turning daily life off leaves the domain zone running.
 - **Withdrawal follows the space.** An event in the living zone stays and names its influences only as `basis`. In the domain zone, whatever was derived from a deleted source goes with it.
-- **Four protocols:** `observe` notices change without calling a model, `blind_round` collects independent opinions and compares their evidence, `turns` runs a dialogue, and `draft_critique_revise` lets each author revise a private draft after critique.
+- **Four protocols:** `observe` calls no model while nothing changes, and a change in a real space gets one cheap call that says what it is about, `blind_round` collects independent opinions and compares their evidence, `turns` runs a dialogue, and `draft_critique_revise` lets each author revise a private draft after critique.
 - **Clotho has no persona of its own.** A scene reads Lachesis and Atropos once at its start and updates them once at its end. Mood, growth and closeness to each person and agent go on from there.
-- **Agreement in a space is a proposal.** Icarus runs tools, Larnax holds fixed verification procedures, the shared scheduler keeps time, and the Core owns goals, permission and final approval.
+- **Agreement in a space is a proposal.** Icarus runs tools, Daedalus tracks the steps of the work, Themis holds fixed verification procedures, the shared scheduler keeps time, and the Core owns what a goal means, permission and final approval.
 
 ### From the domain zone to the brain
 
@@ -109,7 +111,7 @@ An event of the living zone is never raised during focused work, is never a reas
 
 ## One ledger, three views
 
-`psyche_seat` stays the only canonical ledger. Each engine gets its own schema that can be dropped and rebuilt from it: `psyche_atropos`, `psyche_lachesis` and `psyche_clotho`.
+`psyche_seat` stays the only canonical ledger. The [stores of originals](0013-twelve-modules-three-axes-four-layers.md#in-kept-used) stand beside it. Each engine gets its own schema that can be dropped and rebuilt from it: `psyche_atropos`, `psyche_lachesis` and `psyche_clotho`.
 
 - No SQL joins these three schemas. One `PROJECTIONS` list names them, so backup skips them and restore rebuilds them. A file-based seat keeps the same views in memory.
 - **Read freely, decide in your own domain.** Through the Core, an engine may read another's conclusions as hints when it judges. It writes only its own domain, and marks the hint as `basis`, never as `made_from`, so no cycle of derivation can form.

@@ -34,7 +34,7 @@ cargo run --locked --manifest-path tests/icarus-kit/Cargo.toml --example opening
   python3 tests/icarus-kit/behavior/live.py > /tmp/behavior.json
 ```
 
-The Rust example builds Lachesis openings using Larnax registration. A removes
+The Rust example builds Lachesis openings using Themis registration. A removes
 only the common rules, B keeps them, C adds the code kit when declared and
 available, and D includes all four kits everywhere. The same host enforces
 permissions, a fresh directory, eight actions, 120 seconds and 1,024 output
@@ -96,7 +96,7 @@ says nothing about a real one. For the same run as a report, use
 cargo run --locked --manifest-path tests/icarus-kit/Cargo.toml --example lachesis
 ```
 
-Add `--live` for billable requests through RIYA to `deepseek-flash-latest` at high
+Add `--live` for billable requests through Rhea to `deepseek-flash-latest` at high
 effort. The key comes from `EXPERIENTIAL_API_KEY` or the Experiential provider in
 `~/.omp/agent/models.yml`. A live run covers the eight pilot cases and stops at 24
 requests, retries included. Change that with `--calls`, repeat with `--trials` and

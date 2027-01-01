@@ -1,6 +1,6 @@
 # psys-mock-gateway
 
-RIYA is the [built-in model gateway](../../model-gateway/README.md).
+Rhea is the [built-in model gateway](../../model-gateway/README.md).
 This local HTTP server lets tests control when a reply arrives, what it
 contains and whether the stream finishes.
 

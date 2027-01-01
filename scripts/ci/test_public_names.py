@@ -7,7 +7,8 @@ import pytest
 
 from scripts.ci import check_old_names, check_psyche_alone
 
-TERMS = "Icarus Pieria Moirai Cradle Mnemosyne Larnax RIYA Core Slot Outlet Plug Gaia Clotho Lachesis Atropos"
+TERMS = ("Icarus Pieria Moirai Cradle Mnemosyne Themis Rhea Core Slot Outlet Plug Gaia Clotho Lachesis Atropos "
+         "Daedalus Theia Phoebe Tethys 1 Host · 2 Engines · 12 Modules")
 MODULES = "docs/development/modules.md"
 HEADER = "| Package | Folder | Owner | Licence | Purpose |\n| --- | --- | --- | --- | --- |"
 ROW = "| `psys-runtime` | [`crates/runtime/`](../../crates/runtime/README.md) | Icarus | AGPL-3.0-only | Host |"
@@ -62,6 +63,9 @@ def test_a_product_name_cannot_return_to_a_public_surface(repo, capsys, path, na
 @pytest.mark.parametrize(("path", "text"), [
     ("README.md", TERMS.replace("Core Slot", "core slot")),
     ("README.md", TERMS.replace("Gaia", "Foundation")),
+    ("README.md", TERMS.replace("Themis", "Larnax")),
+    ("README.md", TERMS.replace("12 Modules", "7 Modules")),
+    (MODULES, f"{TERMS.replace('Tethys', 'Messages')}\n{HEADER}\n{ROW}"),
     (MODULES, f"{TERMS.replace('Clotho', 'World')}\n{HEADER}\n{ROW}"),
     ("crates/behavior/README.md", "Pieria Outlet Plug"),
     ("model-gateway/README.md", "# RIYA or Riya"),
@@ -75,7 +79,7 @@ def test_a_product_name_cannot_return_to_a_public_surface(repo, capsys, path, na
     (MODULES, f"{TERMS}\n{HEADER}\n{ROW}\n| --- | bogus |"),
     (MODULES, f"{TERMS}\n{HEADER} | --- |\n{ROW}"),
     (MODULES, f"{TERMS}\n{HEADER}\n{ROW}\n\n| Package | Folder | Purpose |\n| --- | --- | --- |\n{ROW}"),
-    (MODULES, f"{TERMS}\n{HEADER}\n" + ROW.replace("Icarus", "RIYA")),
+    (MODULES, f"{TERMS}\n{HEADER}\n" + ROW.replace("Icarus", "Rhea")),
     (MODULES, f"{TERMS}\n{HEADER}\n" + ROW.replace("AGPL-3.0-only", "MIT")),
     ("crates/model/README.md", "The model Outlet"),
     ("crates/runtime/README.md", "Icarus calls riya"),
@@ -90,7 +94,20 @@ def test_unofficial_terms_and_inaccurate_package_tables_fail(repo, path, text):
 
 
 def test_a_guide_can_name_the_module_that_exports_the_gateway(repo):
-    (repo / "crates/runtime/README.md").write_text("Icarus calls RIYA through the module `riya`")
+    (repo / "crates/runtime/README.md").write_text("Icarus calls Rhea through the module `riya`")
+    assert not check_old_names.check(repo)
+
+
+@pytest.mark.parametrize("text", ["Set PSYCHE_GATEWAY=RIYA and RIYA_ACCOUNT", "Workers call /riya/v1/answers"])
+def test_settings_and_addresses_keep_the_old_gateway_name(repo, text):
+    (repo / "model-gateway/README.md").write_text(f"Rhea. {text}")
+    assert not check_old_names.check(repo)
+
+
+def test_the_module_map_names_the_owner_and_not_the_card_id(repo):
+    (repo / ".design-map/map.json").write_text('{"engines":[{"id":"larnax","live_paths":["crates/runtime/"]}]}')
+    assert any("Themis" in error for error in check_old_names.check(repo))
+    (repo / MODULES).write_text(f"{TERMS}\n{HEADER}\n" + ROW.replace("Icarus", "Themis"))
     assert not check_old_names.check(repo)
 
 
@@ -111,7 +128,7 @@ def test_shared_ownership_includes_nested_engine_paths_once(repo):
         '{"id":"riya","live_paths":["crates/runtime/src/a/","crates/runtime/src/b/"]}]}'
     )
     assert any(MODULES in error for error in check_old_names.check(repo))
-    (repo / MODULES).write_text(f"{TERMS}\n{HEADER}\n" + ROW.replace("Icarus", "Icarus, RIYA"))
+    (repo / MODULES).write_text(f"{TERMS}\n{HEADER}\n" + ROW.replace("Icarus", "Icarus, Rhea"))
     assert not check_old_names.check(repo)
 
 

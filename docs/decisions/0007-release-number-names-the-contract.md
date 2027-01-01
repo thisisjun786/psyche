@@ -1,6 +1,6 @@
 # 0007. A release number says which contract it keeps
 
-**Accepted, not built** · [Decision index](README.md) · Extends [0006](0006-lina-is-built-on-psyche.md) · Rule: [Versioning](../development/versioning.md)
+**Accepted, not built** · [Decision index](README.md) · Extends [0006](0006-lina-is-built-on-psyche.md) · Amended by [0013](0013-twelve-modules-three-axes-four-layers.md) · Rule: [Versioning](../development/versioning.md)
 
 ## The choice
 
@@ -16,7 +16,7 @@ A tool call hangs, and the fix is ready the same morning. Five products run on P
 
 When a part rises, the parts after it start again at `0`. A product that uses an outlet added in `1.4.0` asks for `1.4.0` or later within contract 1.
 
-The contract is everything a product touches: the [outlets and the rules of a core](0006-lina-is-built-on-psyche.md), the messages between them, and the settings a product gives. It is written down in files, so a comparison of these files with those of the last release shows which part rises.
+The contract is everything a product touches: the [outlets and the rules of a core](0006-lina-is-built-on-psyche.md), the messages between them, and the settings a product gives. It is written down in files, so a comparison of these files with those of the last release shows which part rises. The key `packs:` in a product's settings, which names the [official packs](0013-twelve-modules-three-axes-four-layers.md#package-names) it uses, is an example: adding the optional key raises the second part, and renaming it or changing what it loads raises the first. What a pack contains is versioned with the pack.
 
 1. **Contract 0 promises nothing yet.** Until the first contract is published, the middle part rises with every change to it, and such a change may break a product.
 2. **A new contract does not end the old one at once.** For a time Psyche speaks both. A product on contract 1 still gets repairs from release `2.0.5` while it moves over.
@@ -40,7 +40,7 @@ The contract is everything a product touches: the [outlets and the rules of a co
 
 Others have run on such rules for years. [Terraform](https://developer.hashicorp.com/terraform/plugin/terraform-plugin-protocol) numbers the protocol of its plugins apart from its own releases, only adds within one number, and lets [two of them work side by side](https://github.com/hashicorp/terraform/blob/main/docs/plugin-protocol/README.md). [Visual Studio Code](https://code.visualstudio.com/api/advanced-topics/using-proposed-api) keeps new interfaces on trial before it promises them. The [Model Context Protocol](https://modelcontextprotocol.io/specification/versioning) changes its version only for a change that breaks, and a refusal lists what the other side supports. Psyche differs in one thing: it puts the contract into the release number, so that there is one number to read.
 
-Psyche has no release and no published contract today. [Issue 23](https://github.com/thisisjun786/psyche/issues/23) writes the rules of a core down. The public test of each contract is what shows whether a change keeps it. A file can stay the same while its meaning changes, so the comparison of files is not enough by itself. Until those tests exist, a person decides, and a doubtful change counts as one that breaks.
+Psyche has only alpha releases and no published contract today. [Issue 23](https://github.com/thisisjun786/psyche/issues/23) writes the rules of a core down. The public test of each contract is what shows whether a change keeps it. A file can stay the same while its meaning changes, so the comparison of files is not enough by itself. Until those tests exist, a person decides, and a doubtful change counts as one that breaks.
 
 Going back to an earlier release does not bring back earlier data. Whether an earlier release must be able to open data that a later one has written is not decided. Until it is, a product makes a backup before it takes a release.
 

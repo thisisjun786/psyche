@@ -14,7 +14,7 @@ Psyche is a multi-server agent system. It starts on one computer and is designed
 The built-in example, **Psyche Core**, connects the parts into one working agent: the `psyche` command. Run it in a project folder for a full-screen coding session. You can also talk to it line by line, run a single request or drive it from another program.
 
 > [!WARNING]
-> **Under construction.** There is no release yet, and formats and commands may still change. [What exists today](#what-exists-today) says how far each part is.
+> **Under construction.** Only alpha packages are published so far, and formats and commands may still change. [What exists today](#what-exists-today) says how far each part is.
 
 ## Try it
 
@@ -37,22 +37,24 @@ psyche
 
 **Psyche proposes. Core commits.** The engines think and act. The core decides what they may use, checks what comes back and makes it a record. When an engine stops, identity, permissions and records are still there.
 
-Psyche has three parts. **Pieria** is the host, **Moirai** groups the agent engines and **Gaia** groups the foundation engines.
+**1 Host · 2 Engines · 12 Modules.** **Pieria** is the host, **Moirai** is the agent engine and **Gaia** is the foundation engine. These three names only group the modules. The module is what you take, replace or leave out.
 
-| Part | Name | What it does |
+| Group | Module | What it does |
 | --- | --- | --- |
 | **Pieria** | **Core Slot** | Holds the core of a product. Psyche Core is there by default |
 | | **Icarus** | Runs agents, model calls and tools |
+| | **Daedalus** | Keeps track of work in several steps: what comes next, and what proves it. *Planned* |
 | **Moirai** | **Clotho** | Runs the spaces where agents live, meet and work together |
 | | **Lachesis** | Shapes how an agent judges, speaks and behaves |
 | | **Atropos** | Remembers and understands |
 | **Gaia** | **Mnemosyne** | Keeps and recovers what the core commits |
-| | **Larnax** | Finds, assembles and pins the right method for a job |
-| | **RIYA** | Carries each call to the model and account the core chose, and brings back the answer and what was used |
+| | **Themis** | Finds, assembles and pins the right method for a job. Was Larnax |
+| | **Rhea** | Carries each call to the model and account the core chose, and brings back the answer and what was used. Was RIYA |
+| | **Theia** | Sees and operates screens. *Planned* |
+| | **Phoebe** | Joins the computers you designate to one hub |
+| | **Tethys** | Brings messages in and sends them out with proof of delivery |
 
-<sub>*RIYA stands for Routing Intelligence, Yielding Access.*</sub>
-
-The names are new. Screens and commands use them, and code already says `clotho`. Stored records and files still say `cradle` for Clotho, `pieria` for Lachesis and `moirai` for Atropos, and code still uses the last two ([why](docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names)).
+The names are new, and the pictures on this page still show the earlier ones. Code, settings and stored records keep older names where something reads them: `cradle` for Clotho, `pieria` for Lachesis, `moirai` for Atropos, `larnax` for Themis and `riya` for Rhea ([why](docs/decisions/0013-twelve-modules-three-axes-four-layers.md#the-names)).
 
 Each product has one core. It decides who the agent is, which engines to use, what to allow, what to keep as fact and what to show on screen. The **Core Slot** is the contract for connecting those parts. You will be able to replace Psyche Core with your own core without changing the engines.
 
@@ -84,24 +86,43 @@ Psyche keeps a session going, and joining several computers is its job too. One 
 | **Icarus** | Runs as Rust crates. [`crates/runtime/`](crates/runtime/README.md) drives conversations and engine work, with the loop, the journal, permissions, model calls and tools in crates beside it. |
 | **Lachesis** (was Pieria) | [`crates/behavior/`](crates/behavior/README.md) compiles product definitions into instructions and supplies context through Icarus Outlets. |
 | **Atropos** (was Moirai) | [`crates/cognition/`](crates/cognition/README.md) learns from ended conversations and recalls in later ones, as a Plug and a worker for Icarus. It also holds the ontology rules and the packing of memories. |
-| **Clotho** (was Cradle) | [`crates/world/`](crates/world/README.md) runs the field agents live and work in as separate spaces, from the days of characters to a room that weighs evidence, as workers for Icarus. The zone that watches a domain for change is not connected yet. |
+| **Clotho** (was Cradle) | [`crates/world/`](crates/world/README.md) runs the field agents live and work in as separate spaces, from the days of characters to a room that weighs evidence, as workers for Icarus. A zone that watches the documents of a folder for change is connected. Web pages are not. |
 | **Mnemosyne** | [`crates/storage/`](crates/storage/README.md) holds recovery code, the database schema, migrations, large file store and the [build for the bundled PostgreSQL server](crates/storage/postgres/server/README.md) |
-| **Larnax** | [`crates/method/`](crates/method/README.md) selects reviewed methods and pins the chosen version for a run. |
-| **RIYA** | The [built-in gateway](model-gateway/README.md) calls providers and signed-in subscriptions directly. Turn it on with `PSYCHE_GATEWAY`. The default, `external`, sends OpenAI Responses or Anthropic Messages requests to the endpoint you set. |
+| **Themis** (was Larnax) | [`crates/method/`](crates/method/README.md) selects reviewed methods and pins the chosen version for a run. |
+| **Rhea** (was RIYA) | The [built-in gateway](model-gateway/README.md) calls providers and signed-in subscriptions directly. Turn it on with `PSYCHE_GATEWAY`. The default, `external`, sends OpenAI Responses or Anthropic Messages requests to the endpoint you set. |
 | **Psyche Core** | [`apps/psyche-core/`](apps/psyche-core/README.md) provides the `psyche` command. |
-| **Several servers** | Partly built. A [hub](crates/fleet/README.md) gives programs to the workers you designate, and a [model relay](crates/model-relay/README.md) lends them your accounts. One command serves both, and one invitation is enough. Automatic placement and approvals from remote workers are planned for `0.0.2`. |
+| **Phoebe**, several servers | Partly built. A [hub](crates/fleet/README.md) gives programs to the workers you designate, and a [model relay](crates/model-relay/README.md) lends them your accounts. One command serves both, and one invitation is enough. Automatic placement and approvals from remote workers are planned for `0.0.2`. |
+| **Tethys** | Partly built. [`crates/backend/`](crates/backend/README.md) has the contract for messengers and the delivery ledger, and Psyche Core connects Telegram. Reading messages in without sending is planned. |
+| **Theia** | [Planned](crates/surface/README.md). |
+| **Daedalus** | Planned as a module. Today the [design map](crates/method/README.md#design-map) and the workflows of Psyche Core do parts of its work. |
 | **Terminal** | The [Psyche Terminal guide](terminal/README.md) covers `psyche-terminal`, the full-screen interface for Psyche Core. |
 
 ## Why it is built this way
 
 - [What the core commits and how the engines divide work](docs/decisions/0005-psyche-proposes-core-commits.md)
-- [What each engine owns, and the names](docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md)
+- [The twelve modules and their names](docs/decisions/0013-twelve-modules-three-axes-four-layers.md)
+- [What each agent engine owns](docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md)
 - [Where a product begins](docs/decisions/0006-lina-is-built-on-psyche.md)
 - [One hub and its worker servers](docs/decisions/0011-one-hub-many-workers.md)
 - [How contract versions are numbered](docs/decisions/0007-release-number-names-the-contract.md)
 - [One licence for the whole repository](docs/decisions/0009-agpl-dual-license-and-cla.md)
 
+The [module map](docs/development/modules.md#what-always-holds) lists what always holds between the modules and how work in steps runs.
+
 *Psyche* is the Greek word for soul. It is also the word for butterfly.
+
+## Inspired by
+
+Psyche learned from these projects. Thank you to the people who make them.
+
+- [OpenClaw](https://github.com/openclaw/openclaw)
+- [Hermes Agent](https://github.com/NousResearch/hermes-agent)
+- [oh-my-pi](https://github.com/can1357/oh-my-pi)
+- [omo](https://github.com/code-yeongyu/oh-my-openagent)
+- [pstack](https://github.com/cursor/plugins/tree/main/pstack)
+- [paperthin](https://github.com/LilMGenius/paperthin)
+
+[Licences](docs/licenses.md) names the ones whose work is included here.
 
 ## License
 

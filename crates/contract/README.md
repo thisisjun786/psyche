@@ -89,7 +89,7 @@ worker: {kind: proofreader, capability: writing, tools: [read], instructions: Ch
 
 The agent's `tools` limits the host inventory. Omit it to keep the inventory
 or use `[]` to offer no tools. Each procedure needs a declared capability and
-all its listed tools. [Larnax](../method/README.md) checks these at startup.
+all its listed tools. [Themis](../method/README.md) checks these at startup.
 Psyche Core refuses to start on a tool, method, target or kit that does not
 exist and names it. A known tool that this session lacks only turns the
 procedure off.

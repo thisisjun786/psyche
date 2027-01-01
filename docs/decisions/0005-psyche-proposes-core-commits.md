@@ -1,6 +1,6 @@
 # 0005. Psyche proposes, the core commits, and foundation engines keep what lasts
 
-**Accepted, partly built** · [Decision index](README.md) · Extended by [0006](0006-lina-is-built-on-psyche.md)
+**Accepted, partly built** · [Decision index](README.md) · Extended by [0006](0006-lina-is-built-on-psyche.md) · Amended by [0013](0013-twelve-modules-three-axes-four-layers.md)
 
 Partially superseded by [0012](0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md):
 
@@ -8,6 +8,8 @@ Partially superseded by [0012](0012-pieria-moirai-cradle-and-mnemosyne-boundarie
 - Clotho marks each space `real` or `fiction` when it is created. Only events of a fictional space are fiction.
 
 The sentences below that say otherwise describe today's code until 0012 is built. They also keep the [old names](0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names): Pieria for Lachesis, Moirai for Atropos and Cradle for Clotho. The agent engines are now called Moirai, the foundation engines Gaia, and the host layer with Icarus Pieria.
+
+Amended by [0013](0013-twelve-modules-three-axes-four-layers.md): the seven engines are now twelve modules. Larnax is called Themis and RIYA is called Rhea. Storage also keeps three stores of originals. The rule that the foundation engines decide without a model stands, and it covers every module of Gaia.
 
 ## The choice
 
@@ -19,19 +21,19 @@ A person asks what changed in a new contract. The agent compares the two version
 2. The engine thinks or acts within them and returns its result to the core.
 3. Only what the core has checked becomes a record. When an engine stops, identity, permissions, records and unfinished work are still there, even where the product stops until the engine is back.
 
-The Psyche System has seven engines. The runtime (`crates/runtime/`) is called Icarus. The other six form two groups.
+This record counted seven engines. [0013](0013-twelve-modules-three-axes-four-layers.md#the-names) lists the twelve modules of today. The runtime (`crates/runtime/`) is called Icarus. The other six engines of this record form two groups.
 
 | | Agent engines | Foundation engines |
 | --- | --- | --- |
-| Engines | Behavior (Pieria), cognition (Moirai), world (Cradle) | Storage (Mnemosyne), methods (Larnax), model gateway (RIYA) |
+| Engines | Behavior (Pieria), cognition (Moirai), world (Cradle) | Storage (Mnemosyne), methods (Themis, was Larnax), models (Rhea, was RIYA) |
 | What they give | What differs between agents: behavior, understanding, a life | What all agents stand on: records, methods and the connection to models |
 | How they decide | With a model, on Icarus | By fixed rules, without a model |
 
 **The storage engine (Mnemosyne)** lives in `crates/storage/`. It keeps the database, the Forge and large files as one record, finds what is missing or damaged, restores all three to the same moment, and makes sure that what a person withdrew does not come back with a backup. Mnemosyne knows whether a record is intact. Moirai knows what it means.
 
-**The method engine (Larnax)** lives in `crates/method/`. It finds the method that fits a request, puts the parts together, fixes their versions for the run, and tests a method before it is used again. The workflows, kits and skills are its material. Larnax never grants a permission, runs a tool or decides that work is done.
+**The method engine (Themis, was Larnax)** lives in `crates/method/`. It finds the method that fits a request, puts the parts together, fixes their versions for the run, and tests a method before it is used again. The workflows, kits and skills are its material. Themis never grants a permission, runs a tool or decides that work is done.
 
-**RIYA is the model gateway.** It carries each call to the model and account the core chose. Its plan lives in [model-gateway/README.md](../../model-gateway/README.md) and it has no code yet.
+**Rhea, which was RIYA, runs models.** It carries each call to the model and account the core chose and returns the result as material. It never decides anything with a model itself. It lives in `crates/model/`, and its guide is [model-gateway/README.md](../../model-gateway/README.md).
 
 **What happened belongs to Cradle, and what it means to an agent belongs to Moirai.** Each engine decides its part. The core checks and commits both, and keeps no second copy of a World event among its work records. Two agents meet in a cafe: that is Cradle's. They grew closer: that is Moirai's. Affection for the person, friendship between agents, moods and tastes are therefore all Moirai's.
 
@@ -53,8 +55,8 @@ After the [move from LINA](https://github.com/lina-system/lina/issues/3052), the
 
 Backup, restore and withdrawal live in `crates/storage/`, and method selection lives in `crates/method/`, following [0006](0006-lina-is-built-on-psyche.md). Checks of permission and completion stay in the core.
 
-Larnax does not yet test everything it hands out: a skill that an agent writes is [active at once](https://github.com/lina-system/lina/issues/2606). Official methods still change only through a reviewed release, whatever an agent learns.
+Themis does not yet test everything it hands out: a skill that an agent writes is [active at once](https://github.com/lina-system/lina/issues/2606). Official methods still change only through a reviewed release, whatever an agent learns.
 
 Affection, friendship and tastes moved from the world code to the memory code ([issue 3069](https://github.com/lina-system/lina/issues/3069)).
 
-A later change must keep a model out of the foundation engines, and must keep the commit of every record in the core.
+A later change must keep a model's judgment out of the foundation engines, and must keep the commit of every record in the core.

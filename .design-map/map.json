@@ -21,16 +21,16 @@
       "group": "module",
       "name": "코어 슬롯",
       "alias": "Core Slot (Pieria · Host)",
-      "role": "호스트 층 피에리아에 있는 빈자리. 서비스가 자기 코어를 꽂아 쓰는 커넥터 규약과 안전 바닥선",
+      "role": "호스트 피에리아의 빈자리. 제품이 자기 코어를 꽂는 규약과 공용 계약, 기록 확정·승인 검증·시계·영수증 같은 안전 바닥을 맡는다",
       "live_paths": [
         "crates/contract/",
+        "crates/types/",
         "crates/outlets/",
         "crates/permission/",
         "crates/kit/",
         "crates/backend/",
         "crates/second-core/",
-        "crates/psyche-system/",
-        "crates/fleet/"
+        "crates/psyche-system/"
       ],
       "ignore_paths": []
     },
@@ -50,16 +50,25 @@
       "id": "icarus",
       "group": "module",
       "name": "이카루스",
-      "alias": "Icarus (Pieria · Runtime)",
+      "alias": "Icarus (Pieria · L0)",
       "role": "호스트 층의 공용 실행기. 세션 루프, 저널 복구, 마스킹, 모델 호출, 도구 실행과 아웃렛 연결을 돌린다",
       "live_paths": [
         "crates/runtime/",
         "crates/loop/",
         "crates/record/",
-        "crates/model/",
         "crates/tools/",
-        "crates/types/",
         "crates/masking/"
+      ],
+      "ignore_paths": []
+    },
+    {
+      "id": "daedalus",
+      "group": "module",
+      "name": "다이달로스",
+      "alias": "Daedalus (Pieria · L1)",
+      "role": "여러 단계 작업의 원장·의존성·유일한 단계 상태 기계·증거 자리를 맡는다. 수락 가능까지만 알리고 목표는 코어가 닫는다",
+      "live_paths": [
+        "crates/method/src/design_map/"
       ],
       "ignore_paths": []
     },
@@ -79,7 +88,7 @@
       "group": "module",
       "name": "아트로포스",
       "alias": "Atropos (Moirai · Cognition)",
-      "role": "순수 기억 엔진(옛 이름 모이라이). 사실·경험·상대 취향·관계 이력을 기억하고 시점과 권한에 맞춰 떠올린다",
+      "role": "순수 기억 엔진(옛 이름 모이라이). 사실·경험·상대 취향·관계 이력을 시점과 권한에 맞춰 떠올린다. 인물·팀·조직 `directory`의 계정은 소유자가 확인한 뒤에만 잇는다",
       "live_paths": [
         "crates/cognition/src/mind/",
         "crates/cognition/src/moirai/",
@@ -106,7 +115,7 @@
       "group": "module",
       "name": "므네모시네",
       "alias": "Mnemosyne (Gaia · Storage)",
-      "role": "PostgreSQL·임베딩·대용량 파일을 한 시점으로 보관·복원하고 철회 부활을 막는다",
+      "role": "통합 원장과 세션·수집·캡처 원문 저장소, 대용량 파일을 한 시점으로 보관·복원하고 철회 부활을 막는다",
       "live_paths": [
         "crates/storage/",
         "crates/seat-pg/",
@@ -117,9 +126,9 @@
     {
       "id": "larnax",
       "group": "module",
-      "name": "라르낙스",
-      "alias": "Larnax (Gaia · Method)",
-      "role": "작업에 맞는 워크플로·스킬을 찾고 검증한 판본만 실행에 고정한다",
+      "name": "테미스",
+      "alias": "Themis (Gaia · L2 Method)",
+      "role": "일하는 방법을 담는 모듈(옛 이름 라르낙스). 스킬·작업 키트·시나리오를 검증한 판본으로 고정해 준다. 기본은 비어 있고 단계 실행과 목표 완료는 맡지 않는다",
       "live_paths": [
         "crates/method/"
       ],
@@ -128,14 +137,48 @@
     {
       "id": "riya",
       "group": "module",
-      "name": "리야",
-      "alias": "RIYA (Gaia · Model Gateway)",
-      "role": "코어가 고른 모델과 계정으로만 호출을 전달하고 사용량 영수증을 돌려준다",
+      "name": "레아",
+      "alias": "Rhea (Gaia · Models)",
+      "role": "원격·로컬 모델을 실행하는 모듈(옛 이름 리야). 코어가 고른 모델과 계정으로만 호출하고 결과와 사용량 영수증을 자료로 돌려준다",
       "live_paths": [
         "model-gateway/",
-        "crates/model/src/live/riya/",
+        "crates/model/",
         "crates/model-relay/",
         "crates/mock-gateway/"
+      ],
+      "ignore_paths": []
+    },
+    {
+      "id": "theia",
+      "group": "module",
+      "name": "테이아",
+      "alias": "Theia (Gaia · Surface)",
+      "role": "모델 없이 정해진 규칙으로 화면을 보고 조작하며 기기 감각이 들어오는 입구다. 사람이 입력하면 바로 양보한다",
+      "live_paths": [
+        "crates/surface/"
+      ],
+      "ignore_paths": []
+    },
+    {
+      "id": "phoebe",
+      "group": "module",
+      "name": "포이베",
+      "alias": "Phoebe (Gaia · Fleet)",
+      "role": "허브와 바깥으로 접속하는 워커를 잇고 조건에 맞는 컴퓨터에 작업을 임대한다",
+      "live_paths": [
+        "crates/fleet/"
+      ],
+      "ignore_paths": []
+    },
+    {
+      "id": "tethys",
+      "group": "module",
+      "name": "테티스",
+      "alias": "Tethys (Gaia · Messages)",
+      "role": "직접 대화하는 채널과 읽기 전용 수집을 나눠 메시지를 들이고 내보내며 전달을 증명한다",
+      "live_paths": [
+        "crates/backend/src/channel.rs",
+        "crates/backend/src/delivery.rs"
       ],
       "ignore_paths": []
     },
@@ -1090,6 +1133,113 @@
         "checked_at": "2027-01-01",
         "evidence": "declared_core.rs runs a declared product end to end: engines, parts, check-ins, spaces and restarts. kit core.rs covers all eight combinations. Workspace: 4706 of 4706 passed. Scripted model only."
       }
+    },
+    {
+      "id": "core-slot/acyclic-engine-cuts",
+      "kind": "mechanism",
+      "tier": "P0",
+      "milestone": "next",
+      "engine": "core-slot",
+      "title": "모듈 사이 순환과 지름길 끊기",
+      "en_title": "Acyclic cuts between the twelve modules",
+      "refs": [],
+      "adrs": [
+        "0005",
+        "0006",
+        "0013"
+      ],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "제품이 화면 모듈만 빼거나 기억 모듈만 바꿔도 나머지는 고치지 않고 그대로 빌드되고 돌아간다.",
+      "must_keep": [
+        "교체·기록 소유·격리의 단위는 묶음이 아니라 모듈 하나다. 모듈은 서로를 직접 가져다 쓰지 않는다",
+        "호스트 안의 의존은 `permission → Icarus → kit` 한 방향이다. 뒤의 것만 앞의 것을 쓴다",
+        "다이달로스와 테미스는 서로 가져다 쓰지 않고 코어가 둘을 잇는다",
+        "공개 경로는 12모듈 이름으로 평평하게 두고, 알파 때의 옛 별칭은 0.1.0까지 유지한다"
+      ],
+      "not_enough": [
+        "피에리아·모이라이·가이아 이름으로 패키지를 만들어 한 묶음을 통째로 갈아 끼우게 하는 구현",
+        "모듈 이름만 바꾸고 기존의 직접 의존은 예외 목록에 넣어 통과시키는 구현",
+        "이름을 미리 맡으려고 빈 크레이트부터 만드는 구현"
+      ],
+      "current_gap": "엔진끼리의 의존은 계층 검사가 막는다. 새 모듈 4종의 경계와 호스트 안 한 방향 규칙, 새 공개 경로는 아직 검사하지 않는다.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "모듈이 단위다 (0013)",
+          "line": "호스트와 두 엔진은 설명을 위한 묶음 이름이다. 옛 코드와 지도에서 `engine`이라 부르는 것도 모듈을 뜻한다."
+        },
+        {
+          "name": "옛 이름",
+          "line": "저장된 식별자, 적용된 마이그레이션, `/riya/v1/`, 카드 주소는 바꾸지 않는다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/psyche-system/",
+        "crates/kit/",
+        "crates/permission/",
+        "crates/runtime/",
+        "scripts/ci/check_icarus_layers.py"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "모듈 사이 의존이 하나라도 생기거나 호스트 안의 방향이 뒤집히면 계층 검사가 실패한다 (test)",
+        "열두 모듈 중 코드가 있는 것을 하나씩 뺀 조립이 나머지를 고치지 않고 빌드된다 (test)",
+        "`psyche_system`의 새 모듈 이름과 알파 때의 옛 별칭이 같은 타입을 가리킨다 (test)"
+      ],
+      "issues": []
+    },
+    {
+      "id": "core-slot/forge-adapter",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "next",
+      "engine": "core-slot",
+      "title": "공용 Git 동기화·병합 어댑터",
+      "en_title": "Shared Git sync and merge adapter (psys-forge)",
+      "refs": [],
+      "adrs": [
+        "0002",
+        "0004",
+        "0011",
+        "0013"
+      ],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "다른 코어를 쓰는 제품도 작업 결과를 저장소에 올리고, 검사가 끝난 바로 그 커밋만 합친다.",
+      "must_keep": [
+        "Git 동기화와 병합은 어느 코어나 쓰는 코어 슬롯 부품 `psys-forge`로 둔다",
+        "병합은 검사를 통과한 정확한 커밋에만 한다. 그 뒤 커밋이 바뀌면 다시 확인한다",
+        "밀어 넣기나 병합의 결과를 모르면 저장소를 먼저 확인하고 다시 시도한다(0004)",
+        "GitHub는 어댑터 하나다. 일반 Git만 있는 저장소도 같은 계약으로 쓴다"
+      ],
+      "not_enough": [
+        "저장소 모듈 안에 그대로 두어 병합만 필요한 제품도 DB와 백업을 함께 끌어오는 구현",
+        "검사 결과를 브랜치 이름으로만 확인해 나중에 올라온 커밋까지 합치는 구현"
+      ],
+      "current_gap": "동기화와 병합은 `crates/storage/src/recovery/forge/`에 있다. 므네모시네에서 떼어 독립 부품으로 옮기는 일이 남았다.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "코어 슬롯의 바닥 (0013)",
+          "line": "기록 확정, 승인 검증, 증거 발행, 시계, 영수증과 평가 실행기 옆에 공용 Git 어댑터를 둔다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/storage/",
+        "crates/contract/",
+        "crates/second-core/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "프시케 코어 없이 second-core가 같은 부품으로 변경을 올리고 병합한다 (test)",
+        "검사 뒤에 커밋이 하나 더 올라오면 병합하지 않고 이유를 알린다 (test)",
+        "병합 응답이 끊기면 저장소의 실제 상태를 확인한 뒤에만 다시 시도한다 (test)",
+        "PostgreSQL 없이 이 부품만 의존해도 빌드되고 동작한다 (test)"
+      ],
+      "issues": []
     },
     {
       "id": "psyche-core/reference-assembly",
@@ -2261,6 +2411,167 @@
       "issues": [
         634
       ]
+    },
+    {
+      "id": "daedalus/doors-and-envelopes",
+      "kind": "mechanism",
+      "tier": "P0",
+      "milestone": "next",
+      "engine": "daedalus",
+      "title": "진입 도어와 작업 봉투",
+      "en_title": "Entry doors and work envelopes",
+      "refs": [],
+      "adrs": [
+        "0002",
+        "0003",
+        "0013"
+      ],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "\"조사만 해 줘\"와 \"끝까지 만들어 줘\"가 처음부터 다른 권한과 멈출 지점을 갖고 출발한다.",
+      "must_keep": [
+        "도어마다 읽기 전용인지, 어디서 멈추는지, 무엇을 증거로 낼지를 봉투 하나에 적고 시작한다",
+        "하위 작업은 부모 봉투보다 넓은 권한이나 범위를 받을 수 없다",
+        "봉투에는 목표·범위·증거 자리·멈출 조건만 넣고 사적 기억은 넣지 않는다",
+        "도어의 방법은 테미스가 주고 다이달로스는 봉투와 진행만 맡는다. 둘은 코어가 잇는다"
+      ],
+      "not_enough": [
+        "읽기 전용 도어를 안내 문구로만 막아 실제로는 파일을 고칠 수 있는 구현",
+        "하위 작업이 원래 목표와 멈출 조건을 모른 채 지시 한 줄만 받는 구현",
+        "도어를 열 때마다 승인 확인을 새로 붙여 평소 코딩을 늦추는 구현"
+      ],
+      "current_gap": "네 도어는 스킬 문서로 있고 프시케 코어가 읽기 전용 모드를 켠다. 봉투라는 공통 형식과 상속 규칙은 없다.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "L1의 입구",
+          "line": "이카루스는 세션 하나를, 다이달로스는 그 위의 여러 단계를 맡는다. 봉투가 두 층 사이의 계약이다."
+        },
+        {
+          "name": "file 증거는 아직 쓰지 않는다",
+          "line": "`checks`가 파일 증거를 구분하게 고친 뒤부터 카드 기준에 파일 증거를 쓴다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/method/",
+        "crates/contract/",
+        "crates/outlets/",
+        "apps/psyche-core/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "읽기 전용 도어에서 쓰기 도구를 부르면 실행되지 않고 읽기와 검색은 그대로 된다 (test)",
+        "하위 작업이 부모보다 넓은 권한을 요청하면 봉투를 만들 때 거절된다 (test)",
+        "재시작해도 같은 봉투로 이어지고 목표와 멈출 조건이 그대로다 (test)",
+        "실행 도어로 시작한 평소 코딩 작업에 추가 확인은 0건이다 (test)",
+        "완료 기준의 파일 증거와 시험 증거를 서로 바꿔 내면 통과하지 않는다 (test)"
+      ],
+      "issues": []
+    },
+    {
+      "id": "daedalus/map-and-goal-ledger",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "next",
+      "engine": "daedalus",
+      "title": "설계 지도와 목표 원장",
+      "en_title": "Design map and goal ledger",
+      "refs": [],
+      "adrs": [
+        "0003",
+        "0005",
+        "0013"
+      ],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "큰 목표를 며칠에 걸쳐 진행해도 어떤 카드가 끝났고 무엇이 남았는지 원장 하나로 바로 안다.",
+      "must_keep": [
+        "목표의 뜻·우선순위·책임·최종 수락은 코어가 갖고 원장은 진행과 증거만 적는다",
+        "지도 카드를 원장 항목에 1대1로 잇고 빠진 카드가 있으면 알린다",
+        "증거가 모두 모이면 수락 가능으로만 표시한다. 목표를 닫지 않는다",
+        "원장은 세션이 끊겨도 남고 다른 세션이나 컴퓨터가 이어받는다"
+      ],
+      "not_enough": [
+        "증거가 차면 원장이 스스로 목표를 완료로 바꾸는 구현",
+        "지도와 원장에 상태를 따로 적어 서로 어긋나는 구현"
+      ],
+      "current_gap": "지도를 읽고 고치는 코드는 `crates/method/src/design_map/`에 있다. 목표 원장은 없고 바깥 도구가 대신한다.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "지도 검사기의 자리",
+          "line": "지도 코드는 다이달로스로 옮긴다. 형식과 결과는 `t3-daedalus` v0.2.2와 맞춘다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/method/",
+        "crates/seat-pg/",
+        "apps/psyche-core/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "목표에 넣은 카드 중 원장에 없는 것이 있으면 시작 전에 이름을 알려 준다 (test)",
+        "모든 증거가 모여도 코어가 수락하기 전에는 목표가 열린 채로 남는다 (test)",
+        "세션을 끝내고 다른 세션에서 열어도 진행과 증거가 같다 (test)",
+        "카드의 상태를 바꾸면 지도와 원장이 같은 값을 보여 준다 (test)"
+      ],
+      "issues": []
+    },
+    {
+      "id": "daedalus/step-state-machine",
+      "kind": "mechanism",
+      "tier": "P0",
+      "milestone": "next",
+      "engine": "daedalus",
+      "title": "하나뿐인 단계 상태 기계",
+      "en_title": "The only step state machine",
+      "refs": [],
+      "adrs": [
+        "0003",
+        "0004",
+        "0005",
+        "0013"
+      ],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "다섯 단계 작업이 셋째에서 끊겨도 앞의 둘은 다시 하지 않고, 결과를 모르는 발송은 확인부터 한다.",
+      "must_keep": [
+        "단계의 상태를 바꾸는 곳은 다이달로스 하나다. 제품과 테미스는 따로 상태 기계를 두지 않는다",
+        "앞 단계의 증거가 모두 있어야 다음 단계를 시작한다. 독립 단계는 함께 돌린다",
+        "결과를 모르는 바깥 행동은 `outcome_unknown`으로 두고 확인한 뒤에만 다시 한다",
+        "실패는 증거와 함께 원인 단계로 돌려보내고 진행으로 세지 않는다"
+      ],
+      "not_enough": [
+        "워커의 완료 보고만 믿고 다음 단계로 넘어가는 구현",
+        "재시작할 때 모든 단계를 처음부터 다시 하거나 끊긴 단계를 성공으로 보는 구현",
+        "프시케 코어의 작업 흐름과 새 상태 기계를 나란히 남겨 두 곳이 다르게 판단하는 구현"
+      ],
+      "current_gap": "프시케 코어의 `workflow.rs`에 한 대용 단계 실행이 있다. 어느 코어나 쓰는 공용 부품이 아니고 워커 작업과도 이어지지 않는다.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "이음매",
+          "line": "코어가 봉투를 주고, 다이달로스가 단계를 진행하고, 이카루스가 실행하고, 코어가 수락한다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "apps/psyche-core/",
+        "crates/outlets/",
+        "crates/runtime/",
+        "crates/second-core/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "셋째 단계에서 프로세스를 죽여도 다시 열면 앞의 두 단계를 반복하지 않고 이어 간다 (test)",
+        "앞 단계의 증거가 없거나 내용이 다르면 다음 단계가 시작되지 않는다 (test)",
+        "영수증 없이 끊긴 바깥 행동은 확인하기 전까지 다시 실행되지 않는다 (test)",
+        "중단을 누르면 실행 중인 단계가 끝난 것이 확인된 뒤에만 멈춤으로 바뀐다 (test)",
+        "second-core와 프시케 코어가 같은 상태 기계로 서로 다른 순서의 작업을 끝낸다 (test)"
+      ],
+      "issues": []
     },
     {
       "id": "pieria/role-prompt-assembly",
@@ -4344,6 +4655,64 @@
       }
     },
     {
+      "id": "mnemosyne/restore-safe-delivery",
+      "kind": "mechanism",
+      "tier": "P0",
+      "milestone": "next",
+      "engine": "mnemosyne",
+      "title": "복원해도 두 번 보내지 않는 전달 장부",
+      "en_title": "Delivery ledger that a restore never rewinds",
+      "refs": [],
+      "adrs": [
+        "0001",
+        "0004",
+        "0005",
+        "0013"
+      ],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "어제 백업으로 되돌려도 이미 보낸 아침 보고는 다시 나가지 않고, 끝난 승인 카드도 되살아나지 않는다.",
+      "must_keep": [
+        "`psyche_backend` 기록을 종류별로 나눈다. 승인 카드와 메시지 본문은 백업에서 되살리지 않는다",
+        "전달은 `planned → dispatching → uncertain | delivered | failed` 다섯 상태이며 복원으로 되감기지 않는다",
+        "항목은 시도 번호를 열쇠로 삼고 형식 버전을 적는다",
+        "시도를 시작했다는 기록(`AlreadyStarted`)을 이미 보냈다는 뜻(`Sent::Before`)으로 읽지 않는다"
+      ],
+      "not_enough": [
+        "백업 전체를 한 시점으로 되돌리면서 발송 장부까지 옛 상태로 덮는 구현",
+        "시작만 하고 결과를 모르는 발송을 완료로 표시해 영영 확인하지 않는 구현",
+        "복원 뒤 `planned`로 남은 항목을 확인 없이 모두 다시 보내는 구현"
+      ],
+      "current_gap": "`crates/seat-pg/src/receipts.rs`가 `AlreadyStarted`를 `Sent::Before`로 바꾼다. 발송 장부의 상태 이름과 복원 분류도 아직 옛 방식이다.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "테티스와 므네모시네의 몫",
+          "line": "테티스가 보내고 상태를 정한다. 므네모시네는 되감기지 않는 장부와 복원에서 뺄 기록의 종류를 지킨다."
+        },
+        {
+          "name": "모르면 확인",
+          "line": "`uncertain`은 상대 서비스에서 확인하거나 사람이 정하기 전까지 다시 보내지 않는다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/storage/",
+        "crates/seat-pg/",
+        "crates/backend/",
+        "crates/outlets/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "발송 뒤 그 이전 백업을 복원해도 같은 메시지가 다시 나가지 않는다 (test)",
+        "복원한 저장소에 처리된 승인 카드와 지운 메시지 본문이 0건이다 (test)",
+        "보내기 직전에 멈춘 시도는 `uncertain`으로 나오고 `delivered`로 읽히지 않는다 (test)",
+        "같은 메시지의 두 번째 시도가 첫 시도의 기록을 덮지 않는다 (test)",
+        "모르는 형식 버전의 장부를 만나면 보내지 않고 알린다 (test)"
+      ],
+      "issues": []
+    },
+    {
       "id": "larnax/agent-skills-layers",
       "kind": "mechanism",
       "tier": "P1",
@@ -4584,6 +4953,213 @@
         "checked_at": "2027-01-01",
         "evidence": "contexts, ergonomics and habits tests passed: four task switches in one session, an unchanged prefix, no extra call before the first answer, named bad kits and a dedicated run."
       }
+    },
+    {
+      "id": "larnax/skipped-step",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "next",
+      "engine": "larnax",
+      "title": "건너뛴 단계를 숨기지 않기",
+      "en_title": "Skipped steps stay visible",
+      "refs": [],
+      "adrs": [
+        "0003",
+        "0013"
+      ],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "검수 단계를 건너뛴 보고서가 오면 무엇을 왜 건너뛰었는지 먼저 보이고, 꼭 필요한 단계면 수락되지 않는다.",
+      "must_keep": [
+        "방법마다 꼭 해야 하는 단계와 건너뛸 수 있는 단계를 테미스가 정하고 검증한다",
+        "건너뛴 단계는 이유와 함께 기록한다. 다이달로스가 그 상태로 진행해도 되는지 판단한다",
+        "건너뛴 것과 통과한 것을 같은 상태로 적지 않는다",
+        "건너뛴 채로 받을지는 코어가 최종으로 정한다"
+      ],
+      "not_enough": [
+        "모델이 건너뛴 사실을 말해 줄 때만 알 수 있는 구현",
+        "건너뛸 수 없는 단계까지 이유만 적으면 통과시키는 구현"
+      ],
+      "current_gap": "플레이북에 단계 순서는 있지만 필수 여부가 형식으로 없다. 건너뛴 단계를 기록하는 자리도 없다.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "세 모듈의 몫",
+          "line": "테미스가 정의하고 검증한다. 다이달로스가 진행한다. 코어가 수락한다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/method/",
+        "crates/outlets/",
+        "apps/psyche-core/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "필수 단계를 건너뛴 작업은 수락 가능으로 표시되지 않는다 (test)",
+        "건너뛸 수 있는 단계는 이유와 함께 남고 다음 단계가 이어진다 (test)",
+        "모델이 말하지 않아도 증거가 없는 단계는 건너뛴 것으로 드러난다 (test)",
+        "모든 단계를 마친 평소 작업에는 추가 확인이 0건이다 (test)"
+      ],
+      "issues": []
+    },
+    {
+      "id": "larnax/handed-output",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "next",
+      "engine": "larnax",
+      "title": "다음 단계가 받을 결과물의 형식",
+      "en_title": "Typed output handed to the next step",
+      "refs": [],
+      "adrs": [
+        "0003",
+        "0013"
+      ],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "조사 단계가 넘긴 표에 출처 칸이 비어 있으면 글쓰기 단계가 시작되기 전에 어느 칸인지 알려 준다.",
+      "must_keep": [
+        "단계마다 넘길 결과물의 이름과 형식을 방법에 적고 테미스가 그 형식을 검증한다",
+        "다음 단계를 시작할 조건이 찼는지는 다이달로스가 판단한다",
+        "형식이 맞지 않으면 빠진 곳을 짚어 만든 단계로 돌려보낸다",
+        "형식이 맞다는 것과 내용이 좋다는 것을 나눠 적는다"
+      ],
+      "not_enough": [
+        "앞 단계의 긴 대화를 통째로 넘기고 다음 단계가 알아서 찾게 하는 구현",
+        "형식만 맞으면 내용 확인 없이 완료로 보는 구현"
+      ],
+      "current_gap": "키트의 필수 확인은 통과 여부만 본다. 단계 사이에 넘기는 결과물의 형식을 적는 곳이 없다.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "두 모듈의 몫",
+          "line": "테미스는 형식이 맞는지 본다. 다이달로스는 다음으로 넘어갈 조건이 됐는지 본다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/method/",
+        "crates/outlets/",
+        "apps/psyche-core/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "필요한 칸이 빠진 결과물로는 다음 단계가 시작되지 않고 빠진 칸의 이름이 나온다 (test)",
+        "형식이 맞는 결과물은 이름과 판본으로 다음 단계에 전해지고 대화 전체는 넘어가지 않는다 (test)",
+        "형식은 맞고 내용 확인이 실패하면 두 결과가 따로 기록된다 (test)"
+      ],
+      "issues": []
+    },
+    {
+      "id": "larnax/scenario-studio",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "next",
+      "engine": "larnax",
+      "title": "코드 없이 만드는 시나리오 스튜디오",
+      "en_title": "Scenario Studio without code",
+      "refs": [],
+      "adrs": [
+        "0002",
+        "0010",
+        "0013"
+      ],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "\"매주 금요일 거래처 메일을 정리해 나에게 보내 줘\"를 대화로 만들고, 시험해 본 뒤 켜고 끈다.",
+      "must_keep": [
+        "대화로 만든 시나리오를 눈으로 확인하고 고른다. 코드나 빈 편집기를 요구하지 않는다",
+        "시나리오를 켜는 것은 승인이 아니다. 바깥으로 나가는 행동은 저마다 코어의 승인 규칙을 따른다",
+        "받는 사람과 내용을 미리 합의한 정기 발송과 약속 보고만 예외로 바로 보낸다",
+        "켜기 전에 바깥 행동 없이 시험하고, 바뀐 판본은 다시 시험한다",
+        "방법을 바꿀 때는 저렴한 모델에서 같은 조건의 쌍비교로 나아졌는지 본다"
+      ],
+      "not_enough": [
+        "시나리오를 켜면 그 안의 모든 발송과 결제까지 승인한 것으로 보는 구현",
+        "합의한 정기 발송까지 매번 다시 물어 쓸모를 없애는 구현",
+        "실제로 없는 연결이나 도구를 넣고도 켜지는 구현"
+      ],
+      "current_gap": "시나리오 형식과 검사기는 있다. 대화로 만들고 시험하고 켜는 흐름은 없다.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "기본은 비어 있다",
+          "line": "팩이나 사용자가 넣기 전까지 시나리오는 0개다."
+        },
+        {
+          "name": "쌍비교 원칙",
+          "line": "pillar/eval-and-trace의 저렴한 모델 쌍비교로 채택을 정한다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/method/",
+        "crates/contract/",
+        "crates/backend/",
+        "apps/psyche-core/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "시나리오를 켠 것만으로는 승인이 필요한 바깥 행동이 실행되지 않는다 (test)",
+        "합의한 받는 사람과 내용의 정기 발송은 추가 확인 없이 나가고 받는 사람이 바뀌면 멈춘다 (test)",
+        "시험 실행 중 바깥으로 나간 행동은 0건이다 (test)",
+        "없는 연결을 쓰는 시나리오는 켜지지 않고 무엇이 없는지 알려 준다 (test)",
+        "시나리오를 끄면 다음 예약부터 실행되지 않고 다른 시나리오는 계속된다 (test)"
+      ],
+      "issues": []
+    },
+    {
+      "id": "larnax/official-packs",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "next",
+      "engine": "larnax",
+      "title": "골라 넣는 공식 팩",
+      "en_title": "Official packs chosen by the product",
+      "refs": [],
+      "adrs": [
+        "0006",
+        "0007",
+        "0013"
+      ],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "코딩 제품은 코딩 팩만, 생활 비서는 일반 팩만 넣는다. 아무것도 넣지 않으면 방법은 비어 있다.",
+      "must_keep": [
+        "테미스는 기본이 비어 있다. 스킬·키트·시나리오는 `psys-pack-<분야>` 팩으로 따로 낸다",
+        "첫 팩은 `psys-pack-coding`과 `psys-pack-general`이다",
+        "제품은 설정의 `packs:`에 쓸 팩을 적는다. 없는 팩 이름은 시작할 때 알린다",
+        "작업 키트에서 `ask_first`를 없앤다. 승인이 필요한지는 코어가 정한다"
+      ],
+      "not_enough": [
+        "모든 방법을 본체에 넣고 쓰지 않는 것만 숨기는 구현",
+        "팩을 켜면 승인 규칙이나 도구 권한까지 조용히 바뀌는 구현",
+        "팩을 나누면서 지금 쓰는 스킬이 예고 없이 사라지는 구현"
+      ],
+      "current_gap": "방법은 모두 `psys-method` 안에 있다. 키트 8종의 형식에 `ask_first`가 남아 있고 `packs:` 설정은 없다.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "계약 번호 (0007)",
+          "line": "`packs:`를 더하면 둘째 자리, 이름이나 뜻을 바꾸면 첫째 자리가 오른다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/method/",
+        "crates/contract/",
+        "crates/kit/",
+        "apps/psyche-core/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "팩을 넣지 않은 제품의 방법 목록은 비어 있고 대화는 그대로 된다 (test)",
+        "코딩 팩을 넣은 프시케 코어의 스킬과 도어가 나누기 전과 같다 (test)",
+        "없는 팩 이름을 적으면 시작할 때 그 이름이 나온다 (test)",
+        "키트를 열어도 승인 규칙과 도구 권한이 바뀌지 않는다 (test)"
+      ],
+      "issues": []
     },
     {
       "id": "riya/core-routed-gateway",
@@ -5218,6 +5794,198 @@
       ]
     },
     {
+      "id": "theia/observe-and-act",
+      "kind": "mechanism",
+      "tier": "P0",
+      "milestone": "next",
+      "engine": "theia",
+      "title": "화면 관측·조작과 캡처 보관",
+      "en_title": "Observe and operate screens, and keep captures",
+      "refs": [],
+      "adrs": [
+        "0001",
+        "0005",
+        "0010",
+        "0013"
+      ],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "에이전트가 웹 표를 읽고 버튼을 누르다가 내가 마우스를 잡으면 바로 손을 뗀다. 남긴 화면은 30일 뒤 본문이 지워진다.",
+      "must_keep": [
+        "모델 없이 정해진 규칙으로 보고 조작한다. 기본은 열려 있고 확인을 더하지 않는다(0010)",
+        "입력은 짧은 독점 리스로 한 에이전트만 갖고 사람이 입력하면 즉시 양보한다",
+        "브라우저는 갈아 끼운다. 호스트만 TypeScript를 허용하고 Chromium/Playwright와 경량 CDP를 같은 계약에 둔다",
+        "캡처는 원문과 영구 식별표 2단이다. 30일 뒤 본문·창 제목·상세 주소를 지우고 앱·사이트 이름과 시각만 남긴다",
+        "macOS는 Swift 라이브러리만 낸다. 서명 앱·동의 화면·금고는 제품이 맡는다"
+      ],
+      "not_enough": [
+        "화면을 볼 때마다 모델을 불러 다음 행동까지 테이아가 정하는 구현",
+        "사람이 입력하는 중에도 마우스와 키보드를 계속 잡고 있는 구현",
+        "만료된 창 제목이나 본문이 클로토·아트로포스의 기록에 복사돼 남는 구현",
+        "선행 조건을 채우기 전에 캡처부터 저장하는 구현"
+      ],
+      "current_gap": "코드가 없고 `crates/surface/README.md`에 계획만 있다. 지금은 외부 MCP 브라우저 서버를 연결해 쓴다.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "캡처 선행 조건 1~3 (0013)",
+          "line": "소유자가 켜고 바로 끌 수 있다. 뺀 앱·사이트는 적지 않는다. 원문과 식별표를 나눈다."
+        },
+        {
+          "name": "캡처 선행 조건 4~6 (0013)",
+          "line": "만료가 사본과 색인까지 닿는다. 복원 전에 만료와 철회를 적용한다. 사람과 제품 사이를 나눈다."
+        },
+        {
+          "name": "외부 브라우저 에이전트",
+          "line": "이카루스의 외부 워커로 붙이고 방법은 테미스의 키트와 스킬로 준다."
+        },
+        {
+          "name": "자동 가리기",
+          "line": "0010대로 기본으로 꺼 둔다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/surface/",
+        "crates/storage/",
+        "crates/seat-pg/",
+        "crates/tools/",
+        "crates/outlets/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "같은 화면을 두 번 읽으면 같은 결과가 나오고 모델 호출은 0건이다 (test)",
+        "사람이 키를 누르면 에이전트의 다음 입력은 나가지 않고 리스가 풀린다 (test)",
+        "두 에이전트가 동시에 입력을 요청하면 하나만 리스를 받는다 (test)",
+        "브라우저를 바꿔 끼워도 같은 시험 묶음이 통과한다 (test)",
+        "30일이 지난 캡처는 사본과 검색까지 본문·창 제목·상세 주소가 0건이고 앱 이름과 시각은 남는다 (test)",
+        "만료 전 백업을 복원해도 지난 본문이 다시 보이지 않는다 (test)",
+        "캡처를 켜지 않으면 저장이 0건이고 조작에는 추가 확인이 0건이다 (test)"
+      ],
+      "issues": []
+    },
+    {
+      "id": "phoebe/machine-upkeep",
+      "kind": "mechanism",
+      "tier": "P2",
+      "milestone": "later",
+      "engine": "phoebe",
+      "title": "연결한 컴퓨터 돌보기",
+      "en_title": "Upkeep of attached machines",
+      "refs": [],
+      "adrs": [
+        "0010",
+        "0011",
+        "0013"
+      ],
+      "status": "planned",
+      "dialogue": "needed",
+      "scene": "밤새 돌던 작업 서버의 디스크가 거의 차면 아침에 알려 주고, 정리해도 되는 것만 골라 보여 준다.",
+      "must_keep": [
+        "허브가 워커의 디스크·메모리·버전 상태를 모아 문제가 생기기 전에 알린다",
+        "지워도 다시 만들 수 있는 것만 정리 후보로 제안하고 사용자의 파일은 후보에 넣지 않는다",
+        "점검과 정리는 실행 중인 작업을 멈추지 않는다"
+      ],
+      "not_enough": [
+        "디스크가 찼다는 이유로 확인 없이 파일을 지우는 구현",
+        "워커로 지정하지 않은 컴퓨터까지 살피거나 손대는 구현"
+      ],
+      "current_gap": "자동으로 고칠 범위와 알림 기준을 아직 대담하지 않았다. 0011은 워커 자동 복구를 나중 버전으로 미뤄 두었다.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "대담이 먼저다",
+          "line": "어디까지 스스로 고치고 어디부터 물어볼지 정하기 전에는 구현하지 않는다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/fleet/",
+        "crates/kit/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "디스크 여유가 기준 아래로 내려간 워커가 작업이 실패하기 전에 목록에 표시된다 (test)",
+        "정리 후보에 다시 만들 수 없는 파일이 0건이다 (test)",
+        "점검 중에도 실행 중인 작업이 끝까지 돌아간다 (test)"
+      ],
+      "issues": []
+    },
+    {
+      "id": "tethys/message-gateway",
+      "kind": "mechanism",
+      "tier": "P0",
+      "milestone": "next",
+      "engine": "tethys",
+      "title": "대화 채널과 읽기 전용 수집",
+      "en_title": "Message gateway: channel, ingest and the plugin runner",
+      "refs": [],
+      "adrs": [
+        "0001",
+        "0002",
+        "0004",
+        "0010",
+        "0013"
+      ],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "에이전트와는 텔레그램으로 이야기하고, 회사 메일함은 읽기만 한다. 읽는 쪽에서는 답장이 나갈 길이 없다.",
+      "must_keep": [
+        "`channel`은 직접 대화·승인 카드·알림·발송을 맡고, 처리한 본문은 지우며 중복은 무시한다",
+        "`ingest`는 읽기만 한다. 원문을 보관하고 수정·삭제를 따라가며 뺀 방과 못 읽은 구간을 알린다",
+        "입구는 내용을 판단하지 않고 원문 DB도 갖지 않는다. 원문은 므네모시네 `psyche_ingest`가 보관한다",
+        "외부 플러그인은 별도 프로세스 그룹, `env_clear`와 허용 목록, JSONL v1, 상한, 고정 오류 코드로 돌린다",
+        "플러그인은 소유자가 설치해 경로를 지정한 로컬 프로그램만 실행한다. 내려받기와 설치는 하지 않는다"
+      ],
+      "not_enough": [
+        "수집용 계정으로 답장까지 보낼 수 있는 구현",
+        "원본에서 지운 메시지가 수집 저장소와 검색에 계속 남는 구현",
+        "플러그인에 프시케의 환경 변수를 통째로 넘기거나 `stderr`를 기록에 남기는 구현",
+        "실사용 전에 플러그인 장터·자동 설치·버전 관리부터 만드는 구현"
+      ],
+      "current_gap": "`crates/backend`에 메신저 계약과 전달 장부가 있고 텔레그램이 붙어 있다. 읽기 전용 수집과 공통 플러그인 실행기는 없다.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "3단계의 입구 (0013)",
+          "line": "입구는 들이기만 하고, 므네모시네가 쌓고, 모이라이 세 모듈이 쓴다."
+        },
+        {
+          "name": "플러그인 1단계",
+          "line": "소유자가 지정한 로컬 실행까지만 만든다. 설치와 배포의 표준은 실제로 써 본 뒤에 정한다."
+        },
+        {
+          "name": "`directory`는 아트로포스 몫",
+          "line": "사람·팀·조직의 계정 묶기는 후보만 제안하고 소유자가 확인한 뒤 잇는다. 나누면 양쪽 근거에 걸친 파생 결론도 정리한다."
+        },
+        {
+          "name": "실행기는 함께 쓴다",
+          "line": "`channel`·`ingest`·`surface`·`capture`가 같은 실행기를 쓴다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/backend/",
+        "crates/contract/",
+        "crates/kit/",
+        "crates/tools/",
+        "crates/seat-pg/",
+        "crates/storage/",
+        "apps/psyche-core/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "수집용으로 연결한 계정에서는 어떤 경로로도 메시지가 나가지 않는다 (test)",
+        "처리한 대화의 본문은 지워지고 같은 메시지가 다시 와도 한 번만 처리된다 (test)",
+        "원본에서 고치거나 지운 메시지는 수집 저장소와 검색에도 똑같이 반영된다 (test)",
+        "뺀 방의 메시지는 0건 저장되고 읽지 못한 구간은 빈 결과와 다르게 표시된다 (test)",
+        "플러그인은 허용 목록의 환경 변수만 보고 `stderr`는 어디에도 남지 않는다 (test)",
+        "시간이나 용량을 넘긴 플러그인은 하위 프로세스까지 끝나고 대화는 계속된다 (test)",
+        "지정하지 않은 프로그램은 실행되지 않고 내려받기 시도는 0건이다 (test)"
+      ],
+      "issues": []
+    },
+    {
       "id": "pillar/safety-isolation",
       "kind": "pillar",
       "tier": "P0",
@@ -5525,7 +6293,9 @@
         "longmemeval",
         "mm-judgebias"
       ],
-      "adrs": [],
+      "adrs": [
+        "0013"
+      ],
       "status": "verified",
       "dialogue": "aligned",
       "scene": "프시케의 모든 실모델 테스트·벤치·평가는 experiential의 deepseek-flash-latest(추론 강도 high)를 기준으로 한다. 엔진을 고칠 때마다 싼 모델 페어 비교와 장기 기억 회귀 벤치로 겉핥기와 품질 후퇴를 자동 감지한다.",
@@ -5561,6 +6331,10 @@
         {
           "name": "채점기 검증",
           "line": "일부러 틀린 답을 먼저 넣고 순서와 표현을 바꿔 판정이 유지되는지 본다. 판정 불가와 재시도는 성공·실패와 따로 센다."
+        },
+        {
+          "name": "스킬·시나리오 채택 (0013)",
+          "line": "테미스의 새 방법도 저렴한 모델에서 사례·모델·추론 강도를 똑같이 맞춘 쌍비교에서 이길 때만 채택한다."
         }
       ],
       "target_repo": "thisisjun786/psyche",
@@ -5963,7 +6737,8 @@
       "adrs": [
         "0006",
         "0007",
-        "0012"
+        "0012",
+        "0013"
       ],
       "status": "in_progress",
       "dialogue": "aligned",
@@ -5971,15 +6746,15 @@
       "must_keep": [
         "첫 공개(알파 단계)에 실제 기능을 담은 psyche-system·psys·psys-*를 함께 배포한다. 빈 패키지로 이름을 선점하지 않는다",
         "공개 전에 이름과 대상국 상표를 다시 확인하고 crates/ 아래 패키지 이름을 바꾼다.",
-        "모델 게이트웨이의 공식 이름은 RIYA(리야)다. 문서와 코드에 임시·미정 표기를 남기지 않는다",
-        "문서와 CLI가 PIERIA(호스트)·MOIRAI·GAIA 세 축, 엔진 이름과 Core Slot·Outlet·Plug 용어를 0012대로 쓴다"
+        "모델 모듈의 공식 이름은 Rhea(레아)다. 설정값·저장 기록·주소에만 옛 이름 RIYA를 남긴다",
+        "문서와 CLI가 호스트 1·엔진 2·모듈 12의 이름과 Core Slot·Outlet·Plug 용어를 0013대로 쓴다"
       ],
       "not_enough": [
         "현재 조회에서 비어 있는 패키지 이름을 예약된 것으로 여기거나 대상국 상표 확인 없이 배포하는 상태",
         "이름만 확보하려고 빈 패키지를 먼저 올리거나 C 라이브러리 연동으로 오해할 수 있는 -sys 접미사를 쓰는 상태",
         "문서마다 구 이름(agent-engine, toolbox)과 새 이름(behavior, method)이 섞여 에이전트를 헷갈리게 하는 상태"
       ],
-      "current_gap": "패키지는 0.0.1-alpha.1에서 공개용 이름을 쓰며 모든 배포 묶음이 빌드된다. 업로드 전에 등록소와 국가별 점검을 다시 하고, 이후 공개된 묶음을 시험한다.",
+      "current_gap": "2026-12-30에 22개 패키지를 0.0.1-alpha.1로 배포했다. 새 이름의 상표 점검, 배포본을 설치해 도는 시험, README 그림의 v1.2 교체가 남았다.",
       "evidence": [
         "review-crates-io-policies",
         "review-cargo-sys-packages",
@@ -6005,6 +6780,10 @@
         {
           "name": "브랜드 v1.1 (0012)",
           "line": "크래들→클로토, 피에리아→라케시스, 모이라이→아트로포스다. 피에리아는 호스트 층, 모이라이는 에이전트 엔진 묶음, 가이아는 기반 엔진 묶음의 이름이 된다."
+        },
+        {
+          "name": "브랜드 v1.2 (0013)",
+          "line": "라르낙스→테미스, 리야→레아다. 다이달로스·테이아·포이베·테티스를 더해 호스트 1, 엔진 2, 모듈 12가 된다. 저장된 옛 이름은 그대로 둔다."
         }
       ],
       "target_repo": "thisisjun786/psyche",
@@ -6018,10 +6797,10 @@
       ],
       "ignore_paths": [],
       "done_when": [
-        "공개 직전에 Psyche Network·SnoutData Psyche 등과의 대상국 상표 충돌 및 RIYA·crates.io·GitHub 이름 점검 결과를 남긴다 (check)",
+        "공개 직전에 Psyche Network·SnoutData Psyche 등과의 대상국 상표 충돌 및 Rhea·crates.io·GitHub 이름 점검 결과를 남긴다 (check)",
         "첫 공개에서 psyche-system·psys·개별 psys-*를 함께 설치하고 각 패키지의 실제 기능을 실행한다 (test)",
         "modules.md의 패키지 이름과 경로가 Cargo.toml의 모든 작업 공간 구성원과 일대일로 일치한다 (check)",
-        "README·모듈 안내·크레이트 문서·CLI 도움말의 세 축·엔진 이름과 Core Slot·Outlet·Plug 용어가 0012와 일치한다 (check)"
+        "README·모듈 안내·크레이트 문서·CLI 도움말의 호스트 1·엔진 2·모듈 12 이름과 Core Slot·Outlet·Plug 용어가 0013과 일치한다 (check)"
       ],
       "issues": [
         19
@@ -6126,17 +6905,18 @@
       "tier": "P2",
       "milestone": "later",
       "engine": "pillars",
-      "title": "횡단 원칙 · 7엔진 개념 유지와 단일 소비자 조각·구세대 잔재 정리",
+      "title": "횡단 원칙 · 12모듈 개념 유지와 단일 소비자 조각·구세대 잔재 정리",
       "refs": [],
       "adrs": [
         "0005",
-        "0009"
+        "0009",
+        "0013"
       ],
       "status": "in_progress",
       "dialogue": "aligned",
-      "scene": "7개 엔진 역할 축은 그대로 지키되 단일 소비자 미세 패키지와 실행되지 않는 구 LINA SQL·이중 엔진 부채를 걷어낸다.",
+      "scene": "열두 모듈의 역할은 그대로 지키되 단일 소비자 미세 패키지와 실행되지 않는 구 LINA SQL·이중 엔진 부채를 걷어낸다.",
       "must_keep": [
-        "일곱 역할(Icarus·Clotho·Lachesis·Atropos·Mnemosyne·Larnax·RIYA)과 안전 경계는 유지한다",
+        "열두 모듈(0013)의 역할과 안전 경계는 유지한다",
         "단일 소비자 미세 크레이트(children·compact 등)는 독립 재사용 근거가 없으면 상위 엔진 내부로 통합한다",
         "실행되지 않는 구 LINA SQL(57.5k줄)과 구세대 이중 엔진(moirai/·World)의 정리·격리 경로를 확정한다"
       ],

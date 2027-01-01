@@ -1,8 +1,8 @@
-# How to write entries for Larnax
+# How to write entries for Themis
 
 [한국어](LIBRARY-GUIDE.ko.md) · [Standalone library](README.md#standalone-library) · [Inherited host assets](README.md#inherited-host-assets)
 
-Use this design guide when you add or combine entries in Larnax. The categories and examples describe choices for authors and host developers. The examples imply no installed capability or fixed menu. Here, “core” means the host component responsible for enforcement. See the [library overview](README.md) for the current layout.
+Use this design guide when you add or combine entries in Themis. The categories and examples describe choices for authors and host developers. The examples imply no installed capability or fixed menu. Here, “core” means the host component responsible for enforcement. See the [library overview](README.md) for the current layout.
 
 ## Separate the requests in a message
 

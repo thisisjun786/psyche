@@ -20,13 +20,15 @@ Korean is allowed only in human-facing maps and decision records under `.design-
 
 ## Names
 
-The names of [Brand v1.1](docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names) are canonical. Use them in new code, documents and cards.
+The names of [Brand v1.2](docs/decisions/0013-twelve-modules-three-axes-four-layers.md#the-names) are canonical: **1 Host · 2 Engines · 12 Modules**. Use them in new code, documents and cards.
 
-- **Pieria** is the host layer: Core Slot, Icarus, contracts, safety baseline, hub, clock and connections to messengers.
-- **Moirai** is the bundle of agent engines: **Clotho** (world and spaces, was Cradle), **Lachesis** (behavior and persona, was Pieria) and **Atropos** (memory, was Moirai).
-- **Gaia** is the bundle of foundation engines: **Mnemosyne**, **Larnax** and **RIYA**.
+- **Pieria** is the host: **Core Slot**, **Icarus** (runs a session) and **Daedalus** (steps and evidence of a goal).
+- **Moirai** is the agent engine: **Clotho** (world and spaces, was Cradle), **Lachesis** (behavior and persona, was Pieria) and **Atropos** (memory, was Moirai).
+- **Gaia** is the foundation engine: **Mnemosyne** (storage), **Themis** (methods, was Larnax), **Rhea** (models, was RIYA), **Theia** (screens), **Phoebe** (several computers) and **Tethys** (messages).
 
-Until the code migration lands, `cradle`, `pieria` and `moirai` in code, commands, settings and design map card ids mean Clotho, Lachesis and Atropos. The paths below are current.
+These three only group modules. The module is the unit that is replaced, owns records and stays free of cycles. Name new packages by the [package rules](docs/decisions/0013-twelve-modules-three-axes-four-layers.md#package-names), and never create an empty one.
+
+`cradle`, `pieria`, `moirai`, `larnax` and `riya` in code, commands, settings and design map card ids mean Clotho, Lachesis, Atropos, Themis and Rhea. Stored identifiers, applied migrations, `/riya/v1/` and card ids keep them for good. The paths below are current.
 
 ## Find the owner (live Rust workspace)
 
@@ -35,25 +37,27 @@ Until the code migration lands, `cradle`, `pieria` and `moirai` in code, command
 | Built-in Psyche Core CLI, terminal, T3 and presets (`psyche`) | `apps/psyche-core/` |
 | Product declaration contract (`made_for`, agents, features) | `crates/contract/` |
 | Assembly any core can use: privacy exclusions, background supervision, engine rights, withdrawal, job slots | `crates/kit/` |
-| Hub, workers on other computers, job leases and stops | `crates/fleet/` (PostgreSQL ledger in `crates/seat-pg/src/fleet.rs`) |
-| Scheduler clock, messenger channels, delivery ledger and approval relay | `crates/backend/` |
+| Hub, workers on other computers, job leases and stops (Phoebe) | `crates/fleet/` (PostgreSQL ledger in `crates/seat-pg/src/fleet.rs`) |
+| Scheduler clock and approval relay, messenger channels and delivery ledger (Tethys) | `crates/backend/` |
+| Seeing and operating screens (Theia, planned) | `crates/surface/` |
+| Steps and evidence of a goal (Daedalus, planned), design maps | `crates/method/src/design_map/` |
 | Second core that CI runs without Psyche Core | `crates/second-core/` |
-| Umbrella package `psyche-system`: core slot and all engines in one dependency | `crates/psyche-system/` |
+| Umbrella package `psyche-system`: core slot and every module that has code in one dependency | `crates/psyche-system/` |
 | Runtime orchestration, compaction and child sessions (Icarus) | `crates/runtime/`, `crates/loop/`, `crates/outlets/`, `crates/types/` |
 | Session journal, permissions, model calls, tools | `crates/record/`, `crates/permission/`, `crates/model/`, `crates/tools/` |
-| Model calls of worker computers through the hub (RIYA) | `crates/model-relay/`, `crates/model/src/relay.rs` |
+| Model calls of worker computers through the hub (Rhea) | `crates/model-relay/`, `crates/model/src/relay.rs` |
 | Agent instructions and behavior plugs (Lachesis) | `crates/behavior/` |
 | Memory, recall, embeddings and PG recall store (Atropos) | `crates/cognition/` (`crates/cognition/src/mind/`, `crates/cognition/src/moirai/`), `crates/recall-pg/`, `crates/embed/` |
 | The living field: domain zone, daily life and world simulation (Clotho) | `crates/world/` (`crates/world/src/life/`, `crates/world/src/draw/`) |
 | Database migrations, PG seat store and large files (Mnemosyne) | `crates/storage/`, `crates/seat-pg/` |
-| Reviewed skills, workflows and scenarios (Larnax) | `crates/method/` |
+| Reviewed skills, workflows and scenarios (Themis) | `crates/method/` |
 | Shared schemas, masking and mock gateway | `contracts/`, `crates/masking/`, `crates/mock-gateway/` |
 | Plans for model gateway and terminal screen | `model-gateway/`, `terminal/` |
 
 ## Live model baseline
 
-Route live model calls in Psyche tests, benchmarks, and evaluations directly through RIYA, Psyche's built-in provider layer. Choose a supported route for the run, such as ChatGPT Direct HTTP with `gpt-6.2-sol` for high-parallelism runs, `experiential/deepseek-flash-latest` for DeepSeek baselines, or an official provider CLI or API route. Use the exact same model and reasoning effort across all systems compared in a run.
-Keep live calls on RIYA routes and exclude external proxy gateways. Never commit or print credentials.
+Route live model calls in Psyche tests, benchmarks, and evaluations directly through Rhea, Psyche's built-in provider layer. Choose a supported route for the run, such as ChatGPT Direct HTTP with `gpt-6.2-sol` for high-parallelism runs, `experiential/deepseek-flash-latest` for DeepSeek baselines, or an official provider CLI or API route. Use the exact same model and reasoning effort across all systems compared in a run.
+Keep live calls on Rhea routes and exclude external proxy gateways. Never commit or print credentials.
 Before a large multi-case benchmark, run a 3–5 case pilot with a hard budget cap and adaptive backoff for HTTP 429 responses. Keep the budget cap and backoff in place for the full run.
 Agents that write code or tests follow separate model selection rules.
 

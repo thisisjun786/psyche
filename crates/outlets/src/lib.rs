@@ -56,6 +56,7 @@ pub mod stream;
 pub mod thinking;
 #[cfg(feature = "requests")]
 pub mod usage;
+pub mod voice;
 #[cfg(feature = "requests")]
 pub mod wire;
 pub mod worker;

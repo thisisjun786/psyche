@@ -465,6 +465,35 @@ fetched only from its own hosts.
 [`FileJobs`](src/lanes/jobs.rs) stores digests, job names and addresses in one
 private file. It stores no prompt, picture or key.
 
+## Voice
+
+[`voice`](src/voice/mod.rs) reaches speech providers through the ports in
+[`psys_outlets::voice`](../outlets/src/voice.rs). The host chooses the voice, the
+manner and the moment to speak. A transcript is ordinary input and never an
+approval.
+
+| Type | Port | Provider | Key |
+| --- | --- | --- | --- |
+| `CoralSpeak` | `TextToSpeech` | CoralBricks `qwen3-tts-value`, in the Korean voice `Sohee` unless the host names another | `PSYCHE_KEY_CORALBRICKS_PAYG` |
+| `CoralListen` | `SpeechToText`, no speakers | CoralBricks `qwen3-asr-1.7b-value`, or `cohere-transcribe-2.0-value` for more accuracy | `PSYCHE_KEY_CORALBRICKS_PAYG` |
+| `SonioxListen` | `SpeechToText` with speakers | Soniox `stt-async-v6` | `PSYCHE_KEY_SONIOX` or `SONIOX_API_KEY` |
+| `ElevenSpeak` | `TextToSpeech`, no instructions | ElevenLabs `eleven_multilingual_v2`. The host names the voice | `PSYCHE_KEY_ELEVENLABS` or `ELEVENLABS_API_KEY` |
+
+- `open` takes a function that finds a key by name and returns `None` without a
+  key. `new` takes the settings themselves. Neither sends anything.
+- An option the provider cannot express is an error before sending, such as
+  speakers from CoralBricks. So is a recording over 25 MiB or of an unknown type.
+- Opus is asked for at 48 kHz, as messengers play it. A clip that does not start
+  like the requested format is an error.
+- One call makes one paid attempt. `VoiceError` tells a refused account, a
+  limit with its wait, a fault of the provider and a timeout apart. After a
+  timeout the provider may still charge.
+- Soniox stores what it receives. The adapter deletes the recording and the
+  transcript there after success, failure, timeout and cancellation. If the
+  process ends first or every deletion fails, Soniox deletes them after 30 days.
+
+These calls have no `LaneReceipt` and no budget yet, and no core uses them yet.
+
 ## Dedicated judgments
 
 [`judgment::JudgmentGateway`](src/judgment.rs) implements

@@ -7,7 +7,7 @@
 //! server, and if its answer is lost, the server is asked what happened.
 //!
 //! A push is an outside act. Whether it may happen is the core's decision.
-use super::run::{Output, run};
+use crate::run::{Output, run};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -68,6 +68,15 @@ pub struct Standing {
 }
 
 type Result<T> = std::result::Result<T, SyncError>;
+
+/// Files that Git keeps while something is unfinished.
+const UNDER_WAY: [&str; 5] = [
+    "MERGE_HEAD",
+    "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
+    "rebase-merge",
+    "rebase-apply",
+];
 
 #[derive(Clone, Debug)]
 pub struct Checkout {
@@ -223,7 +232,7 @@ impl Checkout {
         self.push_commit(&commit, branch, expected)
     }
 
-    pub(super) fn push_commit(
+    pub(crate) fn push_commit(
         &self,
         commit: &str,
         branch: &str,
@@ -273,7 +282,7 @@ impl Checkout {
     }
 
     /// A merge commit of two commits, made without touching any file.
-    pub(super) fn merge_commit(&self, base: &str, head: &str, message: &str) -> Result<String> {
+    pub(crate) fn merge_commit(&self, base: &str, head: &str, message: &str) -> Result<String> {
         let tree = self.merged_tree(base, head)?;
         self.git(&["commit-tree", &tree, "-p", base, "-p", head, "-m", message])
     }
@@ -282,7 +291,7 @@ impl Checkout {
     ///
     /// # Errors
     /// Fails if `base` has it without a merge, as no commit undoes that alone.
-    pub(super) fn merge_of(&self, head: &str, base: &str) -> Result<Option<String>> {
+    pub(crate) fn merge_of(&self, head: &str, base: &str) -> Result<Option<String>> {
         let out = self.run(&["merge-base", "--is-ancestor", head, base])?;
         match out.status.code() {
             Some(0) => {}
@@ -301,6 +310,27 @@ impl Checkout {
             return Err(SyncError::NoMerge);
         }
         Ok(Some(first.into()))
+    }
+
+    /// Whether `commit` is `old` or has it in its history.
+    ///
+    /// # Errors
+    /// Fails if `commit` is not here. An unknown `old` is in no history.
+    pub fn holds(&self, commit: &str, old: &str) -> Result<bool> {
+        self.commit(commit)?;
+        if !self
+            .run(&["cat-file", "-e", &format!("{old}^{{commit}}")])?
+            .status
+            .success()
+        {
+            return Ok(false);
+        }
+        let out = self.run(&["merge-base", "--is-ancestor", old, commit])?;
+        match out.status.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(failed("merge-base", &out.errors)),
+        }
     }
 
     fn merged_tree(&self, base: &str, head: &str) -> Result<String> {
@@ -367,7 +397,7 @@ impl Checkout {
     }
 
     fn under_way(&self) -> Result<bool> {
-        for name in super::snapshot::UNDER_WAY {
+        for name in UNDER_WAY {
             let path = self.git(&["rev-parse", "--git-path", name])?;
             if self.dir.join(path).exists() {
                 return Ok(true);

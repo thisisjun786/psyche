@@ -17,9 +17,8 @@ pub fn new() -> Client {
 pub fn builder() -> ClientBuilder {
     static PROVIDER: Once = Once::new();
     PROVIDER.call_once(|| {
-        rustls::crypto::aws_lc_rs::default_provider()
-            .install_default()
-            .expect("nothing else installs a TLS provider");
+        // Another part of the program can have installed the same one.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     });
     Client::builder()
 }

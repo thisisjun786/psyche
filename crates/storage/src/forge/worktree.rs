@@ -68,7 +68,7 @@ impl Worktree {
     }
 
     fn lock(&self) -> Result<Locked> {
-        let guard = self.forge.log.lock()?;
+        let guard = self.forge.log()?.lock()?;
         self.check(&guard)?;
         Ok(guard)
     }
@@ -190,7 +190,7 @@ impl Worktree {
 
     /// Push to a private successor. PostgreSQL publishes the whole generation
     /// in one row change. A snapshot already reading the old row retains its Git history.
-    pub async fn push(&self, db: &Client) -> Result<()> {
+    pub async fn push(&self, db: &mut Client) -> std::result::Result<(), super::ForgeError> {
         let guard = self.forge.guard(db).await?;
         self.check(&guard)?;
         let tmp = Scratch::new(&self.forge.root)?;
@@ -216,6 +216,11 @@ impl Worktree {
             ],
             b"",
         )?;
-        publish(db, old, next, &dest, rewritten).await
+        let tx = db.transaction().await?;
+        publish(&tx, old, next, &dest, rewritten).await?;
+        #[cfg(unix)]
+        self.forge.note(&tx, &self.repo, old).await?;
+        tx.commit().await?;
+        Ok(())
     }
 }

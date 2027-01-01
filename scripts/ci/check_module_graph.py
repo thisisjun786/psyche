@@ -19,6 +19,7 @@ EXPECTED_MODULES = frozenset({
     "assembly-kit",
     "fleet",
     "surface",
+    "git-sync",
     "second-core",
     "behavior-engine",
     "cognition-engine",

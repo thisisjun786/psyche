@@ -15,13 +15,18 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, State, rejection::JsonRejection},
+    extract::{DefaultBodyLimit, State, connect_info::Connected, rejection::JsonRejection},
     http::{HeaderMap, StatusCode, header::AUTHORIZATION},
     response::{IntoResponse, Response},
     routing::post,
+    serve::IncomingStream,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{net::IpAddr, sync::Arc, time::Duration};
+use std::{
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
 
 /// Both sides must speak exactly this while it is unstable.
 const BASE: &str = "/fleet/unstable-1";
@@ -70,9 +75,35 @@ pub async fn serve(
     certificate: &Certificate,
     quit: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
+    serve_app(listener, router(hub), certificate, quit).await
+}
+
+/// The address of the computer that sent a request to [`serve_app`]. A handler
+/// reads it as `ConnectInfo<Peer>`.
+#[derive(Clone, Copy, Debug)]
+pub struct Peer(pub SocketAddr);
+
+impl Connected<IncomingStream<'_, Door>> for Peer {
+    fn connect_info(stream: IncomingStream<'_, Door>) -> Self {
+        Self(*stream.remote_addr())
+    }
+}
+
+/// Like [`serve`], for a host that merged routes of its own into [`router`].
+/// Workers then need only one address and one invitation for both.
+///
+/// # Errors
+/// Fails if the listener does.
+pub async fn serve_app(
+    listener: tokio::net::TcpListener,
+    app: Router,
+    certificate: &Certificate,
+    quit: impl Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
     let listener = Door::new(listener, certificate);
     let (stopping, stopped) = tokio::sync::oneshot::channel();
-    let server = axum::serve(listener, router(hub)).with_graceful_shutdown(async move {
+    let app = app.into_make_service_with_connect_info::<Peer>();
+    let server = axum::serve(listener, app).with_graceful_shutdown(async move {
         quit.await;
         let _ = stopping.send(());
     });
@@ -159,6 +190,22 @@ async fn report(
     Ok(Json(Link::report(&*hub, auth(&head)?, body(sent)?).await?))
 }
 
+/// The address of a hub, and whether that is this same computer.
+pub(crate) fn address(hub: &str) -> Result<(reqwest::Url, bool), Error> {
+    let url = reqwest::Url::parse(hub.trim())
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+        .filter(|url| url.username().is_empty() && url.password().is_none())
+        .ok_or_else(|| Error::Store("expected an http or https address".into()))?;
+    let host = url.host_str().unwrap_or_default();
+    let ip = host.trim_start_matches('[').trim_end_matches(']').parse();
+    let here = host == "localhost" || ip.is_ok_and(|ip: IpAddr| ip.is_loopback());
+    if url.scheme() == "http" && !here {
+        return Err(Error::Store("use https to reach another computer".into()));
+    }
+    Ok((url, here))
+}
+
 /// The worker's side.
 pub struct HttpLink {
     base: String,
@@ -175,17 +222,7 @@ impl HttpLink {
     /// `http` address of another computer. Whoever sits in between could then
     /// give this machine any work.
     pub fn new(hub: &str, pin: Option<&Digest>) -> Result<Self, Error> {
-        let url = reqwest::Url::parse(hub.trim())
-            .ok()
-            .filter(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
-            .filter(|url| url.username().is_empty() && url.password().is_none())
-            .ok_or_else(|| Error::Store("expected an http or https address".into()))?;
-        let host = url.host_str().unwrap_or_default();
-        let ip = host.trim_start_matches('[').trim_end_matches(']').parse();
-        let here = host == "localhost" || ip.is_ok_and(|ip: IpAddr| ip.is_loopback());
-        if url.scheme() == "http" && !here {
-            return Err(Error::Store("use https to reach another computer".into()));
-        }
+        let (_, here) = address(hub)?;
         let mut http = reqwest::ClientBuilder::default()
             .use_preconfigured_tls(client(pin.cloned())?)
             .connect_timeout(Duration::from_secs(10))

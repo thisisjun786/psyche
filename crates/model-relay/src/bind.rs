@@ -104,6 +104,16 @@ pub(crate) fn judge(
     }
 }
 
+/// Whether a server that a host runs itself may answer model calls at an
+/// address. It still has to refuse each peer that is not [`private`].
+///
+/// # Errors
+/// Names what the address lacks, or fails if the interfaces cannot be listed.
+pub fn allowed(ip: IpAddr, tls: bool, everywhere: bool) -> std::io::Result<()> {
+    judge(ip, tls, everywhere, &interfaces()?)
+        .map_err(|why| std::io::Error::new(std::io::ErrorKind::PermissionDenied, why))
+}
+
 pub(crate) fn interfaces() -> std::io::Result<Vec<(String, IpAddr)>> {
     let found = if_addrs::get_if_addrs()?;
     Ok(found

@@ -41,6 +41,9 @@ Usage:
   psyche hub revoke ID         End a token and what it is running
   psyche hub status            List tokens with their use and time left
 
+psyche fleet serve lends the same accounts to the jobs it gives out, without a
+token to carry. This command is for programs that are no job of a hub.
+
 PSYCHE_HUB lists the accounts that workers may use, as JSON:
   {\"api\":{\"research\":{\"url\":\"https://api.example.com\",
                        \"wire_format\":\"openai-chat\",
@@ -128,13 +131,31 @@ impl Options {
 
 /// What `PSYCHE_HUB` offers. Reading it opens nothing.
 #[derive(Debug)]
-struct Offered {
+pub(crate) struct Offered {
     api: Map<String, Value>,
     subscriptions: Vec<(Provider, Vec<String>)>,
-    limits: Limits,
+    pub limits: Limits,
 }
 
 impl Offered {
+    /// What this computer offers, if its owner set anything.
+    pub fn here() -> Result<Option<Self>, String> {
+        let raw = subscription::variable(SETTING)?;
+        raw.map(|raw| Self::read(&raw)).transpose()
+    }
+
+    /// A mistyped account would otherwise first show up on the worker.
+    pub fn check(accounts: &[String]) -> Result<(), String> {
+        let Some(offered) = Self::here()? else {
+            return Ok(());
+        };
+        let offered = offered.accounts();
+        if accounts.iter().all(|account| offered.contains(account)) {
+            return Ok(());
+        }
+        Err(format!("{SETTING} offers only {}", offered.join(", ")))
+    }
+
     fn read(raw: &str) -> Result<Self, String> {
         let refuse = |why: &str| Err(format!("{SETTING}{why}"));
         let Ok(Value::Object(mut fields)) = serde_json::from_str(raw) else {
@@ -190,7 +211,7 @@ impl Offered {
     }
 
     /// The names that a token uses.
-    fn accounts(&self) -> Vec<String> {
+    pub fn accounts(&self) -> Vec<String> {
         let lent = self.subscriptions.iter().flat_map(|(provider, accounts)| {
             let own = |account| format!("{}/{account}", provider.name());
             accounts.iter().map(own)
@@ -199,7 +220,7 @@ impl Offered {
     }
 
     /// Open every connection without sending anything.
-    fn open(
+    pub fn open(
         self,
         lookup: impl Fn(&str) -> Result<Option<String>, String>,
     ) -> Result<Vec<Upstream>, String> {
@@ -276,13 +297,12 @@ fn serve(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
         _ => return Err(usage("give --tls-cert and --tls-key together")),
     };
     let everywhere = options.one(EVERYWHERE).is_some();
-    let raw = subscription::variable(SETTING).map_err(wrong)?;
-    let raw = raw.ok_or_else(|| {
+    let offered = Offered::here().map_err(wrong)?;
+    let offered = offered.ok_or_else(|| {
         wrong(format!(
             "set {SETTING} to the accounts that workers may use. See psyche hub --help"
         ))
     })?;
-    let offered = Offered::read(&raw).map_err(wrong)?;
     let (limits, accounts) = (offered.limits, offered.accounts());
 
     let runtime = tokio::runtime::Runtime::new()?;
@@ -338,14 +358,7 @@ fn token(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
     if models.is_empty() || accounts.is_empty() {
         return Err(usage("token needs at least one --model and one --account"));
     }
-    // A mistyped account would otherwise first show up on the worker.
-    if let Some(raw) = subscription::variable(SETTING).map_err(wrong)? {
-        let offered = Offered::read(&raw).map_err(wrong)?.accounts();
-        if accounts.iter().any(|account| !offered.contains(account)) {
-            let offered = offered.join(", ");
-            return Err(wrong(format!("{SETTING} offers only {offered}")));
-        }
-    }
+    Offered::check(&accounts).map_err(wrong)?;
     let max_tokens = options.number("--budget", 1_000_000)?;
     let max_concurrent = usize::try_from(options.number("--concurrency", 4)?)
         .map_err(|_| usage("--concurrency is too large"))?;

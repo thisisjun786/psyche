@@ -1,0 +1,378 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Jobs of the hub use its model accounts. The hub answers them at the address
+//! that gives out the jobs, so a worker needs one invitation for both.
+//!
+//! A job shows the pass of its run. The hub looks the run up for each call, so a
+//! removed worker, a new key, a stop or the end of the run ends the pass.
+use crate::{hub::Offered, program::Failure, subscription};
+use axum::{
+    Json, Router,
+    body::Body,
+    extract::{ConnectInfo, Request, State},
+    http::{StatusCode, header::AUTHORIZATION},
+    response::{IntoResponse, Response},
+    routing::any,
+};
+use psys_fleet::{
+    BoxFuture, Error,
+    http::Peer,
+    hub::Hub,
+    key::Digest,
+    process::{Processes, Program},
+    records::{Exit, Job},
+    spool::Left,
+    tunnel::Tunnel,
+    worker::{Ended, Runner, Task},
+};
+use psys_model::relay::{HubConnection, Refusal, Refused, Route, Routes};
+use psys_model_relay::{Grant, LONGEST_HOURS, Relay, TokenId, answer, bind, spent};
+use psys_types::{Format, ModelError};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    path::Path,
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
+
+/// Where a loan stands in the payload, beside the program.
+const FIELD: &str = "lend";
+/// Receipts of the jobs' model calls. `psyche hub` has a folder of its own, so
+/// both can run at once.
+const FOLDER: &str = "models";
+const TRIES: u32 = 3;
+
+/// What the owner lets one job use.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Loan {
+    pub models: Vec<String>,
+    /// Named as in `PSYCHE_HUB`, such as `research` or `claude/work`.
+    pub accounts: Vec<String>,
+    /// For each run of the job.
+    pub max_tokens: u64,
+    pub max_concurrent: usize,
+}
+
+impl Loan {
+    fn of(payload: &Value) -> Option<Self> {
+        Self::deserialize(payload.get(FIELD)?).ok()
+    }
+}
+
+pub fn payload(program: Program, loan: Option<&Loan>) -> Value {
+    let mut payload = Value::from(program);
+    if let Some(loan) = loan {
+        payload[FIELD] = json!(loan);
+    }
+    payload
+}
+
+/// Names the run in receipts. No other run of any job has the same name.
+fn run_id(job: &Job, epoch: u64) -> Option<TokenId> {
+    let node = &job.runs.get(&epoch)?.node;
+    Some(TokenId::of(&format!("{node}/{epoch}/{}", job.work.id)))
+}
+
+/// Add the model tokens that each run used.
+pub fn used(folder: &Path, job: &Job, shown: &mut Value) -> Result<(), Failure> {
+    if Loan::of(&job.work.payload).is_none() {
+        return Ok(());
+    }
+    let folder = folder.join(FOLDER);
+    let used = spent(&folder)?;
+    for epoch in job.runs.keys() {
+        if let Some(id) = run_id(job, *epoch) {
+            shown["runs"][epoch.to_string()]["model_tokens"] = json!(used(&id));
+        }
+    }
+    Ok(())
+}
+
+/// The open accounts and their names.
+type Open = (Arc<Relay>, Vec<String>);
+
+/// Open the accounts of `PSYCHE_HUB` for jobs. `None` if the owner set none.
+pub fn open(folder: &Path, at: IpAddr) -> Result<Option<Open>, String> {
+    let Some(offered) = Offered::here()? else {
+        return Ok(None);
+    };
+    // The hub has TLS, and its owner chose the address. Peers are checked too.
+    bind::allowed(at, true, true).map_err(|why| why.to_string())?;
+    let (limits, accounts) = (offered.limits, offered.accounts());
+    let routes = offered.open(subscription::variable)?;
+    let log = |line: &str| eprintln!("psyche: {line}");
+    let relay = Relay::open(&folder.join(FOLDER), routes, limits, log);
+    Ok(Some((relay.map_err(|why| why.to_string())?, accounts)))
+}
+
+/// How a program on the hub's own computer reaches it.
+pub fn nearby(mut at: SocketAddr) -> String {
+    if at.ip().is_unspecified() {
+        at.set_ip(match at {
+            SocketAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),
+            SocketAddr::V6(_) => Ipv6Addr::LOCALHOST.into(),
+        });
+    }
+    format!("https://{at}")
+}
+
+/// The hub's side.
+pub struct Lender {
+    hub: Arc<Hub>,
+    relay: Option<Arc<Relay>>,
+    /// The passes that were used, to end their calls when they end.
+    shown: Mutex<HashMap<TokenId, String>>,
+}
+
+fn refuse(error: Refusal) -> Response {
+    let status = StatusCode::from_u16(error.status()).unwrap_or(StatusCode::BAD_REQUEST);
+    let record = None;
+    (status, Json(Refused { error, record })).into_response()
+}
+
+impl Lender {
+    pub fn new(hub: Arc<Hub>, relay: Option<Arc<Relay>>) -> Self {
+        Self {
+            hub,
+            relay,
+            shown: Mutex::default(),
+        }
+    }
+
+    pub fn router(self: &Arc<Self>) -> Router {
+        Router::new()
+            .route("/riya/v1/{*rest}", any(call))
+            .with_state(self.clone())
+    }
+
+    /// What a pass allows now. `None` if it is wrong, has ended or came with no loan.
+    async fn known(&self, pass: &str) -> Result<Option<(TokenId, Grant)>, Error> {
+        let job = match self.hub.bearer(pass).await {
+            Ok(job) => job,
+            Err(Error::Refused(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let found = (|| {
+            let (loan, run) = (Loan::of(&job.work.payload)?, job.runs.get(&job.epoch)?);
+            let expires_at_ms = run.claimed_at + LONGEST_HOURS * 3_600_000;
+            let grant = Grant {
+                worker: run.node.clone(),
+                run: job.work.id.clone(),
+                models: loan.models,
+                accounts: loan.accounts,
+                max_tokens: loan.max_tokens,
+                max_concurrent: loan.max_concurrent,
+                expires_at_ms,
+            };
+            (self.hub.now() < expires_at_ms).then_some((run_id(&job, job.epoch)?, grant))
+        })();
+        Ok(found)
+    }
+
+    /// End the calls of every pass that has ended. Call this every second.
+    pub async fn sweep(&self) {
+        let Some(relay) = &self.relay else { return };
+        let shown = || self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+        let all: Vec<_> = shown()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for (id, pass) in all {
+            if matches!(self.hub.bearer(&pass).await, Err(Error::Refused(_))) {
+                relay.stop_token(&id);
+                shown().remove(&id);
+            }
+        }
+    }
+
+    pub async fn close(&self) {
+        if let Some(relay) = &self.relay {
+            relay.close().await;
+        }
+    }
+}
+
+async fn call(
+    State(lender): State<Arc<Lender>>,
+    ConnectInfo(Peer(from)): ConnectInfo<Peer>,
+    request: Request,
+) -> Response {
+    // Every interface can include one that faces the internet.
+    if !bind::private(from.ip()) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let sent = request.headers().get(AUTHORIZATION);
+    let sent = sent.and_then(|value| value.to_str().ok()?.strip_prefix("Bearer "));
+    let pass = sent.unwrap_or_default().to_owned();
+    let Ok(known) = lender.known(&pass).await else {
+        return refuse(Refusal::Unavailable);
+    };
+    let Some(relay) = &lender.relay else {
+        return match known {
+            // The worker then says that nothing is lent.
+            Some(_) => Json(Routes { routes: Vec::new() }).into_response(),
+            None => refuse(Refusal::Unauthorized),
+        };
+    };
+    let id = known.as_ref().map(|(id, _)| id.clone());
+    let reply = answer(relay, known, request).await;
+    if let Some(id) = id {
+        // After the call was admitted, so that the next sweep sees it even if
+        // the pass ended while the request was still arriving.
+        let mut shown = lender.shown.lock().unwrap_or_else(PoisonError::into_inner);
+        shown.insert(id, pass);
+    }
+    reply.map(Body::new)
+}
+
+/// The worker's side: runs programs, with a way to the hub's models for a job
+/// that has a loan.
+pub struct Lending {
+    programs: Arc<Processes>,
+    hub: String,
+    pin: Option<Digest>,
+}
+
+impl Lending {
+    pub fn new(programs: Processes, hub: String, pin: Option<Digest>) -> Self {
+        Self {
+            programs: Arc::new(programs),
+            hub,
+            pin,
+        }
+    }
+}
+
+impl Runner for Lending {
+    fn run(&self, mut task: Task) -> BoxFuture<'static, Ended> {
+        let Some(loan) = Loan::of(&task.payload) else {
+            return self.programs.run(task);
+        };
+        let (programs, hub, pin) = (self.programs.clone(), self.hub.clone(), self.pin.clone());
+        Box::pin(async move {
+            // Nothing has started yet, so a stop needs no further proof.
+            let ready = tokio::select! {
+                ready = prepare(&task, &loan, &hub, pin.as_ref()) => ready,
+                () = task.stopping() => {
+                    return Ended::Terminated(Exit::note("it had not started"));
+                }
+            };
+            match ready {
+                Ok((_tunnel, program)) => {
+                    task.payload = program.into();
+                    programs.run(task).await
+                }
+                Err(error) => Ended::Finished {
+                    ok: false,
+                    result: json!({ "error": error }),
+                },
+            }
+        })
+    }
+
+    fn recover(&self, left: Left) -> BoxFuture<'static, Ended> {
+        self.programs.recover(left)
+    }
+}
+
+/// The program with everything `psyche` needs to call the hub's models. The
+/// pass goes into its environment only and is written nowhere.
+async fn prepare(
+    task: &Task,
+    loan: &Loan,
+    hub: &str,
+    pin: Option<&Digest>,
+) -> Result<(Tunnel, Program), String> {
+    let mut payload = task.payload.clone();
+    if let Some(fields) = payload.as_object_mut() {
+        fields.remove(FIELD);
+    }
+    let mut program: Program = serde_json::from_value(payload)
+        .map_err(|error| format!("the payload is not a program: {error}"))?;
+    let tunnel = Tunnel::open(hub, pin).await.map_err(|e| e.to_string())?;
+    let connection = HubConnection {
+        url: tunnel.url().to_owned(),
+        token: task.pass().map_err(|e| e.to_string())?,
+        authority: None,
+    };
+    let route = route(&connection, loan).await?;
+    let main = loan.models.first().cloned().unwrap_or_default();
+    let background = loan.models.get(1).unwrap_or(&main).clone();
+    let format = Format::from(route.format).name().to_owned();
+    for (name, value) in [
+        ("PSYCHE_GATEWAY", "hub".into()),
+        ("PSYCHE_FORMAT", format),
+        ("PSYCHE_MODEL", main),
+        ("PSYCHE_BACKGROUND_MODEL", background),
+        ("RIYA_ACCOUNT", route.name),
+        ("ICARUS_BASE_URL", connection.url),
+        ("ICARUS_API_KEY", connection.token),
+    ] {
+        program.env.insert(name.into(), value);
+    }
+    Ok((tunnel, program))
+}
+
+/// The route of the first account that the owner named for the job.
+async fn route(connection: &HubConnection, loan: &Loan) -> Result<Route, String> {
+    let mut tries = 1;
+    let routes = loop {
+        match connection.routes().await {
+            Ok(routes) => break routes,
+            Err(_) if tries < TRIES => tokio::time::sleep(Duration::from_secs(tries.into())).await,
+            Err(ModelError::Fatal(why)) => return Err(why),
+            Err(_) => return Err("the hub did not answer".into()),
+        }
+        tries += 1;
+    };
+    let wanted = |account: &String| {
+        let name = account.split('/').next();
+        routes
+            .iter()
+            .find(|route| Some(route.name.as_str()) == name)
+    };
+    loan.accounts.iter().find_map(wanted).cloned().ok_or_else(|| {
+        let accounts = loan.accounts.join(", ");
+        format!("the hub does not lend {accounts}. Name it in PSYCHE_HUB and start psyche fleet serve again")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_loan_is_read_whole_or_not_at_all() {
+        let program = || Program {
+            argv: vec!["true".into()],
+            dir: None,
+            env: Default::default(),
+        };
+        let loan = Loan {
+            models: vec!["m".into()],
+            accounts: vec!["a".into()],
+            max_tokens: 1,
+            max_concurrent: 1,
+        };
+        // A job without models looks as it always did.
+        assert_eq!(payload(program(), None), Value::from(program()));
+        let mut lent = payload(program(), Some(&loan));
+        assert_eq!(Loan::of(&lent), Some(loan));
+        lent[FIELD]["more"] = json!(1);
+        assert_eq!(Loan::of(&lent), None);
+    }
+
+    #[test]
+    fn a_hub_on_every_interface_is_near_on_this_computer() {
+        for (at, url) in [
+            ("0.0.0.0:7", "https://127.0.0.1:7"),
+            ("[::]:7", "https://[::1]:7"),
+            ("192.168.1.5:7", "https://192.168.1.5:7"),
+        ] {
+            assert_eq!(nearby(at.parse().unwrap()), url);
+        }
+    }
+}

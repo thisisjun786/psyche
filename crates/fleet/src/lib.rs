@@ -11,6 +11,8 @@ pub mod http;
 #[cfg(feature = "full")]
 pub mod hub;
 #[cfg(feature = "full")]
+mod pass;
+#[cfg(feature = "full")]
 pub mod process;
 #[cfg(feature = "full")]
 pub mod spool;
@@ -18,6 +20,8 @@ pub mod spool;
 pub mod sqlite;
 #[cfg(feature = "full")]
 pub mod tls;
+#[cfg(feature = "full")]
+pub mod tunnel;
 #[cfg(feature = "full")]
 pub mod worker;
 

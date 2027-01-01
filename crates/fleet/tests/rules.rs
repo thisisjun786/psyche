@@ -760,3 +760,17 @@ async fn the_id_of_a_dropped_job_stays_taken() {
     let late = bench.report(&machine, "build", epoch, 1, done("old")).await;
     assert_eq!(late.unwrap(), Ack::Stale);
 }
+
+#[tokio::test]
+async fn asking_about_the_roster_wakes_nobody() {
+    let bench = Bench::new();
+    bench.hub.assign(job("a")).await.unwrap();
+    let mut changes = bench.hub.changes();
+    changes.borrow_and_update();
+    bench.hub.nodes().await.unwrap();
+    bench.hub.jobs(true).await.unwrap();
+    bench.hub.job("a").await.unwrap();
+    assert!(!changes.has_changed().unwrap());
+    bench.hub.stop("a").await.unwrap();
+    assert!(changes.has_changed().unwrap());
+}

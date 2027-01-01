@@ -321,7 +321,9 @@ impl Relay {
         Ok(id)
     }
 
-    fn stop_token(&self, id: &TokenId) {
+    /// Stop everything that a token started. A host that keeps its own tokens
+    /// calls this when one ends, and refuses it from then on.
+    pub fn stop_token(&self, id: &TokenId) {
         for one in self.desk().running.values().filter(|one| one.token == *id) {
             one.cancel.cancel();
         }
@@ -339,7 +341,7 @@ impl Relay {
     }
 
     /// Accept nothing more, stop everything and wait for the receipts.
-    pub(crate) async fn close(&self) {
+    pub async fn close(&self) {
         {
             let mut desk = self.desk();
             desk.closed = true;

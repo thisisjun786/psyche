@@ -217,10 +217,36 @@ waits until you decide with `retry`, `abandon` or `ended`. `psyche fleet stop` s
 `stopping` until every process of the job is confirmed to be gone. `psyche fleet --help` lists
 the other commands, including `rotate` and `revoke`.
 
-Conversations and memory stay on the computer where you started them. To let another
-computer use your model accounts, see [`psyche hub`](../../model-gateway/README.md#lend-accounts-to-worker-computers),
-which has tokens of its own. Agents cannot hand work to other computers yet. The [guide of the shared
+Conversations and memory stay on the computer where you started them. Agents cannot hand work to other computers yet. The [guide of the shared
 package](../../crates/fleet/README.md) explains the rules and their limits.
+
+### Let jobs use your model accounts
+
+A job can call models with the accounts of the hub's computer. The worker needs no sign-in, no
+provider key and no second token. List the accounts in
+[`PSYCHE_HUB`](../../model-gateway/README.md#lend-accounts-to-worker-computers) before you
+start the hub, and name what each job may use:
+
+```sh
+# On the first computer, with PSYCHE_HUB set. It also prints the accounts it lends.
+psyche fleet serve --listen 192.168.1.10:7433
+psyche fleet assign --id fix-1 --node builder --dir /srv/project \
+  --model deepseek-flash-latest --account research --budget 500000 \
+  -- psyche run "Fix the failing test."
+```
+
+`psyche` on the worker then finds its gateway, format and model by itself. The first `--model` is
+the main one and the second the background model. Without `--model` and `--account` a job gets no
+access. `psyche fleet job ID` shows the `model_tokens` of each run.
+
+The access belongs to one run. It ends with the run, after 168 hours, or as soon as you stop the
+job or `revoke` the computer. `rotate` also ends it when the new key arrives: a running job goes
+on, but without models. The next job has access again. Answers on their way are cut off within
+about a second.
+
+Model calls are answered only on a private address. On a public one, or if `PSYCHE_HUB` is wrong,
+the hub says why, gives out jobs as usual and lends nothing. `--no-models` turns lending off.
+`psyche hub serve` still works alone or beside the hub, with its own tokens and receipts.
 
 ## Work from a design map
 

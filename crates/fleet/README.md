@@ -70,6 +70,7 @@ the hub itself as the worker's link. That needs no token and no network.
 | [`sqlite`](src/sqlite.rs) | The ledger in one file. PostgreSQL is in [`psys-seat-pg`](../seat-pg/README.md#the-hubs-ledger) |
 | [`http`](src/http.rs) | The hub's five routes and the worker's link to them |
 | [`tls`](src/tls.rs) | The certificate that the hub makes for itself |
+| [`tunnel`](src/tunnel.rs) | A local address through which a program on a worker reaches the hub |
 | [`worker`](src/worker.rs) | The worker's loop and `Runner`, which the product writes |
 | [`spool`](src/spool.rs) | What a worker keeps on disk: its key, the jobs it holds and undelivered reports |
 | [`process`](src/process.rs) | A `Runner` for programs. It ends their descendants too |
@@ -118,6 +119,20 @@ before it and `Task::acted` after it. The hub records the act before it starts
 ([0004](../../docs/decisions/0004-check-before-retry.md)). Such a job shows `needs_decision`
 instead of moving, and waits for `Hub::decide`. So does a job that was handed out
 `Policy::tries` times without an end.
+
+## Offer more at the same address
+
+A host can merge routes of its own into `router` and serve both with `http::serve_app`. Workers
+then need no second address and no second invitation. Psyche Core answers the
+[model calls](../model-relay/README.md#serve-the-jobs-of-a-hub) of its jobs that way.
+
+`Task::pass` gives a run a word to show there. The worker makes it from its own key, and the hub
+stores nothing. `Hub::bearer` returns the job it belongs to. Ask again for each request. A pass is
+refused once its run has ended or moved, the job was asked to stop, or the worker was removed or
+has a new key. It cannot take jobs or report for the worker. `Peer` tells where a request comes from.
+
+A program does not know the hub's certificate. `Tunnel` opens an address on the worker, for this
+computer alone, and accepts only the pinned hub at the other end. It adds no key.
 
 ## Stopping
 

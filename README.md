@@ -89,7 +89,7 @@ Psyche keeps a session going, and joining several computers is its job too. One 
 | **Larnax** | [`crates/method/`](crates/method/README.md) selects reviewed methods and pins the chosen version for a run. |
 | **RIYA** | The [built-in gateway](model-gateway/README.md) calls providers and signed-in subscriptions directly. Turn it on with `PSYCHE_GATEWAY`. The default, `external`, sends OpenAI Responses or Anthropic Messages requests to the endpoint you set. |
 | **Psyche Core** | [`apps/psyche-core/`](apps/psyche-core/README.md) provides the `psyche` command. |
-| **Several servers** | Partly built. A [hub](crates/fleet/README.md) gives programs to the workers you designate, and a [model relay](crates/model-relay/README.md) lends them your accounts. Joining the two is planned for `0.0.1`, automatic placement and approvals from remote workers for `0.0.2`. |
+| **Several servers** | Partly built. A [hub](crates/fleet/README.md) gives programs to the workers you designate, and a [model relay](crates/model-relay/README.md) lends them your accounts. One command serves both, and one invitation is enough. Automatic placement and approvals from remote workers are planned for `0.0.2`. |
 | **Terminal** | The [Psyche Terminal guide](terminal/README.md) covers `psyche-terminal`, the full-screen interface for Psyche Core. |
 
 ## Why it is built this way

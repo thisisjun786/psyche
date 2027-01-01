@@ -33,6 +33,7 @@ use std::{
 const RECEIPT: &str = "it went out (receipt)";
 /// A run without a limit ends after this many rounds in a row that missed the same.
 const IN_VAIN: u32 = 3;
+const LIMIT: &str = "it came to the limit that the scenario sets";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -181,8 +182,12 @@ impl Progress {
         Ok(())
     }
 
-    /// The person let this step go ahead once, also if nobody knows whether it did before.
-    pub fn approve(&mut self, step: &str) -> Result<(), String> {
+    fn unknown(&self, step: &str) -> bool {
+        let ledger = self.ledger();
+        ledger.is_ok_and(|ledger| ledger.state(step) == Some(State::OutcomeUnknown))
+    }
+
+    fn approve(&mut self, step: &str) -> Result<(), String> {
         let mut ledger = self.ledger()?;
         if ledger.state(step) == Some(State::OutcomeUnknown) {
             ledger.settle(step, None).map_err(failed)?;
@@ -200,7 +205,7 @@ impl Progress {
             minutes: u32::try_from(self.worked_ms / 60_000).unwrap_or(u32::MAX),
             tokens: self.tokens,
         };
-        let why = "it came to the limit that the scenario sets".into();
+        let why = LIMIT.into();
         limits.reached(&used).then_some(Standing::Ended { why })
     }
 
@@ -320,7 +325,7 @@ impl Scenarios {
         let Some(ended) = self.act(progress, &step, attempt).await else {
             // The limit stopped it. What it changed stays unknown.
             progress.keep(&ledger);
-            let why = "it came to the limit that the scenario sets".into();
+            let why = LIMIT.into();
             return Ok(Next::Over(Standing::Ended { why }));
         };
         let (ending, reports) = match ended {
@@ -413,10 +418,32 @@ impl Scenarios {
         }
     }
 
+    /// What `doing` gives, or `None` if the time of the scenario ran out, and the milliseconds
+    /// it took.
+    async fn within<T>(
+        &self,
+        progress: &Progress,
+        doing: impl Future<Output = T>,
+    ) -> (Option<T>, u64) {
+        let start = Instant::now();
+        let ended = match u64::from(progress.definition().limits.minutes) * 60_000 {
+            0 => Some(doing.await),
+            most => {
+                let left = Duration::from_millis(most.saturating_sub(progress.worked_ms));
+                tokio::time::timeout(left, doing).await.ok()
+            }
+        };
+        if ended.is_none() {
+            self.steps.ending.over().await;
+        }
+        let took = u64::try_from(start.elapsed().as_millis());
+        (ended, took.unwrap_or(u64::MAX))
+    }
+
     /// `None` if the time of the scenario ran out.
     async fn act(&self, progress: &mut Progress, step: &Step, attempt: u32) -> Option<Ended> {
-        let (start, tokens) = (Instant::now(), AtomicU64::new(0));
-        let ended = {
+        let tokens = AtomicU64::new(0);
+        let (ended, took) = {
             let doing = async {
                 if self.effect(progress, step) == Effect::Sends {
                     return self.send(progress, step).await;
@@ -435,21 +462,33 @@ impl Scenarios {
                     .run(&progress.folder, &session, &ask, &tokens)
                     .await
             };
-            match u64::from(progress.definition().limits.minutes) * 60_000 {
-                0 => Some(doing.await),
-                most => {
-                    let left = Duration::from_millis(most.saturating_sub(progress.worked_ms));
-                    tokio::time::timeout(left, doing).await.ok()
-                }
-            }
+            self.within(progress, doing).await
         };
-        if ended.is_none() {
-            self.steps.ending.over().await;
-        }
-        let took = start.elapsed().as_millis();
-        progress.worked_ms += u64::try_from(took).unwrap_or(u64::MAX);
+        progress.worked_ms += took;
         progress.tokens += tokens.load(Ordering::Relaxed);
         ended
+    }
+
+    /// The person lets this step go ahead once, also if nobody knows whether it did before. Each
+    /// letter with an unknown end may then arrive twice, and one that arrived stays as it is.
+    pub(super) async fn approve(&self, progress: &mut Progress, step: &str) -> Result<(), String> {
+        let found = progress.definition().step(step);
+        let to = found.and_then(|step| Some((step, step.delivery.as_ref()?)));
+        if let Some((step, delivery)) = to.filter(|(step, _)| progress.unknown(&step.id)) {
+            let store = Mail::at(&self.sessions, &self.owner).store;
+            let ledger = Deliveries::new(&store);
+            for to in &delivery.to {
+                let (id, now) = (letter_id(progress, step, to), Wall.now());
+                if ledger.get(&id).await.map_err(failed)?.is_none() {
+                    continue;
+                }
+                let letter = ledger.caught_up(&id, now).await.map_err(failed)?;
+                if matches!(letter.state, Sent::Uncertain { .. }) {
+                    ledger.accept_duplicate(&id, now).await.map_err(failed)?;
+                }
+            }
+        }
+        progress.approve(step)
     }
 
     /// Put one letter for each recipient through the delivery ledger. The run, the step and the
@@ -472,10 +511,7 @@ impl Scenarios {
         let text = self.letter(progress, step);
         for to in &delivery.to {
             let now = Wall.now();
-            let id = format!(
-                "scenario-{}",
-                digest(format!("{}\0{}\0{to}", progress.id, step.id).as_bytes())
-            );
+            let id = letter_id(progress, step, to);
             let place = Place {
                 channel: MAIL.into(),
                 room: to.clone(),
@@ -586,9 +622,10 @@ impl Scenarios {
         let name = digest(statement.as_bytes());
         let session = super::session(&progress.id, &name, progress.rounds);
         let judging = self.steps.run(&progress.folder, &session, &ask, &tokens);
-        let ended = judging.await;
+        let (ended, took) = self.within(progress, judging).await;
+        progress.worked_ms += took;
         progress.tokens += tokens.load(Ordering::Relaxed);
-        match ended {
+        match ended.ok_or(LIMIT)? {
             Ended::Done(text) => {
                 let first = text.trim_start_matches(|c: char| !c.is_alphabetic());
                 Ok(first
@@ -600,6 +637,12 @@ impl Scenarios {
             }
         }
     }
+}
+
+/// The name of a letter in the delivery ledger.
+fn letter_id(progress: &Progress, step: &Step, to: &str) -> String {
+    let parts = format!("{}\0{}\0{to}", progress.id, step.id);
+    format!("scenario-{}", digest(parts.as_bytes()))
 }
 
 fn waits(step: &str, why: &str) -> Next {

@@ -18,13 +18,16 @@ use std::{
     net::TcpListener,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
     time::{Duration, Instant},
 };
 use support::Gateway;
 
 /// Letters that came. With `answers` off it never says whether it took one.
-fn post(answers: bool) -> (u16, Arc<Mutex<Vec<String>>>) {
+fn post(answers: Arc<AtomicBool>) -> (u16, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let came = Arc::new(Mutex::new(Vec::new()));
@@ -44,7 +47,7 @@ fn post(answers: bool) -> (u16, Arc<Mutex<Vec<String>>>) {
                 if answer.starts_with("354") {
                     let letter: Vec<_> = lines.by_ref().take_while(|line| line != ".").collect();
                     all.lock().unwrap().push(letter.join("\n"));
-                    if !answers {
+                    if !answers.load(SeqCst) {
                         // Nobody hears more until the program is gone.
                         for _ in lines.by_ref() {}
                         break;
@@ -60,6 +63,7 @@ fn post(answers: bool) -> (u16, Arc<Mutex<Vec<String>>>) {
 struct Here {
     temp: tempfile::TempDir,
     came: Arc<Mutex<Vec<String>>>,
+    answers: Arc<AtomicBool>,
 }
 
 fn answer(text: &str) -> String {
@@ -127,10 +131,12 @@ fn weekly(schedule: Option<Value>) -> Value {
 
 impl Here {
     fn new(answers: bool) -> Self {
-        let (port, came) = post(answers);
+        let answers = Arc::new(AtomicBool::new(answers));
+        let (port, came) = post(answers.clone());
         let here = Self {
             temp: tempfile::tempdir().unwrap(),
             came,
+            answers,
         };
         fs::create_dir(here.root().join("work")).unwrap();
         fs::write(here.root().join("work/ferries.txt"), "08:00\n17:00\n").unwrap();
@@ -409,6 +415,23 @@ fn a_letter_with_an_unknown_end_is_not_sent_again() {
     let run: Value = serde_json::from_slice(&again.stdout).unwrap();
     assert_eq!(run["standing"]["waiting"]["step"], "send", "{run}");
     assert_eq!(here.letters().len(), 1);
+
+    // The person lets it go out once more.
+    here.answers.store(true, SeqCst);
+    let repeat = json!({"do":"agree","run":run["run"],"step":"send"});
+    let fourth = gateway(vec![repeat], 2);
+    let mut rpc = here.talk(&fourth);
+    rpc.prompt("Send it again.");
+    allow(&mut rpc);
+    rpc.until("done");
+    rpc.finish(0);
+    assert_eq!(
+        told(&fourth)[0]["standing"],
+        "finished",
+        "{:?}",
+        told(&fourth)
+    );
+    assert_eq!(here.letters().len(), 2);
 }
 
 fn made(here: &Here, scenario: Value, requests: usize) {
@@ -536,4 +559,44 @@ fn a_stop_is_told_only_after_the_step_and_its_tools_are_gone() {
     rpc.until("stopped");
     assert!(!running());
     rpc.finish(130);
+}
+
+#[test]
+fn the_time_limit_of_a_scenario_covers_the_judgment_of_its_result() {
+    let here = Here::new(true);
+    made(
+        &here,
+        json!({"id":"weekly","name":"Ferries","limits":{"rounds":1,"minutes":1},
+            "steps":[{"id":"short","task":"Shorten the list.","gives":["digest"]}],
+            "until":[{"judgment":"Every ferry is there."}]}),
+        1,
+    );
+    let first = gateway(vec![], 2);
+    let ran = here
+        .scenario(&first, &["start", "weekly"])
+        .output()
+        .unwrap();
+    let run: Value = serde_json::from_slice(&ran.stdout).unwrap();
+    let id = run["run"].as_str().unwrap();
+
+    // Most of the minute is gone, and the next judgment hangs.
+    let store = SharedStore::at(here.store().join("runs"));
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let key = format!("studio/run/{id}");
+        let row = store.get(&key).await.unwrap().unwrap();
+        let mut progress: Value = serde_json::from_str(&row.body).unwrap();
+        progress["worked_ms"] = json!(59_000);
+        let change = Change::put(key, row.version, &progress).unwrap();
+        store.commit(vec![change]).await.unwrap();
+    });
+    let second = Gateway::routed(1, |_| {
+        std::thread::sleep(Duration::from_secs(5));
+        Some(answer("YES."))
+    });
+    let args = ["start", "--run", id];
+    let ran = here.scenario(&second, &args).output().unwrap();
+    let run: Value = serde_json::from_slice(&ran.stdout).unwrap();
+    let why = run["standing"]["ended"]["why"].as_str().unwrap();
+    assert!(why.contains("limit"), "{run}");
 }

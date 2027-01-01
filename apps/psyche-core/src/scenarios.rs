@@ -434,7 +434,9 @@ impl Scenarios {
         }
         if let Some(step) = approve {
             match &progress.standing {
-                Standing::Waiting { step: waits, .. } if waits == step => progress.approve(step)?,
+                Standing::Waiting { step: waits, .. } if waits == step => {
+                    self.approve(&mut progress, step).await?;
+                }
                 _ => return Err(format!("the run does not wait at the step {step:?}")),
             }
         }

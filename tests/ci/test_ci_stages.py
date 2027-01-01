@@ -182,6 +182,33 @@ def test_script_suite_runs_without_exclusions_in_the_step_used_for_rollback():
     assert "python3 -m pytest tests/ci/scope_canary_report.py" in commands
 
 
+@pytest.mark.parametrize("results, expected", [
+    ("0", ["install"]),
+    ("1 0 0", ["install", "update", "install"]),
+    ("1 1", ["install", "update"]),
+    ("1 0 1", ["install", "update", "install"]),
+])
+def test_linker_refreshes_stale_indexes_once_and_propagates_failure(results, expected):
+    commands = set()
+    for job in _HEAVY:
+        step, = [s for s in _JOBS[job]["steps"] if s.get("name") == "Install mold linker"]
+        commands.add(step["run"])
+    command, = commands
+    stub = """
+    results=($RESULTS)
+    sudo() {
+        echo "$2"
+        local status=${results[0]}
+        results=("${results[@]:1}")
+        return "$status"
+    }
+    """
+    run = subprocess.run(["bash", "-eu", "-c", stub + command], env={"RESULTS": results},
+                         capture_output=True, text=True)
+    assert run.stdout.splitlines() == expected
+    assert run.returncode == int(results[-1])
+
+
 @pytest.mark.parametrize("event", _STAGES)
 def test_workspace_checks_run_once_and_cover_all_partitions(event):
     job = _JOBS["rust-workspace"]

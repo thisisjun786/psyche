@@ -41,7 +41,11 @@ jobs:
           jobs_json="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" --jq '.jobs[]' | jq -s '.')"
           has_failure() {
             local name="$1"
-            jq -e --arg name "$name" 'any(.[]; .name == $name and (.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled"))' <<< "$jobs_json" >/dev/null
+            # Map every numbered partition back to its classifier output.
+            jq -e --arg name "$name" 'any(.[];
+              (.name | sub(" [(][0-9]+/[0-9]+[)]$"; "")) == $name and
+              (.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled")
+            )' <<< "$jobs_json" >/dev/null
           }
           icarus="false"
           storage="false"
@@ -50,7 +54,7 @@ jobs:
           postgres="false"
           if has_failure "Rust kits (icarus)"; then icarus="true"; fi
           if has_failure "Rust kits (storage)"; then storage="true"; fi
-          if has_failure "Rust workspace"; then rust_workspace="true"; fi
+          if has_failure "Rust workspace" || has_failure "Rust umbrella"; then rust_workspace="true"; fi
           if has_failure "Toolbox"; then toolbox="true"; fi
           if has_failure "PostgreSQL seat run" || has_failure "PostgreSQL update run" || has_failure "PostgreSQL seat"; then postgres="true"; fi
           {

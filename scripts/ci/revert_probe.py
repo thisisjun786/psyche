@@ -62,7 +62,15 @@ def _validate(repo: str, job: str) -> None:
         raise Unproved("Unknown repository or CI job.")
 
 
-def _job(repo: str, run_id: int, attempt: int, job: str) -> dict:
+def failed_lane(names: set[str]) -> list[str]:
+    """Only siblings can share a build failure. Keep their order stable across attempts."""
+    keys = [key for key, name in EXECUTION_JOBS.items() if name in names]
+    if len(keys) != len(names) or len({key.partition(":")[0] for key in keys}) != 1:
+        raise Unproved("Expected a single identifiable failed lane.")
+    return keys
+
+
+def _rows(repo: str, run_id: int, attempt: int, job: str) -> dict[str, dict]:
     _validate(repo, job)
     if not _positive(run_id) or not _positive(attempt):
         raise Unproved("Invalid run or attempt.")
@@ -71,16 +79,23 @@ def _job(repo: str, run_id: int, attempt: int, job: str) -> dict:
     if (not isinstance(jobs, list) or page.get("total_count") != len(jobs)
             or not all(isinstance(row, dict) for row in jobs)):
         raise Unproved("Incomplete job list.")
-    matches = [row for row in jobs if row.get("name") == JOBS[job]]
-    if len(matches) != 1:
-        raise Unproved("Missing or ambiguous CI job.")
-    row = matches[0]
-    if (not _positive(row.get("id")) or row.get("run_id") != run_id or row.get("run_attempt") != attempt
-            or row.get("status") != "completed" or row.get("conclusion") not in ("success", "failure")):
-        raise Unproved("No definitive job result for this attempt.")
-    if job in RUST_LANES and row["conclusion"] == "failure" and failed_jobs(jobs) != {row["name"]}:
-        raise Unproved("Expected a single failing execution lane.")
-    return row
+    keys = [job]
+    failed = failed_jobs(jobs)
+    if job in RUST_LANES and JOBS[job] in failed:
+        keys = failed_lane(failed)
+    rows = {}
+    for key in keys:
+        matches = [row for row in jobs if row.get("name") == JOBS[key]]
+        if len(matches) != 1:
+            raise Unproved("Missing or ambiguous CI job.")
+        row = matches[0]
+        if (not _positive(row.get("id")) or row.get("run_id") != run_id or row.get("run_attempt") != attempt
+                or row.get("status") != "completed" or row.get("conclusion") not in ("success", "failure")):
+            raise Unproved("No definitive job result for this attempt.")
+        rows[key] = row
+    if len({row["id"] for row in rows.values()}) != len(rows):
+        raise Unproved("Duplicate CI job identity.")
+    return rows
 
 
 def _log(repo: str, row: dict) -> str:
@@ -137,9 +152,9 @@ _RUST_STEPS = {
         "Lint workspace": "clippy",
         "Test workspace": "nextest",
         "Test workspace doctests": "doctest",
-        "Run a second core without Psyche Core on disk": "test",
     },
     "rust-umbrella": {
+        "Run a second core without Psyche Core on disk": "test",
         "Lint the parts without their options": "clippy",
         "Boot and run a core without optional parts": "nextest",
         "Test the kit and the backend without their options": "nextest",
@@ -184,7 +199,7 @@ _RUST_STEPS = {
 }
 
 
-def _fingerprint(job: str, row: dict, log: str) -> str:
+def _failure(job: str, row: dict, log: str) -> tuple[str, object, bool]:
     steps = row.get("steps")
     if not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps):
         raise Unproved("Missing CI steps.")
@@ -195,13 +210,15 @@ def _fingerprint(job: str, row: dict, log: str) -> str:
     if re.search(r"(?i)no space left on device|out of memory|signal: 9|connection reset|"
                  r"operation was canceled|runner lost communication|process completed with exit code 137", log):
         raise Unproved("Possible runner failure.")
-    if job == "postgres-seat-run" and "connection refused" in log.lower():
+    lane = job.partition(":")[0]
+    if lane == "postgres-seat-run" and "connection refused" in log.lower():
         raise Unproved("Possible database outage.")
 
     # Keep source coordinates and test identities. Ignore runner clocks, TAP ordinals,
     # build hashes and nextest durations. A repeated nextest summary counts once.
     evidence = []
-    command = _RUST_STEPS.get(job, {}).get(step)
+    errors = []
+    command = _RUST_STEPS.get(lane, {}).get(step)
     if job in ("rust", "runtime") and (legacy := re.match(r"Run cargo (clippy|test|nextest) ", step)):
         command = legacy[1]
     if command:
@@ -261,14 +278,37 @@ def _fingerprint(job: str, row: dict, log: str) -> str:
         evidence.extend(re.findall(r"(?m)^\(fail\) (.+?)(?: \[[\d.]+ms\])?$", log))
     if len(evidence) != 1:
         raise Unproved("Expected one concrete compiler or test failure.")
-    identity = json.dumps([job, step, evidence.pop()])
-    return hashlib.sha256(identity.encode()).hexdigest()
+    return step, evidence.pop(), bool(errors)
 
 
-def signature(repo: str, run_id: int, attempt: int, job: str) -> str:
-    """Return an opaque failure identity or the empty string for a successful job."""
-    row = _job(repo, run_id, attempt, job)
-    return "" if row["conclusion"] == "success" else _fingerprint(job, row, _log(repo, row))
+def signature(repo: str, run_id: int, attempt: int, job: str, *,
+              dispatch: dict | None = None, target: str | None = None) -> str:
+    """Bind the exact set of failing partitions and steps to one concrete failure."""
+    rows = _rows(repo, run_id, attempt, job)
+    identities = []
+    shared_error = None
+    for key, row in rows.items():
+        if dispatch and (row.get("head_sha") != dispatch["head_sha"] or row["conclusion"] != dispatch["conclusion"]):
+            raise Unproved("Job does not match the dispatched run.")
+        if not dispatch and row["conclusion"] == "success":
+            return ""
+        log = _log(repo, row)
+        if dispatch:
+            # The run SHA identifies the workflow. Check the actual checkout in each log.
+            commits = re.findall(
+                r"(?m)^(?:##)?\[command\](?:\S+/)?git log -1 --format=%H\n([a-f0-9]{40})$", log
+            )
+            if commits != [target]:
+                raise Unproved("Cannot verify the checkout of the requested target.")
+        if row["conclusion"] == "success":
+            return ""
+        step, evidence, compiler = _failure(key, row, log)
+        if len(rows) > 1:
+            if not compiler or (shared_error is not None and shared_error != evidence):
+                raise Unproved("Partitions did not report the same compiler error.")
+            shared_error = evidence
+        identities.append((key, step, evidence))
+    return hashlib.sha256(json.dumps(identities).encode()).hexdigest()
 
 
 def probe(repo: str, branch: str, sha: str, job: str) -> str:
@@ -300,18 +340,7 @@ def probe(repo: str, branch: str, sha: str, job: str) -> str:
         if run.get("status") == "completed":
             if run.get("conclusion") not in ("success", "failure"):
                 raise Unproved("Dispatch did not finish normally.")
-            row = _job(repo, run_id, 1, job)
-            if row.get("head_sha") != head or row["conclusion"] != run["conclusion"]:
-                raise Unproved("Job does not match the dispatched run.")
-            # head_sha identifies the workflow. actions/checkout prints the actual
-            # target before any command from the checked-out tree runs.
-            log = _log(repo, row)
-            commits = re.findall(
-                r"(?m)^(?:##)?\[command\](?:\S+/)?git log -1 --format=%H\n([a-f0-9]{40})$", log
-            )
-            if commits != [sha]:
-                raise Unproved("Cannot verify the checkout of the requested target.")
-            return "" if row["conclusion"] == "success" else _fingerprint(job, row, log)
+            return signature(repo, run_id, 1, job, dispatch=run, target=sha)
         if run.get("status") not in ("queued", "in_progress", "waiting", "pending", "requested"):
             raise Unproved("Unknown dispatch status.")
         time.sleep(15)

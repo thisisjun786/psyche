@@ -94,6 +94,17 @@ pub struct Kept {
     pub latest: Version,
 }
 
+/// A message that is new, changed or gone since a reader last asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Arrival {
+    /// Counts up in the order in which the store learned of it.
+    pub number: u64,
+    pub room: Room,
+    /// The name of the room that people see.
+    pub room_name: Option<String>,
+    pub kept: Kept,
+}
+
 /// Messages sent within `span`, oldest first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Query {
@@ -140,6 +151,9 @@ pub trait Originals: Send + Sync {
 
     fn excluded<'a>(&'a self, account: &'a Account) -> BoxFuture<'a, Result<Vec<String>, Error>>;
 
+    /// Every account that was read.
+    fn accounts(&self) -> BoxFuture<'_, Result<Vec<Account>, Error>>;
+
     /// Every room that was seen, with its name.
     fn rooms<'a>(&'a self, account: &'a Account) -> BoxFuture<'a, Result<RoomNames, Error>>;
 
@@ -151,6 +165,10 @@ pub trait Originals: Send + Sync {
     /// Every version, in the order of the source. The last one is the latest. Empty
     /// for a message that is not there.
     fn history(&self, message: MessageId) -> BoxFuture<'_, Result<Vec<Version>, Error>>;
+
+    /// The messages whose latest version arrived after this number, oldest first. A
+    /// version that another one replaced meanwhile is left out. Empty at the end.
+    fn arrived(&self, after: u64, limit: u32) -> BoxFuture<'_, Result<Vec<Arrival>, Error>>;
 
     /// Delete messages with all their versions. Returns how many there were.
     fn delete<'a>(&'a self, messages: &'a [MessageId]) -> BoxFuture<'a, Result<u64, Error>>;

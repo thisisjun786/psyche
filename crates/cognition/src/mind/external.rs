@@ -21,7 +21,11 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
+pub mod arrivals;
 pub mod documents;
+mod trace;
+
+pub use trace::trace;
 
 /// The record of the quoted words, so that each claim has its line to point at.
 const ORIGINAL: &str = "mind_original";
@@ -76,6 +80,7 @@ enum Told {
     Claim(Claim),
     Verdict(Verdict),
     Drawn(documents::Drawn),
+    Taken(arrivals::Taken),
 }
 
 impl Told {
@@ -86,6 +91,8 @@ impl Told {
             serde_json::from_str(text).map(Self::Kept)
         } else if kind == documents::DRAWN {
             serde_json::from_str(text).map(Self::Drawn)
+        } else if kind == arrivals::TAKEN {
+            serde_json::from_str(text).map(Self::Taken)
         } else if kind == kind::CLAIM && key.starts_with("form/external/") {
             serde_json::from_str(text).map(Self::Claim)
         } else if kind == kind::VERDICT && key.starts_with("external/") {
@@ -116,6 +123,9 @@ struct State {
     /// The last version of a document that was read, and what stands of each by its number.
     read: u64,
     drawn: BTreeMap<u64, (u64, documents::Drawn)>,
+    /// The same for each shelf of originals.
+    arrived: HashMap<String, u64>,
+    taken: BTreeMap<(String, u64), (u64, arrivals::Taken)>,
     /// By the version, with the number of each record. The last one counts.
     kept: BTreeMap<String, Vec<(u64, Kept)>>,
     /// The claims with the same words from the same original, in the order they were written.
@@ -132,6 +142,10 @@ impl State {
     fn take(&mut self, news: News) {
         let read = news.done.iter().filter_map(|key| documents::read_by(key));
         self.read = read.max().unwrap_or_default().max(self.read);
+        for (shelf, number) in news.done.iter().filter_map(|key| arrivals::read_by(key)) {
+            let read = self.arrived.entry(shelf.to_owned()).or_default();
+            *read = number.max(*read);
+        }
         self.done.extend(news.done);
         for (seq, key, told) in news.told {
             self.add(seq, key, told);
@@ -141,6 +155,7 @@ impl State {
         }
         let stands = |seq: &u64| !news.gone.contains(seq);
         self.drawn.retain(|_, (seq, _)| stands(seq));
+        self.taken.retain(|_, (seq, _)| stands(seq));
         self.kept.retain(|_, rows| {
             rows.retain(|(seq, _)| stands(seq));
             !rows.is_empty()
@@ -164,6 +179,9 @@ impl State {
         match told {
             Told::Drawn(drawn) => {
                 self.drawn.insert(drawn.edition.number, (seq, drawn));
+            }
+            Told::Taken(taken) => {
+                self.taken.insert(taken.place(), (seq, taken));
             }
             Told::Kept(kept) => {
                 let rows = self.kept.entry(kept.source.id.clone()).or_default();
@@ -446,7 +464,10 @@ impl Originals {
         version: &Version,
         now: At,
     ) -> Result<(Vec<SourceRef>, Vec<Proposal>), Unsure> {
-        let mut basis = vec![version.root.clone(), version.source.clone()];
+        // An original that never changes has one source for both.
+        let mut own = vec![version.root.clone(), version.source.clone()];
+        own.dedup();
+        let mut basis = own.clone();
         let mut proposals = vec![];
         let claim = |text: String, evidence, derived_from| Claim {
             // The source says so. Whether it is true is for whoever reads it.
@@ -477,7 +498,9 @@ impl Originals {
             // The original itself as well, so that forgetting it reaches the versions of every
             // space at once.
             let mut made_from = claim.rests_on();
-            made_from.push(version.root.clone());
+            if !made_from.contains(&version.root) {
+                made_from.push(version.root.clone());
+            }
             Ok::<_, Unsure>(Proposal {
                 kind: kind::CLAIM.into(),
                 at: now,
@@ -508,7 +531,7 @@ impl Originals {
             proposals.push(Proposal {
                 kind: ORIGINAL.into(),
                 at: now,
-                made_from: vec![version.root.clone(), version.source.clone()],
+                made_from: own,
                 body: body(&Kept {
                     v: 1,
                     root: Ref::from(&version.root),

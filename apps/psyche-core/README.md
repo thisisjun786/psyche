@@ -1060,6 +1060,60 @@ other words can remain, and so can an old backup.
 "Forget message N" and the exact requests under
 [What withdrawal covers](#what-withdrawal-covers) still work, and go further.
 
+### Accounts, screens and a browser
+
+`connections.json` in `PSYCHE_HOME`, or the file that `PSYCHE_CONNECTIONS` names, connects what
+stands beside the conversations. Each part is optional. Without the file no store opens, no program
+runs and no tool is offered. `ingest` and `capture` need the
+[PostgreSQL engine storage](#engine-storage).
+
+```json
+{
+  "ingest": {"accounts": [
+    {"account": "ann@harbor.example", "maildir": "/home/ann/Mail", "leave_out": ["Spam"]},
+    {"connector": "chat", "account": "ann", "every_seconds": 300,
+     "program": {"path": "/opt/connectors/chat", "args": [], "pass_env": ["HOME"]}}
+  ]},
+  "capture": {"device": "laptop", "program": {"path": "/opt/recorders/screen"}},
+  "mail": {
+    "from": "ann@harbor.example",
+    "smtp": {"host": "smtp.harbor.example", "port": 465, "user": "ann", "password_env": "MAIL_PASSWORD"}
+  },
+  "browser": {}
+}
+```
+
+- **`ingest`** only reads. A `maildir` is a [folder of mail](../../crates/ingest/README.md#a-folder-of-mail)
+  that another program fetches. A `program` is a
+  [connector](../../crates/ingest/README.md#a-connector-program) that you installed. It sees only the
+  variables in `pass_env`. `leave_out` lists the rooms of which nothing is kept, as
+  `psyche originals status` names them.
+- **`capture`** keeps what a [recorder](../../crates/capture/README.md#a-recorder) saw or heard, and the
+  pages that the agent looked at in its browser unless `browser` is `false` there.
+- **`learn`: `false`** in either keeps the originals and leaves the memory alone.
+- **`mail`** is for sending. `security` is `tls`, `start_tls` or `plain`. `password_key` names an entry of
+  the system keychain instead of `password_env`. `sent` names the IMAP server of the Sent folder, where
+  an unclear sending is looked up.
+- **`browser`** gives the agent a Chromium with its own profile in `PSYCHE_HOME/browser`. `program`,
+  `profile`, `window` and `args` change that, and `connect` uses one that already runs.
+
+Accounts and the device are read while a conversation is open, every 300 and 60 seconds unless
+`every_seconds` says otherwise. Of several open conversations one reads. A program that fails or
+hangs is named once and tried again in the next round, and the conversation goes on.
+
+```sh
+psyche originals                       # what is connected
+psyche originals collect               # read everything once, now
+psyche originals open ingest:12/3      # an original by its name
+psyche originals open record:7         # what a memory was made from, in any of the three stores
+psyche mail check                      # sign in without sending
+echo "See you." | psyche mail send bo@x.example "Trip" --id trip
+```
+
+The agent has the same through its `originals` tool, and also deletes originals with it when asked.
+What was learned from them stays. A mail goes through the delivery ledger: the same `--id` never goes
+out twice, also after a restore.
+
 ### Who is who
 
 `psyche directory` keeps which accounts belong to one person, team, organization

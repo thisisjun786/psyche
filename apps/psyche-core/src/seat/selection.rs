@@ -188,6 +188,8 @@ pub(crate) struct Selected {
     /// The conversations, in the same place as the engine records. Over PostgreSQL
     /// their new originals go to the large-file store, which records who holds them.
     pub db: Sessions,
+    /// Where stores beside the engine records go. Only PostgreSQL has room for them.
+    pub place: Option<crate::originals::Place>,
 }
 
 pub(crate) async fn select_for_chat(
@@ -260,6 +262,7 @@ pub(crate) async fn select_for_chat(
             index: None,
             views: Views::memory(),
             db: Sessions::at(dir),
+            place: None,
         });
     };
     // The address of the managed server is no secret, only a private folder.
@@ -312,8 +315,14 @@ pub(crate) async fn select_for_chat(
     // The folder is bound. A session that never uses the index must not keep
     // others from it.
     gate.unlock().map_err(unavailable)?;
-    let library =
-        crate::files::originals(config.clone(), &journal.id, dir, recovery_data()?).await?;
+    let recovery = recovery_data()?;
+    let scheduled = recovery.is_some();
+    let files = Arc::new(crate::files::beside(dir, recovery)?);
+    let place = crate::originals::Place {
+        config: config.clone(),
+        files: files.clone(),
+    };
+    let library = crate::files::originals(config.clone(), &journal.id, files, scheduled).await?;
     let (folder, name, address, held) = (
         dir.to_owned(),
         journal.id.clone(),
@@ -342,6 +351,7 @@ pub(crate) async fn select_for_chat(
         index: Some(index),
         views,
         db,
+        place: Some(place),
     })
 }
 

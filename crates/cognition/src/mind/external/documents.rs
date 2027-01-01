@@ -30,18 +30,18 @@ const READ: &str = "You read one part of a long document, such as a research rep
 pub(super) const DRAWN: &str = "mind_document";
 const KEY: &str = "external/read/";
 const LABEL: &str = "moirai_document";
-const MOST_FACTS: usize = 12;
+pub(super) const MOST_FACTS: usize = 12;
 /// A longer quote is a passage and not a fact.
-const LONGEST_QUOTE: usize = 600;
+pub(super) const LONGEST_QUOTE: usize = 600;
 /// What one request reads, in bytes.
-const PART: usize = 24_000;
+pub(super) const PART: usize = 24_000;
 /// What is read of one version at most, in bytes.
 const WHOLE: usize = 16 * PART;
 /// The requests within 24 hours. What is left waits.
 const PER_DAY: usize = 100;
 const DAY: u64 = 24 * 60 * 60 * 1000;
 
-mod time {
+pub(super) mod time {
     use super::At;
     use serde::{Deserialize, Deserializer, Serializer};
 
@@ -125,7 +125,7 @@ struct Said {
 
 /// The words with one space between them. Where a line ends says nothing in a long text, and a
 /// model does not copy it reliably.
-fn words(text: &str) -> String {
+pub(super) fn words(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -150,9 +150,26 @@ fn beginning(text: &str) -> &str {
     &text[..text.floor_char_boundary(WHOLE)]
 }
 
+/// When a request may go out again, if the day's are used up. `all` has when each step asked and
+/// how many requests it took.
+pub(super) fn free(all: impl Iterator<Item = (At, usize)>, per_day: usize, now: At) -> Option<At> {
+    let today = all.filter(|(asked, runs)| *runs > 0 && asked.0 + DAY > now.0);
+    let mut today: Vec<_> = today.map(|(asked, runs)| (asked.0, runs)).collect();
+    today.sort_unstable();
+    let mut left = today.iter().map(|(_, runs)| runs).sum::<usize>();
+    if left < per_day {
+        return None;
+    }
+    let first = today.into_iter().find(|(_, runs)| {
+        left -= runs;
+        left < per_day
+    });
+    first.map(|(asked, _)| At(asked + DAY))
+}
+
 /// Cut where a paragraph ends, or else a sentence, so that a statement stays whole. Text without
 /// either is cut after a line or a word.
-fn parts(text: &str) -> Vec<&str> {
+pub(super) fn parts(text: &str) -> Vec<&str> {
     let mut rest = beginning(text);
     let mut all = vec![];
     while rest.len() > PART {
@@ -296,26 +313,14 @@ impl Documents {
                 let before: Vec<_> = (state.drawn.values().map(|(_, drawn)| drawn))
                     .filter(|drawn| drawn.edition.document == edition.document)
                     .collect();
-                let free = self.free(state.drawn.values().map(|(_, drawn)| drawn), now);
+                let asked = state
+                    .drawn
+                    .values()
+                    .map(|(_, drawn)| (drawn.asked, drawn.runs));
+                let free = free(asked, self.per_day, now);
                 return self.look(owner, edition.clone(), &before, free, now).await;
             }
         }
-    }
-
-    /// When a request may go out again, if the day's are used up.
-    fn free<'a>(&self, all: impl Iterator<Item = &'a Drawn>, now: At) -> Option<At> {
-        let today = all.filter(|drawn| drawn.runs > 0 && drawn.asked.0 + DAY > now.0);
-        let mut today: Vec<_> = today.map(|drawn| (drawn.asked.0, drawn.runs)).collect();
-        today.sort_unstable();
-        let mut left = today.iter().map(|(_, runs)| runs).sum::<usize>();
-        if left < self.per_day {
-            return None;
-        }
-        let first = today.into_iter().find(|(_, runs)| {
-            left -= runs;
-            left < self.per_day
-        });
-        first.map(|(asked, _)| At(asked + DAY))
     }
 
     async fn look(

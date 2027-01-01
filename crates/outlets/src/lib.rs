@@ -32,6 +32,7 @@ pub mod image;
 pub mod judgment;
 pub mod media;
 pub mod model;
+pub mod original;
 #[path = "engine.rs"]
 pub mod outlets;
 pub mod past;

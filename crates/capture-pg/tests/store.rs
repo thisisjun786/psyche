@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use deadpool_postgres::{Manager, Pool};
-use psys_capture::{Batch, Coverage, Delete, Error, Kind, Original, Query, Span, Store};
+use psys_capture::{
+    Batch, Coverage, Delete, Error, Kind, Moved, Original, Query, Recorder, Round, Span, Store,
+};
 use psys_capture_pg::PgCapture;
+use psys_connector_runner::Connector;
 use psys_outlets::{Owner, media::Attachment, store::Files as _};
 use psys_storage::{
     large_files::LargeFiles,
@@ -87,7 +90,7 @@ fn page(id: &str, hour: u64, address: &str, text: &str) -> Original {
 fn batch(originals: Vec<Original>) -> Batch {
     Batch {
         originals,
-        coverage: vec![],
+        ..Batch::default()
     }
 }
 
@@ -272,6 +275,7 @@ async fn coverage_grows_while_a_device_goes_on_and_shows_when_it_was_off() {
         let sent = Batch {
             originals: vec![],
             coverage: vec![part],
+            cursor: None,
         };
         assert_eq!(store.put(&sent).await, Ok(0));
     }
@@ -340,6 +344,11 @@ async fn a_backup_brings_back_originals_coverage_and_screenshots() {
     let sent = Batch {
         originals: vec![shot.clone()],
         coverage: vec![coverage.clone()],
+        cursor: Some(Moved {
+            device: "mac".into(),
+            from: None,
+            to: Some("7".into()),
+        }),
     };
     store.put(&sent).await.unwrap();
     hold.commit();
@@ -369,13 +378,19 @@ async fn a_backup_brings_back_originals_coverage_and_screenshots() {
     let back = target.open("jun", &restored).await;
     assert_eq!(back.get("shot").await, Ok(Some(shot.clone())));
     assert_eq!(back.covered(&coverage).await, Ok(vec![hours(0, 2)]));
+    assert_eq!(back.cursor("mac").await, Ok(Some("7".into())));
+    // What arrives later has a greater number than all there was.
+    let last = back.arrived(0, 10).await.unwrap()[0].number;
+    let more = batch(vec![page("later", 3, "", "later")]);
+    back.put(&more).await.unwrap();
+    assert!(back.arrived(last, 10).await.unwrap()[0].number > last);
     let bytes = back.files().load(&shot.files[0]).await.unwrap().unwrap();
     assert_eq!(STANDARD.decode(&*bytes).unwrap(), b"picture");
 
     // A rehearsal reads the screenshot from the set as well.
     let trial = Database::new().await;
     let mut clean = admin(&trial.pool).await;
-    store.put(&sent).await.unwrap();
+    store.put(&batch(sent.originals)).await.unwrap();
     plan.upgrade(
         &mut db,
         &mut clean,
@@ -495,4 +510,111 @@ async fn capture_is_turned_on_only_after_a_running_upgrade() {
     drop((db, clean));
     source.drop().await;
     trial.drop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn what_arrives_is_handed_on_in_its_order_and_only_to_its_person() {
+    let db = Database::new().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (store, other) = (
+        db.open("jun", folder.path()).await,
+        db.open("ann", folder.path()).await,
+    );
+    // The order of arrival and not the time on the screen.
+    store
+        .put(&batch(vec![page("late", 9, "", "a")]))
+        .await
+        .unwrap();
+    other
+        .put(&batch(vec![page("hers", 1, "", "b")]))
+        .await
+        .unwrap();
+    store
+        .put(&batch(vec![page("early", 1, "", "c")]))
+        .await
+        .unwrap();
+    let first = store.arrived(0, 1).await.unwrap();
+    assert_eq!(first[0].original, page("late", 9, "", "a"));
+    let next = store.arrived(first[0].number, 9).await.unwrap();
+    let ids: Vec<_> = next.iter().map(|one| &*one.original.id).collect();
+    assert_eq!(ids, ["early"]);
+    assert_eq!(store.arrived(next[0].number, 9).await, Ok(vec![]));
+
+    // Devices that send at once never let a reader pass one that is on its way.
+    let store = Arc::new(store);
+    let mut sends = tokio::task::JoinSet::new();
+    for n in 0..40 {
+        let (store, one) = (store.clone(), page(&format!("at-once-{n}"), 2, "", "x"));
+        sends.spawn(async move { store.put(&batch(vec![one])).await });
+    }
+    let (mut read, mut seen) = (next[0].number, 0);
+    while let Some(sent) = sends.join_next().await {
+        assert_eq!(sent.unwrap(), Ok(1));
+        for one in store.arrived(read, 100).await.unwrap() {
+            (read, seen) = (one.number, seen + 1);
+        }
+    }
+    assert_eq!(seen, 40);
+    db.drop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_recorder_keeps_originals_files_and_cursor_together_or_nothing() {
+    let db = Database::new().await;
+    let folder = tempfile::tempdir().unwrap();
+    let store = db.open("jun", folder.path()).await;
+    let recorder = |script: &str| {
+        let program = Connector::new("/bin/sh").unwrap().args(["-c", script]);
+        Recorder::new("mac", program, folder.path())
+    };
+    let first = recorder(
+        r#"read -r line; printf '%s' "$line" > shot
+        echo '{"v":1,"item":{"kind":"original","capture":"screen","id":"1","from_ms":1000,"app":"Mail","title":"Inbox","text":"Lunch at noon","detail":{"monitor":1},"files":[{"name":"s.png","media_type":"image/png","path":"shot"}]}}'
+        echo '{"v":1,"item":{"kind":"covered","capture":"screen","from_ms":0,"until_ms":2000}}'
+        echo '{"v":1,"done":{"cursor":"a","more":true}}'"#,
+    );
+    let round = first.record(&store, &store.files()).await;
+    assert_eq!(
+        round,
+        Ok(Round {
+            added: 1,
+            more: true
+        })
+    );
+    let kept = store.get("1").await.unwrap().unwrap();
+    assert_eq!(
+        (&*kept.text, kept.app.as_deref()),
+        ("Lunch at noon", Some("Mail"))
+    );
+    let asked = store.files().load(&kept.files[0]).await.unwrap().unwrap();
+    let asked: serde_json::Value =
+        serde_json::from_slice(&STANDARD.decode(&*asked).unwrap()).unwrap();
+    assert_eq!(
+        asked["input"],
+        serde_json::json!({"device":"mac","cursor":null})
+    );
+    assert_eq!(store.cursor("mac").await, Ok(Some("a".into())));
+    assert_eq!(store.cursor("phone").await, Ok(None));
+
+    // The next one goes on from there. One that is not understood keeps nothing.
+    let broken = recorder(
+        r#"echo '{"v":1,"item":{"kind":"original","capture":"screen","id":"2","from_ms":1,"files":[{"name":"s","media_type":"a","path":"../shot"}]}}'
+        echo '{"v":1,"done":{"cursor":"b"}}'"#,
+    );
+    assert!(broken.record(&store, &store.files()).await.is_err());
+    assert_eq!(store.cursor("mac").await, Ok(Some("a".into())));
+    let slow = Batch {
+        cursor: Some(Moved {
+            device: "mac".into(),
+            from: None,
+            to: Some("c".into()),
+        }),
+        ..batch(vec![page("slow", 1, "", "")])
+    };
+    assert_eq!(store.put(&slow).await, Err(Error::Moved));
+    assert_eq!(store.get("slow").await, Ok(None));
+    drop(store);
+    db.drop().await;
 }

@@ -30,6 +30,8 @@ while collect(&mail, &store, now_ms).await?.more {}
 | `versions` | Every state with its text and raw original. A deletion is a version without text |
 | `attachments` | Name and type of each file, with its SHA-256 and size in the store for large files |
 
+- **What is new** has a number that only grows, in the order of the commits. `arrived` returns what
+  came after one, and a memory learns from that.
 - **One round is one transaction** with its cursor. Two rounds of one account wait for
   each other, and the second one from the same cursor is refused.
 - **Long text** is compressed by PostgreSQL (TOAST). A file goes to `LargeFiles` before

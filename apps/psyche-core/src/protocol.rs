@@ -115,6 +115,11 @@ pub enum Request {
         id: u64,
         mode: WorkMode,
     },
+    /// The client shows a page or a window of the agent and saw the person use
+    /// its keyboard or pointer. The agent lets go at once.
+    PersonInput {
+        id: u64,
+    },
     /// List the skills the person can ask for.
     Skills {
         id: u64,
@@ -453,6 +458,7 @@ impl Request {
             | Self::Compact { id, .. }
             | Self::Close { id }
             | Self::SetMode { id, .. }
+            | Self::PersonInput { id }
             | Self::Skills { id }
             | Self::UseSkill { id, .. }
             | Self::Map { id, .. }
@@ -551,6 +557,7 @@ impl Request {
                 Self::Decide { decision, .. } => token(decision),
                 Self::Rules { .. }
                 | Self::SetMode { .. }
+                | Self::PersonInput { .. }
                 | Self::Skills { .. }
                 | Self::Contacts { .. }
                 | Self::Status { .. }
@@ -1116,6 +1123,10 @@ pub enum Event {
     Mode {
         id: u64,
         mode: WorkMode,
+    },
+    /// No page or window takes more input from the agent for now.
+    PersonInput {
+        id: u64,
     },
     Skills {
         id: u64,

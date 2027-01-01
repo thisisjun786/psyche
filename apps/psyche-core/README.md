@@ -1207,7 +1207,7 @@ other words can remain, and so can an old backup.
 "Forget message N" and the exact requests under
 [What withdrawal covers](#what-withdrawal-covers) still work, and go further.
 
-### Accounts, screens and a browser
+### Accounts, screens, a browser and the desktop
 
 `connections.json` in `PSYCHE_HOME`, or the file that `PSYCHE_CONNECTIONS` names, connects what
 stands beside the conversations. Each part is optional. Without the file no store opens, no program
@@ -1226,7 +1226,8 @@ runs and no tool is offered. `ingest` and `capture` need the
     "from": "ann@harbor.example",
     "smtp": {"host": "smtp.harbor.example", "port": 465, "user": "ann", "password_env": "MAIL_PASSWORD"}
   },
-  "browser": {}
+  "browser": {},
+  "desktop": {"program": "/Applications/Mine.app/Contents/MacOS/Mine"}
 }
 ```
 
@@ -1236,13 +1237,20 @@ runs and no tool is offered. `ingest` and `capture` need the
   variables in `pass_env`. `leave_out` lists the rooms of which nothing is kept, as
   `psyche originals status` names them.
 - **`capture`** keeps what a [recorder](../../crates/capture/README.md#a-recorder) saw or heard, and the
-  pages that the agent looked at in its browser unless `browser` is `false` there.
+  pages and windows that the agent looked at unless `browser` or `desktop` is `false` there.
 - **`learn`: `false`** in either keeps the originals and leaves the memory alone.
 - **`mail`** is for sending. `security` is `tls`, `start_tls` or `plain`. `password_key` names an entry of
   the system keychain instead of `password_env`. `sent` names the IMAP server of the Sent folder, where
   an unclear sending is looked up.
 - **`browser`** gives the agent a Chromium with its own profile in `PSYCHE_HOME/browser`. `program`,
   `profile`, `window` and `args` change that, and `connect` uses one that already runs.
+- **`desktop`** gives the agent the windows of this Mac. macOS lets only a signed app see and operate
+  them, and Psyche ships none, so name one built with
+  [`PsycheSurface`](../../crates/surface-desktop/README.md#in-your-app). `program` starts it for the
+  conversation, with `args` if it needs any. `socket` uses one that was opened on its own, with the
+  permissions that you gave it. The agent lets go as soon as you type or move the pointer.
+  A client that shows a page or window itself reports you with
+  [`person_input`](PROTOCOL.md).
 
 Accounts and the device are read while a conversation is open, every 300 and 60 seconds unless
 `every_seconds` says otherwise. Of several open conversations one reads. A program that fails or

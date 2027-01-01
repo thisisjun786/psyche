@@ -105,6 +105,7 @@ for the person go through [`Report`](src/lib.rs) and hold no conversation text.
 | [`forge`](src/forge.rs) | Let the model use the Git server of the installation: issues, working folders, pull requests, checks, reviews and merges. The product implements `Serves`. Name `forge::TOOL` in `Workspace::with_local` if it needs no question |
 | [`originals`](src/originals.rs) | Let the model open the originals behind a memory, search the messages and screens that are kept, and delete them when asked. The product owns the stores and answers the tool |
 | [`browser`](src/browser.rs) | Let the model look at web pages and operate them. The product implements `Serves`. Looking is a read, and opening a page or acting on it goes out |
+| [`desktop`](src/desktop.rs) | Let the model see the windows of this computer and operate them. The product implements `Serves` over its signed app. Looking is a read, and acting goes out |
 | [`provider_auth`](src/provider_auth.rs) | Let the model look at the person's provider sign-ins, and propose to sign in, sign out, pin or order them. The product implements `SignIns`. Every change needs the person's answer to that exact call, and no credential passes through |
 | [`seat`](src/seat.rs) | `CoreSeat`, the storage that all of the above share |
 | [`seat_test`](src/seat_test.rs) | Hide a seat's concrete type to test a core against the interface alone |

@@ -596,6 +596,7 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
             writeln!(out, "{}", Safe(&line))?;
         }
         Event::CompactPlanned { .. } => writeln!(out, "{COMPACT_LINE}")?,
+        Event::PersonInput { .. } => {}
         Event::ToolProgress {
             call, lines, quiet, ..
         } if quiet.is_none() && lines.last().is_some_and(|line| line == WAITING) => {

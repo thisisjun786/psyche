@@ -5,7 +5,7 @@
 
 Outgoing mail for the [channel contract](../channel/README.md) of **Tethys**. It sends
 over SMTP and looks into the Sent folder over IMAP. It reads no other mail: the inbox
-belongs to the `ingest` half of Tethys. Psyche Core sends with it through [`psyche mail`](../../apps/psyche-core/README.md#accounts-screens-and-a-browser).
+belongs to the `ingest` half of Tethys. Psyche Core sends with it through [`psyche mail`](../../apps/psyche-core/README.md#accounts-screens-a-browser-and-the-desktop).
 
 ```rust
 use psys_channel_mail::{Login, Mail, Security, SentFolder, Server, Settings};

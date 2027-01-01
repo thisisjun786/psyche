@@ -808,6 +808,7 @@ fn known_tools(
             psys_kit::forge::TOOL,
             psys_kit::originals::TOOL,
             psys_kit::browser::TOOL,
+            psys_kit::desktop::TOOL,
             psys_kit::persona::PERSONA,
             psys_kit::contexts::OPEN,
             psys_runtime::CODE_TOOL,
@@ -1159,6 +1160,9 @@ impl Backend for App {
             if connected.browser.is_some() {
                 tools.push(psys_kit::browser::tool());
             }
+            if connected.desktop.is_some() {
+                tools.push(psys_kit::desktop::tool());
+            }
             if own_side {
                 tools.push(crate::pieria::persona::tool());
             }
@@ -1354,8 +1358,8 @@ impl Backend for App {
                         // Memory takes only the person's exact words of this
                         // turn and keeps them here, so it needs no question.
                         // The Git server is on this computer too, and a merge
-                        // has rules of its own. The person set the browser up for
-                        // the agent to use.
+                        // has rules of its own. The person set the browser and the
+                        // desktop up for the agent to use.
                         let folder = Path::new(&opening.grant.folder);
                         let [correct, remember] = crate::memory::TOOLS;
                         let local = [
@@ -1363,6 +1367,7 @@ impl Backend for App {
                             remember,
                             psys_kit::forge::TOOL,
                             psys_kit::browser::TOOL,
+                            psys_kit::desktop::TOOL,
                         ];
                         Some(hands::Workspace::at(folder)?.with_local(&local))
                     }
@@ -1598,16 +1603,8 @@ impl Backend for App {
         let hands =
             crate::originals::agent::wrap(hands, stores.clone(), seat.clone(), key.owner.clone());
         let seen = stores.as_ref().and_then(|stores| stores.capture.clone());
-        let keeps = connected
-            .capture
-            .as_ref()
-            .is_some_and(|capture| capture.browser);
-        let browser = Arc::new(crate::browsing::Desk::new(
-            connected.browser.clone(),
-            product.agent.id.clone(),
-            seen.filter(|_| keeps),
-        ));
-        let hands = psys_kit::browser::wrap(hands, db.clone(), key.clone(), browser.clone());
+        let screens = crate::screens::Screens::new(&connected, seen, &product.agent.id);
+        let hands = screens.wrap(hands, &db, &key);
         // A saved session's programs start in the folder it recorded.
         let external = if opening.grant.folder == folder.path {
             external
@@ -2223,7 +2220,10 @@ impl Backend for App {
                 }),
             )
             .map_err(|e| runtime_failure(e, &hidden))?;
-        if let Some(ending) = browser.end(&background.wake, background.cancel.clone()) {
+        if let Some(ending) = screens
+            .browser
+            .end(&background.wake, background.cancel.clone())
+        {
             background.beside(rt.spawn(ending));
         }
         // One question does not wait for a mailbox. A conversation reads along.
@@ -2493,6 +2493,7 @@ impl Backend for App {
                 questions,
                 off,
                 workflow,
+                screens,
                 windows,
                 switch: connections,
                 via,

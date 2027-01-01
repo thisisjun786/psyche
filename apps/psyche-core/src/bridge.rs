@@ -70,6 +70,7 @@ pub struct Bridge {
     off: crate::pieria::Off,
     /// Absent where a client fixes the mode and tools itself.
     workflow: Option<crate::workflow::Workflow>,
+    screens: crate::screens::Screens,
     windows: crate::windows::Windows,
     /// The connections of the conversation, and the note of the one in use.
     switch: Arc<Switch>,
@@ -100,6 +101,7 @@ pub(crate) struct Opened {
     pub questions: Option<Arc<questions::Questions>>,
     pub off: crate::pieria::Off,
     pub workflow: Option<crate::workflow::Workflow>,
+    pub screens: crate::screens::Screens,
     pub windows: crate::windows::Windows,
     pub switch: Arc<Switch>,
     pub via: Via,
@@ -596,6 +598,7 @@ impl Bridge {
             questions,
             off,
             workflow,
+            screens,
             windows,
             switch,
             via,
@@ -805,6 +808,7 @@ impl Bridge {
             questions,
             off,
             workflow,
+            screens,
             windows,
             switch,
             via,
@@ -1042,6 +1046,10 @@ impl Bridge {
             Request::Goal { action, .. } => {
                 let (ok, text) = self.workflow()?.goal(&self.live, *action).await;
                 Event::Goal { id, ok, text }
+            }
+            Request::PersonInput { .. } => {
+                self.screens.person();
+                Event::PersonInput { id }
             }
             Request::Close { .. } => Event::Closed { id },
             Request::SetCase { .. }

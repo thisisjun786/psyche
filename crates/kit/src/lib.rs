@@ -14,6 +14,7 @@ pub mod contexts;
 #[cfg(feature = "tools")]
 pub mod copies;
 pub mod core;
+pub mod desktop;
 pub mod engines;
 pub mod evidence;
 pub mod exclusions;

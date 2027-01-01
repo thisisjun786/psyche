@@ -150,6 +150,8 @@ pub(crate) fn drive_with_diagnostics<W: Write>(
     let mut line_id = u64::from(once);
     let mut eof = false;
     let mut open = false;
+    // The person asked to leave while a run was still ending.
+    let mut leaving = false;
     let mut exit = Exit::Success;
     let mut refused = HashSet::new();
     let mut started = None;
@@ -170,6 +172,22 @@ pub(crate) fn drive_with_diagnostics<W: Write>(
                     writeln!(out)?;
                 }
                 write!(out, "{}", lines::HELP)?;
+                out.flush()?;
+                continue;
+            }
+            // An answer is on the screen before its run has ended. Refusing to
+            // leave in between would wait for a line that nobody types again.
+            Input::Line(line)
+                if mode == Mode::Chat
+                    && state.active().is_some()
+                    && !state.waiting()
+                    && matches!(lines::command(&line, 1, None), Ok(Request::Close { .. })) =>
+            {
+                leaving = true;
+                if std::mem::take(&mut open) {
+                    writeln!(out)?;
+                }
+                writeln!(out, "Leaving when this work ends. /stop ends it now.")?;
                 out.flush()?;
                 continue;
             }
@@ -217,7 +235,19 @@ pub(crate) fn drive_with_diagnostics<W: Write>(
             }
         };
         let mut queue = VecDeque::from(responses);
-        while let Some(event) = queue.pop_front() {
+        loop {
+            let Some(event) = queue.pop_front() else {
+                if !leaving || state.active().is_some() {
+                    break;
+                }
+                leaving = false;
+                line_id += 1;
+                while !ids.insert(line_id) {
+                    line_id += 1;
+                }
+                queue.extend(send(Request::Close { id: line_id }, err)?);
+                continue;
+            };
             match mode {
                 Mode::Chat => chat(&event, &mut open, out)?,
                 _ => mode.emit(&event, out, err)?,

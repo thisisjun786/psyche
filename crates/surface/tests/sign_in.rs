@@ -58,3 +58,22 @@ fn a_form_takes_its_own_fields_and_a_button_that_works() {
     let twice = [(0, "textbox", "protected"), (0, "textbox", "protected")];
     assert_eq!(SignInForm::find(&look(&twice)), None);
 }
+
+#[test]
+fn a_locked_account_stays_and_no_other_field_takes_its_place() {
+    for state in ["disabled", "readonly"] {
+        let form = SignInForm::find(&look(&[
+            (0, "window", ""),
+            (1, "searchbox", ""),
+            (1, "textbox", state),
+            (1, "textbox", "protected"),
+            (1, "button", ""),
+        ]));
+        let secret_only = SignInForm {
+            account: None,
+            secret: id(3),
+            send: Some(id(4)),
+        };
+        assert_eq!(form, Some(secret_only));
+    }
+}

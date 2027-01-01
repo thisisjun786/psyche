@@ -28,7 +28,8 @@ pub trait CredentialSource: Send + Sync {
 /// [`find`](Self::find) takes them from a look.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SignInForm {
-    /// Missing where a page asks for the account first and the secret later.
+    /// Missing where a page asks for the account first and the secret later, or
+    /// has filled it in and locked it.
     pub account: Option<ElementId>,
     pub secret: ElementId,
     /// Without it the form is sent with Enter.
@@ -38,7 +39,8 @@ pub struct SignInForm {
 impl SignInForm {
     /// Takes the only secret field, which has the state `protected`, the text
     /// field right before it, and the first button after it that can be pressed.
-    /// All of them are in the same window, dialog or page.
+    /// All of them are in the same window, dialog or page. A text field that is
+    /// locked keeps its account, and only the secret is filled in.
     /// A form with two secret fields sets a new password and is no sign-in.
     ///
     /// Buttons beside the field, such as one that shows the password, can come
@@ -57,6 +59,8 @@ impl SignInForm {
             account: (form.start..secret)
                 .rev()
                 .find(|at| role(at, &["textbox", "combobox", "searchbox"]))
+                // A locked one already names the account. The field before it is for something else.
+                .filter(|at| !has(*at, "disabled") && !has(*at, "readonly"))
                 .map(id),
             secret: id(secret),
             send: (secret + 1..form.end)

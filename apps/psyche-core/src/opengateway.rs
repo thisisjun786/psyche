@@ -11,6 +11,7 @@ use crate::{
 };
 use psys_cognition::mind::ports::Embed;
 use psys_model::lanes::{OpenGateway, OpenGatewaySettings};
+use psys_outlets::receipt::Receipts;
 use psys_types::Owner;
 use std::{
     ffi::OsString,
@@ -68,6 +69,7 @@ fn read(
             .map_err(|_| format!("{DIMENSIONS} is not a number"))?,
     };
     let clock = Arc::new(crate::live::Wall);
+    // Nothing is sent before `chosen` says where the receipts go.
     OpenGateway::open(settings, clock, Arc::new(|_| {}))
         .map(Some)
         .map_err(|why| why.0)
@@ -76,10 +78,14 @@ fn read(
 /// The service, if this session should use it. An index that already holds its
 /// vectors waits for it, and the local model stands in meanwhile. Building it
 /// again with the local model, and then once more, would send every memory again.
-pub(crate) async fn chosen(index: Option<&RecallIndex>, owner: &Owner) -> Option<Arc<dyn Embed>> {
-    let service = service()?;
+pub(crate) async fn chosen(
+    index: Option<&RecallIndex>,
+    owner: &Owner,
+    receipts: Receipts,
+) -> Option<Arc<dyn Embed>> {
+    let service = service()?.reporting(receipts);
     let Err(why) = service.ready().await else {
-        return Some(Arc::new(service.clone()));
+        return Some(Arc::new(service));
     };
     let held = match index {
         Some(index) => index.space(owner).await,
@@ -92,7 +98,7 @@ pub(crate) async fn chosen(index: Option<&RecallIndex>, owner: &Owner) -> Option
         "This session uses the local embedding model".into()
     };
     crate::report()(&format!("OpenGateway does not answer ({why}). {meanwhile}"));
-    keeps.then(|| Arc::new(service.clone()) as _)
+    keeps.then(|| Arc::new(service) as _)
 }
 
 #[cfg(test)]

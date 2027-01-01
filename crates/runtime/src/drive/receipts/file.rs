@@ -5,7 +5,7 @@ use psys_outlets::{
     commit::Unsure,
     model::{Format, Receipt, Reset},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::{
@@ -57,7 +57,11 @@ fn restrict(file: &File, allowed: u32) -> io::Result<()> {
 
 impl FileReceipts {
     pub fn at(root: impl Into<PathBuf>) -> Self {
-        Self(root.into().join("engine-receipts"))
+        Self::below(root.into().join("engine-receipts"))
+    }
+
+    pub(super) fn below(folder: PathBuf) -> Self {
+        Self(folder)
     }
 
     pub fn path(&self, owner: &Owner) -> PathBuf {
@@ -107,19 +111,8 @@ impl FileReceipts {
     }
 
     pub fn read(&self, owner: &Owner) -> io::Result<Report> {
-        let mut report = Report::default();
-        let file = match self.open(owner, false) {
-            Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(report),
-            Err(e) => return Err(e),
-        };
-        for line in BufReader::new(file).split(b'\n') {
-            match serde_json::from_slice(&line?) {
-                Ok(attempt) => report.attempts.push(attempt),
-                Err(_) => report.damaged += 1,
-            }
-        }
-        Ok(report)
+        let (attempts, damaged) = parsed(self, owner)?;
+        Ok(Report { attempts, damaged })
     }
 
     /// The next attempts after `mark`, each with the number of its own line. It
@@ -182,8 +175,8 @@ impl FileReceipts {
             .collect())
     }
 
-    fn write(&self, owner: &Owner, attempt: &Attempt) -> io::Result<()> {
-        let mut line = serde_json::to_vec(attempt)?;
+    pub(super) fn write(&self, owner: &Owner, receipt: &impl Serialize) -> io::Result<()> {
+        let mut line = serde_json::to_vec(receipt)?;
         line.push(b'\n');
         let mut file = self.open(owner, true)?;
         file.lock()?;
@@ -198,6 +191,26 @@ impl FileReceipts {
         }
         file.write_all(&line)
     }
+}
+
+/// Every line of an owner's file and how many of them could not be read.
+pub(super) fn parsed<T: DeserializeOwned>(
+    files: &FileReceipts,
+    owner: &Owner,
+) -> io::Result<(Vec<T>, usize)> {
+    let (mut found, mut damaged) = (Vec::new(), 0);
+    let file = match files.open(owner, false) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((found, damaged)),
+        Err(e) => return Err(e),
+    };
+    for line in BufReader::new(file).split(b'\n') {
+        match serde_json::from_slice(&line?) {
+            Ok(receipt) => found.push(receipt),
+            Err(_) => damaged += 1,
+        }
+    }
+    Ok((found, damaged))
 }
 
 impl Outlet for FileReceipts {

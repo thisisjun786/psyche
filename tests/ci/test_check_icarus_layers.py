@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Exercise the layer check against Cargo's own description of small workspaces."""
 
+import copy
 import json
 import shutil
 import subprocess
@@ -271,9 +272,15 @@ def test_an_unlisted_crate_fails_even_without_dependencies(workspace: Path) -> N
 
 
 SEPARATE = ["behavior", "cognition", "world", "model", "embed", "storage", "method", "runtime", "harness"]
+# The modules that came later. Each meets one peer of every other module below.
+LATER = ["capture", "surface", "channel", "ingest", "fleet", "git-sync", "corpus", "tools"]
 
 
-@pytest.mark.parametrize("owner,peer", [(a, b) for a in SEPARATE for b in SEPARATE if a != b])
+@pytest.mark.parametrize("owner,peer", [
+    *((a, b) for a in SEPARATE for b in SEPARATE if a != b),
+    *((a, LATER[(i + 1) % len(LATER)]) for i, a in enumerate(LATER)),
+    *((a, "storage") for a in LATER), *(("runtime", b) for b in LATER), *(("cognition", b) for b in LATER),
+])
 def test_engines_and_the_runtime_never_depend_on_one_another(workspace: Path, owner: str, peer: str) -> None:
     for name in {owner, peer} - {"model"}:
         crate(workspace / "crates" / name, package(name))
@@ -288,6 +295,84 @@ def test_the_list_itself_cannot_join_two_engines(workspace: Path) -> None:
     errors = check_icarus_layers.check_repo(workspace)
     assert errors == ["psys-runtime -> psys-model: remove this edge from contracts/module-graph.json. "
                       "Only an application may join the two."]
+
+
+LISTS = json.loads((ROOT / check_icarus_layers.GRAPH).read_text(encoding="utf-8"))
+RULES = LISTS["invariants"]
+LAYERS = {name: module for module, crates in RULES["separate_modules"].items() for name in crates}
+
+
+def judged(*edges: tuple[str, str], where: str = "uses") -> list[str]:
+    """What the check says of the real list with these edges added."""
+    graph = copy.deepcopy(LISTS)
+    listed = check_icarus_layers.listed_crates(graph)
+    for owner, peer in edges:
+        listed[owner].setdefault(where, []).append(peer)
+    return check_icarus_layers.check_list(graph)
+
+
+@pytest.mark.parametrize("where", ["uses", "tests_use"])
+def test_no_exception_can_join_any_two_modules(where: str) -> None:
+    assert judged() == []
+    for owner, module in LAYERS.items():
+        for peer, other in LAYERS.items():
+            if module != other and module not in RULES["shared_crates"].get(peer, ()):
+                errors = judged((owner, peer), where=where)
+                assert any(error.startswith(f"{owner} -> {peer}: remove this edge") for error in errors), (owner, peer)
+
+
+def test_all_twelve_modules_are_held_apart() -> None:
+    named = {"Icarus", "Daedalus", "Clotho", "Lachesis", "Atropos", "Mnemosyne", "Themis", "Rhea",
+             "Theia", "Phoebe", "Tethys"}
+    # The twelfth is the Core Slot, whose contracts everyone uses.
+    assert named <= set(RULES["separate_modules"]) and RULES["core_slot"]
+    placed = [*LAYERS, *RULES["adapters"], *RULES["core_slot"], *RULES["applications"]]
+    assert sorted(placed) == sorted(check_icarus_layers.listed_crates(LISTS))
+
+
+def test_a_listed_crate_without_a_place_fails() -> None:
+    graph = copy.deepcopy(LISTS)
+    graph["modules"]["core"]["crates"]["psys-newcomer"] = {"path": "crates/newcomer", "uses": []}
+    error, = check_icarus_layers.check_list(graph)
+    assert error.startswith("psys-newcomer: give this crate one place")
+
+
+@pytest.mark.parametrize("where", ["uses", "tests_use"])
+@pytest.mark.parametrize("owner,peer", [
+    ("psys-permission", "psys-runtime"), ("psys-permission", "psys-session-journal"), ("psys-permission", "psys-kit"),
+    ("psys-runtime", "psys-kit"), ("psys-tools", "psys-kit"), ("psys-loop", "psys-kit"),
+    ("psys-outlets", "psys-permission"), ("psys-types", "psys-runtime"), ("psys-contract", "psys-kit"),
+])
+def test_the_kernel_is_used_one_way(where: str, owner: str, peer: str) -> None:
+    assert any(f"{owner} -> {peer}" in error and "one way" in error for error in judged((owner, peer), where=where))
+
+
+@pytest.mark.parametrize("owner,peer", [("permission", "runtime"), ("runtime", "kit"), ("permission", "kit")])
+def test_a_manifest_cannot_turn_the_kernel_around(workspace: Path, owner: str, peer: str) -> None:
+    for name in {"runtime", "kit"}:
+        crate(workspace / "crates" / name, package(name))
+    add(workspace, owner, f'[dev-dependencies]\n{package(peer)} = {{ path = "../{peer}" }}')
+    errors = check_icarus_layers.check_repo(workspace)
+    assert any(f"{package(owner)} -> {package(peer)} (dev)" in error for error in errors)
+
+
+def test_an_adapter_joins_only_its_own_module_to_storage() -> None:
+    assert judged(("psys-recall-pg", "psys-fleet"), ("psys-capture", "psys-capture-pg")) == [
+        "psys-capture -> psys-capture-pg: remove this edge from contracts/module-graph.json. "
+        "A module knows no adapter and no application.",
+        "psys-recall-pg -> psys-fleet: remove this edge from contracts/module-graph.json. "
+        "An adapter joins one module to storage."]
+
+
+@pytest.mark.parametrize("owner,peer", [("kit", "tools"), ("backend", "channel")])
+def test_the_core_slot_takes_a_module_only_as_an_option(workspace: Path, owner: str, peer: str) -> None:
+    crate(workspace / "crates" / peer, package(peer))
+    crate(workspace / "crates" / owner, package(owner), f'{package(peer)} = {{ path = "../{peer}", optional = true }}')
+    assert check_icarus_layers.check_repo(workspace) == []
+    manifest = workspace / "crates" / owner / "Cargo.toml"
+    manifest.write_text(manifest.read_text().replace(", optional = true", ""))
+    error, = check_icarus_layers.check_repo(workspace)
+    assert error == f"{package(owner)} -> {package(peer)}: make it optional. A core can leave this part out."
 
 
 ENGINES = [name for name in SEPARATE if name not in ("runtime", "harness")]

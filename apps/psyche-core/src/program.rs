@@ -114,6 +114,13 @@ pub trait Backend {
     ) -> Result<psys_runtime::drive::receipts::Report, Failure> {
         Ok(Default::default())
     }
+    /// Sends to embedding and scoring services, if the backend uses any.
+    fn lane_receipts(
+        &self,
+        _dir: &Path,
+    ) -> Result<psys_runtime::drive::receipts::LaneReport, Failure> {
+        Ok(Default::default())
+    }
     fn fork(&self, dir: &Path, from: &str, to: &str) -> Result<(), Failure>;
     /// One-shot withdrawal must not restart pending work to resolve its target.
     fn forget(&self, _dir: &Path, _name: Option<&str>, _text: &str) -> Result<Event, Failure> {
@@ -224,6 +231,15 @@ pub fn execute(
                     )?;
                 }
                 listing::engines(out, &report.attempts, jsonl, &mut summary)?;
+                let report = backend.lane_receipts(&dir)?;
+                if report.damaged != 0 {
+                    writeln!(
+                        err,
+                        "psyche: skipped {} damaged service receipts",
+                        report.damaged
+                    )?;
+                }
+                listing::lanes(out, &report.sends, jsonl)?;
             }
             if !jsonl && !children.is_empty() {
                 summary.write(out, "total")?;

@@ -1233,8 +1233,11 @@ impl Worker {
                 }
             }
             Event::Skills {
-                skills, skipped, ..
-            } => self.note(lines::skill_lines(&skills, skipped).join("\n")),
+                skills,
+                skipped,
+                left_out,
+                ..
+            } => self.note(lines::skill_lines(&skills, skipped, &left_out).join("\n")),
             Event::SkillAdded { skill, project, .. } => {
                 self.note(lines::skill_added(&skill, project));
             }
@@ -1384,6 +1387,7 @@ mod tests {
             fresh("count jars"),
             fresh("fw why?"),
             line("/fgsw build it"),
+            line("/skill tdd fix it"),
         ] {
             assert!(job.works());
         }

@@ -172,8 +172,8 @@ fn every_signed_in_provider_is_found_without_a_gateway_setting() {
         let row = shown.lines().find(|line| line.starts_with(provider));
         let row = row.unwrap_or_else(|| panic!("no {provider} in {shown}"));
         assert!(row.contains("ready"), "{row}");
-        // A new conversation starts on ChatGPT, which needs no other program.
-        assert_eq!(row.contains("; active"), provider == "chatgpt", "{row}");
+        // A new conversation starts on Antigravity without any setting.
+        assert_eq!(row.contains("; active"), provider == "antigravity", "{row}");
     }
 
     let (mut rpc, _) = home.open("claude-opus-5-6", None);
@@ -193,6 +193,78 @@ fn every_signed_in_provider_is_found_without_a_gateway_setting() {
     }
     // Looking asked no provider anything.
     assert!(home.requests("claude").is_empty() && home.requests("agy").is_empty());
+    rpc.finish(0);
+}
+
+#[test]
+fn a_new_conversation_starts_on_neon_at_high_effort() {
+    let home = Home::new(json!([]), json!([{"text":["Neon here."]}]));
+    let mut command = home.command();
+    let output = command.args(["run", "Who answers?"]).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let asked = home.requests("agy");
+    assert_eq!(asked.len(), 1);
+    let sent = asked[0].to_string();
+    assert!(
+        sent.contains("gemini-4-neon") && sent.contains("high"),
+        "{sent}"
+    );
+    assert!(home.requests("claude").is_empty());
+}
+
+#[test]
+fn a_client_without_a_sign_in_is_neither_ready_nor_chosen() {
+    let home = Home::new(json!([]), json!([]));
+    fs::remove_file(home.path(".gemini/antigravity-cli/antigravity-oauth-token")).unwrap();
+    let output = home.command().arg("accounts").output().unwrap();
+    let shown = String::from_utf8(output.stdout).unwrap();
+    let row = |name: &str| shown.lines().find(|line| line.starts_with(name));
+    // The list names it only if somebody looks for it.
+    if let Some(row) = row("antigravity") {
+        assert!(!row.contains("ready") && !row.contains("active"), "{row}");
+    }
+    assert!(row("chatgpt").unwrap().contains("; active"), "{shown}");
+    let asked = home.command().args(["accounts", "antigravity"]).output();
+    let asked = String::from_utf8(asked.unwrap().stdout).unwrap();
+    assert!(!asked.contains("ready"), "{asked}");
+}
+
+#[test]
+fn a_conversation_moves_to_a_model_of_the_pass_and_back() {
+    use psys_mock_gateway::{MockGateway, Reply};
+    let home = Home::new(json!([said("Claude heard you.")]), json!([]));
+    let pass = MockGateway::answering(|request| {
+        let event = json!({"model":request.body["model"],"choices":[{"index":0,
+            "delta":{"content":"The word is plum."},"finish_reason":"stop"}]});
+        Reply::Raw(format!("data: {event}\n\ndata: [DONE]\n\n"))
+    });
+    let url = pass.base_url();
+    let settings = [
+        ("STENCIL_API_KEY", "pass-secret"),
+        ("STENCIL_CLOUD_URL", url.as_str()),
+    ];
+    let (mut rpc, _) = home.open_with("claude-opus-5-6", None, &settings);
+    let routes = models(&mut rpc);
+    let route = routes.iter().find(|route| route["provider"] == "omp-pass");
+    let listed = route.unwrap()["models"].to_string();
+    for model in psys_model::stencil::CHAT_MODELS {
+        assert!(listed.contains(model), "{listed}");
+    }
+    let moved = change(&mut rpc, "glm-5.4", None);
+    assert_eq!(
+        (&moved["model"], &moved["provider"]),
+        (&json!("zai/glm-5.4"), &json!("omp-pass"))
+    );
+    turn(&mut rpc, "Remember the word plum.");
+    assert_eq!(pass.requests()[0].body["model"], "zai/glm-5.4");
+    change(&mut rpc, "claude-opus-5-6", None);
+    turn(&mut rpc, "What was the word?");
+    let asked = home.requests("claude");
+    assert!(
+        asked[0]["messages"]
+            .to_string()
+            .contains("The word is plum.")
+    );
     rpc.finish(0);
 }
 

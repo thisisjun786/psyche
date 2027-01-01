@@ -42,6 +42,8 @@ share, so that neither depends on the other. Engines do not need it.
 - [`image`](src/image.rs) describes pictures to make or edit, and the `Jobs`
   that keep an open request until its result is known. `Mask` states which side
   may change.
+- [`delayed`](src/delayed.rs) hands in work that a provider may finish hours later,
+  asks for it by its `Ticket`, cancels it and deletes it.
 - [`receipt`](src/receipt.rs) is what one embed, rerank, decision or image send
   leaves behind.
 - [`budget`](src/budget.rs) has the `Allowance` a sender asks before background

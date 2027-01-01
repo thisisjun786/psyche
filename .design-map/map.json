@@ -3952,7 +3952,7 @@
         "보드의 모든 내용을 걸러 내지 않고 브레인으로 옮기는 구현",
         "바뀐 것이 없는데도 정해진 시각마다 모델을 부르는 구현"
       ],
-      "current_gap": "`crates/world`에 모델 없이 변화를 보는 `Observer`가 있다. 코어 연결, 임시 보드, 브레인 승격, 2단 배경 실행은 아직 없다.",
+      "current_gap": "`crates/world`에 모델 없이 변화를 보는 `Observer`가 있다. Value 배경 모델과 Flex 제출·조회·취소 포트(`outlets::delayed`)가 있다. 코어 연결, 임시 보드, 브레인 승격, 2단 배경 실행은 아직 없다.",
       "evidence": [
         "cradle-multi-space-products",
         "cradle-multi-space-boundary-audit",
@@ -4649,7 +4649,7 @@
         "claude-cli 헤더·시스템 문구를 위장해 소비자 OAuth 토큰으로 직접 HTTP API를 호출하거나 TUI 가상 터미널 흉내를 내는 구현",
         "매 턴 새 프로세스로 전체 대화를 재전송하거나 타 기기 OAuth 토큰을 복제·풀링하고, extra usage 과금을 허용하거나 한도 팝업을 띄우는 구현"
       ],
-      "current_gap": "실제 구독 계정과 Google 왕복은 실행하지 않았다. 새 대화의 자동 선택은 아직 ChatGPT와 Claude만 찾아 Antigravity를 더해야 한다. Grok CLI는 매번 전체 대화를 다시 보낸다.",
+      "current_gap": "실제 구독 계정과 Google 왕복은 실행하지 않았다. 새 대화는 Antigravity, ChatGPT, Claude 순으로 찾는다. Grok CLI는 매번 전체 대화를 다시 보낸다.",
       "evidence": [
         "review-ailoy-cli-models",
         "review-claude-agent-sdk-rs",
@@ -4686,7 +4686,7 @@
         },
         {
           "name": "Antigravity 기본 선택",
-          "line": "Antigravity가 로그인돼 있으면 Gemini 4 Neon(`gemini-4-neon`)을 기본 메인 모델로 자동 선택할 수 있다. 사용자가 고른 모델과 경로가 항상 먼저다."
+          "line": "Antigravity가 로그인돼 있으면 Gemini 4 Neon(`gemini-4-neon`)을 추론 강도 high의 기본 메인 모델로 자동 선택한다. 사용자가 고른 모델과 경로가 항상 먼저다."
         }
       ],
       "target_repo": "thisisjun786/psyche",
@@ -5040,7 +5040,7 @@
         "한도나 장애 때 사용자에게 묻지 않고 대화 모델을 다른 모델로 바꾸거나 로컬 재정렬기를 없애는 구현",
         "원문 없이 발췌만 남기거나 사용자의 취소까지 장애로 보고 다시 호출하는 구현"
       ],
-      "current_gap": "판정·재정렬·웹 검색·발췌·도구 출력 접기(`look_back` 원문 보존)·압축 발췌·경로 순위를 코어에 이었다. 모의 서버 시험과 실제 API 조정, 소규모 짝비교를 마쳤다. 대화 LLM 배선과 큰 짝비교는 남았다.",
+      "current_gap": "판정·재정렬·웹 검색·발췌·도구 출력 접기(`look_back` 원문 보존)·압축 발췌·경로 순위를 코어에 이었다. 대화 LLM 3종도 이었다. 그 실제 API 왕복과 큰 짝비교는 남았다.",
       "evidence": [],
       "decision_lines": [
         {

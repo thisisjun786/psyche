@@ -52,6 +52,15 @@ pub struct Cloud {
     shared: Shared,
 }
 
+/// The same account at the same place.
+impl PartialEq for Cloud {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.origin, &self.key) == (&other.origin, &other.key)
+    }
+}
+
+impl Eq for Cloud {}
+
 /// What every session learns about the service. Clones of a pass share it.
 #[derive(Clone, Default)]
 pub(crate) struct Shared {

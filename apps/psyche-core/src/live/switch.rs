@@ -8,10 +8,11 @@
 use super::*;
 use crate::{
     calls::Endpoint,
+    cloud::Service,
     protocol::GATEWAY,
     windows::{self, Windows},
 };
-use psys_model::{Provider, Subscription};
+use psys_model::Provider;
 use psys_outlets::model::{Answering, Diagnostic, Model};
 use psys_runtime::{Routes, SummaryModel};
 use psys_types::{Cancel, Format, ModelError, Opening, Request, SessionKey, Wire};
@@ -37,7 +38,17 @@ impl Route {
     }
 
     pub fn name(&self) -> &'static str {
-        self.provider().map_or(GATEWAY, Provider::name)
+        match self.service() {
+            Some(service) => service.name(),
+            None => self.provider().map_or(GATEWAY, Provider::name),
+        }
+    }
+
+    pub fn service(&self) -> Option<&Service> {
+        match self.endpoint()? {
+            Endpoint::Service(service) => Some(service),
+            _ => None,
+        }
     }
 
     pub fn endpoint(&self) -> Option<&Endpoint> {
@@ -205,14 +216,20 @@ impl Switch {
         self.pinned
     }
 
-    /// The gateway of the environment, unless that is a subscription.
+    /// The gateway of the environment, unless that is a subscription or an
+    /// optional service.
     pub fn address(&self) -> Option<&Calls> {
-        (self.env.chat_provider().is_none()).then_some(&self.env)
+        addressed(&self.env).then_some(&self.env)
     }
 
-    /// The settings for a conversation on this subscription.
-    pub fn through(&self, subscription: Subscription) -> Calls {
-        through(&self.env, subscription)
+    /// The optional services with a key.
+    pub fn services(&self) -> &[Service] {
+        self.env.services()
+    }
+
+    /// The settings for a conversation on this connection.
+    pub fn through(&self, endpoint: Endpoint) -> Calls {
+        through(&self.env, endpoint)
     }
 
     /// Open the connection, or find it open. This sends nothing.
@@ -251,7 +268,10 @@ impl Switch {
         now: &Opening,
     ) -> Result<(Arc<Route>, String), String> {
         let here = self.now();
-        let known = |name: &str| name == GATEWAY || Provider::parse(name).is_some();
+        let known = |name: &str| {
+            let service = crate::cloud::title_of(name).is_some();
+            service || name == GATEWAY || Provider::parse(name).is_some()
+        };
         let (provider, model) = match model.split_once(':') {
             Some((name, rest)) if provider.is_none() && known(name) && !rest.is_empty() => {
                 (Some(name.to_owned()), rest.to_owned())
@@ -259,11 +279,21 @@ impl Switch {
             _ => (provider.map(str::to_owned), model),
         };
         let provider = match provider {
-            Some(name) if name == here.name() => return Ok((here, model)),
             Some(name) => name,
+            // Its own model, also without the maker.
+            None if here.service().is_some_and(|s| s.serves(&model).is_some()) => {
+                here.name().to_owned()
+            }
             // An address can serve a model of any name.
-            None if self.pinned || here.provider().is_none() => return Ok((here, model)),
-            None if made_by(here.provider(), &model) || listed(&here, &model) => {
+            None if self.pinned || here.name() == GATEWAY => return Ok((here, model)),
+            None if let Some(service) = serving(self.services(), &model) => service.name().into(),
+            // No maker uses such a name, so nothing else could know it.
+            None if here.service().is_some() && windows::makers(&model).is_none() => {
+                return Ok((here, model));
+            }
+            None if here.service().is_none()
+                && (made_by(here.provider(), &model) || listed(&here, &model)) =>
+            {
                 return Ok((here, model));
             }
             None => {
@@ -287,6 +317,14 @@ impl Switch {
                 }
             }
         };
+        let service = self.services().iter().find(|s| s.name() == provider);
+        let model = match service.and_then(|service| service.serves(&model)) {
+            Some(own) => own.to_owned(),
+            None => model,
+        };
+        if provider == here.name() {
+            return Ok((here, model));
+        }
         if self.pinned {
             return Err(format!(
                 "PSYCHE_GATEWAY keeps this session on {}. Unset it to choose a model of another provider",
@@ -304,9 +342,14 @@ impl Switch {
                 .ok_or("no model gateway is configured. Set ICARUS_BASE_URL and ICARUS_API_KEY")?
                 .clone());
         }
+        if let Some(title) = crate::cloud::title_of(route) {
+            let service = self.services().iter().find(|s| s.name() == route);
+            let service = service.ok_or_else(|| format!("{title} has no usable key"))?;
+            return Ok(self.through(Endpoint::Service(service.clone())));
+        }
         let provider = Provider::parse(route).ok_or("unknown provider")?;
         let settings = subscription::settings(provider, subscription::variable)?;
-        Ok(self.through(settings))
+        Ok(self.through(Endpoint::Subscription(settings)))
     }
 
     /// Answer the conversation on this route. Returns the one before, to go
@@ -365,22 +408,48 @@ pub(super) fn pinned() -> bool {
     subscription::pinned(|name| std::env::var(name).ok())
 }
 
-fn through(env: &Calls, subscription: Subscription) -> Calls {
-    if env.chat_provider() == Some(subscription.provider) {
+fn through(env: &Calls, endpoint: Endpoint) -> Calls {
+    let same = match &endpoint {
+        Endpoint::Subscription(s) => env.chat_provider() == Some(s.provider),
+        endpoint => env.chat_endpoint() == Some(endpoint),
+    };
+    if same {
         env.clone()
     } else {
-        env.through(subscription)
+        env.through(endpoint)
     }
+}
+
+/// Whether these settings name an address of the person's own.
+fn addressed(env: &Calls) -> bool {
+    !matches!(
+        env.chat_endpoint(),
+        Some(Endpoint::Subscription(_) | Endpoint::Service(_))
+    )
+}
+
+/// The first optional service with this model.
+fn serving<'a>(services: &'a [Service], model: &str) -> Option<&'a Service> {
+    services.iter().find(|one| one.serves(model).is_some())
 }
 
 /// The settings for a session that opens. A new one goes to the provider that
 /// makes its model. An earlier one goes back to where it was.
 pub(super) fn opening(env: &Calls, model: &str, recorded: Option<&str>) -> Result<Calls, Failure> {
     let first = env.chat_provider();
-    if pinned() || recorded == Some(GATEWAY) && first.is_none() {
+    if pinned() || recorded == Some(GATEWAY) && addressed(env) {
         return Ok(env.clone());
     }
     let wrong = |why: String| Failure(Exit::Config, why);
+    if let Some((name, title)) = recorded.and_then(|n| Some((n, crate::cloud::title_of(n)?))) {
+        let service = env.services().iter().find(|s| s.name() == name);
+        let service = service.ok_or_else(|| {
+            wrong(format!(
+                "this conversation last used {title}, which has no usable key now"
+            ))
+        })?;
+        return Ok(through(env, Endpoint::Service(service.clone())));
+    }
     if let Some(provider) = recorded.and_then(Provider::parse) {
         if first == Some(provider) {
             return Ok(env.clone());
@@ -393,15 +462,25 @@ pub(super) fn opening(env: &Calls, model: &str, recorded: Option<&str>) -> Resul
                 subscription::missing(provider)
             )));
         }
-        return Ok(through(env, settings));
+        return Ok(through(env, Endpoint::Subscription(settings)));
     }
-    if made_by(first, model) {
+    if recorded.is_none()
+        && !addressed(env)
+        && let Some(service) = serving(env.services(), model)
+    {
+        return Ok(through(env, Endpoint::Service(service.clone())));
+    }
+    let on_service = matches!(env.chat_endpoint(), Some(Endpoint::Service(_)));
+    if made_by(first, model) && !(on_service && windows::makers(model).is_some()) {
         return Ok(env.clone());
     }
     let makers = windows::makers(model).unwrap_or_default();
     let mut found = subscription::discovered(&subscription::variable).into_iter();
     let found = found.find(|s| makers.contains(&s.provider) && subscription::installed(s));
-    Ok(found.map_or_else(|| env.clone(), |settings| through(env, settings)))
+    Ok(found.map_or_else(
+        || env.clone(),
+        |settings| through(env, Endpoint::Subscription(settings)),
+    ))
 }
 
 /// The name of the route to write beside the next change of the model.
@@ -443,6 +522,7 @@ impl Via {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use psys_model::Subscription;
 
     fn subscription(provider: Provider, folder: &Path) -> Subscription {
         Subscription {
@@ -495,7 +575,10 @@ mod tests {
             },
         };
         let env = Calls::read(|_| Ok(None)).unwrap();
-        let env = env.through(subscription(Provider::ChatGpt, dir.path()));
+        let env = env.through(Endpoint::Subscription(subscription(
+            Provider::ChatGpt,
+            dir.path(),
+        )));
         let plan = env
             .plan(Format::Responses, "shared", "", None, opening.max_output)
             .unwrap();
@@ -514,7 +597,10 @@ mod tests {
         let name =
             |switch: &Switch, session: &str| switch.of(&key(session)).map(|route| route.name());
         assert_eq!(switch.bind(&key("first"), None), "chatgpt");
-        let claude = switch.through(subscription(Provider::Claude, dir.path()));
+        let claude = switch.through(Endpoint::Subscription(subscription(
+            Provider::Claude,
+            dir.path(),
+        )));
         let claude = switch.open(claude, "shared", &opening).unwrap();
         let before = switch.enter(claude);
         assert_eq!(name(&switch, "talk"), Some("claude"));

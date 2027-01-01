@@ -94,7 +94,7 @@ impl Talk {
         // An answer that was cut off, held back or is still being worked on was
         // never given. An older one is no longer what the person replies to.
         let given = |run| {
-            items.iter().any(|item| {
+            entries.items.iter().any(|item| {
                 item.run == run
                     && matches!(&item.event, Entry::Ended { why, .. } if why == "Answer")
             })

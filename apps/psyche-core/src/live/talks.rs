@@ -136,7 +136,7 @@ async fn only_an_answer_that_ended_its_turn_was_given() {
         (Stop::CutOff, Some("Answer"), false),
         (Stop::CutOff, Some("ModelFailed"), false),
         (Stop::Done, Some("Stopped"), false),
-        (Stop::Calls, None, false),
+        (Stop::Done, None, false),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let db = Sessions::at(dir.path());

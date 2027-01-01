@@ -18,6 +18,7 @@ EXPECTED_MODULES = frozenset({
     "core",
     "assembly-kit",
     "fleet",
+    "fleet-postgres",
     "git-sync",
     "harness",
     "second-core",
@@ -31,6 +32,7 @@ EXPECTED_MODULES = frozenset({
     "mock-gateway",
     "contracts",
     "method-engine",
+    "packs",
     "umbrella",
     "capture",
 })

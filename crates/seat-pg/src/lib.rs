@@ -22,15 +22,15 @@ use tokio_postgres::{Client, Config, Transaction};
 
 pub mod backend;
 mod claim;
+pub mod files;
 mod finish;
-pub mod fleet;
 mod local;
 pub use local::local_config;
 mod projection;
 pub use projection::PgProjection;
 mod read;
 mod receipts;
-pub use receipts::LedgerReceipts;
+pub use receipts::{LedgerAttempts, LedgerReceipts};
 mod sources;
 
 type Result<T> = std::result::Result<T, Unsure>;

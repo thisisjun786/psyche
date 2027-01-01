@@ -37,7 +37,7 @@ These three only group modules. The module is the unit that is replaced, owns re
 | Built-in Psyche Core CLI, terminal, T3 and presets (`psyche`) | `apps/psyche-core/` |
 | Product declaration contract (`made_for`, agents, features) | `crates/contract/` |
 | Assembly any core can use: privacy exclusions, background supervision, engine rights, withdrawal, job slots | `crates/kit/` |
-| Hub, workers on other computers, job leases and stops (Phoebe) | `crates/fleet/` (PostgreSQL ledger in `crates/seat-pg/src/fleet.rs`) |
+| Hub, workers on other computers, job leases and stops (Phoebe) | `crates/fleet/`, `crates/fleet-pg/` (tables in `crates/storage/migrations/fleet/`) |
 | Scheduler clock and approval relay, messenger channels and delivery ledger (Tethys) | `crates/backend/` |
 | Seeing and operating screens (Theia, planned) | `crates/surface/` |
 | Originals of what was on a screen or heard, and their PostgreSQL store (Theia, Mnemosyne) | `crates/capture/`, `crates/capture-pg/` (tables in `crates/storage/migrations/capture/`) |
@@ -54,7 +54,8 @@ These three only group modules. The module is the unit that is replaced, owns re
 | Git server: repositories, issues, pull requests, checks (Mnemosyne) | `crates/storage/src/forge/`, `apps/psyche-core/src/git/` |
 | Git sync with GitHub or another host, and merging there | `crates/git-sync/` |
 | Database migrations, PG seat store and large files (Mnemosyne) | `crates/storage/`, `crates/seat-pg/` |
-| Reviewed skills, workflows and scenarios (Themis) | `crates/method/` |
+| Choosing and pinning methods, request sorting (Themis) | `crates/method/` |
+| Skills, work kits and scenarios of the official packs | `crates/packs/psys-pack-coding/`, `crates/packs/psys-pack-general/` |
 | Shared schemas, masking and mock gateway | `contracts/`, `crates/masking/`, `crates/mock-gateway/` |
 | Plans for model gateway and terminal screen | `model-gateway/`, `terminal/` |
 
@@ -72,7 +73,7 @@ During local iteration, stay fast with crate-scoped builds instead of rebuilding
 - Type-check a single crate: `cargo check -p <crate>`
 - Run unit tests for one crate: `cargo nextest run -p <crate>` (or `cargo test -p <crate>`)
 - Cache compilations locally when installed: `RUSTC_WRAPPER=sccache`
-- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 31 workspace crates and doctests.
+- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 34 workspace crates and doctests.
 
 See [current gaps](docs/development/not-running-yet.md) for builds and checks that do not run yet.
 

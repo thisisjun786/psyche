@@ -7,7 +7,7 @@ Partially superseded by [0012](0012-pieria-moirai-cradle-and-mnemosyne-boundarie
 - Affection, friendship, moods and an agent's own tastes belong to Lachesis. Atropos keeps memory and the factual history of a relationship.
 - Clotho marks each space `real` or `fiction` when it is created. Only events of a fictional space are fiction.
 
-The sentences below that say otherwise describe today's code until 0012 is built. They also keep the [old names](0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names): Pieria for Lachesis, Moirai for Atropos and Cradle for Clotho. The agent engines are now called Moirai, the foundation engines Gaia, and the host layer with Icarus Pieria.
+The sentences below that say otherwise describe today's code until 0012 is built. They also keep the [old names](0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names): Pieria for Lachesis, Moirai for Atropos and Cradle for Clotho. The agent engines are now called Moirai, the foundation engines Gaia, and the kernel that holds the Core Slot, Icarus and Daedalus Pieria.
 
 Amended by [0013](0013-twelve-modules-three-axes-four-layers.md): the seven engines are now twelve modules. Larnax is called Themis and RIYA is called Rhea. Storage also keeps three stores of originals. The rule that the foundation engines decide without a model stands, and it covers every module of Gaia.
 

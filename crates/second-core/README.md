@@ -43,6 +43,8 @@ gateway in this repository. The caller supplies a `Model`.
 - Three computers share its jobs. A job goes to the one with the right card, a
   busy one takes no more, and a moved job goes on with its code, files and session until
   it is merged ([test](tests/workers.rs)). These tests also use storage.
+- A product gets the methods of the [packs](../packs/psys-pack-general/README.md) it names and none without
+  one ([test](tests/methods.rs)). Only this test uses Themis.
 - The source stays within 1,000 lines and names no part of Psyche Core.
 
 The tests script the model provider and read the exact bytes it would receive.

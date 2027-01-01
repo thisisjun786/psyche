@@ -9,6 +9,8 @@ LICENSES/Apache-2.0.txt psyche-server psyche
 LICENSES/Pretendard-OFL-1.1.txt psyche-server
 LICENSES/Lucide-ISC.txt psyche-server
 crates/method/NOTICES.md psyche-server psyche
+crates/packs/psys-pack-coding/NOTICES.md psyche-server psyche
+crates/packs/psys-pack-general/NOTICES.md psyche-server psyche
 LICENSES/Paperthin-MIT.txt psyche-server psyche
 LICENSES/pstack-MIT.txt psyche-server psyche
 LICENSES/Korean-Protocol-MIT.txt psyche-server psyche

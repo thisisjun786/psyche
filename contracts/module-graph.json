@@ -25,6 +25,16 @@
         "contracts"
       ]
     },
+    "packs": {
+      "path": "crates/packs/psys-pack-coding",
+      "additional_paths": [
+        "crates/packs/psys-pack-general"
+      ],
+      "allowed_dev_dependencies": ["contracts"],
+      "allowed_dependencies": [
+        "method-engine"
+      ]
+    },
     "storage-engine": {
       "path": "crates/storage",
       "allowed_dependencies": [
@@ -70,13 +80,20 @@
       "path": "crates/fleet",
       "allowed_dependencies": []
     },
+    "fleet-postgres": {
+      "path": "crates/fleet-pg",
+      "allowed_dependencies": [
+        "fleet",
+        "storage-engine"
+      ]
+    },
     "git-sync": {
       "path": "crates/git-sync",
       "allowed_dependencies": []
     },
     "second-core": {
       "path": "crates/second-core",
-      "allowed_dev_dependencies": ["storage-engine", "git-sync"],
+      "allowed_dev_dependencies": ["storage-engine", "method-engine", "packs", "git-sync"],
       "allowed_dependencies": [
         "contracts",
         "icarus",
@@ -94,6 +111,7 @@
         "behavior-engine",
         "cognition-engine",
         "method-engine",
+        "packs",
         "world-engine",
         "icarus",
         "harness",
@@ -148,8 +166,7 @@
         "cognition-engine",
         "icarus",
         "storage-engine",
-        "assembly-kit",
-        "fleet"
+        "assembly-kit"
       ]
     },
     "umbrella": {
@@ -162,12 +179,14 @@
         "behavior-engine",
         "cognition-engine",
         "method-engine",
+        "packs",
         "world-engine",
         "icarus",
         "harness",
         "assembly-kit",
         "postgres-seat",
         "fleet",
+        "fleet-postgres",
         "git-sync"
       ]
     },

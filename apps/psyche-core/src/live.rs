@@ -842,10 +842,15 @@ impl Backend for App {
                     crate::forget::unreachable(cause, dir, Some(&key), true),
                 )
             })?;
-        let crate::seat::Selected { seat, index, .. } = selected;
+        let crate::seat::Selected {
+            seat,
+            index,
+            library,
+            ..
+        } = selected;
         let requested = psys_kit::forget::Requested::at(dir, &key);
         let connected = crate::seat::connected(dir);
-        let db = Sessions::at(dir);
+        let db = Sessions::at(dir).with_library(library);
         let store = match db.resume(&key) {
             Ok(store) => store,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(ask()),
@@ -986,6 +991,7 @@ impl Backend for App {
             policy,
             index: durable,
             views,
+            library,
         } = rt
             .block_on(crate::seat::select_for_chat(
                 dir,
@@ -1004,7 +1010,7 @@ impl Backend for App {
             let known = declared.known(seat.as_ref(), views.clotho.as_ref(), &product.owner);
             declared.settle(&rt.block_on(crate::seat::announced(known))?)?;
         }
-        let db = Sessions::at(dir);
+        let db = Sessions::at(dir).with_library(library);
         let name = options
             .session
             .clone()
@@ -1038,7 +1044,7 @@ impl Backend for App {
             Approvals::Workspace => Reach::Workspace,
             Approvals::Every => Reach::Confined,
         };
-        let contexts = crate::contexts::Contexts::new(&product.agent)?;
+        let contexts = crate::contexts::Contexts::new(&product.packs, &product.agent)?;
         // A client that fixes its own tools gets none of the others.
         let servers = if bridged {
             Vec::new()
@@ -1587,8 +1593,10 @@ impl Backend for App {
             working,
         );
         let mut mind = None;
-        // Only a product that watches something has memories from outside of every conversation.
-        let originals = (declared.as_ref()).is_some_and(|declared| declared.watches());
+        // Only what somebody watches or keeps in Git brings memories from outside of every
+        // conversation.
+        let learning = moirai && crate::git::in_use();
+        let originals = learning || (declared.as_ref()).is_some_and(|declared| declared.watches());
         let originals = originals.then(|| {
             let seat = seat.clone();
             Arc::new(psys_cognition::mind::external::Originals::new(seat))
@@ -2017,7 +2025,20 @@ impl Backend for App {
         let minds = mind.is_some();
         if let Some((engine, models)) = mind {
             let engine = models.stopping(engine, background.cancel.clone());
-            let engine = crate::hygiene::Tended::new(engine, past, hygiene, Wall.now());
+            let learned = originals.clone().filter(|_| learning).map(|originals| {
+                let library = crate::git::learned::Library::new(exclusions.clone());
+                let cancel = background.cancel.clone();
+                let hearing = library.clone().hear(&background.wake, cancel);
+                background.beside(rt.spawn(hearing));
+                psys_cognition::mind::external::documents::Documents::new(
+                    originals,
+                    library,
+                    crate::memory::workspace::SHARED.into(),
+                    tiers.profile(CallKind::Extract),
+                )
+            });
+            let engine = crate::hygiene::Tended::new(engine, past, hygiene, Wall.now())
+                .with_documents(learned);
             background.start(&rt, tiers.memory(), seat.clone(), key.owner.clone(), engine);
         } else if moirai {
             let memory =
@@ -2148,6 +2169,7 @@ impl Backend for App {
             .then(|| crate::workflow::Workflow {
                 plan: planning,
                 folder: work_folder.into(),
+                packs: product.packs.clone(),
             });
         let erase = durable.map(|index| (index, erasing));
         Bridge::new(

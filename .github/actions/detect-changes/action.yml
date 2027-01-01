@@ -27,7 +27,7 @@ outputs:
     description: Run the Rust tests on Linux (any change that a Rust build or test can read).
     value: ${{ steps.classify.outputs.core }}
   library:
-    description: Run the library script tests (crates/method/ changes).
+    description: Run the library script tests (crates/method/ and crates/packs/ changes).
     value: ${{ steps.classify.outputs.library }}
 
 runs:

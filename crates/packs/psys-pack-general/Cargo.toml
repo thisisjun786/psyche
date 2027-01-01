@@ -1,0 +1,15 @@
+[package]
+name = "psys-pack-general"
+description = "The general pack for Psyche: skills, work kits and scenarios for research, screens, media and everyday work"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["agent", "llm", "skills", "workflow"]
+categories = ["text-processing"]
+publish = true
+
+[dependencies]
+psys-method.workspace = true

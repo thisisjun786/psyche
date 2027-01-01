@@ -3,6 +3,7 @@ use super::{FileSeat, engines};
 use crate::{cli::Exit, database, program::Failure, recall::RecallIndex, views::Views};
 use psys_kit::{exclusions::RuleLog, seat::CoreSeat};
 use psys_ledger_pg::{Journal, PostgresSeat, local_config};
+use psys_outlets::store::Library;
 use psys_storage::recovery::{Checkpoint, Ledger};
 use std::{
     env,
@@ -10,7 +11,7 @@ use std::{
     fs::{self, File},
     io::{self, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
@@ -70,6 +71,26 @@ pub(crate) fn recovery(postgres: bool) -> Result<Option<Ledger>, Failure> {
             "cannot verify the PostgreSQL recovery ledger",
         )
     })
+}
+
+/// Where the operator keeps live data, if `PSYCHE_RECOVERY` names it.
+fn recovery_data() -> Result<Option<PathBuf>, Failure> {
+    #[derive(serde::Deserialize)]
+    struct Paths {
+        data: Option<PathBuf>,
+    }
+    let Some(path) = env::var_os("PSYCHE_RECOVERY") else {
+        return Ok(None);
+    };
+    let paths = fs::read(path).ok();
+    let paths = paths.and_then(|bytes| serde_json::from_slice::<Paths>(&bytes).ok());
+    match paths {
+        Some(Paths { data }) if data.as_ref().is_none_or(|data| data.is_absolute()) => Ok(data),
+        _ => Err(Failure::new(
+            Exit::Config,
+            "invalid PSYCHE_RECOVERY data folder",
+        )),
+    }
 }
 
 // Read only the operator's external ledger location. Never infer either
@@ -163,6 +184,9 @@ pub(crate) struct Selected {
     /// Only a folder bound to PostgreSQL has a durable recall index.
     pub index: Option<RecallIndex>,
     pub views: Views,
+    /// The large-file store, which takes the originals of conversations. Only
+    /// PostgreSQL can record who holds them.
+    pub library: Option<Arc<dyn Library>>,
 }
 
 pub(crate) async fn select_for_chat(
@@ -233,6 +257,7 @@ pub(crate) async fn select_for_chat(
             policy: None,
             index: None,
             views: Views::memory(),
+            library: None,
         });
     };
     // The address of the managed server is no secret, only a private folder.
@@ -285,6 +310,8 @@ pub(crate) async fn select_for_chat(
     // The folder is bound. A session that never uses the index must not keep
     // others from it.
     gate.unlock().map_err(unavailable)?;
+    let library =
+        crate::files::originals(config.clone(), &journal.id, dir, recovery_data()?).await?;
     let views = Views::postgres(&config, seat.product_seat_id());
     let index = RecallIndex::new(config, journal.id.clone(), seat.product_seat_id(), gate)?;
     // An enrolled seat refuses withdrawal without a log, including when
@@ -302,6 +329,7 @@ pub(crate) async fn select_for_chat(
         policy,
         index: Some(index),
         views,
+        library: Some(library),
     })
 }
 

@@ -98,6 +98,20 @@ A product may add `instructions` to a workflow or define a worker kit with
 its own kind and instructions. A worker receives only its kit's tools.
 If the kit cannot run, delegation stops.
 
+## Packs of methods
+
+```yaml
+packs: [coding, general]
+```
+
+`packs` in `product.yaml` names the packs of skills, work kits and scenarios the
+product uses, each once. Leave it out, or write `[]`, for none: the product then
+has no methods, and its conversations work as before. The official packs are
+[`coding`](../packs/psys-pack-coding/README.md) and
+[`general`](../packs/psys-pack-general/README.md). A core can be built with others,
+so this crate checks only the form of a name. The core refuses to start on a pack
+it does not have and names it. A pack grants no tool and changes no approval.
+
 ## Kits for an agent that does several things
 
 ```yaml
@@ -113,7 +127,7 @@ kits:
     effort: low
 ```
 
-A name stands for a [bundled kit](../method/kits/README.md). A mapping describes
+A name stands for a [kit](../method/KITS.md) of a pack the product chose. A mapping describes
 a kit of the product's own and needs `kind`, `about` and `instructions`. Its
 `effort` is `low`, `medium` or `high`. Psyche Core shows the model one line for
 each kit and adds a kit's text only when a task calls for it. An agent with

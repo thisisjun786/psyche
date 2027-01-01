@@ -21,6 +21,13 @@ memory. Treat it as a restore and use only one copy. Keep the database and
 the folder together in backups. A crash between creating the database
 entry and publishing the marker can leave an unused empty journal.
 
+## Originals of conversations
+
+`files::Originals` connects `Sessions::with_library` to the
+[large-file store](../storage/README.md#large-files). It keeps one holder per owner and
+session folder. An owner never reads the files of another, and a folder lets go
+only of its own.
+
 ## Withdrawal
 
 Migration 003 clears `records.body` for each already fallen record. On each
@@ -76,17 +83,10 @@ another. Row security limits a login without `BYPASSRLS` to the seat and stream
 that the transaction names. A database with a newer view refuses to open.
 
 `LedgerReceipts` sends through the withdrawal ledger, which is outside every
-backup. A restored backup therefore never repeats a promise. After a restore
-nothing goes out until the person has confirmed it.
-
-## The hub's ledger
-
-[`fleet`](src/fleet.rs) keeps the ledger of a [hub and its workers](../fleet/README.md) in
-the schema `psyche_fleet` of the same database. `FleetLedger::with_journal` commits
-every transition of a job together with the product's record of it. `apply_in` runs one
-command, such as an assignment, in a transaction the product has open. Both hold the
-hub's row lock until the commit. A backup leaves this schema out, because a restored
-lease could give out a fencing number twice.
+backup. A restored backup therefore never repeats a promise. It answers
+`Sent::Before` only for one that is known to have arrived, and `Sent::Unconfirmed`
+for one that only began. After a restore nothing goes out until the person has
+confirmed it.
 
 ## Schedules, deliveries and approvals
 
@@ -129,14 +129,27 @@ A backup holds these records and their sources. It is older than what happened a
 it, so the first `open` of each store on a restored database hands the rows to the
 `Settle` that the core passed in. `psys_backend::Restored` settles this:
 
-- What was still to be sent becomes `Unknown`. `Channels::deliver` then looks for it
-  first, and if the provider cannot tell, a person decides.
+- What was still to be sent becomes `Uncertain`. `Channels::deliver` then looks for
+  it first, and if the provider cannot tell, a person decides.
 - Schedules go on with their next slot. A single time that passed follows its misfire rule.
-- Open questions and given permissions are dropped. The core asks again.
+- Open questions come back open. Given permissions are dropped, because their act may
+  have run. The core asks again.
 
-Open the store before the first `TxStore` on a restored database. If the product's
-restored journal asks for a delivery that the backup does not know, send it through
-`LedgerReceipts`, which remembers what went out.
+Open the store before the first `TxStore` on a restored database.
+
+A table of this database cannot remember what a restore of this database takes back.
+A product that makes backups therefore opens the store with its recovery ledger, in
+every program that sends from it:
+
+```rust,ignore
+let store = PgStore::open_with_ledger(app, "harbor", &psys_backend::Restored, ledger).await?;
+```
+
+Each attempt is then in that ledger too, before it goes out. After a restore, a
+message that went out since the backup is `Delivered`, one that certainly failed can
+go out, and only the rest is `Uncertain`. This also holds for a delivery that the
+backup does not know and the product's restored journal asks for again, or that a
+person approves again on a card that came back. An ID that arrived stays taken for good.
 
 ## Product source references
 

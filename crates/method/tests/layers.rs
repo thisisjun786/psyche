@@ -3,10 +3,10 @@ use std::io::{self, Cursor, Read};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use psys_method::pack::{Open, Pack, Packs, Skill};
 use psys_method::{
     Asset, Change, Draft, Error, Layer, Library, Package, Publisher, Summary, Trial,
 };
-use psys_types::Door;
 use sha2::{Digest, Sha256};
 
 fn page(name: &str, description: &str, body: &str) -> String {
@@ -35,6 +35,23 @@ fn pass(library: &mut Library, domain: &str, draft: &Draft) {
             },
         )
         .unwrap();
+}
+
+/// A release with one catalog skill.
+fn release() -> Library {
+    static PACK: Pack = Pack {
+        name: "checks",
+        skills: &[Skill {
+            name: "tdd",
+            page: b"---\nname: tdd\ndescription: Test first\n---\n## Workflow\n\nWrite the test.",
+            files: &[],
+            open: Open::Catalog,
+        }],
+        kits: &[],
+        scenarios: &[],
+        retired: "",
+    };
+    Library::new(&Packs::choose(&[&PACK], ["checks"]).unwrap()).unwrap()
 }
 
 #[test]
@@ -75,7 +92,7 @@ fn index_stops_at_end_of_header_and_only_the_selected_pin_opens_its_resources() 
         ("SKILL.md".into(), document),
         ("scripts/check".into(), script),
     ]);
-    let mut library = Library::default();
+    let mut library = release();
     library
         .install(Publisher::Team, Package::index("invoice", files).unwrap())
         .unwrap();
@@ -103,13 +120,13 @@ fn index_stops_at_end_of_header_and_only_the_selected_pin_opens_its_resources() 
 
 #[test]
 fn portable_release_is_stable_under_learning_and_user_beats_team_beats_official_beats_agent() {
-    let mut library = Library::default();
+    let mut library = release();
     let original = library.select("code", "tdd").unwrap();
     assert_eq!(original.layer(), Layer::Official);
     assert!(original.body().contains("## Workflow"));
     assert_eq!(
         original.hash(),
-        Library::default().select("code", "tdd").unwrap().hash()
+        release().select("code", "tdd").unwrap().hash()
     );
     let learned = package("tdd", "agent").draft().unwrap();
     pass(&mut library, "code", &learned);
@@ -539,52 +556,6 @@ fn all_reports_from_in_flight_runs_become_required_regressions_after_withdrawal(
 }
 
 #[test]
-fn coding_requires_both_a_declaration_and_real_tools() {
-    use psys_method::start::{Procedure, Registration};
-    let tools = ["read".to_owned(), "edit".into(), "shell".into()];
-    let capabilities = ["coding".to_owned()];
-    for declared in [false, true] {
-        for wired in [false, true] {
-            for procedure in [
-                Procedure::Goal("work-on", "code"),
-                Procedure::Worker("code"),
-                Procedure::Conversation("work-on", "code"),
-            ] {
-                let registration = Registration {
-                    procedure,
-                    capability: "coding",
-                    tools: &tools,
-                    instructions: "",
-                };
-                let selected = registration
-                    .pin(
-                        if declared { &capabilities } else { &[] },
-                        if wired {
-                            &["read", "shell", "edit"]
-                        } else {
-                            &["read"]
-                        },
-                    )
-                    .unwrap();
-                assert_eq!(selected.is_some(), declared && wired);
-                if let Some(body) = selected {
-                    assert!(
-                        (8..=20).contains(&body.lines().count()),
-                        "{}",
-                        body.lines().count()
-                    );
-                    assert!(
-                        (200..=450).contains(&(body.len() / 4)),
-                        "{}",
-                        body.len() / 4
-                    );
-                }
-            }
-        }
-    }
-}
-
-#[test]
 fn an_unknown_procedure_is_named() {
     use psys_method::start::{Procedure, Registration};
     let tools = ["read".to_owned()];
@@ -595,10 +566,16 @@ fn an_unknown_procedure_is_named() {
             tools: &tools,
             instructions,
         }
-        .check()
+        .check(&Packs::default())
         .map_err(|error| error.to_string())
     };
     for (procedure, text) in [
+        // Coding brings the text of a kit, so it needs the pack that has one.
+        (Procedure::Goal("work-on", "code"), "unknown kit \"code\""),
+        (
+            Procedure::Worker("code"),
+            "unknown worker kind without instructions \"code\"",
+        ),
         (
             Procedure::Goal("wrok-on", "code"),
             "unknown workflow method \"wrok-on\"",
@@ -620,20 +597,6 @@ fn an_unknown_procedure_is_named() {
 }
 
 #[test]
-fn only_a_human_request_opens_a_restricted_playbook() {
-    let library = Library::default();
-    for name in ["arena", "swarm", "interrogate"] {
-        assert!(library.select("code", name).is_err());
-        assert!(library.catalog("code").iter().all(|s| s.name != name));
-        let pin = library.on_request("code", name).unwrap();
-        assert_eq!(pin.summary().name, name);
-        assert!(pin.body().contains("## "));
-        assert_eq!(pin.layer(), Layer::Official);
-    }
-    assert!(library.on_request("code", "which-skill").is_err());
-}
-
-#[test]
 fn portable_workflows_do_not_prescribe_unavailable_host_commands() {
     use psys_method::start::{Procedure, Registration};
     for how in ["verify", "write"] {
@@ -643,7 +606,7 @@ fn portable_workflows_do_not_prescribe_unavailable_host_commands() {
             tools: &["read".into()],
             instructions: "",
         }
-        .pin(&["support".into()], &["read"])
+        .pin(&Packs::default(), &["support".into()], &["read"])
         .unwrap()
         .unwrap();
         assert!(body.contains("# Target: topic"));
@@ -657,107 +620,4 @@ fn portable_workflows_do_not_prescribe_unavailable_host_commands() {
             assert!(!body.contains(unavailable));
         }
     }
-}
-
-#[test]
-fn the_harness_comes_with_the_release_and_only_a_person_opens_it() {
-    let library = Library::default();
-    let offered: Vec<_> = library
-        .offered("conversation")
-        .iter()
-        .map(|pin| pin.summary().name.clone())
-        .collect();
-    let harness = [
-        "backprop",
-        "blast-radius",
-        "clean-v0",
-        "cook",
-        "debloat",
-        "demock",
-        "devkit",
-        "evalcheck",
-        "interrogate",
-        "readback",
-        "redteam",
-        "teach",
-        "trim",
-        "verdict",
-        "why",
-    ];
-    for name in Door::ALL.map(Door::name).into_iter().chain(harness) {
-        assert!(offered.iter().any(|n| n == name), "{name}");
-        assert!(library.select("conversation", name).is_err(), "{name}");
-        let pin = library.on_request("conversation", name).unwrap();
-        assert_eq!(pin.layer(), Layer::Official);
-        let same = Library::default().on_request("conversation", name).unwrap();
-        assert_eq!(pin.hash(), same.hash());
-    }
-    assert!(library.on_request(" ", "dw").is_err());
-    let catalog: Vec<_> = library.catalog("conversation");
-    assert_eq!(
-        catalog.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
-        ["aim", "tdd"]
-    );
-}
-
-#[test]
-fn every_playbook_the_index_names_opens_on_request() {
-    let devkit = Library::default().on_request("code", "devkit").unwrap();
-    let rows = devkit.body().lines().filter_map(|line| {
-        let mut cells = line.strip_prefix("| ")?.split(" | ");
-        cells.nth(1)?.strip_prefix('`')?.strip_suffix('`')
-    });
-    let names: Vec<_> = rows.collect();
-    assert_eq!(names.len(), 19);
-    for name in names {
-        let text = devkit.resource(&format!("playbooks/{name}.md")).unwrap();
-        assert!(text.starts_with(b"### "), "{name}");
-    }
-    assert!(devkit.resource("playbooks/none.md").is_err());
-}
-
-#[test]
-fn a_layer_above_the_release_replaces_a_requested_skill_and_one_below_does_not() {
-    use Layer::{Official, Team, User};
-    let mut library = Library::default();
-    library
-        .install(Publisher::Team, package("dg", "team"))
-        .unwrap();
-    let pin = library.on_request("desk", "dg").unwrap();
-    assert_eq!((pin.layer(), pin.body()), (Team, "team"));
-    assert_eq!(pin.shadowed(), &[Official]);
-    library
-        .install(Publisher::User, package("dg", "user"))
-        .unwrap();
-    let pin = library.on_request("desk", "dg").unwrap();
-    assert_eq!((pin.layer(), pin.body()), (User, "user"));
-    assert_eq!(pin.shadowed(), &[Team, Official]);
-}
-
-#[test]
-fn a_door_opens_by_both_names_whichever_one_a_replacement_carries() {
-    use Layer::{Official, Team, User};
-    let mut library = Library::default();
-    for door in Door::ALL {
-        let open = |name| library.on_request("desk", name).unwrap();
-        let (now, old) = (open(door.name()), open(door.old_name()));
-        assert_eq!(now.summary().name, door.name());
-        assert_eq!((now.hash(), old.layer()), (old.hash(), Official));
-    }
-    let mut add = |publisher, name, text| {
-        library.install(publisher, package(name, text)).unwrap();
-        let open = |name| {
-            let pin = library.on_request("desk", name).unwrap();
-            (pin.layer(), pin.body().to_owned())
-        };
-        assert_eq!(open("dg"), open("fg"));
-        let offered = library.offered("desk");
-        let names = offered.iter().map(|pin| pin.summary().name.as_str());
-        assert_eq!(names.filter(|n| ["dg", "fg"].contains(n)).count(), 1);
-        open("dg")
-    };
-    assert_eq!(add(Publisher::Team, "fg", "old"), (Team, "old".into()));
-    assert_eq!(add(Publisher::Team, "dg", "new"), (Team, "new".into()));
-    // The layer decides before the name does.
-    assert_eq!(add(Publisher::User, "fg", "mine"), (User, "mine".into()));
 }

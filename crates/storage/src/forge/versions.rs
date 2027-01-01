@@ -4,11 +4,17 @@
 use super::{
     Forge, ForgeError,
     area::{Area, Kind, tip},
+    ask::Service,
     git, invalid,
 };
 use serde::Serialize;
-use std::path::Path;
-use tokio_postgres::{Client, Row, Transaction};
+use std::{
+    future::{Future, poll_fn},
+    path::Path,
+    pin::pin,
+    task::{Poll, ready},
+};
+use tokio_postgres::{AsyncMessage, Client, NoTls, Row, Transaction};
 
 type Result<T> = std::result::Result<T, ForgeError>;
 
@@ -27,14 +33,20 @@ pub struct Version {
     pub commit: String,
     /// The text, or `None` when this commit deleted the document.
     pub blob: Option<String>,
+    /// When it arrived, in milliseconds since 1970.
+    pub made: i64,
 }
 
 impl Version {
-    /// How a memory names what it was made from: an ID that every version of the
-    /// document shares, and a revision that is this one.
-    pub fn source(&self) -> (String, u64) {
-        let id = format!("git:{}/{}", self.repository, self.path);
-        (id, self.number.unsigned_abs())
+    /// The document whatever its version.
+    pub fn document(&self) -> String {
+        format!("git:{}/{}", self.repository, self.path)
+    }
+
+    /// How a memory names what it was made from. Each version is a source of its
+    /// own, so that what was learned from an older one still stands beside it.
+    pub fn source(&self) -> String {
+        format!("{}/{}@{}", self.document(), self.number, self.commit)
     }
 }
 
@@ -45,10 +57,12 @@ fn version(row: &Row) -> Result<Version> {
         path: row.try_get(2)?,
         commit: row.try_get(3)?,
         blob: row.try_get(4)?,
+        made: row.try_get(5)?,
     })
 }
 
-const COLUMNS: &str = "number,repository,path,commit,blob";
+const COLUMNS: &str = "number,repository,path,commit,blob,
+    (extract(epoch FROM made)*1000)::bigint";
 
 impl Forge {
     /// The versions after the last one that was read, oldest first. Listen on
@@ -78,14 +92,46 @@ impl Forge {
         rows.iter().map(version).collect()
     }
 
-    /// The version that a memory was made from.
-    pub async fn version_of(&self, db: &Client, source: &str, revision: u64) -> Result<Version> {
-        let number = i64::try_from(revision).unwrap_or(0);
+    /// The version that a memory was made from, by its [`Version::source`]. After
+    /// a withdrawal rewrote the history, this is the commit that took its place.
+    pub async fn version_of(&self, db: &Client, source: &str) -> Result<Version> {
+        let parts = source.rsplit_once('/').and_then(|(document, version)| {
+            let (number, _) = version.split_once('@')?;
+            Some((document, number.parse::<i64>().ok()?))
+        });
+        let missing = || ForgeError::Missing(format!("version {source}"));
+        let (document, number) = parts.ok_or_else(missing)?;
         let sql = format!("SELECT {COLUMNS} FROM psyche_forge.versions WHERE number=$1");
         let row = db.query_opt(&sql, &[&number]).await?;
         let found = row.as_ref().map(version).transpose()?;
-        let found = found.filter(|found| found.source().0 == source);
-        found.ok_or_else(|| ForgeError::Missing(format!("version {revision} of {source}")))
+        let found = found.filter(|found| found.document() == document);
+        found.ok_or_else(missing)
+    }
+}
+
+impl Service {
+    /// Calls `ring` when documents got new versions, and once at the start, as some
+    /// may have come before. Goes on until the connection ends.
+    pub async fn hear(&self, ring: impl Fn()) -> Result<()> {
+        let (client, mut driver) = self.database.connect(NoTls).await?;
+        let listen = format!("LISTEN {NEWS}");
+        let mut listen = pin!(client.batch_execute(&listen));
+        let mut heard = false;
+        poll_fn(|cx| {
+            if !heard && let Poll::Ready(done) = listen.as_mut().poll(cx) {
+                done?;
+                heard = true;
+                ring();
+            }
+            loop {
+                match ready!(driver.poll_message(cx)).transpose()? {
+                    Some(AsyncMessage::Notification(_)) => ring(),
+                    Some(_) => {}
+                    None => return Poll::Ready(Ok(())),
+                }
+            }
+        })
+        .await
     }
 }
 

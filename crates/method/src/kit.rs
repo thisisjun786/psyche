@@ -137,6 +137,19 @@ mod tests {
     const OUTPUT: Check<'_> = NonEmptyArtifact("result.txt");
     const SOURCES: Check<'_> = KitJudgment("sources support claims");
 
+    fn method() -> Pinned {
+        let page = b"---\nname: aim\ndescription: Find the goal\n---\nAsk.";
+        let files = [("SKILL.md".into(), crate::Asset::from(page.to_vec()))].into();
+        let mut library = crate::Library::default();
+        library
+            .install(
+                crate::Publisher::Team,
+                crate::Package::index("aim", files).unwrap(),
+            )
+            .unwrap();
+        library.select("desk", "aim").unwrap()
+    }
+
     fn report() -> Assembly<'static> {
         Assembly::new(
             REPORT,
@@ -148,7 +161,7 @@ mod tests {
                 tools: &["search", "read"],
                 required: &[OUTPUT, SOURCES],
             },
-            crate::Library::default().select("desk", "aim").unwrap(),
+            method(),
         )
         .unwrap()
     }
@@ -184,7 +197,7 @@ mod tests {
                 tools: &["listen"],
                 required: &[OUTPUT],
             },
-            crate::Library::default().select("desk", "aim").unwrap(),
+            method(),
         )
         .unwrap();
         let mut evidence = Evidence {

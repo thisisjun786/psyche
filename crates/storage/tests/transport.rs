@@ -196,7 +196,10 @@ async fn damaged_or_missing_content_restores_nothing() {
             let carried = carry(&parcel, &store, &other, &LIMITS).await;
             assert!(matches!(carried, Err(TransportError::Damaged(_))));
             assert!(!desk.at("other/files").join(&blob.sha256).exists());
-            fs::remove_dir_all(desk.at("other")).unwrap();
+            // A wrong length is refused before the other store is even made.
+            if desk.at("other").exists() {
+                fs::remove_dir_all(desk.at("other")).unwrap();
+            }
         }
         fs::remove_file(&object).unwrap();
         let result = unpack(&store, &parcel, &desk.at("job"), &LIMITS).await;

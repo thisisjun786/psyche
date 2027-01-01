@@ -36,6 +36,7 @@ use std::collections::{HashMap, HashSet};
 #[derive(Debug)]
 pub struct Begun {
     allowed: Allowed,
+    outlined: bool,
 }
 
 impl Begun {
@@ -47,6 +48,16 @@ impl Begun {
     }
     pub fn run(&self) -> RunId {
         self.allowed.run()
+    }
+    /// Say that an outline will look at the result before the model does.
+    #[must_use]
+    pub fn for_outline(mut self, outlined: bool) -> Self {
+        self.outlined = outlined;
+        self
+    }
+    /// Whether a tool may return more than usual for the outline to shorten.
+    pub fn outlined(&self) -> bool {
+        self.outlined
     }
 }
 
@@ -491,6 +502,12 @@ impl<S: Store> Session<S> {
         });
         self.append(entry).await.map_err(Refused::Store)?;
         self.begun.extend(batch.into_iter().map(|key| (key, None)));
-        Ok(all.into_iter().map(|allowed| Begun { allowed }).collect())
+        Ok(all
+            .into_iter()
+            .map(|allowed| Begun {
+                allowed,
+                outlined: false,
+            })
+            .collect())
     }
 }

@@ -97,7 +97,8 @@ async fn folded(
     call: (&str, &str),
     text: &str,
 ) -> Vec<Range<usize>> {
-    fold(scorer, call, text, &focus(), &Cancel::default()).await
+    let gaps = fold(scorer, call, text, &focus(), &Cancel::default()).await;
+    gaps.unwrap_or_default()
 }
 
 fn check(text: &str, gaps: &[Range<usize>], log: bool) {
@@ -274,6 +275,63 @@ async fn only_long_output_that_nobody_needs_exactly_is_scored() {
     let asked = scorer.asked.lock().unwrap();
     assert_eq!(asked[0].focus, focus());
     assert!(asked[2].source.contains("./report"));
+}
+
+#[tokio::test]
+async fn a_file_is_scored_only_for_a_reader_who_said_what_it_is_about() {
+    let args = r#"{"path":"app.log","about":"the port"}"#;
+    let text: String = (0..2500)
+        .map(|n| format!("step {n} copied one asset\n"))
+        .collect();
+    let scorer = Scorer::new(|count| Some((0..count).map(|n| (n == 1500) as u8 as f32).collect()));
+    let call = ("read", args);
+    let gaps = folded(Some(&scorer), call, &text).await;
+    check(&text, &gaps, false);
+    let short = output::without(&text, &gaps, |_| "…".into());
+    assert!(short.contains("step 1500 ") && short.len() < 2 * ROOM);
+    {
+        let asked = scorer.asked.lock().unwrap();
+        assert_eq!(asked[0].focus.intent, "the port");
+        assert_eq!(asked[0].focus.task, focus().task);
+        assert!(asked[0].probe.contains("the port") && asked[0].source.contains("app.log"));
+    }
+
+    // A short file stays whole, and so does one that nobody asked about.
+    assert!(
+        folded(Some(&scorer), call, &text[..SHORT - 1])
+            .await
+            .is_empty()
+    );
+    assert_eq!(ordinary(args, &text[..SHORT - 1]), None);
+    for args in [r#"{"path":"app.log"}"#, r#"{"path":"app.log","about":" "}"#] {
+        assert!(
+            folded(Some(&scorer), ("read", args), &text)
+                .await
+                .is_empty()
+        );
+        assert_eq!(ordinary(args, &text), None);
+    }
+    assert_eq!(scorer.count(), 1);
+
+    // Without scores nothing is hidden, not even where other output shows its ends.
+    let long = text.repeat(3);
+    assert!(long.len() > psys_types::output::VIEW && long.len() < MOST);
+    for scorer in [None, Some(&Scorer::new(|_| None) as &dyn Relevance)] {
+        let gaps = fold(scorer, call, &long, &focus(), &Cancel::default()).await;
+        assert_eq!(gaps, None);
+    }
+    let page = ordinary(args, &long).unwrap();
+    let (kept, next) = page.split_at(page.rfind('\n').unwrap() + 1);
+    assert!(long.starts_with(kept) && kept.lines().count() == 2000);
+    assert_eq!(next, "[next offset: 2001]");
+    // That page is what a worker without a scorer sends, so it stays.
+    assert_eq!(ordinary(args, &page), None);
+    let limited = r#"{"path":"app.log","about":"the port","offset":9,"limit":1000}"#;
+    assert!(
+        ordinary(limited, &long)
+            .unwrap()
+            .ends_with("[next offset: 1009]")
+    );
 }
 
 #[tokio::test]

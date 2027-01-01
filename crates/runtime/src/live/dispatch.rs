@@ -409,6 +409,7 @@ impl Driver {
                 }
                 let preview = self.preview(a)?;
                 let question = self.question(a)?;
+                let begun = begun.for_outline(question.is_some());
                 let w = self
                     .workers
                     .as_mut()

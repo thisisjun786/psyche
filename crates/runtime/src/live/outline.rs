@@ -29,7 +29,8 @@ pub enum Shown {
     Whole,
     /// Leave these byte ranges out of the model's view.
     Without(Vec<Range<usize>>),
-    /// The same content in another order. This is what the journal keeps.
+    /// The same content in another order, or the page that an ordinary read has
+    /// of it. This is what the journal keeps.
     Instead(String),
 }
 

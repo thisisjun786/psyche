@@ -6,6 +6,7 @@
 mod rpc;
 mod support;
 
+use psys_mock_gateway::{MockGateway, Request, lanes};
 use psys_types::Format;
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
@@ -90,6 +91,33 @@ fn a_program_reads_many_files_and_changes_one() {
     assert!(!requests[1].to_string().contains("low tide"));
     let report = fs::read_to_string(root.path().join("work/report"));
     assert_eq!(report.unwrap(), "log4");
+}
+
+#[test]
+fn a_program_gets_the_ordinary_page_even_if_it_says_what_a_read_is_about() {
+    let root = scene();
+    let log: String = (1..=4000).map(|n| format!("step {n} went on\n")).collect();
+    fs::write(root.path().join("work/long"), log).unwrap();
+    let pass =
+        MockGateway::answering(|request: &Request| lanes::stencil(request, |_, _| None, |_| 1.0));
+    let code = r#"
+        const plain = tools.call("read", {path: "long"}).text;
+        const about = tools.call("read", {path: "long", about: "step 3000"}).text;
+        return {same: plain === about, next: about.endsWith("[next offset: 2001]")};
+    "#;
+    let requests = turn(root.path(), code, |command| {
+        on(command);
+        command
+            .env("STENCIL_API_KEY", "stencil-pass-0001")
+            .env("STENCIL_CLOUD_URL", pass.base_url());
+    });
+    let text = result(&requests);
+    assert!(
+        !text.contains("false") && text.matches("true").count() == 2,
+        "{text}"
+    );
+    let asked = pass.requests();
+    assert!(asked.iter().all(|request| request.path != "/v1/spotlight"));
 }
 
 #[test]

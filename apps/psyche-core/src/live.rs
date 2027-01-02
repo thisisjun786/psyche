@@ -432,6 +432,12 @@ fn recorded_addition_bytes(lines: &[Json]) -> Result<Option<usize>, Failure> {
 #[cfg(test)]
 pub(crate) mod talks;
 
+/// A journal as every conversation of this product writes it.
+#[cfg(test)]
+pub(crate) fn locked(file: SessionStore) -> impl Store {
+    Locked::new(file, Default::default())
+}
+
 pub mod advise;
 pub mod space;
 mod steps;
@@ -601,7 +607,16 @@ impl Store for Locked {
                     serde_json::from_str(&raw.0).map_err(|_| StoreError::Damaged { seq })?;
                 match envelope["item"]["kind"].as_str() {
                     Some("words") => self.files.attach(seq, &mut envelope),
-                    Some("opened" | "model_changed") => self.via.attach(&mut envelope),
+                    Some("opened") => {
+                        self.via.attach(&mut envelope);
+                        // The folder can be a worktree that is removed later.
+                        let folder = envelope["item"]["data"]["grant"]["folder"].as_str();
+                        let folder = folder.filter(|folder| !folder.trim().is_empty());
+                        if let Some(id) = folder.and_then(psys_kit::project::of_repository) {
+                            envelope["project"] = id.into();
+                        }
+                    }
+                    Some("model_changed") => self.via.attach(&mut envelope),
                     _ => continue,
                 }
                 tagged.get_or_insert_with(|| lines.to_vec())[i] = Json(envelope.to_string());

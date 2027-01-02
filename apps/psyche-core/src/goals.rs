@@ -12,10 +12,12 @@ use psys_harness::{
     Outcome, Page, Plan, Proof, Reports, Route, State, Step, Verdict, Why,
 };
 use psys_outlets::commit::{Claimed, Commit, Committed, Proposal, Step as Seat, StepKey};
-use psys_runtime::{MAX_CHILD_NAME, WorkerSpec};
+use psys_runtime::{
+    MAX_CHILD_NAME, TASK_OUTPUT, TASK_STOP, WorkerSpec, task_end, task_noted, task_started,
+};
 use psys_types::{At, Block, Door, Entry, How, Item, Json, Owner, SessionKey};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -121,6 +123,8 @@ fn meant(name: &str) -> (Option<&str>, &str) {
 struct Run {
     at: At,
     shown: Option<(bool, String)>,
+    /// What the model calls it while it goes on in the background.
+    task: Option<String>,
 }
 
 /// The newest run of exactly this command in the part of a journal from `since`
@@ -130,8 +134,24 @@ fn newest(items: &[Item], command: &str, since: At, until: Option<At>) -> Option
         let args = serde_json::from_str::<serde_json::Value>(args).unwrap_or_default();
         args["command"].as_str().map(str::trim) == Some(command)
     };
-    let mut calls = BTreeSet::new();
-    let mut found = None;
+    let (mut calls, mut looks) = (BTreeMap::new(), BTreeMap::new());
+    let mut found: Option<Run> = None;
+    // The call of a command in the background only started it.
+    let ended = |run: &mut Option<Run>, at: At, (id, how): (&str, How)| {
+        let Some(run) = run.as_mut().filter(|run| run.task.as_deref() == Some(id)) else {
+            return;
+        };
+        let shown = match how {
+            How::Done => Some(true),
+            How::Failed => Some(false),
+            How::Cut | How::Unknown | How::Blocked => None,
+        };
+        *run = Run {
+            at,
+            shown: shown.map(|passed| (passed, id.to_owned())),
+            task: None,
+        };
+    };
     let within = |item: &&Item| item.at >= since && until.is_none_or(|until| item.at < until);
     for item in items.iter().filter(within) {
         match &item.event {
@@ -141,14 +161,39 @@ fn newest(items: &[Item], command: &str, since: At, until: Option<At>) -> Option
                         continue;
                     };
                     // A provider may use the ID of an earlier call again.
+                    calls.remove(id);
+                    looks.remove(id);
                     if tool == "shell" && runs(&args.0) {
-                        calls.insert(id);
-                    } else {
-                        calls.remove(id);
+                        calls.insert(id, &args.0);
+                    } else if tool == TASK_OUTPUT || tool == TASK_STOP {
+                        // About one command only the first line is no output of it.
+                        let args = serde_json::from_str::<serde_json::Value>(&args.0);
+                        let one = args.is_ok_and(|args| args["id"].is_string());
+                        looks.insert(id, if one { 1 } else { usize::MAX });
                     }
                 }
             }
-            Entry::ToolResult { id, how, .. } if calls.remove(id) => {
+            Entry::ToolResult { id, text, .. } if looks.contains_key(id) => {
+                let lines = looks.remove(id).unwrap_or_default();
+                for end in text.lines().take(lines).filter_map(task_end) {
+                    ended(&mut found, item.at, end);
+                }
+            }
+            Entry::Note(name, note) => {
+                if let Some(end) = task_noted(name, &note.text) {
+                    ended(&mut found, item.at, end);
+                }
+            }
+            Entry::ToolResult { id, how, text, .. } if calls.contains_key(id) => {
+                let args = calls.remove(id).map_or("", String::as_str);
+                if let Some(task) = task_started(args, text).filter(|_| *how == How::Done) {
+                    found = Some(Run {
+                        at: item.at,
+                        shown: None,
+                        task: Some(task.into()),
+                    });
+                    continue;
+                }
                 let shown = match how {
                     How::Done => Some((true, id.clone())),
                     How::Failed => Some((false, id.clone())),
@@ -156,7 +201,11 @@ fn newest(items: &[Item], command: &str, since: At, until: Option<At>) -> Option
                     How::Cut | How::Unknown => None,
                     How::Blocked => continue,
                 };
-                found = Some(Run { at: item.at, shown });
+                found = Some(Run {
+                    at: item.at,
+                    shown,
+                    task: None,
+                });
             }
             _ => {}
         }
@@ -291,9 +340,9 @@ impl Goals {
         if open.is_empty() {
             return GONE.into();
         }
-        let map = desk.map().ok().flatten();
+        let map = desk.map();
         let boards = open.iter();
-        let boards = boards.map(|(name, ledger)| board(name, ledger, map.as_ref()));
+        let boards = boards.map(|(name, ledger)| board(name, ledger, &map));
         format!(
             "Goals of several steps are open in this project. Only the person starts a step, \
              records its evidence or closes a goal, with `/goal`.\n\n{}",
@@ -396,7 +445,7 @@ impl Goals {
             }
             GoalAction::Accept { goal } => {
                 desk.accept(&goal).await?;
-                self.read(desk).await?;
+                self.over(desk, &goal).await;
                 let text = format!("Goal {goal} is accepted and closed.");
                 let rest = self.told(desk);
                 let note = format!("The person accepted the goal {goal}. It is closed.\n\n{rest}");
@@ -404,7 +453,7 @@ impl Goals {
             }
             GoalAction::Close { goal, reason } => {
                 let missing = desk.give_up(&goal, reason.as_deref()).await?;
-                self.read(desk).await?;
+                self.over(desk, &goal).await;
                 let text = format!("Goal {goal} is closed. {missing}");
                 let rest = self.told(desk);
                 let note = format!(
@@ -413,9 +462,16 @@ impl Goals {
                 return Ok((text, Some(note)));
             }
         };
-        let (open, _) = self.read(desk).await?;
-        let ledger = open.get(&name).ok_or("The goal is no longer open.")?;
-        let mut text = board(&name, ledger.ledger(), desk.map()?.as_ref());
+        // The change is saved by now, so nothing below may answer that it failed.
+        let mut text = match self.read(desk).await {
+            Ok((open, _)) => match open.get(&name) {
+                Some(book) => board(&name, book.ledger(), &desk.map()),
+                None => format!("This was saved. Goal {name} is no longer open.\n"),
+            },
+            Err(cause) => {
+                format!("This was saved, but the state of {name} cannot be shown now. {cause}\n")
+            }
+        };
         if let Some(line) = suggestion {
             let _ = writeln!(text, "{line}");
         }
@@ -429,13 +485,20 @@ impl Goals {
         Ok((text, Some(note)))
     }
 
+    /// The goal is closed for good, also if the others cannot be read now.
+    async fn over(&self, desk: &Desk, name: &str) {
+        if self.read(desk).await.is_err() {
+            self.cached().remove(name);
+        }
+    }
+
     async fn status(&self, desk: &Desk) -> Result<String, String> {
         let (open, done) = self.read(desk).await?;
-        let map = desk.map()?;
+        let map = desk.map();
         let mut text = match open.is_empty() {
             true => format!("No goal is open in this project. {HELP}\n"),
             false => (open.iter())
-                .map(|(name, book)| board(name, book.ledger(), map.as_ref()))
+                .map(|(name, book)| board(name, book.ledger(), &map))
                 .collect::<Vec<_>>()
                 .join("\n"),
         };
@@ -818,6 +881,19 @@ impl Desk {
                 last = Some((run, by));
             }
         }
+        if let Some((
+            Run {
+                task: Some(task), ..
+            },
+            by,
+        )) = &last
+        {
+            return Err(format!(
+                "`{command}` went on in the background as {task}{by}, and nothing recorded yet \
+                 shows how it ended. Nothing was recorded. Once it has ended, ask the agent to \
+                 look at it with `{TASK_OUTPUT}`, then repeat the command."
+            ));
+        }
         let shown = last.and_then(|(run, by)| run.shown.map(|(passed, id)| (passed, id, by)));
         let (passed, id, by) = shown.ok_or_else(|| {
             let copied = match copied {
@@ -1064,20 +1140,29 @@ fn waits(name: &str, ledger: &Ledger) -> String {
     )
 }
 
-/// The state of a goal. What state a card is in comes from the map alone.
-fn board(name: &str, ledger: &Ledger, map: Option<&DesignMap>) -> String {
+/// The state of a goal. What state a card is in comes from the map alone. A map
+/// that cannot be read hides only that.
+fn board(name: &str, ledger: &Ledger, map: &Result<Option<DesignMap>, String>) -> String {
     let mut text = format!("Goal {name}: {}\n", ledger.plan().envelope.goal);
-    let state = |id: &str| -> Option<Status> { Some(map?.item(id).ok()?.status) };
+    let found = map.as_ref().ok().and_then(Option::as_ref);
+    let state = |id: &str| -> Option<Status> { Some(found?.item(id).ok()?.status) };
+    let absent = match map {
+        Ok(_) => "not on the map now",
+        Err(_) => "of unknown state on the map",
+    };
     for (at, (card, state)) in ledger.board(state).iter().enumerate() {
         if at == 0 {
+            if let Err(cause) = map {
+                let _ = writeln!(text, "{cause}");
+            }
             text.push_str("Cards:\n");
         }
         let proved = card.lines.iter().filter(|(_, proved)| *proved).count();
-        let state = state.map_or("not on the map now", Status::word);
-        let state = state.replace('_', " ");
+        let state = state.map(|state| format!("{} on the map", state.word().replace('_', " ")));
+        let state = state.as_deref().unwrap_or(absent);
         let _ = writeln!(
             text,
-            "- {}: {state} on the map, {proved} of {} lines proved",
+            "- {}: {state}, {proved} of {} lines proved",
             card.id,
             card.lines.len()
         );

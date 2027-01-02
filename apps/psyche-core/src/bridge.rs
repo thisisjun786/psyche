@@ -410,6 +410,7 @@ impl Projection {
                 lines,
                 quiet,
             },
+            EventKind::TaskStarted { id } => Event::TaskStarted { task: id },
             EventKind::TaskEnded { id, how } => Event::TaskEnded {
                 task: id,
                 outcome: how,

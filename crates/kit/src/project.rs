@@ -18,6 +18,14 @@ pub fn id(folder: &str) -> String {
         .into()
 }
 
+/// The same name, but only for a folder in a repository. Record it where the
+/// folder can be a worktree that is removed later, since nothing tells then. A
+/// folder without one may still become a repository.
+#[must_use]
+pub fn of_repository(folder: &str) -> Option<String> {
+    repository(&real(Path::new(folder))).map(|_| id(folder))
+}
+
 /// The top of the checkout that holds this folder, or the folder itself. Each
 /// worktree has its own.
 #[must_use]
@@ -97,6 +105,9 @@ mod tests {
         assert_eq!(name("main"), name("main/src"));
         assert_eq!(name("main"), name("side"));
         assert_ne!(name("main"), name("other"));
+        let shared = |folder: &str| of_repository(&text(folder));
+        assert_eq!(shared("side"), Some(name("main")));
+        assert_eq!(shared("other"), None);
         for (folder, of) in [("main/src", "main"), ("side", "side"), ("other", "other")] {
             assert_eq!(top(&at(folder)), at(of));
         }

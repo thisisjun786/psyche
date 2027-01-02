@@ -16,6 +16,7 @@ pub(super) struct Opening {
     pub behavior: Behavior,
     pub tools: Tools,
     pub world: World,
+    pub later: Option<crate::clotho::later::Later>,
     pub base: Base,
 }
 
@@ -49,6 +50,7 @@ pub(super) fn start(
     let Opening {
         mut base,
         mut world,
+        later,
         tools,
         mut behavior,
         memory,
@@ -170,7 +172,7 @@ pub(super) fn start(
         let behaving = workers::start(
             ask,
             &mut base,
-            world,
+            (world, later),
             behavior,
             &memory,
             goals,

@@ -424,8 +424,9 @@ fn foreign(message: &api::Message) -> Option<(String, Option<i64>)> {
         .filter(|(_, id)| id.is_none() || *id != own)
 }
 
-/// Who wrote this, unless the chat has only one person. Where a single account
-/// may use the bot it is the owner's. Among several nobody here can tell.
+/// Who wrote this. Where a single account may use the bot it is the owner's, and
+/// a private chat needs no name. Among several nobody here can tell, so each one
+/// is named everywhere and nobody's words pass for the owner's.
 /// A forwarded message belongs to whoever wrote it first, in every chat.
 fn speaker(message: &api::Message, allowed: &BTreeSet<i64>) -> Option<Speaker> {
     if let Some((name, id)) = foreign(message) {
@@ -439,7 +440,7 @@ fn speaker(message: &api::Message, allowed: &BTreeSet<i64>) -> Option<Speaker> {
             owner: false,
         });
     }
-    if message.chat.kind == "private" {
+    if message.chat.kind == "private" && allowed.len() == 1 {
         return None;
     }
     let from = message.from.as_ref()?;
@@ -718,6 +719,36 @@ mod tests {
             assert_eq!((command, speaker), (route::Command::Stop, None));
             let (_, speaker) = heard(topic.clone(), in_topic(extra));
             assert!(speaker.is_some_and(|by| by.owner && by.name == "Jo"));
+        }
+    }
+
+    #[test]
+    fn a_private_chat_names_its_person_once_several_may_use_the_bot() {
+        let me = User {
+            first_name: String::new(),
+            last_name: String::new(),
+            id: 9,
+            username: "plum_bot".into(),
+        };
+        let heard = |id: i64, allowed: &[i64], file: bool| {
+            let mut message = json!({"chat": {"id": id, "type": "private"},
+                "from": {"id": id, "first_name": "Ann"}, "text": "I like pears."});
+            if file {
+                message["document"] = json!({"file_id": "a", "file_unique_id": "b"});
+            }
+            let update = serde_json::from_value(json!({"message": message})).unwrap();
+            match admit(update, &allowed.iter().copied().collect(), &me) {
+                Some((_, Inbound::Text(_, by))) if !file => by,
+                Some((_, Inbound::File(sent))) if file => sent.speaker,
+                _ => panic!("not admitted"),
+            }
+        };
+        for file in [false, true] {
+            assert_eq!(heard(5, &[5], file), None);
+            for id in [5, 7] {
+                let by = psys_types::Speaker::from(heard(id, &[5, 7], file).unwrap());
+                assert_eq!((by.label(), by.owner), (format!("Ann ({id})"), false));
+            }
         }
     }
 

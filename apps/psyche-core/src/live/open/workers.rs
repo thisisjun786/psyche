@@ -2,6 +2,7 @@
 //! What the engines do beside the conversation.
 use super::{clotho::World, lachesis::Behavior, memory::Memory, storage::Storage, *};
 use crate::{
+    clotho::later::Later,
     corpus::{Streams, stream},
     declared::standing::Gate,
     pieria::persona::Behaving,
@@ -29,7 +30,7 @@ fn beside<F: Future<Output = ()> + Send + 'static>(
 pub(super) fn start(
     ask: Ask,
     base: &mut Base,
-    world: World,
+    (world, later): (World, Option<Later>),
     behavior: &mut Behavior,
     memory: &Memory,
     goals: &Arc<crate::goals::Goals>,
@@ -84,7 +85,8 @@ pub(super) fn start(
         attached.map_err(|_| Failure::new(Exit::Session, Module::CRADLE.cause()))?;
     }
     let told = Arc::new(Notify::new());
-    let rooms = spaces(ask, base, behavior, memory, attached, &told, background)?;
+    let attached = (attached, later);
+    let rooms = spaces(ask, base, behavior, memory, attached, &told, background);
     if let (Some(notices), Some(own)) = (behavior.news.clone(), &behaving) {
         let desk = crate::pieria::notices::Desk {
             notices,
@@ -185,26 +187,32 @@ fn remember(ask: Ask, base: &Base, memory: &Memory, background: &mut Background)
     }
 }
 
+/// Who takes the longer questions of the spaces that watch real work.
+///
+/// # Errors
+/// Names a setting for them that cannot work.
+pub(super) fn later(base: &Base, world: &World) -> Result<Option<Later>, Failure> {
+    if world.attached.watching.is_empty() {
+        return Ok(None);
+    }
+    let tiers = &base.models.tiers;
+    let owner = base.storage.key.owner.clone();
+    let books = (tiers.meter.clone(), tiers.receipts.clone(), owner);
+    crate::clotho::later::plan(crate::cloud::services(), books, tiers.line.clone())
+}
+
 /// The spaces that watch real work and the rooms on it. Returns the minutes of the rooms.
 fn spaces(
     ask: Ask,
     base: &Base,
     behavior: &Behavior,
     memory: &Memory,
-    attached: crate::declared::spaces::Attached,
+    (attached, later): (crate::declared::spaces::Attached, Option<Later>),
     told: &Arc<Notify>,
     background: &mut Background,
-) -> Result<Vec<(String, Gate, Arc<Minutes>)>, Failure> {
+) -> Vec<(String, Gate, Arc<Minutes>)> {
     let Storage { key, seat, .. } = &base.storage;
-    let (tiers, news) = (&base.models.tiers, &behavior.news);
-    let later = match attached.watching.is_empty() {
-        true => None,
-        false => {
-            let (meter, receipts) = (tiers.meter.clone(), tiers.receipts.clone());
-            let books = (meter, receipts, key.owner.clone());
-            crate::clotho::later::plan(crate::cloud::services(), books, tiers.line.clone())?
-        }
-    };
+    let news = &behavior.news;
     for (space, owner, landed) in attached.watching {
         use psys_world::space::{board::Reader, research::Research};
         let research = later.clone().map(|(provider, plan)| {
@@ -254,7 +262,7 @@ fn spaces(
         };
         beside(ask, background, |wakes, cancel| rounds.run(wakes, cancel));
     }
-    Ok(rooms)
+    rooms
 }
 
 /// Keeps the projections current and what teaches models later.

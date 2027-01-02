@@ -135,6 +135,12 @@ pub enum EventKind {
         /// Whole seconds without output, once that is worth telling.
         quiet: Option<u64>,
     },
+    /// A command went on in the background after its call was answered, without
+    /// `seq`. `TaskEnded` follows with the same `id`.
+    TaskStarted {
+        /// What `task_output` calls it.
+        id: String,
+    },
     /// A command in the background has ended, without `seq`. The model reads it
     /// with its next request.
     TaskEnded {

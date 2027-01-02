@@ -385,6 +385,16 @@ impl Sessions {
             _ => None,
         })
     }
+    /// The project that the host recorded beside the opening, in its own words.
+    /// Like [`folder`](Self::folder), this reads only the first batch.
+    pub fn project(&self, key: &SessionKey) -> Result<Option<String>, StoreError> {
+        let Some(line) = self.journals.first(key)? else {
+            return Ok(None);
+        };
+        let line: serde_json::Value =
+            serde_json::from_str(&line.0).map_err(|_| StoreError::Damaged { seq: 1 })?;
+        Ok(line["project"].as_str().map(str::to_owned))
+    }
     pub fn receipts(&self, key: &SessionKey) -> Result<Vec<Receipt>, StoreError> {
         Ok(self
             .items(key)?

@@ -71,8 +71,10 @@ fn session(run: &str, step: &str, attempt: u32) -> String {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Saved {
     kept: Kept,
-    /// Where its steps work.
+    /// Where the steps of its latest version work.
     folder: PathBuf,
+    /// Where those of the version that is on work.
+    on_folder: Option<PathBuf>,
     /// The last try.
     rehearsal: Option<Rehearsal>,
 }
@@ -243,7 +245,11 @@ impl Scenarios {
         let id = definition.id.clone();
         if self.saved(&id).await.is_ok() {
             self.change(&id, |studio, saved| {
-                saved.folder.clone_from(&self.folder);
+                if saved.folder != self.folder {
+                    saved.folder.clone_from(&self.folder);
+                    // A try somewhere else says nothing about this folder.
+                    saved.rehearsal = None;
+                }
                 studio.revise(definition.clone()).map_err(failed)?;
                 Ok(())
             })
@@ -254,6 +260,7 @@ impl Scenarios {
             let saved = Saved {
                 kept,
                 folder: self.folder.clone(),
+                on_folder: None,
                 rehearsal: None,
             };
             // Someone else may have taken the name in this moment.
@@ -300,14 +307,19 @@ impl Scenarios {
         let (_, saved) = self.saved(id).await?;
         let definition = saved.kept.latest().definition.clone();
         let usable = self.usable(&definition);
-        let turn = |studio: &mut Studio, saved: &Saved| {
+        let turn = |studio: &mut Studio, saved: &mut Saved| {
             let untried = || Refused::Untried(id.into()).to_string();
             let tried = saved.rehearsal.as_ref().ok_or_else(untried)?;
-            studio.activate(id, &usable, tried).map_err(failed)
+            studio.activate(id, &usable, tried).map_err(failed)?;
+            saved.on_folder = Some(saved.folder.clone());
+            Ok(())
         };
         // The clock must know a scenario that runs by itself, and must not wake for one that
         // could not be turned on.
-        turn(&mut Studio::from_iter([saved.kept.clone()]), &saved)?;
+        turn(
+            &mut Studio::from_iter([saved.kept.clone()]),
+            &mut saved.clone(),
+        )?;
         let clock = Clock::new(&self.store);
         let now = Wall.now();
         let next = match &definition.schedule {
@@ -325,7 +337,7 @@ impl Scenarios {
                 None
             }
         };
-        self.change(id, |studio, saved| turn(studio, saved)).await?;
+        self.change(id, turn).await?;
         let waits = self.waits(&definition, id).await?;
         Ok(
             json!({"on":id,"version":saved.kept.latest().number,"next":next.map(time),
@@ -410,7 +422,8 @@ impl Scenarios {
             _ => self.available.clone(),
         };
         let pinned = studio.begin(id, &usable).map_err(failed)?;
-        let mut progress = Progress::new(run, pinned, saved.folder, &usable)?;
+        let folder = saved.on_folder.unwrap_or(saved.folder);
+        let mut progress = Progress::new(run, pinned, folder, &usable)?;
         self.walk(&mut progress).await?;
         Ok(progress)
     }

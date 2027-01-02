@@ -187,6 +187,7 @@ fn repeated_partial_arguments_then_server_error_survive_as_one_retry() {
         delivery: Delivery::Boundary,
         text: "Review the file.".into(),
         files: vec![],
+        speaker: None,
     };
     let said = Event::Said {
         id: message.id,

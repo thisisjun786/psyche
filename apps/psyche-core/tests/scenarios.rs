@@ -167,12 +167,16 @@ impl Here {
         command
     }
 
-    fn talk(&self, gateway: &Gateway) -> Rpc {
+    fn conversation(&self, gateway: &Gateway) -> Command {
         let mut command = self.command(gateway);
         command
             .env("PSYCHE_ENGINES", "none")
             .args(["rpc", "--model", "fixture"]);
-        let rpc = Rpc::spawn(&mut command);
+        command
+    }
+
+    fn talk(&self, gateway: &Gateway) -> Rpc {
+        let rpc = Rpc::spawn(&mut self.conversation(gateway));
         rpc.until("ready");
         rpc
     }
@@ -761,4 +765,29 @@ fn a_relative_folder_for_sessions_is_the_one_of_the_caller() {
     let run: Value = serde_json::from_slice(&ran.stdout).unwrap();
     assert_eq!(run["standing"], "finished", "{run}");
     assert!(!here.root().join("work/sessions").exists());
+}
+
+#[test]
+fn a_new_version_from_another_folder_does_not_move_the_one_that_is_on() {
+    let here = Here::new(true);
+    here.count();
+    fs::create_dir(here.root().join("other")).unwrap();
+    let revision = json!({"id":"weekly","name":"Count","tools":["shell"],
+        "steps":[{"id":"count","task":"Count them all.","uses":"shell","gives":["count"]}],
+        "until":[{"artifact":"count"}]});
+    let save = gateway(vec![json!({"do":"save","scenario":revision})], 2);
+    let mut command = here.conversation(&save);
+    let mut rpc = Rpc::spawn(command.current_dir(here.root().join("other")));
+    rpc.until("ready");
+    rpc.prompt("Count them all.");
+    rpc.until("done");
+    rpc.finish(0);
+    assert_eq!(told(&save)[0]["version"], 2);
+
+    let first = gateway(vec![], 4);
+    let ran = here.scenario(&first, &["start", "weekly"]).output();
+    let run: Value = serde_json::from_slice(&ran.unwrap().stdout).unwrap();
+    assert_eq!(run["standing"], "finished", "{run}");
+    assert!(here.root().join("work/count").exists());
+    assert!(!here.root().join("other/count").exists());
 }

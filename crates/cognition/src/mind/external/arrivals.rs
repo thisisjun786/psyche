@@ -92,6 +92,7 @@ impl Taken {
 
 /// The input of one request, which is also what its answer is checked against.
 #[derive(Serialize, Deserialize)]
+#[serde(tag = "trust", rename = "untrusted")]
 struct Shown {
     shelf: String,
     #[serde(with = "time")]

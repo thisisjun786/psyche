@@ -1090,7 +1090,7 @@ impl Backend for App {
             corpus,
             db,
             place,
-            collection: _,
+            collection: journal_place,
         } = rt
             .block_on(crate::seat::select_for_chat(
                 dir,
@@ -1650,7 +1650,14 @@ impl Backend for App {
         let browser = Arc::new(crate::browsing::Desk::new(
             connected.browser.clone(),
             product.agent.id.clone(),
-            seen.filter(|_| keeps),
+            seen.filter(|_| keeps)
+                .zip(journal_place)
+                .map(|(store, place)| crate::browsing::Capture {
+                    store,
+                    db: db.clone(),
+                    key: key.clone(),
+                    journal: place.seat,
+                }),
         ));
         let hands = psys_kit::browser::wrap(hands, db.clone(), key.clone(), browser.clone());
         // A saved session's programs start in the folder it recorded.

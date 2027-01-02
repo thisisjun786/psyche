@@ -28,6 +28,7 @@ struct Database {
     admin: Client,
     name: String,
     pool: Pool,
+    config: Config,
 }
 
 impl Database {
@@ -45,8 +46,15 @@ impl Database {
         let sql = format!("CREATE DATABASE {name}");
         admin.batch_execute(&sql).await.unwrap();
         config.dbname(&name);
-        let pool = Pool::builder(Manager::new(config, NoTls)).build().unwrap();
-        Self { admin, name, pool }
+        let pool = Pool::builder(Manager::new(config.clone(), NoTls))
+            .build()
+            .unwrap();
+        Self {
+            admin,
+            name,
+            pool,
+            config,
+        }
     }
 
     async fn drop(self) {
@@ -616,5 +624,271 @@ async fn a_recorder_keeps_originals_files_and_cursor_together_or_nothing() {
     assert_eq!(store.put(&slow).await, Err(Error::Moved));
     assert_eq!(store.get("slow").await, Ok(None));
     drop(store);
+    db.drop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn forgetting_a_browser_look_retries_private_files_and_spares_shared_ones() {
+    use psys_storage::large_files::catalog::Catalog;
+    let db = Database::new().await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = db.open("jun", dir.path()).await;
+    let other = db.open("other", dir.path()).await;
+    let mut client = admin(&db.pool).await;
+    let catalog = Catalog::open(
+        db.config.clone(),
+        Arc::new(LargeFiles::built_in(dir.path().into())),
+    )
+    .await
+    .unwrap();
+    let seat: i64 = client
+        .query_one(
+            "INSERT INTO psyche_seat.seats(name) VALUES ('one') RETURNING id",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let shot = |bytes: &'static [u8]| Attachment {
+        name: "page.png".into(),
+        mime: "image/png".into(),
+        bytes: bytes.into(),
+    };
+    let (files, hold) = store
+        .files()
+        .put(vec![shot(b"private"), shot(b"shared"), shot(b"product")])
+        .await
+        .unwrap();
+    let mut look = page("browser-1", 1, "https://example.org", "secret");
+    look.device = "browser".into();
+    look.app = Some("browser".into());
+    look.files = files.clone();
+    let source = psys_types::SourceRef {
+        id: "line/one/1/0".into(),
+        revision: 1,
+    };
+    store
+        .put_browser(look.clone(), "one", std::slice::from_ref(&source))
+        .await
+        .unwrap();
+    let mut independent = look.clone();
+    independent.files.remove(0);
+    independent.files.pop();
+    other.put(&batch(vec![independent.clone()])).await.unwrap();
+    independent.id = "browser-2".into();
+    independent.text = r#"{"source":"capture:browser-1"}"#.into();
+    store.put(&batch(vec![independent.clone()])).await.unwrap();
+    drop(hold);
+    // A backup taken before the withdrawal must apply it before publishing a restore.
+    let plan = Plan::new(&[]).unwrap();
+    let log = Ledger::create(dir.path()).unwrap();
+    log.enroll(&mut client).await.unwrap();
+    plan.check_registration(&mut client).await.unwrap();
+    let set = dir.path().join("set");
+    plan.capture(&mut client, catalog.files(), &set, &log)
+        .await
+        .unwrap();
+    log.withdraw(&log.id().to_string(), "one", &source.id)
+        .unwrap();
+    let target = Database::new().await;
+    let mut fresh = admin(&target.pool).await;
+    let restored = dir.path().join("restored");
+    plan.restore(&mut fresh, &set, &restored, &log)
+        .await
+        .unwrap();
+    let back = target.open("jun", &restored).await;
+    assert!(back.get(&look.id).await.unwrap().is_none());
+    assert!(!restored.join("files").join(&files[0].sha256).exists());
+    assert_eq!(
+        back.get(&independent.id).await.unwrap().as_ref(),
+        Some(&independent)
+    );
+    target.drop().await;
+
+    // A product may keep the same bytes under another source.
+    use psys_storage::recovery::Role;
+    client
+        .batch_execute(
+            "CREATE SCHEMA app;
+        CREATE TABLE app.chat (seat bigint,source text);
+        CREATE TABLE app.permissions ();
+        CREATE TABLE app.work ();
+        CREATE TABLE app.dates ();
+        CREATE TABLE app.files (seat bigint,source text,bucket text,sha256 text,size bigint);",
+        )
+        .await
+        .unwrap();
+    let product = Plan::new(&[
+        ("app.chat", Role::Conversation),
+        ("app.permissions", Role::Permission),
+        ("app.work", Role::Unfinished),
+        ("app.dates", Role::Schedule),
+        ("app.files", Role::Files),
+    ])
+    .unwrap();
+    product.protect_copies(&mut client).await.unwrap();
+    client
+        .execute(
+            "INSERT INTO psyche_seat.sources(seat,id,revision) VALUES($1,'independent',1)",
+            &[&seat],
+        )
+        .await
+        .unwrap();
+    client
+        .execute(
+            "INSERT INTO app.files VALUES($1,'independent','files',$2,7)",
+            &[&seat, &files[2].sha256],
+        )
+        .await
+        .unwrap();
+    let tx = client.transaction().await.unwrap();
+    tx.execute(
+        "INSERT INTO psyche_seat.sources(seat,id,revision) VALUES($1,$2,1)",
+        &[&seat, &source.id],
+    )
+    .await
+    .unwrap();
+    tx.execute(schema::WITHDRAW, &[&seat, &source.id])
+        .await
+        .unwrap();
+    schema::withdraw_browser(&tx, seat, &source.id)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(store.get(&look.id).await.unwrap().is_none());
+    assert!(
+        store
+            .put_browser(look.clone(), "one", &[source])
+            .await
+            .is_err()
+    );
+    assert!(other.get(&look.id).await.unwrap().is_some());
+    assert_eq!(store.get(&independent.id).await.unwrap(), Some(independent));
+    let owner = psys_storage::large_files::name_of(&["harbor", "jun", "mara"]);
+    let other_agent = psys_storage::large_files::name_of(&["harbor", "jun", "other"]);
+    catalog.finish_browser("one", &other_agent).await.unwrap();
+    catalog.finish_browser("two", &owner).await.unwrap();
+    let private = dir.path().join("files").join(&files[0].sha256);
+    let shared = dir.path().join("files").join(&files[1].sha256);
+    std::fs::remove_file(&private).unwrap();
+    std::fs::create_dir(&private).unwrap();
+    assert!(catalog.finish_browser("one", &owner).await.is_err());
+    std::fs::remove_dir(&private).unwrap();
+    std::fs::write(&private, b"private").unwrap();
+    for _ in 0..2 {
+        catalog.finish_browser("one", &owner).await.unwrap();
+        assert!(!private.exists());
+        assert_eq!(std::fs::read(&shared).unwrap(), b"shared");
+        assert_eq!(
+            std::fs::read(dir.path().join("files").join(&files[2].sha256)).unwrap(),
+            b"product"
+        );
+    }
+    db.drop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_new_recorder_entry_after_restore_does_not_inherit_a_deleted_page() {
+    let db = Database::new().await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = db.open("jun", dir.path()).await;
+    let mut client = admin(&db.pool).await;
+    client
+        .execute("INSERT INTO psyche_seat.seats(name) VALUES ('one')", &[])
+        .await
+        .unwrap();
+    let original = page("page", 1, "https://example.org", "first");
+    let source = psys_types::SourceRef {
+        id: "line/one/1/0".into(),
+        revision: 1,
+    };
+    store
+        .put_browser(original, "one", std::slice::from_ref(&source))
+        .await
+        .unwrap();
+    assert_eq!(store.delete(&Delete::Ids(vec!["page".into()])).await, Ok(1));
+    let plan = Plan::new(&[]).unwrap();
+    let log = Ledger::create(dir.path()).unwrap();
+    log.enroll(&mut client).await.unwrap();
+    let set = dir.path().join("set");
+    let files = LargeFiles::built_in(dir.path().to_owned());
+    plan.capture(&mut client, &files, &set, &log).await.unwrap();
+    let target = Database::new().await;
+    let mut fresh = admin(&target.pool).await;
+    let restored = dir.path().join("restored");
+    plan.restore(&mut fresh, &set, &restored, &log)
+        .await
+        .unwrap();
+    let back = target.open("jun", &restored).await;
+    let next = page("page", 2, "https://example.org", "second");
+    back.put(&batch(vec![next.clone()])).await.unwrap();
+    let tx = fresh.transaction().await.unwrap();
+    let seat: i64 = tx
+        .query_one("SELECT id FROM psyche_seat.seats WHERE name='one'", &[])
+        .await
+        .unwrap()
+        .get(0);
+    schema::withdraw_browser(&tx, seat, &source.id)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(back.get("page").await.unwrap(), Some(next));
+    target.drop().await;
+    db.drop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn deleting_browser_originals_releases_only_their_own_picture_holders() {
+    let db = Database::new().await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = db.open("jun", dir.path()).await;
+    let client = admin(&db.pool).await;
+    client
+        .execute("INSERT INTO psyche_seat.seats(name) VALUES ('one')", &[])
+        .await
+        .unwrap();
+    let (files, hold) = store
+        .files()
+        .put(vec![Attachment {
+            name: "page.png".into(),
+            mime: "image/png".into(),
+            bytes: b"same".as_slice().into(),
+        }])
+        .await
+        .unwrap();
+    for (id, hour) in [("first", 1), ("second", 2)] {
+        let mut look = page(id, hour, "https://example.org", "page");
+        look.files = files.clone();
+        let source = psys_types::SourceRef {
+            id: format!("line/one/{hour}/0"),
+            revision: 1,
+        };
+        store.put_browser(look, "one", &[source]).await.unwrap();
+    }
+    drop(hold);
+    let remaining = async || {
+        let row = client
+            .query_one(
+                "SELECT (SELECT count(*) FROM psyche_browser.links),
+            (SELECT count(*) FROM psyche_files.objects WHERE kind='browser' AND released IS NULL)",
+                &[],
+            )
+            .await
+            .unwrap();
+        (row.get::<_, i64>(0), row.get::<_, i64>(1))
+    };
+    assert_eq!(remaining().await, (2, 2));
+    assert_eq!(
+        store.delete(&Delete::Ids(vec!["first".into()])).await,
+        Ok(1)
+    );
+    assert_eq!(remaining().await, (1, 1));
+    assert!(store.files().load(&files[0]).await.unwrap().is_some());
+    assert!(store.get("second").await.unwrap().is_some());
+    assert_eq!(store.delete(&Delete::Span(hours(2, 3))).await, Ok(1));
+    assert_eq!(remaining().await, (0, 0));
     db.drop().await;
 }

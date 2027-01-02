@@ -58,8 +58,8 @@ A restored database must not forget what already went out.
 
 ## Push and merge
 
-`Checkout` runs Git in a job's folder with the settings, hooks and credentials Git has there, as Git LFS
-needs. For work you do not trust, unpack its parcel first, which carries no hooks and no settings. `push`
+`Checkout` uses the folder's Git settings and sign-in. Its commands skip local hooks, including
+Git LFS pre-push hooks. Run Git directly to use those hooks. Server checks still apply. `push`
 replaces only the commit the caller last saw. When a push ends without an answer, it reads the branch on the
 server and reports `Unknown` if that settles nothing. Look before pushing again.
 

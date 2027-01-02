@@ -115,6 +115,9 @@ impl PostgresSeat {
             .await
             .map_err(db)?
             .get(0);
+        schema::withdraw_browser(&tx, self.id, id)
+            .await
+            .map_err(db)?;
         tx.commit().await.map_err(db)?;
         drop(client);
         if withdrawn > 0 {

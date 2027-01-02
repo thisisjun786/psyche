@@ -78,6 +78,7 @@ impl Work {
 
     fn open(&self, session: &str) -> Rpc {
         let mut command = command_to(self.root.path(), &self.gateway.base_url());
+        command.env("PSYCHE_HOME", self.root.path().join("home"));
         command.env("PSYCHE_TEST_SKIP", self.root.path().join("skip"));
         Rpc::open(command, session)
     }

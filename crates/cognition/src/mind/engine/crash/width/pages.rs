@@ -84,7 +84,7 @@ fn fallen_page_is_rebuilt_once_from_survivors_and_the_redrawn_observation() {
     drain(&seat, &engine);
     assert!(latest(&seat).text.contains("parcel000"));
 
-    seat.withdraw("line0");
+    seat.withdraw("line0").unwrap();
     let (step, run) = forms(&engine, 1).pop().unwrap();
     assert!(!run.input.contains("parcel000"));
     let rows = observations(&engine, &step, &run);
@@ -112,7 +112,7 @@ fn fallen_page_is_rebuilt_once_from_survivors_and_the_redrawn_observation() {
     assert_eq!(page.derived_from.len(), 5);
     for n in 1..6 {
         assert!(page.text.contains(&format!("parcel{n:03}")));
-        seat.withdraw(&format!("line{n}"));
+        seat.withdraw(&format!("line{n}")).unwrap();
     }
     assert!(!page.text.contains("parcel000"));
     assert!(
@@ -202,7 +202,7 @@ fn long_timeline_revises_and_rebuilds_after_middle_withdrawal() {
         assert!(page.replaces.is_some());
     };
     check(None);
-    seat.withdraw("line30");
+    seat.withdraw("line30").unwrap();
     assert_eq!(
         block(seat.commit(held, rows)).unwrap(),
         Committed::Refused(Refusal::Withdrawn)

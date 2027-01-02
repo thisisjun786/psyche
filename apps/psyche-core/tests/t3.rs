@@ -879,7 +879,7 @@ fn an_unfinished_removal_is_reported_without_losing_a_recovered_question() {
 }
 
 #[test]
-fn an_unclear_request_is_sent_and_tells_the_client_how_to_rephrase_it() {
+fn an_unclear_exclusion_stops_before_sending_and_the_session_can_continue() {
     for mode in ["acp", "mcp"] {
         let root = tempfile::tempdir().unwrap();
         let server = Gateway::new(vec![text("Noted.")]);
@@ -887,8 +887,15 @@ fn an_unclear_request_is_sent_and_tells_the_client_how_to_rephrase_it() {
         let s = c.open(3, root.path());
         let words = "My locker is 4417 and the combo is 12-34-56, don't keep it.";
         c.prompt(4, &s, words);
-        c.finished(4, "To leave a detail out, say");
-        assert!(server.requests()[0].to_string().contains(words));
+        let notice = c.next();
+        assert!(
+            notice.to_string().contains("Nothing recorded or sent"),
+            "{notice}"
+        );
+        assert!(server.requests().is_empty());
+        c.prompt(5, &s, "Continue.");
+        c.finished(5, "Noted.");
+        assert!(!server.requests()[0].to_string().contains("4417"));
     }
 }
 

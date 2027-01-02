@@ -151,7 +151,7 @@ fn immediate_correction_outlives_its_withdrawn_line() {
     let recall = Recall::new(seat.clone());
     let old = said("first", By::Person, "My appointment is Monday.");
     let new = said("correction", By::Person, "My appointment is Tuesday.");
-    seat.put(&old.source);
+    seat.put(&old.source).unwrap();
     let keep = block(remember.keep(&owner, &old, "My appointment is Monday.", SPOKEN)).unwrap();
     assert!(block(remember.done(&owner, &keep)).unwrap());
     let rows = block(seat.read("moirai", &owner, 0, 10)).unwrap();
@@ -174,7 +174,7 @@ fn immediate_correction_outlives_its_withdrawn_line() {
         assert!(notes[0].text.contains("Monday"));
     }
 
-    seat.put(&new.source);
+    seat.put(&new.source).unwrap();
     let replace = block(remember.replace(
         &owner,
         selected(&rows[0], 0),
@@ -213,7 +213,7 @@ fn immediate_correction_outlives_its_withdrawn_line() {
     assert_eq!(body["seq"], rows[0].seq);
     assert!(heard(&recall, &owner, "elsewhere", "Monday").is_empty());
 
-    seat.withdraw(&new.source.id);
+    seat.withdraw(&new.source.id).unwrap();
     let reopened = dir.open();
     assert_eq!(block(reopened.read("moirai", &owner, 0, 10)).unwrap(), rows);
     assert!(block(Remember::new(reopened.clone()).done(&owner, &replace)).unwrap());
@@ -318,9 +318,9 @@ fn original_lines_reach_the_model_but_only_new_evidence_reaches_memory() {
         session: "here".into(),
         lines,
     };
-    seat.put(&stretch.source);
+    seat.put(&stretch.source).unwrap();
     for line in &stretch.lines {
-        seat.put(&line.source);
+        seat.put(&line.source).unwrap();
     }
     block(Remember::new(seat.clone()).keep(&owner, &person, kept, SPOKEN)).unwrap();
     let worker = Moirai::new(seat.clone(), "model".into(), "low".into())
@@ -379,8 +379,8 @@ fn original_lines_reach_the_model_but_only_new_evidence_reaches_memory() {
     let mut revised = stretch;
     revised.source.revision += 1;
     revised.lines.retain(|l| l.source != agent.source);
-    seat.withdraw(&agent.source.id);
-    seat.put(&revised.source);
+    seat.withdraw(&agent.source.id).unwrap();
+    seat.put(&revised.source).unwrap();
     let again = Moirai::new(seat.clone(), "model".into(), "low".into())
         .with_past(Arc::new(History(Some(revised))));
     let Some(Todo::Ask(step, runs)) = block(again.next(&owner, END)).unwrap() else {
@@ -413,9 +413,9 @@ fn a_new_stretch_revision_restores_only_the_surviving_line_after_verification() 
         session: "one".into(),
         lines: vec![first.clone(), second.clone()],
     };
-    seat.put(&stretch.source);
-    seat.put(&first.source);
-    seat.put(&second.source);
+    seat.put(&stretch.source).unwrap();
+    seat.put(&first.source).unwrap();
+    seat.put(&second.source).unwrap();
     let worker = |s| {
         Moirai::new(seat.clone(), "model".into(), "low".into())
             .with_past(Arc::new(History(Some(s))))
@@ -455,10 +455,10 @@ fn a_new_stretch_revision_restores_only_the_surviving_line_after_verification() 
     );
     let before = heard(&Recall::new(seat.clone()), &owner, "before", "train ferry");
     assert!(before[0].text.contains("train") && before[0].text.contains("ferry"));
-    seat.withdraw(&first.source.id);
+    seat.withdraw(&first.source.id).unwrap();
     stretch.lines.remove(0);
     stretch.source.revision += 1;
-    seat.put(&stretch.source);
+    seat.put(&stretch.source).unwrap();
     assert!(heard(&Recall::new(seat.clone()), &owner, "between", "train ferry").is_empty());
     let revised = worker(stretch);
     // Even an answer repeating both original claims can cite only the remaining line.
@@ -493,7 +493,7 @@ fn verify_correction(withdraw_before_replacement: bool) {
     let seat = dir.open();
     let owner = Owner::new("app", "person", "agent").unwrap();
     let old = said("first", By::Person, "The ferry leaves Monday.");
-    seat.put(&old.source);
+    seat.put(&old.source).unwrap();
     block(Remember::new(seat.clone()).keep(&owner, &old, "The ferry leaves Monday.", SPOKEN))
         .unwrap();
     let previous = heard(&Recall::new(seat.clone()), &owner, "earlier", "ferry").remove(0);
@@ -514,9 +514,9 @@ fn verify_correction(withdraw_before_replacement: bool) {
         session: "here".into(),
         lines: vec![note, change.clone()],
     };
-    seat.put(&stretch.source);
+    seat.put(&stretch.source).unwrap();
     for l in &stretch.lines {
-        seat.put(&l.source);
+        seat.put(&l.source).unwrap();
     }
     let worker = Moirai::new(seat.clone(), "model".into(), "low".into())
         .with_past(Arc::new(History(Some(stretch))));
@@ -549,7 +549,7 @@ fn verify_correction(withdraw_before_replacement: bool) {
     assert!(!decision.proposal.body.0.contains("Tuesday"));
     assert!(heard(&Recall::new(seat.clone()), &owner, "between", "Monday").is_empty());
     if withdraw_before_replacement {
-        seat.withdraw("update");
+        seat.withdraw("update").unwrap();
         let reopened = dir.open();
         let resumed = Moirai::new(reopened.clone(), "model".into(), "low".into());
         let Some(Todo::Ready(step, p)) = block(resumed.next(&owner, END)).unwrap() else {
@@ -602,7 +602,7 @@ fn verify_correction(withdraw_before_replacement: bool) {
     let notes = heard(&Recall::new(seat.clone()), &owner, "new", "ferry");
     assert!(notes[0].text.contains("Tuesday"));
     assert!(!notes[0].text.contains("Monday"));
-    seat.withdraw("update");
+    seat.withdraw("update").unwrap();
     assert!(heard(&Recall::new(dir.open()), &owner, "later", "ferry").is_empty());
 }
 
@@ -667,9 +667,9 @@ fn settle_with(seat: &Arc<Seat>, w: &Moirai, owner: &Owner, answer: Value, short
     body
 }
 fn put_all(seat: &Arc<Seat>, s: &Stretch) {
-    seat.put(&s.source);
+    seat.put(&s.source).unwrap();
     for l in &s.lines {
-        seat.put(&l.source);
+        seat.put(&l.source).unwrap();
     }
 }
 
@@ -677,7 +677,7 @@ fn put_all(seat: &Arc<Seat>, s: &Stretch) {
 fn fallen_in_damaged_fork_never_returns_from_original() {
     let dir = Scratch::new();
     let owner = Owner::new("app", "person", "agent").unwrap();
-    dir.open().withdraw("shared");
+    dir.open().withdraw("shared").unwrap();
     let seat = dir.open();
     let original = stretch_of(
         "original",
@@ -736,7 +736,7 @@ fn fallen_batch_filters_lines_and_notes_on_draw_retry_and_verify() {
         ],
     );
     let w = worker_on(&seat, vec![(original.source.clone(), Some(original))]);
-    seat.withdraw("forgotten");
+    seat.withdraw("forgotten").unwrap();
     for calls in 1..=2 {
         let (_, run) = next_ask(&w, &owner);
         assert!(!run.input.contains("Private"));
@@ -751,7 +751,7 @@ fn fallen_batch_filters_lines_and_notes_on_draw_retry_and_verify() {
         json!({"facts":[fact(&keep,"I sail.")]}),
         false,
     );
-    seat.withdraw("context");
+    seat.withdraw("context").unwrap();
     let (_, verify) = next_ask(&w, &owner);
     assert!(!verify.input.contains("Private"));
     assert!(!verify.input.contains("Context."));
@@ -784,7 +784,7 @@ fn fallen_uncertain_retries_and_commit_refuses_a_late_withdrawal() {
     let Claimed::Yours(c) = block(seat.claim(step.clone(), END, 100, 3)).unwrap() else {
         panic!()
     };
-    seat.withdraw("late");
+    seat.withdraw("late").unwrap();
     let answer = Json(json!({"facts":[fact(&line,"I sail.")]}).to_string());
     let p = w
         .read(
@@ -821,7 +821,7 @@ fn fallen_after_draw_blocks_shortened_dispatch_and_leaves_the_continuation() {
     let Claimed::Yours(c) = block(seat.claim(step.clone(), END, 100, 3)).unwrap() else {
         panic!()
     };
-    seat.withdraw("e");
+    seat.withdraw("e").unwrap();
     let short = w.shorter(&step, &run).unwrap();
     assert!(short.input.contains("Forgotten."));
     // The host checks the original basis before sending the shortened run.
@@ -850,7 +850,7 @@ fn fallen_after_draw_blocks_shortened_dispatch_and_leaves_the_continuation() {
         block(seat.commit(c, p)).unwrap(),
         Committed::Written(vec![1])
     );
-    seat.withdraw("a");
+    seat.withdraw("a").unwrap();
     let (_, rest) = next_ask(&w, &owner);
     let data: Value = serde_json::from_str(&rest.input).unwrap();
     assert_eq!(data["lines"].as_array().unwrap().len(), 1);
@@ -1009,7 +1009,7 @@ fn unavailable_dispatch_guard_leaves_the_same_step_across_reopen() {
 
 fn supplied_fact(seat: &Arc<Seat>, owner: &Owner, id: &str, words: &str, query: &str) -> Line {
     let original = said(id, By::Person, words);
-    seat.put(&original.source);
+    seat.put(&original.source).unwrap();
     block(Remember::new(seat.clone()).keep(owner, &original, words, SPOKEN)).unwrap();
     let note = heard(&Recall::new(seat.clone()), owner, "previous", query).remove(0);
     Line {
@@ -1110,10 +1110,10 @@ fn publication_reissues_tuesday_after_an_unrelated_withdrawal() {
         vec![correction.clone(), fact(&other, "I sail.")],
     );
     recalled_once(dir.open(), &owner, &[tuesday, "I sail."]);
-    seat.withdraw("o");
+    seat.withdraw("o").unwrap();
     stretch.lines.pop();
     stretch.source.revision += 1;
-    seat.put(&stretch.source);
+    seat.put(&stretch.source).unwrap();
     let second = settle_selection(&dir.open(), &owner, stretch, vec![correction]);
     recalled_once(dir.open(), &owner, &[tuesday]);
     assert_eq!(first, ["publish/1/talk/1", "replace/first/0-21/l"]);
@@ -1191,10 +1191,10 @@ fn review_rejected_fact_requires_verification_after_withdrawal() {
         false,
     );
     settle_with(&seat, &w, &owner, json!({"keep":[0,1]}), false);
-    seat.withdraw("a");
+    seat.withdraw("a").unwrap();
     s.lines.remove(0);
     s.source.revision += 1;
-    seat.put(&s.source);
+    seat.put(&s.source).unwrap();
     let w = worker_on(&seat, vec![(s.source.clone(), Some(s))]);
     settle_with(
         &seat,
@@ -1389,7 +1389,7 @@ fn a_correction_leaves_the_other_memories_of_that_conversation() {
             .contains("allergic")
     );
     let new = said("c", By::Person, "My appointment is Tuesday.");
-    seat.put(&new.source);
+    seat.put(&new.source).unwrap();
     block(Remember::new(seat.clone()).replace(
         &owner,
         selected(&row, 0),
@@ -1499,7 +1499,7 @@ fn an_unreadable_conversation_does_not_hold_back_the_others() {
     let owner = Owner::new("app", "p", "a").unwrap();
     let s = stretch_of("good", vec![said("g", By::Person, "I sail.")]);
     put_all(&seat, &s);
-    seat.put(&source("bad"));
+    seat.put(&source("bad")).unwrap();
     let w = worker_on(
         &seat,
         vec![(source("bad"), None), (s.source.clone(), Some(s))],
@@ -1589,7 +1589,7 @@ fn corrected_span_survives_withdrawal_rereading_and_restart() {
         assert_eq!(notes.len(), 1);
         assert!(notes[0].text.contains("Tuesday") && notes[0].text.contains("rail"));
         assert!(!notes[0].text.contains("Monday") && !notes[0].text.contains("sailing"));
-        seat.withdraw("update");
+        seat.withdraw("update").unwrap();
         let later = heard(&recall, &owner, "later", "meeting rail");
         assert_eq!(later.len(), 1);
         assert!(later[0].text.contains("rail") && !later[0].text.contains("meeting"));
@@ -1615,7 +1615,7 @@ fn corrected_span_survives_withdrawal_rereading_and_restart() {
     let recall = Recall::new(seat.clone());
     let mut previous = heard(&recall, &owner, "other", "rail meeting");
     let change = said("update", By::Person, "The meeting is Tuesday.");
-    seat.put(&change.source);
+    seat.put(&change.source).unwrap();
     block(Remember::new(seat.clone()).replace(
         &owner,
         place,
@@ -1634,10 +1634,10 @@ fn corrected_span_survives_withdrawal_rereading_and_restart() {
     let replay = Recall::new(seat.clone());
     replay.restore(&owner, "other", &previous);
     assert!(heard(&replay, &owner, "other", "Monday rail").is_empty());
-    seat.withdraw("gone");
+    seat.withdraw("gone").unwrap();
     s.lines.pop();
     s.source.revision += 1;
-    seat.put(&s.source);
+    seat.put(&s.source).unwrap();
     let w = worker_on(&seat, vec![(s.source.clone(), Some(s))]);
     let body = settle_with(
         &seat,
@@ -1689,7 +1689,7 @@ fn a_corrected_memory_does_not_come_back_when_another_line_is_forgotten() {
         .find(|r| r.proposal.kind == "memory")
         .unwrap();
     let new = said("c", By::Person, "My appointment is Tuesday.");
-    seat.put(&new.source);
+    seat.put(&new.source).unwrap();
     block(Remember::new(seat.clone()).replace(
         &owner,
         selected(&row, 0),
@@ -1703,11 +1703,11 @@ fn a_corrected_memory_does_not_come_back_when_another_line_is_forgotten() {
             .iter()
             .any(|n| n.text.contains("Monday"))
     );
-    seat.withdraw("b");
+    seat.withdraw("b").unwrap();
     let mut again = s;
     again.source.revision += 1;
     again.lines.retain(|l| l.source.id != "b");
-    seat.put(&again.source);
+    seat.put(&again.source).unwrap();
     let w = worker_on(&seat, vec![(again.source.clone(), Some(again))]);
     if let Ok(Some(Todo::Ask(..))) = block(w.next(&owner, END)) {
         settle_with(

@@ -196,7 +196,7 @@ fn setup_with(kind: Kind, configure: impl FnOnce(&mut Claim)) -> Fixture {
     let dir = std::env::temp_dir().join(format!("edit-{}", uuid::Uuid::new_v4()));
     let seat = Arc::new(seat::Seat::open(&dir));
     block(seat.start(NAME)).unwrap();
-    seat.put(&source("first"));
+    seat.put(&source("first")).unwrap();
     let mut original = Claim {
         confidence: None,
         visibility: Default::default(),
@@ -421,7 +421,7 @@ fn stale_screens_cannot_write_even_after_an_empty_step() {
     write(&*f.seat, "advance", vec![]);
     assert_eq!(f.correct(), Err(Error::Changed));
     assert_eq!(f.receipts().len(), 2);
-    f.seat.withdraw("first");
+    f.seat.withdraw("first").unwrap();
     assert_eq!(f.correct(), Err(Error::Unavailable));
     assert_eq!(f.receipts().len(), 2);
     assert!(f.list().claims.is_empty());
@@ -479,9 +479,9 @@ fn withdrawing_each_correction_restores_its_predecessor() {
     assert_eq!(links.len(), 1);
     assert_eq!(links[0].1.earlier, Ref::from(&record(2)));
     assert_eq!(links[0].1.later, Ref::from(&record(5)));
-    f.seat.withdraw("third");
+    f.seat.withdraw("third").unwrap();
     let previous = current();
-    f.seat.withdraw("second");
+    f.seat.withdraw("second").unwrap();
     assert_eq!(current(), ["Oslo"]);
     assert_eq!(f.list().claims.len(), 1);
     assert_eq!(f.receipts().len(), 5);
@@ -493,7 +493,7 @@ fn withdrawing_each_correction_restores_its_predecessor() {
 fn forgetting_the_original_keeps_the_independent_correction() {
     let f = setup(Kind::Fact);
     f.correct().unwrap();
-    f.seat.withdraw("first");
+    f.seat.withdraw("first").unwrap();
     let listing = f.list();
     assert_eq!(listing.claims.len(), 1);
     assert_eq!(listing.claims[0].claim.text, "서울");

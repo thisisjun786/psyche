@@ -194,7 +194,7 @@ fn concurrent_withdrawal_preserves_the_independent_match() {
     let follower = worker.clone();
     let seat = f.seat.clone();
     let (notes, calls) = speak(worker, move || {
-        seat.withdraw("first");
+        seat.withdraw("first").unwrap();
         block(follower.follow(&owner(), &Cancel::default())).unwrap();
     });
     assert_eq!(calls, 2);

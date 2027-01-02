@@ -40,7 +40,7 @@ fn command(root: &Path, gateway: &Gateway) -> Command {
     let mut command = support::binary();
     command
         .current_dir(root.join("work"))
-        .env("PSYCHE_HOME", root)
+        .env("PSYCHE_HOME", root.join("home"))
         .env("PSYCHE_ENGINES", "pieria")
         .env("PSYCHE_FORMAT", "openai-responses")
         .env("PSYCHE_APPROVALS", "workspace")
@@ -96,7 +96,7 @@ fn assert_append_only(requests: &[Value]) {
 }
 
 fn recorded(root: &Path) -> Vec<Switch> {
-    let db = Sessions::at(root.join("sessions"));
+    let db = Sessions::at(root.join("home/sessions"));
     let owner = Owner::new("psyche", "local", "core").unwrap();
     let list = db.list(&owner).unwrap();
     let key = &list.iter().find(|s| s.key.name == "parent").unwrap().key;

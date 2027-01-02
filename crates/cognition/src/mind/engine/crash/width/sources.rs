@@ -731,7 +731,7 @@ fn neither_setting_leaks_a_withdrawn_line_or_another_workspace() {
 
         // The taste, the project fact, the reply and the act.
         for line in ["alpha/0", "alpha/2", "alpha/3", "alpha/5"] {
-            seat.withdraw(line);
+            seat.withdraw(line).unwrap();
         }
         for here in ["alpha", "beta"] {
             let engine = worker(&seat, &talk, filter, here);

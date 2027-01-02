@@ -28,7 +28,7 @@ use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Enough to tell a file of another kind from a text.
@@ -213,6 +213,7 @@ struct Guard {
     kept: Kept,
     files: Vec<(u64, u64)>,
     folders: Vec<(u64, u64)>,
+    links: OnceLock<BTreeSet<(u64, u64)>>,
 }
 
 static KEPT: LazyLock<Guard> =
@@ -224,8 +225,98 @@ impl Guard {
         Self {
             files: kept.files().filter_map(identity).collect(),
             folders: kept.folders().filter_map(identity).collect(),
+            links: OnceLock::new(),
             kept,
         }
+    }
+
+    /// Only a regular file with multiple directory entries needs this lookup.
+    /// Build the index at most once per file tool, without following symlinks.
+    fn linked_records(&self) -> io::Result<BTreeSet<(u64, u64)>> {
+        let mut linked = BTreeSet::new();
+        let mut pending: Vec<_> = self.kept.folders().map(Path::to_owned).collect();
+        let mut visited = BTreeSet::new();
+        while let Some(path) = pending.pop() {
+            let info = match path.symlink_metadata() {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                other => other?,
+            };
+            let id = (info.dev(), info.ino());
+            if info.is_file() && info.nlink() > 1 && self.hidden(&path) {
+                linked.insert(id);
+            } else if info.is_dir() && visited.insert(id) {
+                match std::fs::read_dir(path) {
+                    Ok(entries) => {
+                        for entry in entries {
+                            pending.push(entry?.path());
+                        }
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        Ok(linked)
+    }
+
+    // If a private directory is unreadable, accept an ordinary linked file
+    // only when we can account for every name in the visible working tree.
+    fn all_visible(&self, id: (u64, u64), count: u64) -> io::Result<bool> {
+        let mut pending = vec![std::env::current_dir()?];
+        let mut visited = BTreeSet::new();
+        let mut found = 0;
+        while let Some(path) = pending.pop() {
+            if self.hidden(&path) {
+                continue;
+            }
+            let Ok(info) = path.symlink_metadata() else {
+                continue;
+            };
+            let identity = (info.dev(), info.ino());
+            if info.is_dir() && visited.insert(identity) {
+                if let Ok(entries) = std::fs::read_dir(path) {
+                    pending.extend(entries.flatten().map(|entry| entry.path()));
+                }
+            } else if id == identity {
+                found += 1;
+                if found == count {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    fn hidden(&self, path: &Path) -> bool {
+        // A child may work inside its own disposable slot under the data folder.
+        self.kept.folders().any(|folder| {
+            path.starts_with(folder)
+                && !self
+                    .kept
+                    .free()
+                    .is_some_and(|own| own.starts_with(folder) && path.starts_with(own))
+        })
+    }
+
+    fn denied() -> io::Error {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Psyche keeps its own programs and records out of reach of its tools",
+        )
+    }
+
+    /// Check the destination before creating a directory or publishing a new file.
+    fn creating(&self, dir: &File, name: &CStr) -> io::Result<()> {
+        use std::os::unix::ffi::OsStrExt;
+        if self.kept.is_empty() {
+            return Ok(());
+        }
+        let path =
+            psys_tools::open_location(dir)?.join(std::ffi::OsStr::from_bytes(name.to_bytes()));
+        if self.kept.files().any(|p| path == p) || self.hidden(&path) {
+            return Err(Self::denied());
+        }
+        Ok(())
     }
 
     /// Check what was opened rather than its name, so a link, a parent
@@ -238,16 +329,36 @@ impl Guard {
         let identity = (info.dev(), info.ino());
         let inside = || {
             let place = psys_tools::open_location(file)?;
-            Ok::<_, io::Error>(self.kept.folders().any(|folder| place.starts_with(folder)))
+            Ok::<_, io::Error>(self.hidden(&place))
         };
         if (change && self.files.contains(&identity))
             || self.folders.contains(&identity)
             || inside()?
         {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "Psyche keeps its own programs and records out of reach of its tools",
-            ));
+            return Err(Self::denied());
+        }
+        if info.is_file() && info.nlink() > 1 {
+            if self.links.get().is_none() {
+                match self.linked_records() {
+                    Ok(links) => {
+                        let _ = self.links.set(links);
+                    }
+                    Err(error)
+                        if error.kind() == io::ErrorKind::PermissionDenied
+                            && self.all_visible(identity, info.nlink())? =>
+                    {
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            if self
+                .links
+                .get()
+                .is_some_and(|links| links.contains(&identity))
+            {
+                return Err(Self::denied());
+            }
         }
         Ok(())
     }
@@ -288,6 +399,7 @@ fn directory(route: &Route, create: bool, reach: Reach) -> io::Result<File> {
         let flags = libc::O_RDONLY | libc::O_DIRECTORY;
         dir = match open(&dir, part, flags, reach) {
             Err(e) if create && e.kind() == io::ErrorKind::NotFound => {
+                KEPT.creating(&dir, part)?;
                 // SAFETY: part is a single name beneath a live directory.
                 if unsafe { libc::mkdirat(dir.as_raw_fd(), part.as_ptr(), 0o777) } < 0 {
                     let error = io::Error::last_os_error();
@@ -633,6 +745,7 @@ pub(crate) fn write_file(path: &str, content: &str, reach: Reach) -> Result<Stri
             return Err(too_large());
         }
         let (dir, name) = parent(&destination(path, reach)?, true, reach)?;
+        KEPT.creating(&dir, &name)?;
         let original = match open_regular(&dir, &name, libc::O_WRONLY, reach) {
             Ok(file) => Some(file),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,

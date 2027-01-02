@@ -21,8 +21,7 @@ mod crash {
 
 impl SessionSeat for seat::Seat {
     fn withdraw_source<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), Unsure>> {
-        self.withdraw(id);
-        Box::pin(async { Ok(()) })
+        Box::pin(async move { self.withdraw(id) })
     }
 }
 

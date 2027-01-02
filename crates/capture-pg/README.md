@@ -23,13 +23,21 @@ and one person, and every agent of that person reads the same originals.
   title and the address as written, from the latest original back, without an index of
   its own. Add a span, an app or a site to search many years quickly.
 - **Long text** is compressed by PostgreSQL itself (TOAST).
-- **Deleting** removes the rows. One row holds all there is of an original, so a plain
-  `DELETE FROM psyche_capture.originals` does the same. Later
-  backups leave its files out, and one that nothing else names is removed from the
+- **Deleting** by ID, time range or SQL also removes the browser link and
+  releases that capture's picture holder. Other holders keep their own references.
+  Later backups leave unreferenced files out, and ordinary cleanup removes them from the
   large-file store [after a week](../storage/README.md#large-files).
 
-A backup holds the tables as soon as they have a row, and a restore brings them back
-with their files.
+When the owner enables browser capture, Core uses `put_browser` to record the
+journal and the messages behind each look in `psyche_browser.links`. An explicit
+message withdrawal removes these originals and releases their screenshot references
+in the same transaction. Each capture has its own holder in the file catalog.
+The last holder removes the bytes. A failed file removal stays pending for retry.
+Recorder output and references in text never create links. Older originals without
+a link remain independent.
+
+A backup holds the tables as soon as they have a row. A restore reapplies later
+withdrawals before making the originals available.
 
 The tests need an empty PostgreSQL 18 on which they can create databases:
 

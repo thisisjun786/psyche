@@ -80,11 +80,12 @@ fn worker() -> io::Result<PathBuf> {
 fn private() -> io::Result<Vec<PathBuf>> {
     let program = std::env::current_exe()?;
     let programs = ["psyche", "psyche-terminal", "psys"].map(|name| program.with_file_name(name));
-    let records = crate::config::home()
-        .map(|home| ["sessions", "t3", "subscriptions", "postgres"].map(|name| home.join(name)));
+    // Only installed executables need a read-only mount. A missing optional
+    // binary must not prevent Linux from covering the whole data folder.
     Ok(programs
         .into_iter()
-        .chain(records.into_iter().flatten())
+        .filter(|program| program.is_file())
+        .chain(crate::config::home())
         .collect())
 }
 

@@ -4569,7 +4569,7 @@
         "보드의 모든 내용을 걸러 내지 않고 브레인으로 옮기는 구현",
         "바뀐 것이 없는데도 정해진 시각마다 모델을 부르는 구현"
       ],
-      "current_gap": "코딩 에이전트는 설정 없이 켜진다. 실제 모델 평가에서 변화 20/20을 잡았지만 노이즈는 7/20만 걸러 필터를 더했고, 다시 재지 않았다. 웹 페이지 같은 다른 원본은 아직 잇지 않았다.",
+      "current_gap": "코딩 에이전트는 설정 없이 켜진다. 실제 모델 평가에서 변화 20/20을 잡았지만 노이즈는 7/20만 걸렀다. 필터와 Jev 앞단을 더했지만 실제 모델로 다시 재지 않았다. 웹 페이지 같은 다른 원본은 아직 잇지 않았다.",
       "evidence": [
         "cradle-multi-space-products",
         "cradle-multi-space-boundary-audit",
@@ -4724,7 +4724,7 @@
         "0010",
         "0012"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "배경 공간이 여러 개 돌아도 말을 걸면 바로 답한다. 폴더를 못 읽은 날을 변화가 없던 날로 착각하지 않고, 사소한 변경은 모델까지 가지 않는다.",
       "must_keep": [
@@ -4739,7 +4739,7 @@
         "배경 동시 실행 수만 줄이고 우선순위라고 부르는 구현",
         "변화를 놓치면서 잡음만 줄이거나, 다시 재지 않고 필터가 좋아졌다고 하는 구현"
       ],
-      "current_gap": "공간마다 실행 관리자가 따로 있고, 자리 부족도 조사 시도 5회에 든다. 못 본 것과 볼 것이 없는 것이 같은 값이며 잡음 필터는 다시 재지 않았다.",
+      "current_gap": "줄은 프로세스 하나 안에서만 선다. 무엇이 시급한지 알려 주는 곳이 없어 P2는 아직 비어 있다. 잡음 채점은 대본 판정으로만 했고 실제 Jev의 정확도는 재지 않았다.",
       "evidence": [
         "clotho-universal-engine-audit",
         "cradle-multi-space-boundary-audit"
@@ -4785,7 +4785,12 @@
       ],
       "issues": [
         822
-      ]
+      ],
+      "proof": {
+        "commit": "b7dee724ee3fe9f24a05e6a104e64ebd0e2f515c",
+        "checked_at": "2027-01-02",
+        "evidence": "Two spaces at a call stop for the person and resume. Own 20 changes, 20 noise: 0 changes missed. 13 noise pass with no judge, 0 with a scripted perfect one. Jev not measured."
+      }
     },
     {
       "id": "cradle/jev-rooms-and-space-tools",

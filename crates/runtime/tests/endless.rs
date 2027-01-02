@@ -135,6 +135,7 @@ impl Worker for Two {
                     instructions: "i".into(),
                     input: format!("step-{n}"),
                     looks: vec![],
+                    files: vec![],
                     shape: Shape {
                         name: "s".into(),
                         schema: Json(schema.into()),

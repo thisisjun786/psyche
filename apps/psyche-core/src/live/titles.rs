@@ -275,6 +275,7 @@ fn request(key: &SessionKey, profile: &CallProfile, text: &str) -> Private {
         "required":["title"],"additionalProperties":false});
     Private {
         looks: vec![],
+        files: vec![],
         owner: key.owner.clone(),
         label: "title".into(),
         lane: Lane("title".into()),

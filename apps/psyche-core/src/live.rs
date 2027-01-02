@@ -17,7 +17,7 @@ pub(crate) mod placing;
 mod routes;
 mod spare;
 pub(crate) mod switch;
-mod tiers;
+pub(crate) mod tiers;
 pub(crate) mod titles;
 use crate::calls::{Calls, Endpoint};
 use psys_cognition::mind::{
@@ -1043,7 +1043,7 @@ impl Backend for App {
             None => vec![],
         };
         let field_on = product.field(options.engines.as_deref())?;
-        crate::declared::spaces::check(&spaces, product.people.len())?;
+        crate::declared::spaces::check(&spaces, &product.members())?;
         // A village that is off leaves no word in anything the model or the person is shown.
         let village_on = product.village(options.engines.as_deref())?;
         let mut watched: Vec<_> = spaces.iter().map(|space| space.id.clone()).collect();
@@ -1523,6 +1523,9 @@ impl Backend for App {
         }
         let mut kernel = psys_world::space::Kernel::default();
         let mut attached = crate::declared::spaces::Attached::default();
+        let wake = Arc::new(tokio::sync::watch::channel(()).0);
+        let members = tiers.members(&spaces);
+        let home = config::home().map_err(|e| Failure::new(Exit::Config, e))?;
         if !spaces.is_empty() {
             let folder = Path::new(&opening.grant.folder);
             let may_read = opening.grant.tools.iter().any(|tool| tool == "read");
@@ -1532,11 +1535,16 @@ impl Backend for App {
                 members: product.members(),
                 cast: &cast,
                 profile: tiers.profile(CallKind::World),
-                files: config::home().map_err(|e| Failure::new(Exit::Config, e))?,
+                models: &members,
+                meetings: tiers.profile(CallKind::WorldMeeting),
+                files: home.clone(),
                 folder: may_read.then_some(folder),
                 exclusions: exclusions.clone(),
                 sieve: (adviser.clone())
                     .map(|judge| Arc::new(crate::clotho::sieve::Sifter(judge)) as _),
+                links: declared.as_ref().map_or(&[], |declared| declared.links()),
+                receipts: tiers.receipts.clone(),
+                wake: Arc::downgrade(&wake),
             };
             let attaching = ground.attach(&mut kernel, &spaces, Wall.now());
             attached = rt.block_on(crate::seat::announced(attaching))?;
@@ -1992,7 +2000,9 @@ impl Backend for App {
             || (declared.as_ref()).is_some_and(|declared| declared.watches());
         let originals = originals.then(|| {
             let seat = seat.clone();
-            Arc::new(psys_cognition::mind::external::Originals::new(seat))
+            let spoken = Arc::new(crate::originals::spoken::Spoken::new(db.clone()));
+            let originals = psys_cognition::mind::external::Originals::new(seat);
+            Arc::new(originals.with_own_words(spoken))
         });
         let talks: Arc<dyn psys_outlets::past::Past> = Arc::new(db.clone());
         let past = match &originals {
@@ -2360,6 +2370,7 @@ impl Backend for App {
             crate::seat::engines(),
             crate::report(),
         );
+        background.wake = wake;
         background.outlive_outage = outlive_outage;
         background.model_advice = model_advice;
         let watch = Arc::new(crate::debug::Watch {
@@ -2488,7 +2499,8 @@ impl Backend for App {
         if let Some((engine, models)) = mind {
             let engine = models.stopping(engine, background.cancel.clone());
             let learned = originals.clone().filter(|_| learning).map(|originals| {
-                let library = crate::git::learned::Library::new(exclusions.clone());
+                let library =
+                    crate::git::learned::Library::new(exclusions.clone(), product.members());
                 let cancel = background.cancel.clone();
                 let hearing = library.clone().hear(&background.wake, cancel);
                 background.beside(rt.spawn(hearing));
@@ -2557,6 +2569,7 @@ impl Backend for App {
             });
             let field = crate::clotho::field::Field {
                 space: space.id().into(),
+                reality: space.reality(),
                 board: Reader::new(space, owner, seat.clone()),
                 seat,
                 memory: (originals.clone().filter(|_| minds))
@@ -2571,10 +2584,12 @@ impl Backend for App {
             background.beside(rt.spawn(field.run(wakes, cancel)));
         }
         let mut rooms = vec![];
-        for (space, owner, ended) in attached.meeting {
-            use psys_world::space::Minutes;
+        if let Some(notices) = news.clone().filter(|_| !attached.ended.is_empty()) {
+            let taken_back = crate::clotho::minutes::retract(notices, attached.ended);
+            background.beside(rt.spawn(taken_back));
+        }
+        for (space, minutes, ended) in attached.meeting {
             let id = space.id().to_owned();
-            let minutes = Arc::new(Minutes::new(space, owner, seat.clone()));
             rooms.push((id.clone(), minutes.clone()));
             let Some(notices) = news.clone() else {
                 continue;
@@ -2604,6 +2619,7 @@ impl Backend for App {
             let (wakes, cancel) = (background.wake.subscribe(), background.cancel.clone());
             background.beside(rt.spawn(desk.run(wakes, cancel)));
         }
+        let pictures = Arc::new(crate::declared::pictures::Pictures::new(&home));
         for space in kernel.running() {
             let owner = space.owner().clone();
             streams.insert(crate::corpus::stream(
@@ -2611,7 +2627,7 @@ impl Backend for App {
                 &owner,
             ));
             let of = space.space();
-            let host = tiers.space(crate::clotho::rank(of), of.id());
+            let host = tiers.space(crate::clotho::rank(of), of.id(), pictures.clone(), &members);
             background.start(&rt, host, seat.clone(), owner, space);
         }
         if let Some(room) = behaving.as_ref().and_then(|own| own.engine.room.clone())

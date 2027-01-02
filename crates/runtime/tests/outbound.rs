@@ -109,6 +109,7 @@ fn private() -> Private {
         thinking: None,
         max_output: None,
         looks: vec![],
+        files: vec![],
         owner: Owner::new("app", "reader", "guide").unwrap(),
         label: "count".into(),
         lane: Lane("facts".into()),

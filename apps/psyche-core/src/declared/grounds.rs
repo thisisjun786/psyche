@@ -5,7 +5,7 @@
 use crate::{clotho::minutes, goals::Goals};
 use psys_behavior::{contacts::Room, notices::Notices};
 use psys_outlets::{At, outlets::SourceRef};
-use psys_world::space::{End, Minute, Minutes};
+use psys_world::space::{End, Minute, Minutes, Reality};
 use std::{
     collections::BTreeSet,
     sync::{Arc, Mutex, PoisonError},
@@ -38,11 +38,20 @@ fn open(space: &str, minute: &Minute, since: Option<u64>) -> Option<Ground> {
         Some(_) if !fresh => return None,
         Some(End::GaveUp) => "the room could not finish it".into(),
         Some(end @ End::Advice(advice)) if !advice.disputes.is_empty() => minutes::words(end)?,
+        Some(end @ End::Supposed(supposed))
+            if !supposed.disputes.is_empty() || !supposed.questions.is_empty() =>
+        {
+            minutes::words(end)?
+        }
         // Settled. What it came to is news and goes its own way.
         Some(_) => return None,
     };
+    let kind = match minute.reality {
+        Reality::Hypothetical => "Hypothetical question, about nothing that happened,",
+        _ => "Open question",
+    };
     Some(Ground {
-        text: format!("Open question of the shared room {space}: {question} ({what})"),
+        text: format!("{kind} of the shared room {space}: {question} ({what})"),
         sources: minute.sources.clone(),
     })
 }
@@ -110,6 +119,8 @@ mod tests {
             matter: "move".into(),
             question: Some("Do we leave?".into()),
             by: None,
+            reality: psys_world::space::Reality::Real,
+            cause: None,
             at: At(100),
             end,
             sources: vec![],
@@ -127,6 +138,7 @@ mod tests {
             conditions: vec![],
             disputes: disputes.collect(),
             unknowns: vec![],
+            originals: 0,
         }))
     }
 

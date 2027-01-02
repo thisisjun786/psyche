@@ -8,7 +8,7 @@ use proptest::{collection::vec, prelude::*};
 use psys_cognition::mind::{
     claim::{Claim, Verdict},
     engine::{NAME, kind},
-    external::{Fact, Originals, Version},
+    external::{Fact, Originals, Provenance, SourceKind, Version},
 };
 use psys_outlets::{
     At, Owner,
@@ -56,6 +56,7 @@ fn version(
         replaces: if swaps { gone.pop() } else { None },
     });
     Version {
+        from: Provenance::person(SourceKind::Document),
         facts: facts.collect(),
         root: src(&format!("external/doc-{document}")),
         source: src(&format!("external/doc-{document}/{space}/{number}")),

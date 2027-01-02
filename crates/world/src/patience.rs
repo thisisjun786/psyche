@@ -60,6 +60,7 @@ mod tests {
         change(&mut profile);
         let run = Private {
             looks: vec![],
+            files: vec![],
             owner: Owner::new("app", "user", "world").unwrap(),
             label: "step".into(),
             lane: Lane("step".into()),

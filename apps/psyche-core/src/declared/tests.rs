@@ -30,6 +30,10 @@ fn ids(declared: &Declared) -> Vec<String> {
         .collect()
 }
 
+fn pair() -> Vec<String> {
+    vec!["mara".into(), "reed".into()]
+}
+
 fn refused<T>(result: Result<T, Failure>) -> String {
     let Err(Failure(code, why)) = result else {
         panic!("was not refused")
@@ -172,14 +176,14 @@ fn a_space_keeps_what_its_author_declared() {
     assert_eq!(attic.missed(), Missed::CatchUp);
 
     // A room of one is no room, and the village is always fiction.
-    spaces::check(&full().spaces, 2).unwrap();
-    assert!(refused(spaces::check(&full().spaces, 1)).contains("desk"));
+    spaces::check(&full().spaces, &pair()).unwrap();
+    assert!(refused(spaces::check(&full().spaces, &pair()[..1])).contains("desk"));
     let mut real = of("village");
     real.reality = Reality::Real;
-    assert!(refused(spaces::check(&[real], 2)).contains("fiction"));
+    assert!(refused(spaces::check(&[real], &pair())).contains("fiction"));
     let mut forgetful = of("village");
     forgetful.withdrawal = Some(Withdrawal::RemoveDerived);
-    assert!(refused(spaces::check(&[forgetful], 2)).contains("keeps its events"));
+    assert!(refused(spaces::check(&[forgetful], &pair())).contains("keeps its events"));
 }
 
 #[test]
@@ -199,4 +203,65 @@ fn declared_check_ins_and_spaces_on_real_work_open_the_contact_room_and_nothing_
     assert!(!contacts(&watching).unwrap().check_ins());
     watching.spaces[0].reality = Reality::Fiction;
     assert!(contacts(&watching).is_none());
+}
+
+/// A room that only supposes, stopped and started.
+#[tokio::test]
+async fn an_ended_space_says_so_until_it_opens_again_and_a_forgotten_one_never_does() {
+    use crate::declared::standing::Standing;
+    use canon::{Ending, Event, SpaceEnded};
+    let dir = tempfile::tempdir().unwrap();
+    let seat = crate::seat::open(dir.path().join("seat")).unwrap();
+    let home = crate::index::owner();
+    let lab = core(json!({"engines":{"required":["clotho"]},"spaces":[
+        {"id":"lab","reality":"hypothetical","protocol":"blind_round","missed_time":"each"}]}))
+    .spaces
+    .remove(0);
+    let owner = owner("lab", &home).unwrap();
+    let standing = async || Standing::read(&seat, &owner).await.unwrap();
+    open(&seat, &lab, &owner, At(1)).await.unwrap();
+    assert_eq!(
+        standing().await.reality(),
+        Some(canon::Reality::Hypothetical)
+    );
+    assert!(!is_real(&seat, &owner).await.unwrap());
+
+    let ended = |how| Event::SpaceEnded(SpaceEnded { how, matter: None });
+    let end = async |how: Ending, at| {
+        let holds = |known: &Standing| known.ended.is_some_and(|(_, known)| known == how);
+        put(&seat, &owner, At(at), "ended", &ended(how), holds)
+            .await
+            .unwrap();
+    };
+    end(Ending::Stopped, 2).await;
+    end(Ending::Stopped, 3).await;
+    let stopped = standing().await;
+    assert_eq!(stopped.ended.unwrap().1, Ending::Stopped);
+    // Whoever opens it again starts it.
+    for at in [4, 5] {
+        open(&seat, &lab, &owner, At(at)).await.unwrap();
+    }
+    assert!(standing().await.ended.is_none());
+
+    end(Ending::Forgotten, 6).await;
+    let rows = psys_outlets::commit::RecordReader::read(&seat, "clotho", &owner, 0, 9);
+    assert_eq!(rows.await.unwrap().len(), 4);
+    assert_eq!(standing().await.ended.unwrap().1, Ending::Forgotten);
+}
+
+#[test]
+fn what_hands_something_on_runs_first_and_a_model_belongs_to_somebody_here() {
+    let linked = core(json!({"engines":{"required":["clotho"]},
+        "spaces":[
+            {"id":"lab","reality":"hypothetical","protocol":"turns","missed_time":"each",
+                "models":{"mara":{"model":"one"}}},
+            {"id":"desk","reality":"real","protocol":"turns","missed_time":"each"}],
+        "links":[{"from":"desk","to":"lab","asks":"What if?"}]}));
+    let declared = Declared::with(&linked, None, true, Switches::new()).unwrap();
+    assert_eq!(ids(&declared), ["desk", "lab"]);
+    assert_eq!(declared.links().len(), 1);
+    let spaces = declared.spaces().unwrap();
+    spaces::check(&spaces, &pair()).unwrap();
+    let others = ["reed".to_owned(), "wren".to_owned()];
+    assert!(refused(spaces::check(&spaces, &others)).contains("mara"));
 }

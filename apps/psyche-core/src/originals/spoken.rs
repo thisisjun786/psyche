@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! What the agents of this installation wrote themselves, from their conversations. A file, a
+//! screen or a message that repeats it word for word is no outside source for it.
+use psys_cognition::mind::external::{OwnWords, SourceKind, Version};
+use psys_outlets::{At, BoxFuture, Owner, commit::Unsure};
+use psys_session_journal::Sessions;
+use psys_types::{Block, Entry, How, Item};
+use serde_json::Value;
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
+};
+
+/// Many versions come at once. They are checked against one reading of the conversations.
+const FRESH: Duration = Duration::from_secs(30);
+/// What a shell command has in it when it writes its own words somewhere.
+const WRITES: [&str; 5] = [">", "tee ", "-i", "write", "git commit"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Way {
+    /// It put this into a file or sent it, with the call it did that with.
+    Did,
+    Said,
+}
+
+#[derive(Debug)]
+struct Own {
+    at: At,
+    how: Way,
+    /// All the call names, such as the path of a file.
+    names: String,
+    words: String,
+}
+
+/// The words with one space between them, as facts are quoted.
+fn plain(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn strings(value: &Value, all: &mut String) {
+    match value {
+        Value::String(text) => {
+            all.push_str(text);
+            all.push('\n');
+        }
+        Value::Array(items) => items.iter().for_each(|one| strings(one, all)),
+        Value::Object(fields) => fields.values().for_each(|one| strings(one, all)),
+        _ => {}
+    }
+}
+
+/// What a call puts somewhere, without what it only looks for or takes away.
+fn put(tool: &str, args: &str) -> Option<(String, String)> {
+    if psys_tools::catalog::is_read(tool) {
+        return None;
+    }
+    let mut args: Value = serde_json::from_str(args).ok()?;
+    let mut names = String::new();
+    strings(&args, &mut names);
+    if tool == "shell" && !WRITES.iter().any(|sign| names.contains(sign)) {
+        return None;
+    }
+    if tool == "edit" {
+        without_old(&mut args);
+    }
+    let mut words = String::new();
+    strings(&args, &mut words);
+    Some((names, plain(&words)))
+}
+
+/// The text that an edit takes away was there before the agent came.
+fn without_old(args: &mut Value) {
+    match args {
+        Value::Object(fields) => {
+            fields.retain(|name, _| !name.starts_with("old"));
+            fields.values_mut().for_each(without_old);
+        }
+        Value::Array(items) => items.iter_mut().for_each(without_old),
+        _ => {}
+    }
+}
+
+fn own(items: &[Item]) -> Vec<Own> {
+    let ended = items.iter().filter_map(|item| match &item.event {
+        Entry::ToolResult { id, how, .. } | Entry::LateTool { id, how, .. } => {
+            Some(((item.run, id.as_str()), *how))
+        }
+        _ => None,
+    });
+    let ended: HashMap<_, _> = ended.collect();
+    let mut all = vec![];
+    for item in items {
+        let Entry::Answer { answer, .. } = &item.event else {
+            continue;
+        };
+        for block in &answer.blocks {
+            match block {
+                Block::Text(text) => all.push(Own {
+                    at: item.at,
+                    how: Way::Said,
+                    names: String::new(),
+                    words: plain(text),
+                }),
+                // What failed put nothing anywhere.
+                Block::Call { id, tool, args, .. }
+                    if ended.get(&(item.run, id.as_str())) != Some(&How::Failed) =>
+                {
+                    all.extend(put(tool, &args.0).map(|(names, words)| Own {
+                        at: item.at,
+                        how: Way::Did,
+                        names,
+                        words,
+                    }));
+                }
+                _ => {}
+            }
+        }
+    }
+    all
+}
+
+/// The quotes of this version that stand in `own` from before it.
+fn among(own: &[Own], version: &Version) -> HashSet<String> {
+    let name = Path::new(&version.address).file_name();
+    let name = name.map_or_else(|| version.address.clone(), |n| n.to_string_lossy().into());
+    let counts = |one: &&Own| {
+        one.at <= version.at
+            && match version.from.kind {
+                // A person who writes down what the agent said makes it theirs. Only what the
+                // agent wrote into this very file stays the agent's.
+                SourceKind::Document => one.how == Way::Did && one.names.contains(&name),
+                _ => true,
+            }
+    };
+    let before: Vec<_> = own.iter().filter(counts).collect();
+    let quotes = version.facts.iter().map(|fact| &fact.quote);
+    let repeated = quotes.filter(|quote| {
+        let quote = plain(quote);
+        before.iter().any(|one| one.words.contains(&quote))
+    });
+    repeated.cloned().collect()
+}
+
+type Read = Option<(Instant, At, Owner, Arc<Vec<Own>>)>;
+
+pub(crate) struct Spoken {
+    sessions: Sessions,
+    last: Arc<Mutex<Read>>,
+}
+
+impl Spoken {
+    pub fn new(sessions: Sessions) -> Self {
+        Self {
+            sessions,
+            last: Arc::default(),
+        }
+    }
+}
+
+impl OwnWords for Spoken {
+    fn among<'a>(
+        &'a self,
+        owner: &'a Owner,
+        version: &'a Version,
+    ) -> BoxFuture<'a, Result<HashSet<String>, Unsure>> {
+        let (sessions, last) = (self.sessions.clone(), self.last.clone());
+        let (owner, version) = (owner.clone(), version.clone());
+        let read = move || {
+            let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+            let fresh = last.as_ref().filter(|(since, until, of, _)| {
+                since.elapsed() < FRESH && *until >= version.at && *of == owner
+            });
+            if let Some((.., own)) = fresh {
+                return Ok(among(own, &version));
+            }
+            let (since, until) = (Instant::now(), psys_model::Clock::now(&crate::live::Wall));
+            let mut all = vec![];
+            for key in sessions
+                .keys(&owner)
+                .map_err(|_| Unsure("cannot read the conversations".into()))?
+            {
+                // A damaged conversation must not hold up the memory of everything else.
+                let Ok(trace) = sessions.trace(&key) else {
+                    continue;
+                };
+                all.extend(own(&trace.items));
+            }
+            let found = among(&all, &version);
+            *last = Some((since, until, owner, Arc::new(all)));
+            Ok(found)
+        };
+        Box::pin(async move {
+            let read = tokio::task::spawn_blocking(read).await;
+            read.map_err(|_| Unsure("cannot read the conversations".into()))?
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use psys_cognition::mind::external::{Fact, Provenance};
+    use psys_outlets::outlets::SourceRef;
+    use serde_json::json;
+
+    const MAY: &str = "The launch is in May.";
+
+    fn version(kind: SourceKind, at: u64) -> Version {
+        let source = |id: &str| SourceRef {
+            id: id.into(),
+            revision: 1,
+        };
+        Version {
+            from: Provenance::person(kind),
+            root: source("external/a"),
+            source: source("external/a/watch/1"),
+            address: "notes/plan.md".into(),
+            title: "plan".into(),
+            at: At(at),
+            workspace: "harbor".into(),
+            facts: vec![Fact {
+                quote: MAY.into(),
+                replaces: None,
+            }],
+            ended: vec![],
+        }
+    }
+
+    fn did(tool: &str, args: Value) -> Vec<Own> {
+        let put = put(tool, &args.to_string()).into_iter();
+        put.map(|(names, words)| Own {
+            at: At(5),
+            how: Way::Did,
+            names,
+            words,
+        })
+        .collect()
+    }
+
+    #[test]
+    fn only_what_the_agent_wrote_into_this_file_before_is_not_the_persons() {
+        let wrote = |own: &[Own], at| !among(own, &version(SourceKind::Document, at)).is_empty();
+        let text = "# Plan\n\nThe launch\nis in May.";
+        for (tool, args, own) in [
+            (
+                "write",
+                json!({"path":"notes/plan.md","content":text}),
+                true,
+            ),
+            (
+                "write",
+                json!({"path":"notes/other.md","content":text}),
+                false,
+            ),
+            (
+                "edit",
+                json!({"path":"plan.md","edits":[{"oldText":"Soon.","newText":MAY}]}),
+                true,
+            ),
+            (
+                "edit",
+                json!({"path":"plan.md","edits":[{"oldText":MAY,"newText":"Soon."}]}),
+                false,
+            ),
+            (
+                "shell",
+                json!({"command":format!("echo '{MAY}' >> notes/plan.md")}),
+                true,
+            ),
+            (
+                "shell",
+                json!({"command":format!("grep '{MAY}' notes/plan.md")}),
+                false,
+            ),
+            ("read", json!({"path":"plan.md","pattern":MAY}), false),
+        ] {
+            let all = did(tool, args.clone());
+            assert_eq!(wrote(&all, 9), own, "{tool} {args}");
+            // The person had written it before the agent did.
+            assert!(!wrote(&all, 4), "{tool} {args}");
+        }
+    }
+
+    #[test]
+    fn a_screen_or_a_message_that_repeats_the_agent_brings_nothing_from_outside() {
+        let said = [Own {
+            at: At(5),
+            how: Way::Said,
+            names: String::new(),
+            words: plain("I think so. The launch is in May."),
+        }];
+        let own = |kind, at| !among(&said, &version(kind, at)).is_empty();
+        assert!(own(SourceKind::Screen, 9) && own(SourceKind::Message, 9));
+        assert!(!own(SourceKind::Screen, 4) && !own(SourceKind::Message, 4));
+        // A person who writes down what the agent said has made it their own.
+        assert!(!own(SourceKind::Document, 9));
+    }
+}

@@ -286,6 +286,7 @@ pub(super) fn run(
     let run = Private {
         attempt_ms: None,
         looks: vec![],
+        files: vec![],
         owner: setting.owner.clone(),
         label: name.into(),
         lane: Lane(agent.map_or_else(|| name.into(), |id| format!("{name}/{id}"))),

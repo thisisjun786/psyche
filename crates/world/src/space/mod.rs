@@ -9,6 +9,7 @@
 mod alone;
 mod ask;
 pub mod board;
+mod link;
 mod observe;
 pub mod research;
 mod room;
@@ -16,13 +17,14 @@ mod room;
 mod tests;
 
 pub use alone::{alone, read_alone};
+pub use link::{Cause, Concluded, Linked, Upstream};
 pub use observe::{Look, Observer, Sight, Surroundings};
 /// Every record of a space carries whether it counts as real, and a real one lets whatever
 /// was made from a withdrawn source go too. The ledger has the same two words for both.
 pub use psys_outlets::canon::{Reality, Withdrawal};
 pub use room::{
-    Advice, Agenda, Dispute, End, Evidence, Floor, Matter, Minute, Minutes, Opening, Point, Room,
-    check,
+    Advice, Agenda, Dispute, End, Evidence, Floor, Matter, Minute, Minutes, Opening, Passed, Point,
+    Room, Stop, Supposition, check,
 };
 
 use crate::schedule::valid_id;
@@ -32,6 +34,7 @@ use psys_outlets::{
     run::{Asked, Looks, Private, Todo, Worker, WorkerError},
 };
 use serde_json::{Value, json};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// How a space moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +61,24 @@ pub enum Missed {
     Skip { after_ms: u64 },
 }
 
+/// When a space works. Clotho has no opinion of its own: a space that says nothing is the
+/// core's to run or not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Running {
+    /// Also while nobody has a window open.
+    AlwaysOn,
+    /// Only while somebody has.
+    WhenOpen,
+}
+
+/// What a core allows one space to use up, by its own count. Without one nothing holds the
+/// model calls of a space back.
+pub trait Allowance: Send + Sync {
+    /// `None` lets the next model call go. Otherwise the space waits until this time, and its
+    /// step is not counted as a try.
+    fn until(&self, now: At) -> BoxFuture<'_, Result<Option<At>, WorkerError>>;
+}
+
 /// One space as the core declares it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Space {
@@ -66,11 +87,12 @@ pub struct Space {
     protocol: Protocol,
     withdrawal: Withdrawal,
     missed: Missed,
+    running: Option<Running>,
 }
 
 impl Space {
-    /// `reality` is settled here for good. A real space lets deleted sources take their
-    /// summaries along, a fictional one keeps its events.
+    /// `reality` is settled here for good. A space on real work, or on a supposition about it,
+    /// lets deleted sources take their summaries along. A fictional one keeps its events.
     ///
     /// # Errors
     /// Refuses an identifier that could not stand in a step key, or a dialogue without turns.
@@ -85,11 +107,9 @@ impl Space {
             id: id.into(),
             reality,
             protocol,
-            withdrawal: match reality {
-                Reality::Real => Withdrawal::RemoveDerived,
-                Reality::Fiction => Withdrawal::Keep,
-            },
+            withdrawal: reality.usual(),
             missed: Missed::CatchUp,
+            running: None,
         })
     }
 
@@ -98,9 +118,9 @@ impl Space {
     /// # Errors
     /// A summary of real work never outlives what it was made from.
     pub fn with_withdrawal(self, withdrawal: Withdrawal) -> Result<Self, WorkerError> {
-        if (self.reality, withdrawal) == (Reality::Real, Withdrawal::Keep) {
+        if !self.reality.allows(withdrawal) {
             return Err(WorkerError(
-                "a real space cannot keep what a deleted source made".into(),
+                "a space about real work cannot keep what a deleted source made".into(),
             ));
         }
         Ok(Self { withdrawal, ..self })
@@ -111,8 +131,19 @@ impl Space {
         Self { missed, ..self }
     }
 
+    #[must_use]
+    pub fn with_running(self, running: Running) -> Self {
+        Self {
+            running: Some(running),
+            ..self
+        }
+    }
+
     pub fn id(&self) -> &str {
         &self.id
+    }
+    pub fn running(&self) -> Option<Running> {
+        self.running
     }
     pub fn reality(&self) -> Reality {
         self.reality
@@ -144,6 +175,9 @@ pub struct Attached {
     space: Space,
     owner: Owner,
     worker: Box<dyn Worker>,
+    allowance: Option<Arc<dyn Allowance>>,
+    /// When the allowance lets the next call go, while it holds one back.
+    held: Mutex<Option<At>>,
 }
 
 impl Attached {
@@ -161,7 +195,7 @@ impl Kernel {
     ///
     /// # Errors
     /// Refuses two spaces that would share an id or a stream, a village that calls itself real
-    /// and a worker that was made for another space.
+    /// or hypothetical and a worker that was made for another space.
     pub fn attach(
         &mut self,
         space: Space,
@@ -188,8 +222,21 @@ impl Kernel {
             space,
             owner,
             worker,
+            allowance: None,
+            held: Mutex::default(),
         };
         self.spaces.push((attached, on));
+        Ok(())
+    }
+
+    /// Lets the core hold back the model calls of one space. Its other steps go on.
+    ///
+    /// # Errors
+    /// Refuses an unknown space.
+    pub fn allow(&mut self, id: &str, by: Arc<dyn Allowance>) -> Result<(), WorkerError> {
+        let space = self.spaces.iter_mut().find(|(s, _)| s.space.id == id);
+        let (space, _) = space.ok_or_else(|| WorkerError("unknown space".into()))?;
+        space.allowance = Some(by);
         Ok(())
     }
 
@@ -209,6 +256,12 @@ impl Kernel {
         let on = |(space, on)| Option::filter(Some(space), |_| on);
         self.spaces.into_iter().filter_map(on)
     }
+
+    /// Those of them that go on while nobody has a window open.
+    pub fn unattended(self) -> impl Iterator<Item = Attached> {
+        self.running()
+            .filter(|one| one.space.running == Some(Running::AlwaysOn))
+    }
 }
 
 impl Worker for Attached {
@@ -220,14 +273,26 @@ impl Worker for Attached {
         owner: &'a Owner,
         now: At,
     ) -> BoxFuture<'a, Result<Option<Todo>, WorkerError>> {
-        self.worker.next(owner, now)
+        Box::pin(async move {
+            let todo = self.worker.next(owner, now).await?;
+            let mut until = None;
+            if let (Some(Todo::Ask(..)), Some(allowance)) = (&todo, &self.allowance) {
+                until = allowance.until(now).await?.filter(|at| *at > now);
+            }
+            *self.held.lock().unwrap_or_else(PoisonError::into_inner) = until;
+            Ok(todo.filter(|_| until.is_none()))
+        })
     }
     fn wake_at<'a>(
         &'a self,
         owner: &'a Owner,
         now: At,
     ) -> BoxFuture<'a, Result<Option<At>, WorkerError>> {
-        self.worker.wake_at(owner, now)
+        Box::pin(async move {
+            let next = self.worker.wake_at(owner, now).await?;
+            let held = *self.held.lock().unwrap_or_else(PoisonError::into_inner);
+            Ok(next.into_iter().chain(held).min())
+        })
     }
     fn looks(&self) -> Option<&dyn Looks> {
         self.worker.looks()

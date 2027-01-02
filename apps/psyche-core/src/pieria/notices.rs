@@ -75,6 +75,7 @@ impl Desk {
             "recent":recent});
         Some(Private {
             looks: vec![],
+            files: vec![],
             owner: self.owner.clone(),
             label: "news".into(),
             lane: Lane("news".into()),

@@ -29,7 +29,7 @@ impl std::fmt::Display for Refused {
             Self::Reality(space) => {
                 write!(
                     f,
-                    "the space {space} cannot change between real and fiction"
+                    "the space {space} cannot change between real, hypothetical and fiction"
                 )
             }
             Self::Invalid(problem) => write!(f, "invalid core declaration: {problem}"),
@@ -175,6 +175,7 @@ pub fn opened(space: &Space) -> canon::Event {
 fn reality(reality: Reality) -> canon::Reality {
     match reality {
         Reality::Real => canon::Reality::Real,
+        Reality::Hypothetical => canon::Reality::Hypothetical,
         Reality::Fiction => canon::Reality::Fiction,
     }
 }

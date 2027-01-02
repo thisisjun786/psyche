@@ -5,8 +5,8 @@
 use crate::{
     At, BoxFuture, Owner,
     canon::{
-        self, Aspect, Basis, Closeness, Event, Feeling, Mood, Reality, Register, Terms, Withdrawal,
-        older,
+        self, Aspect, Basis, Closeness, Ending, Event, Feeling, Mood, Reality, Register, Terms,
+        Withdrawal, older,
     },
     commit::{Record, RecordReader, Unsure},
     stream::{self, EngineId, StreamKind},
@@ -121,6 +121,9 @@ pub struct Way {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpaceRow {
+    /// Set while the space is stopped, and for good once it is forgotten.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<Ending>,
     pub reality: Reality,
     pub withdrawal: Withdrawal,
 }
@@ -128,6 +131,8 @@ pub struct SpaceRow {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventRow {
     pub at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matter: Option<String>,
     pub reality: Reality,
     pub text: String,
 }
@@ -165,6 +170,8 @@ fn feeling(which: Feeling) -> &'static str {
 pub const TOPIC: &str = "preference/";
 pub const OWN: &str = "own/";
 pub const INSIGHT: &str = "insight/";
+/// Among the events of a space, the matters that were stopped.
+const ENDED: &str = "ended/";
 
 /// The place of a row in a view.
 pub type Slot = (Section, String);
@@ -216,6 +223,10 @@ fn touch(record: &Record) -> Result<Option<Touch>, Unsure> {
         Event::LifeSetting(_) => (Section::Setting, "life_setting".into()),
         Event::SpaceOpened(_) => (Section::Space, "space".into()),
         Event::SpaceEvent(_) => (Section::Events, order()),
+        Event::SpaceEnded(ended) => match &ended.matter {
+            Some(matter) => (Section::Events, format!("{ENDED}{matter}")),
+            None => (Section::Space, "space".into()),
+        },
     };
     Ok(Some(Touch {
         section,
@@ -244,7 +255,7 @@ impl Row {
             Section::Levels if key == feeling(Feeling::Mood) => Self::Mood(Mood::stored(&value)?),
             Section::Levels => Self::Closeness(Closeness::stored(&value)?),
             Section::Address => Self::Address(parse(&value)?),
-            Section::Space => Self::Space(parse(&value)?),
+            Section::Space if value.is_object() => Self::Space(parse(&value)?),
             _ => Self::Whole(value),
         })
     }
@@ -336,7 +347,8 @@ impl Event {
             | Self::Shift(_)
             | Self::Address(_)
             | Self::Contact(_)
-            | Self::SpaceOpened(_) => true,
+            | Self::SpaceOpened(_)
+            | Self::SpaceEnded(_) => true,
             Self::Growth(_) | Self::LifeSetting(_) | Self::SpaceEvent(_) => false,
         }
     }
@@ -416,16 +428,31 @@ impl Event {
             (Self::LifeSetting(life), _) => Row::Whole(sorted(life.setting)),
             // The first opening fixes what the space is. A later one may only
             // change the policy.
-            (Self::SpaceOpened(space), before) => Row::Space(SpaceRow {
-                reality: match before {
-                    Some(Row::Space(old)) => old.reality,
-                    _ => space.reality,
+            (Self::SpaceOpened(space), before) => {
+                let before = match before {
+                    Some(Row::Space(old)) => Some(old),
+                    _ => None,
+                };
+                let ended = before.as_ref().and_then(|old| old.ended);
+                Row::Space(SpaceRow {
+                    ended: ended.filter(|how| *how == Ending::Forgotten),
+                    reality: before.map_or(space.reality, |old| old.reality),
+                    withdrawal: space.withdrawal,
+                })
+            }
+            (Self::SpaceEnded(end), Some(Row::Space(old))) => Row::Space(SpaceRow {
+                ended: match old.ended {
+                    Some(Ending::Forgotten) => old.ended,
+                    _ => Some(end.how),
                 },
-                withdrawal: space.withdrawal,
+                ..old
             }),
+            // Of a matter, or of a space whose opening is gone. Nothing reads what it was.
+            (Self::SpaceEnded(_), _) => Row::Whole(Value::from(at.0)),
             (Self::SpaceEvent(event), _) => Row::Whole(row(EventRow {
                 reality: event.reality,
                 text: event.text,
+                matter: event.matter,
                 at: at.0,
             })),
         }
@@ -780,16 +807,28 @@ pub async fn life_setting(
 /// The store could not answer.
 pub async fn space(store: &dyn ProjectionStore, owner: &Owner) -> Result<Option<SpaceRow>, Unsure> {
     let rows = store.rows(owner, Section::Space).await?;
-    rows.first().map(|(_, value)| parse(value)).transpose()
+    rows.first()
+        .filter(|(_, value)| value.is_object())
+        .map(|(_, value)| parse(value))
+        .transpose()
 }
 
-/// The events of one space in order.
+/// The events of one space in order, without those of a matter that was stopped.
 ///
 /// # Errors
 /// The store could not answer.
 pub async fn events(store: &dyn ProjectionStore, owner: &Owner) -> Result<Vec<EventRow>, Unsure> {
     let rows = store.rows(owner, Section::Events).await?;
-    rows.iter().map(|(_, value)| parse(value)).collect()
+    let (ended, rows): (Vec<_>, Vec<_>) =
+        (rows.iter()).partition(|(key, _)| key.starts_with(ENDED));
+    let ended: BTreeSet<_> = ended.iter().map(|(key, _)| &key[ENDED.len()..]).collect();
+    let rows = rows.into_iter().map(|(_, value)| parse::<EventRow>(value));
+    let stands = |row: &EventRow| {
+        let matter = row.matter.as_deref();
+        matter.is_none_or(|matter| !ended.contains(matter))
+    };
+    rows.filter(|row| row.as_ref().map_or(true, stands))
+        .collect()
 }
 
 #[cfg(test)]
@@ -807,11 +846,13 @@ mod tests {
         };
         let address = Addressed::default();
         let space = SpaceRow {
+            ended: Some(Ending::Stopped),
             reality: Reality::Real,
             withdrawal: Withdrawal::Keep,
         };
         let event = EventRow {
             at: 1,
+            matter: Some("move".into()),
             reality: Reality::Real,
             text: String::new(),
         };

@@ -2,7 +2,7 @@
 //! Carries what a real room came to into the queue of news, where Lachesis decides when the
 //! person hears of it. It stays a proposal: nothing here acts on it or settles the question.
 use psys_behavior::notices::{News, Notices};
-use psys_outlets::{Cancel, canon::Reality, run::WorkerError};
+use psys_outlets::{Cancel, run::WorkerError};
 use psys_world::space::{End, Minute, Minutes};
 use std::{collections::HashSet, sync::Arc, time::Duration};
 use tokio::sync::{Notify, watch};
@@ -52,13 +52,37 @@ pub(crate) fn words(end: &End) -> Option<String> {
             let drafts: Vec<_> = drafts.collect();
             format!("Each member has a proposal.\n{}", drafts.join("\n"))
         }
+        End::Supposed(supposed) => {
+            let mut text = format!(
+                "This is only supposed and nothing of it happened. The room suggests: {}",
+                supposed.proposal.trim()
+            );
+            let conditions = supposed.conditions.iter().map(|one| one.claim.trim());
+            let conditions: Vec<_> = conditions.collect();
+            if !conditions.is_empty() {
+                text.push_str(&format!("\nOn condition: {}", conditions.join(" / ")));
+            }
+            let open = supposed.disputes.iter().map(|one| one.about.trim());
+            let open: Vec<_> = open
+                .chain(supposed.questions.iter().map(|one| one.trim()))
+                .collect();
+            if !open.is_empty() {
+                text.push_str(&format!("\nTo be found out: {}", open.join(" / ")));
+            }
+            text
+        }
         End::GaveUp => return None,
     };
     Some(text)
 }
 
+/// What every piece of news from a room starts with, and the one matter of it.
+pub(crate) fn about(space: &str, matter: &str) -> String {
+    format!("space/{space}/{matter}")
+}
+
 fn news(space: &str, minute: &Minute) -> Option<News> {
-    let about = format!("space/{space}/{}", minute.matter);
+    let about = about(space, &minute.matter);
     Some(News {
         key: format!("{about}/concluded"),
         about,
@@ -69,17 +93,35 @@ fn news(space: &str, minute: &Minute) -> Option<News> {
             .unwrap_or_else(|| minute.matter.clone()),
         text: words(minute.end.as_ref()?)?,
         address: address(space),
-        // Only a real room is attached here.
-        reality: Reality::Real,
+        reality: minute.reality,
         sources: minute.sources.clone(),
     })
+}
+
+/// Takes back what was not told yet of spaces that somebody stopped or forgot.
+pub(crate) async fn retract(notices: Arc<Notices>, ended: Vec<String>) {
+    let Ok(waiting) = notices.waiting().await else {
+        // The next conversation tries again. Nothing of it is told before the person is asked.
+        return;
+    };
+    for notice in waiting {
+        let of = |id: &String| {
+            notice.about.starts_with(&about(id, "")) || notice.about.starts_with(&format!("{id}/"))
+        };
+        if ended.iter().any(of) {
+            // As above.
+            let _ = notices.retract(&notice.about).await;
+        }
+    }
 }
 
 impl Rounds {
     /// Offers every conclusion that this process did not offer yet. The queue knows those that
     /// an earlier one did.
     async fn pass(&self, done: &mut HashSet<String>) -> Result<(), WorkerError> {
-        for minute in self.minutes.all().await? {
+        let all = self.minutes.all().await?;
+        self.retract(&all).await?;
+        for minute in all {
             let Some(news) = news(&self.space, &minute).filter(|news| !done.contains(&news.key))
             else {
                 continue;
@@ -89,6 +131,19 @@ impl Rounds {
             done.insert(news.key);
             if offered {
                 self.told.notify_one();
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes back what was not told yet of a matter that was stopped or overtaken since.
+    async fn retract(&self, standing: &[Minute]) -> Result<(), WorkerError> {
+        let unsure = |cause: &str| WorkerError(cause.into());
+        let prefix = about(&self.space, "");
+        for notice in self.notices.waiting().await.map_err(unsure)? {
+            let matter = notice.about.strip_prefix(&prefix);
+            if matter.is_some_and(|matter| standing.iter().all(|one| one.matter != matter)) {
+                self.notices.retract(&notice.about).await.map_err(unsure)?;
             }
         }
         Ok(())
@@ -122,7 +177,7 @@ impl Rounds {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use psys_outlets::{At, outlets::SourceRef};
+    use psys_outlets::{At, canon::Reality, outlets::SourceRef};
     use psys_world::space::{Advice, Dispute, Point};
 
     #[test]
@@ -141,11 +196,14 @@ mod tests {
                 positions: vec![],
             }],
             unknowns: vec!["The new price".into()],
+            originals: 1,
         };
         let minute = |end| Minute {
             matter: "move-1a2b".into(),
             question: Some("Do we leave?".into()),
             by: None,
+            reality: Reality::Real,
+            cause: None,
             at: At(1),
             end,
             sources: vec![SourceRef {

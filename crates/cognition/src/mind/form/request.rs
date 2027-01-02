@@ -47,6 +47,7 @@ impl Model<'_> {
             thinking: self.profile.thinking.clone(),
             max_output: self.profile.max_output,
             looks: vec![],
+            files: vec![],
             label: name.into(),
             lane: Lane(name.into()),
             instructions: instructions.into(),

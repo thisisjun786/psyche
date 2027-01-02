@@ -3,7 +3,7 @@
 //! that, whether Psyche Core or a product's own.
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroU64};
 
 /// The engine that spaces need.
 pub const CLOTHO: &str = "clotho";
@@ -22,6 +22,9 @@ pub struct CoreDeclaration {
     pub rhythm: Rhythm,
     #[serde(default)]
     pub spaces: Vec<Space>,
+    /// What one space hands to another. They belong to the Core and only go one way.
+    #[serde(default)]
+    pub links: Vec<Link>,
 }
 
 /// Settled when the Core is assembled. Nothing switches it while the Core runs.
@@ -108,6 +111,8 @@ impl Rhythm {
 #[serde(rename_all = "snake_case")]
 pub enum Reality {
     Real,
+    /// A supposition about real work. What it comes to is a labelled proposal or question.
+    Hypothetical,
     Fiction,
 }
 
@@ -163,6 +168,46 @@ impl MissedTime {
     }
 }
 
+/// When a space works.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Running {
+    /// Also while nobody has a conversation open.
+    AlwaysOn,
+    /// Only while the person has one open.
+    WhenOpen,
+}
+
+/// What the model calls of one space may use up within a time. No space has one unless the Core
+/// declares it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Limit {
+    pub calls: Option<NonZeroU64>,
+    /// Read and written together, as the provider counts them.
+    pub tokens: Option<NonZeroU64>,
+    pub every_hours: NonZeroU32,
+}
+
+/// The model that speaks for one member of a space.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemberModel {
+    pub model: String,
+    /// In a word the model takes. Left out, it is the one of the space.
+    pub effort: Option<String>,
+}
+
+/// Whatever one space comes to is a question for another. Each cause is handed on once.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Link {
+    pub from: String,
+    pub to: String,
+    /// The question that the other space is asked about it.
+    pub asks: String,
+}
+
 /// One space. Its settings bind no other space.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -176,6 +221,14 @@ pub struct Space {
     /// Left out, fiction keeps its events and a real space removes derived text.
     pub withdrawal: Option<Withdrawal>,
     pub missed_time: MissedTime,
+    /// Left out, the Core that runs it decides.
+    #[serde(default)]
+    pub run: Option<Running>,
+    #[serde(default)]
+    pub limit: Option<Limit>,
+    /// By the ID of the agent. Whoever is not named speaks through the model of the space.
+    #[serde(default)]
+    pub models: BTreeMap<String, MemberModel>,
 }
 
 fn on() -> bool {
@@ -186,7 +239,7 @@ impl Space {
     #[must_use]
     pub fn withdrawal(&self) -> Withdrawal {
         self.withdrawal.unwrap_or(match self.reality {
-            Reality::Real => Withdrawal::RemoveDerived,
+            Reality::Real | Reality::Hypothetical => Withdrawal::RemoveDerived,
             Reality::Fiction => Withdrawal::Keep,
         })
     }
@@ -237,12 +290,83 @@ impl CoreDeclaration {
             if !ids.insert(id) {
                 found.push(format!("the space {id} stands twice"));
             }
-            if (space.reality, space.withdrawal()) == (Reality::Real, Withdrawal::Keep) {
+            if space.reality != Reality::Fiction && space.withdrawal() == Withdrawal::Keep {
                 found.push(format!(
-                    "the space {id} is real, so what it made from a withdrawn source cannot stay"
+                    "the space {id} is about real work, so what it made from a withdrawn source cannot stay"
                 ));
             }
+            if space
+                .limit
+                .is_some_and(|l| l.calls.is_none() && l.tokens.is_none())
+            {
+                found.push(format!(
+                    "the limit of the space {id} names neither calls nor tokens"
+                ));
+            }
+            if !space.models.is_empty() && !space.protocol.calls_a_model() {
+                found.push(format!(
+                    "the space {id} only observes, so no member has a model"
+                ));
+            }
+            for (member, model) in &space.models {
+                if !super::read::is_id(member) || model.model.trim().is_empty() {
+                    found.push(format!("the space {id} names no model for {member:?}"));
+                }
+            }
         }
+        self.wrong_links(&mut found);
         found
+    }
+
+    fn wrong_links(&self, found: &mut Vec<String>) {
+        let mut pairs = BTreeSet::new();
+        for Link { from, to, asks } in &self.links {
+            let link = format!("the link from {from} to {to}");
+            let space = |id: &String| self.spaces.iter().find(|space| space.id == *id);
+            let (Some(source), Some(target)) = (space(from), space(to)) else {
+                found.push(format!("{link} names a space that is not declared"));
+                continue;
+            };
+            if asks.trim().is_empty() {
+                found.push(format!("{link} asks nothing"));
+            }
+            if !pairs.insert((from, to)) {
+                found.push(format!("{link} stands twice"));
+            }
+            // What is supposed or told is no cause for work, and no work enters a story.
+            if source.reality != Reality::Real {
+                found.push(format!("{link} starts where nothing is real"));
+            }
+            if target.reality == Reality::Fiction {
+                found.push(format!("{link} leads into a story"));
+            }
+            if target.protocol == Protocol::Observe {
+                found.push(format!("{link} leads to a space that asks nobody"));
+            }
+        }
+        if self.linked_order().is_none() {
+            found.push("the links between the spaces lead in a circle".into());
+        }
+    }
+
+    /// The IDs of the spaces, each after all that hand something to it. `None` if the links lead
+    /// in a circle.
+    #[must_use]
+    pub fn linked_order(&self) -> Option<Vec<&str>> {
+        let mut left: Vec<_> = self.spaces.iter().map(|space| space.id.as_str()).collect();
+        let mut order = Vec::new();
+        while !left.is_empty() {
+            let waits = |id: &str| {
+                let mut before = self.links.iter().filter(|link| link.to == id);
+                before.any(|link| left.contains(&link.from.as_str()))
+            };
+            let (later, next): (Vec<_>, Vec<_>) = left.iter().partition(|id| waits(id));
+            if next.is_empty() {
+                return None;
+            }
+            order.extend(next);
+            left = later;
+        }
+        Some(order)
     }
 }

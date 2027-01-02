@@ -4,7 +4,7 @@
 //! run at a provider that takes its time, and finishes a withdrawal that was cut off.
 use crate::declared::documents::project_of;
 use psys_behavior::notices::{News, Notices};
-use psys_cognition::mind::external::{Fact, Originals, Version};
+use psys_cognition::mind::external::{Fact, Originals, Provenance, SourceKind, Version};
 use psys_kit::seat::CoreSeat;
 use psys_model::Clock as _;
 use psys_outlets::{BoxFuture, Cancel, Owner, canon::Reality, run::WorkerError};
@@ -25,6 +25,7 @@ const LOOK: Duration = Duration::from_secs(60);
 pub(crate) struct Field {
     pub space: String,
     pub board: Reader,
+    pub reality: Reality,
     pub seat: Arc<dyn CoreSeat>,
     /// The memory, and whose it is. Without one nothing is carried over.
     pub memory: Option<(Arc<Originals>, Owner)>,
@@ -116,6 +117,10 @@ impl Field {
             replaces: fact.replaces.clone(),
         });
         let version = Version {
+            from: Provenance {
+                real: self.reality == Reality::Real,
+                ..Provenance::person(SourceKind::Document)
+            },
             root: root(&pinned.id),
             source: pinned.version(),
             address: pinned.address.clone(),
@@ -154,7 +159,7 @@ impl Field {
                 title: pinned.title.clone(),
                 text,
                 address: pinned.address.clone(),
-                reality: Reality::Real,
+                reality: self.reality,
                 sources: pinned.sources(),
             };
             // One that was withdrawn since the board was read is no news. The next pass knows.

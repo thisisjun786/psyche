@@ -218,6 +218,10 @@ impl Voices for Spoken {
 
     fn ended<'a>(&'a self, ended: &'a Ended) -> BoxFuture<'a, Result<(), WorkerError>> {
         Box::pin(async move {
+            // Nobody met anybody in what was only supposed.
+            if ended.scene.reality == Reality::Hypothetical {
+                return Ok(());
+            }
             for one in &ended.spoke {
                 let told = self
                     .people

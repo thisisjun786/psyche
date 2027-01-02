@@ -6,8 +6,8 @@ use super::shift;
 use crate::{
     At, BoxFuture, Json, Owner,
     canon::{
-        Address, Aspect, Basis, Contact, Event, Feeling, Growth, LifeSetting, Reality, Register,
-        Rule, RuleEnded, RuleScope, Shade, SpaceEvent, SpaceOpened, Terms, Withdrawal,
+        Address, Aspect, Basis, Contact, Ending, Event, Feeling, Growth, LifeSetting, Reality,
+        Register, Rule, RuleEnded, RuleScope, Shade, SpaceEnded, SpaceEvent, SpaceOpened, Terms,
     },
     commit::{Proposal, Record, StepKey, Unsure},
     projection::{Batch, Mark, ProjectionStore, Section, Slot},
@@ -162,16 +162,39 @@ fn step(rows: &mut Rows, record: &Record) {
             });
         }
         Event::SpaceOpened(space) => put(Section::Space, "space", &|old| {
+            let old = old.filter(|old| old.is_object());
             let first = old.map(|old| old["reality"].clone());
-            json!({"reality": first.unwrap_or(json!(space.reality)), "withdrawal": space.withdrawal})
+            let mut row = json!({"reality": first.unwrap_or(json!(space.reality)),
+                "withdrawal": space.withdrawal});
+            if old.is_some_and(|old| old["ended"] == "forgotten") {
+                row["ended"] = json!("forgotten");
+            }
+            ordered(&row)
+        }),
+        Event::SpaceEnded(SpaceEnded {
+            matter: Some(id), ..
+        }) => {
+            put(Section::Events, &format!("ended/{id}"), &|_| json!(at));
+        }
+        Event::SpaceEnded(end) => put(Section::Space, "space", &|old| match old {
+            Some(old) if old.is_object() => {
+                let mut row = old.clone();
+                if row["ended"] != "forgotten" {
+                    row["ended"] = json!(end.how);
+                }
+                ordered(&row)
+            }
+            _ => json!(at),
         }),
         Event::SpaceEvent(event) => {
             let key = format!("{:020}", record.seq);
-            put(
-                Section::Events,
-                &key,
-                &|_| json!({"at": at, "reality": event.reality, "text": event.text}),
-            );
+            put(Section::Events, &key, &|_| {
+                let mut row = json!({"at": at, "reality": event.reality, "text": event.text});
+                if let Some(matter) = &event.matter {
+                    row["matter"] = json!(matter);
+                }
+                ordered(&row)
+            });
         }
     }
 }
@@ -290,13 +313,11 @@ impl Random {
         }];
         let text = format!("{text} {}", self.below(9));
         if engine == EngineId::Clotho {
-            let fiction = self.below(2) == 0;
-            let (reality, withdrawal) = if fiction {
-                (Reality::Fiction, Withdrawal::Keep)
-            } else {
-                (Reality::Real, Withdrawal::RemoveDerived)
-            };
-            return match self.below(6) {
+            let realities = [Reality::Fiction, Reality::Real, Reality::Hypothetical];
+            let reality = self.pick(&realities);
+            let withdrawal = reality.usual();
+            let matter = (self.below(2) == 0).then(|| self.pick(&["move", "plan"]).to_owned());
+            return match self.below(8) {
                 0 => Event::LifeSetting(LifeSetting {
                     setting: json!({"z": self.below(5), "a": {"y": 5.004_840_702_404_788e-8, "b": text}}),
                 }),
@@ -304,10 +325,19 @@ impl Random {
                     reality,
                     withdrawal,
                 }),
+                2 if matter.is_some() => Event::SpaceEnded(SpaceEnded {
+                    how: Ending::Stopped,
+                    matter,
+                }),
+                2 => Event::SpaceEnded(SpaceEnded {
+                    how: self.pick(&[Ending::Stopped, Ending::Forgotten]),
+                    matter,
+                }),
                 _ => Event::SpaceEvent(SpaceEvent {
                     reality,
                     withdrawal,
                     text,
+                    matter,
                     basis,
                 }),
             };

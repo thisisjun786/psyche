@@ -2,28 +2,38 @@
 //! Opens the declared spaces and gives each what it runs on: the folder to an observer, and to
 //! a room its members, their voices from Lachesis and the questions that wait for it.
 use super::{
-    VILLAGE, config, documents::Documents, folder::Folder, open, owner, question::Questions, space,
+    VILLAGE, config,
+    documents::Documents,
+    folder::Folder,
+    limits::Allowed,
+    open, owner,
+    question::Questions,
+    space,
+    standing::{Gated, Standing},
 };
-use crate::{pieria::people::Cast, program::Failure};
-use psys_contract::core::Space;
+use crate::{live::tiers::Members, pieria::people::Cast, program::Failure};
+use psys_contract::core::{Link, Space};
 use psys_kit::exclusions::Exclusions;
 use psys_outlets::{
     At, Owner,
     commit::Commit,
     run::{CallProfile, WorkerError},
 };
+use psys_runtime::drive::receipts::FileReceipts;
 use psys_world::{
     life::ledger::Rules,
     space::{
-        self as world, Kernel, Observer, Protocol, Reality, Room,
-        board::{Board, Sieve},
+        self as world, Agenda, Concluded, Kernel, Linked, Minutes, Observer, Protocol, Reality,
+        Room, Upstream,
+        board::{Board, Reader, Sieve},
     },
 };
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Weak},
 };
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 
 /// What was attached besides the village, which has a worker of its own.
 #[derive(Default)]
@@ -33,9 +43,11 @@ pub(crate) struct Attached {
     /// Those that watch real work, each with its stream.
     /// The bell rings when something landed on its board.
     pub watching: Vec<(world::Space, Owner, Arc<Notify>)>,
-    /// The rooms on real work. What they come to is news for the person.
-    /// The bell rings when a matter is over.
-    pub meeting: Vec<(world::Space, Owner, Arc<Notify>)>,
+    /// The rooms on real work, or on a supposition about it. What they come to is news for the
+    /// person. The bell rings when a matter is over.
+    pub meeting: Vec<(world::Space, Arc<Minutes>, Arc<Notify>)>,
+    /// Those that somebody stopped or forgot. Nothing of them is news any more.
+    pub ended: Vec<String>,
 }
 
 pub(crate) struct Ground<'a> {
@@ -45,6 +57,10 @@ pub(crate) struct Ground<'a> {
     pub members: Vec<String>,
     pub cast: &'a Cast,
     pub profile: CallProfile,
+    /// The models that single members have of their own.
+    pub models: &'a Members,
+    /// For a meeting that is held, in a life of its own.
+    pub meetings: CallProfile,
     /// Holds `spaces/<id>.json` for each space.
     pub files: PathBuf,
     /// The folder of the conversation, if the agent may read it.
@@ -52,10 +68,23 @@ pub(crate) struct Ground<'a> {
     pub exclusions: Exclusions,
     /// Who looks at a changed document before the background model does.
     pub sieve: Option<Arc<dyn Sieve>>,
+    /// What one space hands to another.
+    pub links: &'a [Link],
+    /// What every model call used, for the spaces with a limit.
+    pub receipts: Arc<FileReceipts>,
+    /// Wakes the other spaces when one of them has something to hand on.
+    pub wake: Weak<watch::Sender<()>>,
+}
+
+/// A space that others can have something from.
+struct Source {
+    space: world::Space,
+    upstream: Arc<dyn Upstream>,
 }
 
 impl Ground<'_> {
-    /// Each space gets its own stream, and its first record says what it is.
+    /// Each space gets its own stream, and its first record says what it is. `spaces` stand in
+    /// the order of their links.
     pub async fn attach(
         &self,
         kernel: &mut Kernel,
@@ -63,9 +92,17 @@ impl Ground<'_> {
         now: At,
     ) -> Result<Attached, Failure> {
         let mut all = Attached::default();
+        let mut sources = BTreeMap::<&str, Source>::new();
+        let mut boards = vec![];
         for declared in spaces {
             let id = &declared.id;
             let owner = owner(id, self.home)?;
+            let known = Standing::read(self.seat.as_ref(), &owner).await;
+            let known = known.map_err(|cause| config(format!("the space {id}: {}", cause.0)))?;
+            if known.ended.is_some() {
+                all.ended.push(id.clone());
+                continue;
+            }
             open(self.seat.as_ref(), declared, &owner, now).await?;
             if id == VILLAGE {
                 continue;
@@ -73,6 +110,8 @@ impl Ground<'_> {
             let space = space(declared, Rules::default().turns)?;
             let refused = |error: WorkerError| config(format!("the space {id}: {}", error.0));
             let (seat, stream) = (self.seat.clone(), owner.clone());
+            let bell = Arc::new(Notify::new());
+            let ring = self.ring(id, bell.clone());
             let attached = if space.protocol() == Protocol::Observe {
                 let Some(folder) = self.folder else {
                     crate::report()(&format!(
@@ -83,53 +122,139 @@ impl Ground<'_> {
                 let around = Arc::new(Folder::new(folder, self.exclusions.clone()));
                 let watch = Observer::new(space.clone(), stream.clone(), seat.clone(), around);
                 let watch = watch.map_err(refused)?;
-                if space.reality() == Reality::Fiction {
+                if space.reality() != Reality::Real {
                     // Nothing that is real enters a story as its material.
-                    kernel.attach(space, true, owner, watch)
+                    self.attach_one(kernel, space, owner, watch)
                 } else {
                     let found = Arc::new(Documents::new(folder, self.exclusions.clone()));
                     let profile = self.profile.clone();
                     let (at, of) = (space.clone(), stream.clone());
-                    let board = Board::new(at, of, seat, watch, found, profile);
-                    let bell = Arc::new(Notify::new());
-                    all.watching.push((space.clone(), stream, bell.clone()));
-                    let mut board = board.map_err(refused)?;
-                    board = board.on_landed(move || bell.notify_one());
+                    let board = Board::new(at, of, seat.clone(), watch, found, profile);
+                    let mut board = board.map_err(refused)?.on_landed(ring);
                     if let Some(sieve) = &self.sieve {
                         board = board.with_sieve(sieve.clone());
                     }
-                    kernel.attach(space, true, owner, board)
+                    // They watch the same folder, so one of them reads a change for all.
+                    for (space, stream) in &boards {
+                        let peer = Reader::new(
+                            world::Space::clone(space),
+                            Owner::clone(stream),
+                            seat.clone(),
+                        );
+                        board = board.with_peer(peer);
+                    }
+                    let upstream = Reader::new(space.clone(), stream.clone(), seat);
+                    let source = Source {
+                        space: space.clone(),
+                        upstream: Arc::new(upstream),
+                    };
+                    sources.insert(id, source);
+                    boards.push((space.clone(), stream.clone()));
+                    all.watching.push((space.clone(), stream, bell));
+                    self.attach_one(kernel, space, owner, board)
                 }
+            } else if let Some(living) = self.life(&space, &stream)? {
+                self.attach_one(kernel, space, owner, living)
             } else {
                 let members = self.members.clone();
-                let questions = Questions::new(&self.files, id, self.home.clone(), members.clone());
+                let agenda = self.agenda(id, &sources);
                 let profile = self.profile.clone();
-                let agenda = Arc::new(questions);
-                let room = Room::new(space.clone(), stream, members, seat, profile, agenda);
+                let seat = seat.clone();
+                let room = Room::new(
+                    space.clone(),
+                    stream.clone(),
+                    members,
+                    seat.clone(),
+                    profile,
+                    agenda.clone(),
+                );
                 let voices = Arc::new(self.cast.voices(Default::default(), None));
-                let mut room = room.map_err(refused)?.with_voices(voices);
-                room = room.with_names(self.cast.names());
+                let room = room.map_err(refused)?.with_voices(voices);
+                let room = room.with_profiles(self.models.of(id)).map_err(refused)?;
+                let mut room = room.with_names(self.cast.names());
                 if let Some(chair) = self.cast.chair(id) {
                     room = room.with_floor(Arc::new(chair));
                 }
                 // A story stays where it is told.
-                if space.reality() == Reality::Real {
-                    let bell = Arc::new(Notify::new());
-                    let meeting = (space.clone(), owner.clone(), bell.clone());
-                    all.meeting.push(meeting);
-                    room = room.on_ended(move || bell.notify_one());
+                if space.reality() != Reality::Fiction {
+                    let minutes = || Minutes::new(space.clone(), stream.clone(), seat.clone());
+                    let told = Arc::new(minutes().with_agenda(agenda.clone()));
+                    let source = Source {
+                        space: space.clone(),
+                        upstream: Arc::new(Concluded::new(id, minutes(), agenda)),
+                    };
+                    sources.insert(id, source);
+                    all.meeting.push((space.clone(), told, bell));
+                    room = room.on_ended(ring);
                 }
-                kernel.attach(space, true, owner, room)
+                self.attach_one(kernel, space, owner, room)
             };
             attached.map_err(refused)?;
+            if let Some(limit) = declared.limit {
+                let stream = super::owner(id, self.home)?;
+                let allowed = Allowed::new(limit, self.receipts.clone(), stream);
+                kernel.allow(id, Arc::new(allowed)).map_err(refused)?;
+            }
             all.running += 1;
         }
         Ok(all)
     }
+
+    /// Every space asks the ledger first whether somebody ended it.
+    fn attach_one(
+        &self,
+        kernel: &mut Kernel,
+        space: world::Space,
+        owner: Owner,
+        worker: impl psys_outlets::run::Worker + 'static,
+    ) -> Result<(), WorkerError> {
+        let worker = Gated::new(worker, self.seat.clone(), owner.clone());
+        kernel.attach(space, true, owner, worker)
+    }
+
+    /// Tells whoever reads the records of this space, and the spaces it hands something to.
+    fn ring(&self, id: &str, bell: Arc<Notify>) -> impl Fn() + Send + Sync + 'static {
+        let hands_on = self.links.iter().any(|link| link.from == *id);
+        let wake = self.wake.clone();
+        move || {
+            bell.notify_one();
+            if let Some(wake) = wake.upgrade().filter(|_| hands_on) {
+                // Nobody listens once the conversation is over.
+                let _ = wake.send(());
+            }
+        }
+    }
+
+    /// What a room is asked: the questions in its file, and whatever a link brings.
+    fn agenda(&self, id: &str, sources: &BTreeMap<&str, Source>) -> Arc<dyn Agenda> {
+        let members = self.members.clone();
+        let own = Questions::new(&self.files, id, self.home.clone(), members);
+        let mut linked = Linked::new(id, Arc::new(own));
+        for link in self.links.iter().filter(|link| link.to == *id) {
+            // One that is off or has ended hands on nothing.
+            if let Some(source) = sources.get(link.from.as_str()) {
+                linked = linked.from(source.space.id(), &link.asks, source.upstream.clone());
+            }
+        }
+        Arc::new(linked)
+    }
+
+    /// The people who live in a space, if its file describes some.
+    fn life(
+        &self,
+        space: &world::Space,
+        stream: &Owner,
+    ) -> Result<Option<psys_world::life::Living>, Failure> {
+        let seat = self.seat.clone();
+        let living =
+            crate::clotho::life(&self.files, space, stream, seat, &self.profile, self.cast);
+        let living = living.map_err(|why| config(format!("the space {}: {why}", space.id())))?;
+        Ok(living.map(|living| living.with_meetings(self.meetings.clone())))
+    }
 }
 
 /// What can be told to be wrong before anything starts.
-pub(crate) fn check(spaces: &[Space], members: usize) -> Result<(), Failure> {
+pub(crate) fn check(spaces: &[Space], members: &[String]) -> Result<(), Failure> {
     use psys_contract::core::{Protocol as Way, Reality, Withdrawal};
     for declared in spaces {
         let id = &declared.id;
@@ -146,7 +271,13 @@ pub(crate) fn check(spaces: &[Space], members: usize) -> Result<(), Failure> {
             continue;
         }
         space(declared, Rules::default().turns)?;
-        if declared.protocol.calls_a_model() && members < 2 {
+        if let Some(id) = declared.models.keys().find(|id| !members.contains(id)) {
+            return Err(config(format!(
+                "the space {} names a model for {id}, who is not in the product",
+                declared.id
+            )));
+        }
+        if declared.protocol.calls_a_model() && members.len() < 2 {
             return Err(config(format!(
                 "the space {id} needs two or more agents in the product"
             )));

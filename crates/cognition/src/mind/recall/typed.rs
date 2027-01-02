@@ -298,7 +298,7 @@ pub fn axes(
 ) -> Option<[(String, Vec<Input>); 4]> {
     let input = |label, text: &Arc<str>| Input {
         label,
-        text: text.clone(),
+        given: Given::Text(text.clone()),
     };
     let passage = Arc::from(text.as_str());
     let (mut axes, mut source) = (AXES, vec![]);
@@ -306,8 +306,10 @@ pub fn axes(
         Support::Missing => return None,
         Support::Cited(words) => {
             axes[GROUNDING] = CITED;
-            let cited = |words: &String| input("Cited source", &Arc::from(words.as_str()));
-            source = words.iter().map(cited).collect();
+            source.push(Input {
+                label: "Cited source",
+                given: Given::List(words.clone()),
+            });
         }
         Support::Itself => {}
     }

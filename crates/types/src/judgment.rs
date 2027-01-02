@@ -40,7 +40,15 @@ pub enum Primitive {
 pub struct Input {
     /// What the question calls it, such as `Passage`.
     pub label: &'static str,
-    pub text: Arc<str>,
+    pub given: Given,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Given {
+    /// Written once for all questions of a batch that have it.
+    Text(Arc<str>),
+    /// Several short texts, which always stay in their question.
+    List(Vec<String>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,10 +77,17 @@ impl JudgmentQuestion {
     fn written(&self, shared: impl Fn(&str) -> Option<String>) -> String {
         let mut inputs = String::new();
         let mut own = false;
-        for Input { label, text } in &self.inputs {
-            let shown = shared(text).unwrap_or_else(|| {
+        for Input { label, given } in &self.inputs {
+            let named = match given {
+                Given::Text(text) => shared(text),
+                Given::List(_) => None,
+            };
+            let shown = named.unwrap_or_else(|| {
                 own = true;
-                format!("{text:?}")
+                match given {
+                    Given::Text(text) => format!("{text:?}"),
+                    Given::List(texts) => format!("{texts:?}"),
+                }
             });
             let _ = write!(inputs, " {label}: {shown}");
         }
@@ -97,7 +112,10 @@ impl<'a> SharedInputs<'a> {
         let mut uses = BTreeMap::new();
         let mut order = Vec::new();
         for input in questions.iter().flat_map(|question| &question.inputs) {
-            let text = input.text.as_ref();
+            let Given::Text(text) = &input.given else {
+                continue;
+            };
+            let text = text.as_ref();
             let count = uses.entry(text).or_insert(0_usize);
             *count += 1;
             if *count == 1 {
@@ -378,7 +396,7 @@ mod tests {
                 .iter()
                 .map(|(label, text)| Input {
                     label,
-                    text: (*text).into(),
+                    given: Given::Text((*text).into()),
                 })
                 .collect(),
             primitive: Primitive::Noul,

@@ -847,6 +847,7 @@ fn known_tools(
             psys_kit::browser::TOOL,
             psys_kit::desktop::TOOL,
             psys_kit::scenario::TOOL,
+            psys_kit::tool_help::HELP,
             psys_kit::persona::PERSONA,
             psys_kit::contexts::OPEN,
             psys_runtime::CODE_TOOL,

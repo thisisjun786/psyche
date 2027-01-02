@@ -103,7 +103,13 @@ pub(super) fn encode(
         .iter()
         .map(|q| {
             q.prompt.len()
-                + q.inputs.iter().map(|input| input.text.len()).sum::<usize>()
+                + q.inputs
+                    .iter()
+                    .map(|input| match &input.given {
+                        Given::Text(text) => text.len(),
+                        Given::List(texts) => texts.iter().map(String::len).sum(),
+                    })
+                    .sum::<usize>()
                 + match &q.primitive {
                     Primitive::Choice { options } => options.iter().map(String::len).sum(),
                     Primitive::Box { images } => images.iter().map(String::len).sum(),
@@ -251,7 +257,7 @@ fn both_forms_send_a_shared_input_once_and_nothing_else_changes() {
             .iter()
             .map(|text| Input {
                 label: "Passage",
-                text: (*text).into(),
+                given: Given::Text((*text).into()),
             })
             .collect(),
         primitive: Primitive::Noul,

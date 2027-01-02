@@ -271,13 +271,14 @@ mod reranking {
             });
             let judge = reranker(&server, None);
             let owner = Owner::new("a", "b", "c").unwrap();
-            let asked = "고양이 콩이가 지난 겨울에 어느 동물병원에서 진료를 받았는지 기억해?";
+            let asked = "Do you remember which animal hospital treated the cat Bean last winter?";
             let query = Query::new(&owner, asked, Moment(1));
             let passages: Vec<_> = (0..8)
                 .map(|n| {
-                    let text = format!("{n}: \"콩이\"는 한강 근처 병원에 갔다.\n<input_1>: x. ")
-                        .repeat(length);
-                    let source = || vec![format!("Mira: {n}번 병원이었어."), "Zoe: 맞아.".into()];
+                    let text =
+                        format!("{n}: \"Bean\" went to the hospital by the river.\n<input_1>: x. ")
+                            .repeat(length);
+                    let source = || vec![format!("Mira: It was number {n}."), "Zoe: Right.".into()];
                     let support = match n % 2 {
                         0 => Support::Itself,
                         _ => Support::Cited(source()),
@@ -295,7 +296,7 @@ mod reranking {
                     let (ask, source) = match (axis, support) {
                         (1, Support::Cited(words)) => (
                             "Do the cited source words support the passage as concrete evidence for an answer?",
-                            words.iter().map(|one| format!(" Cited source: {one:?}")).collect(),
+                            format!(" Cited source: {words:?}"),
                         ),
                         _ => (AXES[axis], String::new()),
                     };
@@ -328,7 +329,7 @@ mod reranking {
             let state = body["state"].as_str().unwrap();
             for Passage { text, .. } in &passages {
                 assert_eq!(state.matches(&format!("{text:?}")).count(), 1);
-                assert!(!body["questions"].to_string().contains(&text[..18]));
+                assert!(!body["questions"].to_string().contains(&text[..20]));
             }
         }
     }

@@ -44,7 +44,7 @@ pub(super) fn key(model: &str, questions: &[JudgmentQuestion]) -> Key {
         part(&question.prompt);
         for input in &question.inputs {
             part(input.label);
-            part(&input.text);
+            part(&format!("{:?}", input.given));
         }
         part(&format!("{:?}", question.primitive));
     }

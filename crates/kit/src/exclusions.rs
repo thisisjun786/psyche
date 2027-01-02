@@ -53,6 +53,9 @@ pub struct LateNotice {
     pub scope: &'static str,
     /// Always true. A detail that Core cannot isolate never stops an answer.
     pub can_conceal: bool,
+    /// The message also asks for something else, so it still goes to the model
+    /// and no question takes its place.
+    pub deliver: bool,
 }
 
 #[derive(Clone)]
@@ -148,6 +151,7 @@ impl Exclusions {
                 _ => None,
             })
         };
+        let deliver = words::mixed(text);
         let kinds = match words::late(text) {
             Late::No => return Ok(None),
             Late::Kinds(kinds) => words::resolve(kinds, said().rev().map(|(_, text)| text)),
@@ -163,6 +167,7 @@ impl Exclusions {
                             matches: vec![seq],
                             scope: UNCLEAR,
                             can_conceal: true,
+                            deliver,
                         }));
                     }
                 }
@@ -206,6 +211,7 @@ impl Exclusions {
             matches,
             scope: if unsure { AMBIGUOUS } else { LATE },
             can_conceal: true,
+            deliver,
         }))
     }
 
@@ -233,7 +239,12 @@ impl Exclusions {
         let Some(instructions) = instructions else {
             let unmet = claims::unmet(&text);
             let earlier = self.echoes()?;
-            let mut turn = words::prepare(text.clone(), &mut kinds).map_err(|_| HELD)?;
+            let mut turn = match words::prepare(text.clone(), &mut kinds) {
+                Ok(turn) => turn,
+                // Holding back "My code is slow. Don't keep it." protects nothing.
+                Err(_) if !words::concrete(&text) => words::filter(text.clone(), &kinds),
+                Err(_) => return Err(HELD),
+            };
             if kinds != before {
                 self.store(&kinds)?;
             }
@@ -267,10 +278,16 @@ impl Exclusions {
         };
         // Only typed words may establish a rule beside a document.
         // Releasing a rule always requires a standalone instruction.
-        let details = words::details(&instructions).map_err(|_| HELD)?;
         let unmet = claims::unmet(&instructions);
         let mut additions = Kinds::new();
-        words::prepare(instructions, &mut additions).map_err(|_| HELD)?;
+        let read = words::details(&instructions).and_then(|details| {
+            words::prepare(instructions.clone(), &mut additions).and(Ok(details))
+        });
+        let details = match read {
+            Ok(details) => details,
+            Err(_) if !words::concrete(&instructions) => Vec::new(),
+            Err(_) => return Err(HELD),
+        };
         let instructed = !additions.is_empty();
         kinds.extend(additions);
         let turn = words::filter_with(text, &kinds, &details);
@@ -288,6 +305,28 @@ impl Exclusions {
         };
         let stored = turn.stored.clone();
         self.join(Turn::whole(stored.clone()))?;
+        Ok((stored, notice))
+    }
+
+    /// The text to record of words that somebody else wrote, such as a forwarded
+    /// message. The rules in force hold for it, and nothing in it changes one.
+    ///
+    /// # Errors
+    /// If the stored rules cannot be read.
+    pub fn relayed(
+        &self,
+        text: String,
+        active: bool,
+    ) -> Result<(String, Option<&'static str>), &'static str> {
+        if !active {
+            self.clear();
+        }
+        let (_lock, kinds) = self.load(false).map_err(|_| UNAVAILABLE)?;
+        let turn = words::filter_with(text, &kinds, &self.echoes()?);
+        let stored = turn.stored.clone();
+        let notice =
+            (!turn.values.is_empty()).then_some(if turn.unsure { PARTLY } else { PRIVATE });
+        self.join(turn)?;
         Ok((stored, notice))
     }
 

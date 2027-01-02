@@ -88,6 +88,9 @@ impl Reader<'_> {
         let mut documents: Vec<(String, bool)> = Vec::new();
         while let Some(&c) = text.get(at) {
             at += 1;
+            if matches!(c, '<' | '>') && numbered(&text[..at - 1], word.as_deref()) {
+                word = None;
+            }
             match c {
                 '\\' => {
                     let escaped = text.get(at).copied();
@@ -966,6 +969,18 @@ fn disk(word: &str) -> bool {
         .iter()
         .any(|kind| name.starts_with(kind))
     })
+}
+
+/// Whether the word right before `<` or `>` says which stream to redirect, as in
+/// `2>&1`. Such a number is no argument, and the last word of `rsync` is what it
+/// empties. A quoted number and one with a space behind it are arguments.
+fn numbered(before: &[char], word: Option<&str>) -> bool {
+    let digits = (before.iter().rev())
+        .take_while(|c| c.is_ascii_digit())
+        .count();
+    let start = before.len() - digits;
+    word.is_some_and(|word| word.len() == digits && word.chars().all(|c| c.is_ascii_digit()))
+        && (start == 0 || ends_word(before[start - 1]))
 }
 
 fn ends_word(c: char) -> bool {

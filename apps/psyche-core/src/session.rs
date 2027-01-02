@@ -6,7 +6,7 @@ use crate::lines;
 use crate::protocol::{self, Event, Outcome, QuestionReason, Request};
 use std::collections::{HashSet, VecDeque};
 use std::io::{self, BufRead, Write};
-use std::sync::mpsc::{Receiver, SyncSender};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
 
 pub enum Input {
     Signal(Exit),
@@ -28,8 +28,46 @@ impl Input {
     }
 }
 
+/// Stops a run while an earlier request is still being worked on. Without a
+/// name it stops whichever run is active.
+pub type Halt = std::sync::Arc<dyn Fn(Option<&str>) + Send + Sync>;
+
+/// The run that this input stops, if it is a stop.
+fn stops(input: &Input) -> Option<Option<String>> {
+    match input {
+        Input::Command(Request::Stop { run, .. }) => Some(Some(run.clone())),
+        Input::Line(line) if line.trim() == "/stop" => Some(None),
+        _ => None,
+    }
+}
+
+/// Queue a stop behind the earlier input and also say at once that it is there.
+/// Queued first, it is answered before the end of the run that it causes.
+fn hand(input: Input, tx: &SyncSender<Input>, halt: Option<&Halt>) -> bool {
+    let Some((run, halt)) = stops(&input).zip(halt) else {
+        return tx.send(input).is_ok();
+    };
+    match tx.try_send(input) {
+        Ok(()) => {
+            halt(run.as_deref());
+            true
+        }
+        // The one who empties the queue may be what has to stop.
+        Err(TrySendError::Full(input)) => {
+            halt(run.as_deref());
+            tx.send(input).is_ok()
+        }
+        Err(TrySendError::Disconnected(_)) => false,
+    }
+}
+
 /// One producer reads the caller. The runtime sends events independently.
-pub fn read_commands(mut reader: impl BufRead, rpc: bool, tx: SyncSender<Input>) {
+pub fn read_commands(
+    mut reader: impl BufRead,
+    rpc: bool,
+    tx: SyncSender<Input>,
+    halt: Option<Halt>,
+) {
     loop {
         let item = if rpc {
             match protocol::receive(&mut reader) {
@@ -47,7 +85,7 @@ pub fn read_commands(mut reader: impl BufRead, rpc: bool, tx: SyncSender<Input>)
             }
         };
         let last = matches!(item, Input::Eof | Input::Disconnected);
-        if tx.send(item).is_err() || last {
+        if !hand(item, &tx, halt.as_ref()) || last {
             break;
         }
     }

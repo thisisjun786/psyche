@@ -443,6 +443,16 @@ fn noise_never_reaches_the_model_and_a_silent_judge_hides_no_change() {
 }
 
 #[test]
+fn a_moved_line_is_shown_even_beside_another_change() {
+    let before = "Saved at 1\n# Approved\nPier\n# Rejected\nKiosk";
+    let only = differing(before, &before.replace("at 1", "at 2"));
+    assert_eq!(only, ("Saved at 1".into(), "Saved at 2".into()));
+    let moved = "Saved at 2\n# Approved\nKiosk\n# Rejected\nPier";
+    let whole = (before.to_owned(), moved.to_owned());
+    assert_eq!(differing(before, moved), whole);
+}
+
+#[test]
 fn a_copy_of_what_is_known_is_no_news_until_it_says_something_else() {
     let place = place();
     let seat = &place.1;

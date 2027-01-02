@@ -106,6 +106,12 @@ fn send(ticket: &Ticket) -> String {
 }
 
 impl<D> Metered<D> {
+    /// What this waits for in the line. Delayed work has a queue of its own at the provider, so
+    /// its rest says nothing about direct calls of the same model.
+    fn queue(&self) -> String {
+        format!("{ENGINE}/{}", self.model)
+    }
+
     /// Whether the use of this hand-in is written down, also by an earlier process.
     fn is_settled(&self, send: &str) -> bool {
         let (meter, receipts, owner) = &self.books;
@@ -148,7 +154,7 @@ impl<D: Delayed> Delayed for Metered<D> {
             let errand = Errand {
                 rank: Rank::Everyday,
                 who: ENGINE.into(),
-                model: self.model.clone(),
+                model: self.queue(),
             };
             tokio::select! {
                 biased;
@@ -165,11 +171,21 @@ impl<D: Delayed> Delayed for Metered<D> {
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Result<Ticket, DelayedError>> {
         Box::pin(async move {
+            // The person can begin to speak between the place and this.
+            if self.line.is_held() {
+                return Err(DelayedError::Held);
+            }
             // Nothing was sent, so it is safe to hand in again later.
             let Ok(permit) = self.books.0.begin(Task::World) else {
                 return Err(DelayedError::Held);
             };
             let handed = self.provider.submit(work, cancel).await;
+            if let Err(DelayedError::Later {
+                after_ms: Some(wait),
+            }) = &handed
+            {
+                self.line.rest(&self.queue(), Duration::from_millis(*wait));
+            }
             let end = match &handed {
                 Ok(_) | Err(DelayedError::Later { .. }) => Completion::Completed,
                 Err(DelayedError::Cancelled | DelayedError::Held | DelayedError::Unknown) => {
@@ -345,6 +361,9 @@ mod tests {
         let cancel = Cancel::default();
         let person = metered.line.person();
         assert!(metered.room(&cancel).await.is_none());
+        // Nor does one leave that had its place when the person began.
+        let handed = metered.submit(&DelayedWork::default(), &cancel).await;
+        assert_eq!(handed, Err(DelayedError::Held));
         assert_eq!(metered.provider.0.load(Ordering::Relaxed), 0);
         // It gets the place as soon as there is one, without another look.
         let (room, ()) = tokio::join!(metered.room(&cancel), async {
@@ -396,8 +415,8 @@ mod tests {
         assert_eq!(written(dir.path()).len(), 1);
     }
 
-    #[test]
-    fn a_hand_in_that_was_not_taken_costs_nothing_and_blocks_nobody() {
+    #[tokio::test(start_paused = true)]
+    async fn a_hand_in_that_was_not_taken_costs_nothing_and_blocks_nobody() {
         struct Full;
         impl Delayed for Full {
             fn submit<'a>(
@@ -405,7 +424,11 @@ mod tests {
                 _: &'a DelayedWork,
                 _: &'a Cancel,
             ) -> BoxFuture<'a, Result<Ticket, DelayedError>> {
-                Box::pin(async { Err(DelayedError::Later { after_ms: Some(1) }) })
+                Box::pin(async {
+                    Err(DelayedError::Later {
+                        after_ms: Some(5_000),
+                    })
+                })
             }
             fn look<'a>(
                 &'a self,
@@ -431,8 +454,19 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let metered = metered(dir.path(), Full);
-        let full = block(metered.submit(&DelayedWork::default(), &Cancel::default()));
-        assert_eq!(full, Err(DelayedError::Later { after_ms: Some(1) }));
+        let (work, cancel) = (DelayedWork::default(), Cancel::default());
+        let full = metered.submit(&work, &cancel).await;
+        assert_eq!(
+            full,
+            Err(DelayedError::Later {
+                after_ms: Some(5_000)
+            })
+        );
+        // The next question waits as long, and a direct call of that model does not.
+        assert!(!metered.line.resting("deep"));
+        let begun = tokio::time::Instant::now();
+        assert!(metered.room(&cancel).await.is_some());
+        assert!(begun.elapsed() >= Duration::from_secs(5));
         let meter = &metered.books.0;
         assert!(!meter.totals(Task::World).unknown_cost);
         assert!(meter.begin(Task::Memory).is_ok(), "others go on");

@@ -88,25 +88,24 @@ fn lines(text: &str) -> impl Iterator<Item = &str> {
         .filter(|line| !line.is_empty())
 }
 
-/// The lines of each text that the other does not have, in their order.
+/// The lines of each text that the other does not have, in their order. Both whole texts if what
+/// they share stands in another order, which can say something else.
 fn differing(before: &str, now: &str) -> (String, String) {
-    let only = |of: &str, other: &str| {
+    fn split<'a>(of: &'a str, other: &str) -> (Vec<&'a str>, Vec<&'a str>) {
         let mut left = BTreeMap::<&str, usize>::new();
         for line in lines(other) {
             *left.entry(line).or_default() += 1;
         }
-        let only = lines(of).filter(|line| {
+        lines(of).partition(|line| {
             let shared = left.get_mut(line).filter(|n| **n > 0);
-            shared.map(|n| *n -= 1).is_none()
-        });
-        only.collect::<Vec<_>>().join("\n")
-    };
-    let (gone, new) = (only(before, now), only(now, before));
-    if gone.is_empty() && new.is_empty() {
-        // The same lines in another order can say something else.
+            shared.map(|n| *n -= 1).is_some()
+        })
+    }
+    let ((stayed, gone), (stays, new)) = (split(before, now), split(now, before));
+    if stayed != stays {
         return (before.into(), now.into());
     }
-    (gone, new)
+    (gone.join("\n"), new.join("\n"))
 }
 
 /// The version of each original, by its identity.

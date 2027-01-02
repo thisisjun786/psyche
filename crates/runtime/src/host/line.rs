@@ -141,16 +141,25 @@ impl Line {
             let moved = self.0.moved.notified();
             let mut moved = std::pin::pin!(moved);
             moved.as_mut().enable();
+            // Read before the try, so that a rest which ends right after it still wakes this one.
+            let rest = self.state().rests.get(&model).copied();
+            let rest = rest.filter(|at| *at > Instant::now());
             if let Some(place) = waiting.take() {
                 return place;
             }
-            let rest = self.state().rests.get(&model).copied();
             tokio::select! {
                 () = moved => {}
-                () = sleep_until(rest.unwrap_or_else(Instant::now)),
-                    if rest.is_some_and(|at| at > Instant::now()) => self.0.moved.notify_waiters(),
+                () = sleep_until(rest.unwrap_or_else(Instant::now)), if rest.is_some() => {
+                    self.0.moved.notify_waiters();
+                }
             }
         }
+    }
+
+    /// Whether the person's own work runs.
+    #[must_use]
+    pub fn is_held(&self) -> bool {
+        self.state().persons > 0
     }
 
     /// The provider of this model asked for time, so nobody in the line asks it sooner.
@@ -340,6 +349,38 @@ mod tests {
         }
         assert_eq!(from.elapsed(), Duration::from_secs(30));
         drop(later.await);
+    }
+
+    struct Silent;
+    impl psys_outlets::model::Model for Silent {
+        fn wire(
+            &self,
+            _: &psys_types::Request,
+        ) -> Result<psys_types::Wire, psys_types::ModelError> {
+            unreachable!()
+        }
+        fn send<'a>(
+            &'a self,
+            _: &'a psys_types::Wire,
+            _: &'a Cancel,
+        ) -> psys_outlets::BoxFuture<
+            'a,
+            Result<Box<dyn psys_outlets::model::Answering + 'a>, psys_types::ModelError>,
+        > {
+            unreachable!()
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_place_kept_for_one_model_opens_no_way_to_another_that_rests() {
+        let line = Line::default();
+        let host = crate::host::private::PrivateHost::new(Arc::new(Silent), 1);
+        let host = host.in_line(line.clone(), Rank::Asked, "field");
+        line.rest("large", Duration::from_secs(30));
+        host.turn("small").await;
+        assert!(host.admit("large").is_err());
+        host.turn("small").await;
+        assert!(host.admit("other").is_ok_and(|place| place.is_some()));
     }
 
     #[tokio::test(start_paused = true)]

@@ -157,7 +157,8 @@ impl PrivateHost {
             return Ok(None);
         };
         let kept = queue.kept().take();
-        let place = kept.filter(|place| !place.cancel.is_cancelled());
+        // It was given for the model of an earlier scan. The next step can want another one.
+        let place = kept.filter(|place| !place.cancel.is_cancelled() && !self.resting(model));
         let place = place.or_else(|| queue.line.try_enter(queue.errand(model)));
         place.map(Some).ok_or(())
     }

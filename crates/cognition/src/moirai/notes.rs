@@ -78,29 +78,34 @@ fn words(text: &str) -> impl Iterator<Item = String> + '_ {
         .map(str::to_lowercase)
         .filter(|word| !STOP_WORDS.contains(&word.as_str()))
         .flat_map(|word| {
-            let mut keys = past(&word);
+            let mut keys = conjugated(&word);
             keys.push(key(&word).to_owned());
             keys
         })
 }
 
-/// More keys for a Korean verb in the past whose ending has grown into its
-/// stem. 태어났어 is also 태어나, 태어난 and 태어날, and 기다렸어 is 기다린. Only
-/// the verb gets them, because 김민준 must not become 김민주.
-fn past(word: &str) -> Vec<String> {
+/// More keys for a Korean verb whose ending has grown into its stem. 태어났어 is
+/// also 태어나, 태어난 and 태어날, and 기다려요 and 기다렸어 are also 기다리. Nouns
+/// keep to their own key, because 김민준 must not become 김민주. What a noun
+/// that only looks like a verb adds, like 강아 for 강아지, is no word.
+fn conjugated(word: &str) -> Vec<String> {
     const VOWELS: u32 = 21;
     const FINALS: u32 = 28;
-    for (at, c) in word.char_indices() {
-        // ㅆ closes the syllable. 있 and 겠 are no such stem, and `verbless`
-        // knows the others.
-        if word[..at].chars().count() < 2
-            || !matches!(c, '가'..='힣')
-            || (c as u32 - '가' as u32) % FINALS != 20
-            || "았었였했있겠".contains(c)
-        {
+    // What can follow a stem. 기 and 자 also end 비행기 and 소비자.
+    const AFTER_VOWEL: &[&str] = &[
+        "고", "다", "며", "면", "지", "던", "니", "네", "는", "려고", "려면", "세요", "셔", "셨",
+        "시는",
+    ];
+    const AFTER_CONSONANT: &[&str] = &["고", "다", "던", "네", "는", "면", "지만", "지는", "습니"];
+    for (place, (at, c)) in word.char_indices().enumerate().skip(1) {
+        // `verbless` knows the forms of 하다 and 있다.
+        if !matches!(c, '가'..='힣') || "하해했한할합함있없겠".contains(c) {
             continue;
         }
-        let open = c as u32 - 20;
+        let rest = &word[at + c.len_utf8()..];
+        let starts = |ends: &[&str]| ends.iter().any(|end| rest.starts_with(end));
+        let last = (c as u32 - '가' as u32) % FINALS;
+        let open = c as u32 - last;
         let vowel = (open - '가' as u32) / FINALS % VOWELS;
         // ㅕ comes from ㅣ, ㅘ from ㅗ and ㅝ from ㅜ.
         let full = match vowel {
@@ -108,11 +113,53 @@ fn past(word: &str) -> Vec<String> {
             9 | 14 => open - FINALS,
             _ => open,
         };
-        return [0, 4, 8]
-            .into_iter()
-            .filter_map(|last| char::from_u32(full + last))
-            .map(|c| format!("{}{c}", &word[..at]))
-            .collect();
+        // ㅏ, ㅐ, ㅓ, ㅔ, ㅕ, ㅘ and ㅝ end a verb before 요. 김민주요 is a name.
+        let spoken = matches!(vowel, 0 | 1 | 4 | 5 | 6 | 9 | 14);
+        let sure = match last {
+            // 기다려, 배워 and 돌아와. 고양이와 only adds a word that does not exist.
+            0 if rest.is_empty() => matches!(vowel, 6 | 14) || c == '와',
+            0 => {
+                spoken
+                    && ["요", "서", "도", "야", "줘", "주"]
+                        .iter()
+                        .any(|end| rest.starts_with(end))
+            }
+            4 => starts(&["다", "데"]),
+            8 => starts(&["게", "까", "래", "지"]),
+            17 => starts(&["니"]),
+            20 => true,
+            _ => false,
+        };
+        let stem = match last {
+            // 거주지 is not 거주.
+            0 if rest == "지" && matches!(vowel, 8 | 13) => false,
+            0 => starts(AFTER_VOWEL),
+            4 | 17 | 20 => false,
+            _ => starts(AFTER_CONSONANT),
+        };
+        if !sure && !stem {
+            continue;
+        }
+        let head = &word[..at];
+        let with = |code: u32| char::from_u32(code).map(|c| format!("{head}{c}"));
+        let mut keys = Vec::new();
+        if last == 8 || (stem && last != 0) {
+            // 만들고 is also 만들어.
+            let stem = format!("{head}{c}");
+            keys.extend([format!("{stem}어"), format!("{stem}아"), stem]);
+        }
+        if sure || last == 0 {
+            keys.extend([open, full].into_iter().filter_map(with));
+        }
+        // 지난 is mostly no verb, so a short one goes without these.
+        if sure && place > 1 {
+            keys.extend([full + 4, full + 8].into_iter().filter_map(with));
+        }
+        // 만들었어 and 만들어요 are also 만들.
+        if sure && "어었아았".contains(c) && place > 1 {
+            keys.push(head.to_owned());
+        }
+        return keys;
     }
     Vec::new()
 }
@@ -753,6 +800,37 @@ mod tests {
     }
 
     #[test]
+    fn a_korean_verb_is_the_same_in_every_form() {
+        for forms in [
+            "기다려 기다려요 기다려서 기다렸어 기다렸습니다 기다렸는데 기다린다 기다립니다 기다리고 \
+             기다리면 기다리는 기다리지 기다리던 기다리니 기다리세요 기다릴게 기다릴까",
+            "가르쳐 가르쳐요 가르쳤어 가르친다 가르칩니다 가르치고 가르치는 가르치지만",
+            "태어나 태어나요 태어났어 태어났습니다 태어난다 태어나고 태어나면 태어나는",
+            "돌아와 돌아와요 돌아왔어 돌아온다 돌아옵니다 돌아오고 돌아오는 돌아오면",
+            "마셔 마셔요 마셨어 마신다 마십니다 마시고 마시는 마시면 마시지",
+            "만나 만나요 만났어 만난다 만납니다 만나고 만나는 만나면",
+            "배워 배워요 배웠어 배운다 배웁니다 배우고 배우는 배우면",
+            "만들어 만들어요 만들었어 만들었습니다 만들고 만들면 만들지 만들지만 만들게",
+            "좋아 좋아요",
+            "운동해 운동해요 운동했어 운동한다 운동합니다 운동하고 운동하는 운동한 운동할",
+        ] {
+            let forms: Vec<_> = forms.split_whitespace().collect();
+            for query in &forms {
+                for fact in &forms {
+                    assert!(matches(query, fact), "{query} / {fact}");
+                }
+            }
+        }
+        for (form, verb) in [
+            ("기다린", "기다려"),
+            ("기다릴", "기다립니다"),
+            ("태어난", "태어났어"),
+        ] {
+            assert!(matches(form, verb), "{form} / {verb}");
+        }
+    }
+
+    #[test]
     fn matches_korean_words_with_any_ending_or_exact_english_words() {
         assert!(matches("서울에서?", "서울로"));
         assert!(matches("커피", "커피를"));
@@ -778,6 +856,13 @@ mod tests {
         }
         for (query, fact) in [
             ("김민준", "김민주"),
+            ("김민준", "김민주요"),
+            ("일본", "일본어"),
+            ("거주", "거주지"),
+            ("소비", "소비자"),
+            ("비행", "비행기"),
+            ("사과", "사과문이다"),
+            ("지난 주", "시간이 지나요"),
             ("결혼식", "결혼했어"),
             ("유통기", "유통기한"),
             ("최대", "최대한"),

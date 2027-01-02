@@ -143,6 +143,8 @@ fn judgment(request: &[u8]) -> String {
         let options: Vec<_> = question["criteria"].as_object().unwrap().iter().collect();
         let wanted = match prompt.contains("if advisers looked into it") {
             true if about(prompt).contains("The landlord wrote") => "several views",
+            // What a followed folder brings.
+            true if about(prompt).starts_with("conflict ") => "several views",
             true => "neither",
             false => "tell it now",
         };
@@ -970,4 +972,45 @@ fn engines_named_at_the_start_are_enough_to_open_spaces() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn a_change_in_a_folder_that_was_asked_to_be_followed_opens_one_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let ((writer, _), judge) = (writer(), judge());
+    let mut command = psyche(home, &writer, Some(&judge));
+    command.env("PSYCHE_SPACES", "field=off");
+    let mut open = Open::start(command, "first");
+    // Two that follow the same folder find the same change.
+    for always_on in [false, true] {
+        let watch = json!({"do":"open","kind":"watch","always_on":always_on});
+        assert_eq!(open.space(watch)["opened"], true);
+    }
+    // What lies there before the first look is no change.
+    let end = Instant::now() + PATIENCE;
+    for one in open.opened() {
+        let id = one["id"].as_str().unwrap();
+        loop {
+            let output = psyche(home, &writer, None).args(["space", id]).output();
+            let output = String::from_utf8(output.unwrap().stdout).unwrap();
+            if output.contains("space_baseline") {
+                break;
+            }
+            assert!(Instant::now() < end, "waited for the first look");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    write(home, "conflict.md", MONDAY);
+    open.say("Good morning.");
+    let judged = |all: &[Value]| {
+        let mut rooms = all.iter().filter(|one| one["opened_by"] == "judge");
+        rooms.next().is_some_and(|one| one["state"] == "finished")
+    };
+    open.wait("the room", judged);
+    open.say("PLAIN Thank you.");
+    std::thread::sleep(Duration::from_secs(1));
+    let all = open.opened();
+    assert_eq!(all.len(), 3, "{all:?}");
+    open.close();
 }

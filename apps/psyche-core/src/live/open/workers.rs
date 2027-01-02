@@ -308,7 +308,12 @@ fn spaces(
     }
     if let Some(judge) = models.adviser.clone().filter(|_| settings.finds_issues) {
         let boards = peers.iter().map(|(space, owner)| {
-            psys_world::space::board::Reader::new(space.clone(), owner.clone(), seat.clone())
+            let id = space.id().to_owned();
+            let (space, owner) = (space.clone(), owner.clone());
+            (
+                id,
+                psys_world::space::board::Reader::new(space, owner, seat.clone()),
+            )
         });
         let door = Door {
             judge,

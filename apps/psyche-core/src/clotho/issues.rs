@@ -3,18 +3,26 @@
 //! conversation. The judge reads each exchange once its answer is out, and each change that a
 //! followed folder brings. No answer waits for it, no writing model is asked, and without a
 //! judge nothing opens. What opens this way only supposes.
-use super::opened::{Brief, By, Everything, Kind, Piece, id, short};
-use crate::pieria::host::{Exchange, Talk};
+use super::opened::{Brief, By, Everything, Kind, Piece, id, is_here, short};
+use crate::{
+    declared,
+    pieria::host::{Exchange, Talk},
+};
 use psys_kit::{evidence, judgments::Judge};
 use psys_model::Clock as _;
 use psys_outlets::{
-    Cancel, Owner,
+    At, Cancel, Owner,
     judgment::{Judgment, Primitive},
     outlets::SourceRef,
 };
 use psys_types::{Block, Entry, FileRef, How, Item};
 use psys_world::space::board::{Pinned, Reader};
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 use tokio::sync::{Notify, watch};
 
 /// A room that nobody needed costs several calls, so the judge has to be this sure.
@@ -35,8 +43,8 @@ pub(crate) struct Door {
     pub judge: Judge,
     pub talk: Arc<Talk>,
     pub all: Arc<Everything>,
-    /// The boards of the real work that is followed here.
-    pub boards: Vec<Reader>,
+    /// The boards of the real work that is followed here from the start, by their spaces.
+    pub boards: Vec<(String, Reader)>,
     /// Rings after each look at a board.
     pub seen: Arc<Notify>,
     /// Rings when there is a new space to run.
@@ -312,27 +320,63 @@ impl Door {
         Ok(())
     }
 
+    /// The boards of the watches that somebody opened by talking, and whether that was after
+    /// `began`, so that all they found is new. One for each folder, or one change would open
+    /// two rooms.
+    async fn opened(&self, began: At) -> Result<Vec<(String, Reader, bool)>, String> {
+        let Everything {
+            catalog, folder, ..
+        } = self.all.as_ref();
+        let mut folders = BTreeSet::new();
+        if !self.boards.is_empty() {
+            folders.insert(folder.clone());
+        }
+        let mut all = vec![];
+        for one in catalog.all().await.map_err(|why| why.0)? {
+            let brief = &one.brief;
+            let Some(followed) = brief.folder.as_ref().filter(|_| brief.kind == Kind::Watch) else {
+                continue;
+            };
+            let ended = catalog.ended(&brief.id).await.map_err(|why| why.0)?;
+            if ended.is_some()
+                || !is_here(brief, Some(Path::new(folder)))
+                || !folders.insert(followed.clone())
+            {
+                continue;
+            }
+            let space = declared::space(&brief.space(), 20).map_err(|why| why.1)?;
+            let stream = declared::owner(&brief.id, &catalog.home).map_err(|why| why.1)?;
+            let board = Reader::new(space, stream, catalog.seat.clone());
+            all.push((brief.id.clone(), board, one.at >= began));
+        }
+        Ok(all)
+    }
+
     /// Runs beside an open conversation until that ends.
     pub async fn run(self, mut wakes: watch::Receiver<()>, cancel: Cancel) {
         // What was said and what changed before is no occasion any more.
         let mut seen = self.talk.end();
-        let mut boards: Vec<Option<BTreeSet<SourceRef>>> = vec![None; self.boards.len()];
+        let began = crate::live::Wall.now();
+        let mut boards = BTreeMap::<String, BTreeSet<SourceRef>>::new();
         let mut reported = false;
         loop {
             let mut issues: Vec<_> = self.exchanges(&mut seen);
-            for (board, known) in self.boards.iter().zip(&mut boards) {
+            // What cannot be read now is there at the next look.
+            let opened = self.opened(began).await.unwrap_or_default();
+            let given = self.boards.iter().map(|(id, board)| (id, board, false));
+            let opened = opened.iter().map(|(id, board, new)| (id, board, *new));
+            for (id, board, new) in given.chain(opened) {
                 let Ok(newest) = board.newest().await else {
                     continue;
                 };
                 let grasped = newest.iter().filter(|one| one.grasp.is_some());
-                match known {
-                    Some(known) => issues.extend(
-                        grasped
-                            .filter(|one| known.insert(one.version()))
-                            .filter_map(|one| self.change(one)),
-                    ),
-                    None => *known = Some(grasped.map(Pinned::version).collect()),
+                if !new && !boards.contains_key(id) {
+                    boards.insert(id.clone(), grasped.map(Pinned::version).collect());
+                    continue;
                 }
+                let known = boards.entry(id.clone()).or_default();
+                let fresh = grasped.filter(|one| known.insert(one.version()));
+                issues.extend(fresh.filter_map(|one| self.change(one)));
             }
             for issue in issues {
                 let failed = self.weigh(issue, &cancel).await.err();

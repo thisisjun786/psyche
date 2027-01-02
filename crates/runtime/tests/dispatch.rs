@@ -473,7 +473,7 @@ fn wall() -> u64 {
 
 // The monotonic clock and the one on the wall part while a computer sleeps. Here
 // only the first one moves, which shows the same mistake the other way round.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn plugs_read_the_wall_again_when_the_clocks_part() {
     struct Now;
     impl Plug<Opening> for Now {
@@ -494,7 +494,10 @@ async fn plugs_read_the_wall_again_when_the_clocks_part() {
     };
     let host = Dispatcher::new(plugs).unwrap();
     for _ in 0..2 {
+        tokio::time::pause();
         tokio::time::advance(std::time::Duration::from_secs(86_400)).await;
+        // A plug answers from its own thread. Paused time would run to its limit first.
+        tokio::time::resume();
         let report = host.opening(opening(), &Cancel::default()).await;
         let seen: u64 = report.value[0].1.text.parse().unwrap();
         assert!(seen.abs_diff(wall()) < 3_600_000, "{seen} is another day");

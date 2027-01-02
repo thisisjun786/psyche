@@ -133,13 +133,16 @@ impl Settings {
         // would make an empty one in its place.
         let home = std::path::absolute(psys::config::home()?)?;
         let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
-        if real(&home).starts_with(real(&self.data)) {
+        let (data, server) = (real(&self.data), real(&home.join("postgres")));
+        // A link to the database moves with the home as well.
+        if real(&home).starts_with(&data) || server.starts_with(&data) || data.starts_with(&server)
+        {
             return Err(format!(
-                "update and rollback replace the data folder {} as a whole, and the home of \
-                 Psyche, {}, with its managed database is in it. Nothing was changed. Use a data \
-                 folder that does not contain that home",
+                "update and rollback replace the data folder {} as a whole, which would \
+                 move the managed database in {}. Nothing was changed. Use a data folder apart \
+                 from it that does not contain the home of Psyche",
                 self.data.display(),
-                home.display()
+                home.join("postgres").display()
             )
             .into());
         }

@@ -46,7 +46,9 @@ fn a_rollback_never_moves_the_home_with_the_database_in_it() {
     fs::write(home.join("postgres/data/PG_VERSION"), "18").unwrap();
     let linked = root.join("linked");
     std::os::unix::fs::symlink(&home, &linked).unwrap();
-    for data in [&home, &root.join("all"), &linked] {
+    let database = home.join("postgres");
+    let cluster = database.join("data");
+    for data in [&home, &root.join("all"), &linked, &database, &cluster] {
         let settings = serde_json::json!({
             "backups":root.join("sets"),"state":root.join("state"),"ledger":root.join("ledger"),
             "data":data,"sessions":data.join("sessions"),"interval_seconds":3600,"keep":2
@@ -60,7 +62,7 @@ fn a_rollback_never_moves_the_home_with_the_database_in_it() {
             .env("PSYCHE_SEAT_POSTGRES", "managed")
             .output()
             .unwrap();
-        failure(out, "does not contain that home");
+        failure(out, "would move the managed database");
         assert!(home.join("postgres/data/PG_VERSION").exists());
         assert!(!home.join("postgres/run").exists());
     }

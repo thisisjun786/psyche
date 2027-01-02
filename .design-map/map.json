@@ -4639,7 +4639,7 @@
         "0010",
         "0012"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "제품 코어가 관찰방, 검토실, 가정 실험실, 일상을 골라 잇는다. \"이 표를 없애면?\"을 굴려 본 결과는 가정 딱지를 단 제안으로만 돌아온다.",
       "must_keep": [
@@ -4655,7 +4655,7 @@
         "`Hypothetical`을 이름만 더하고 `Fiction`처럼 결과를 버리거나 `Real`처럼 올리는 구현",
         "엔진에 기본 공간, 상시 실행 여부, 토큰·비용 상한을 박아 넣는 구현"
       ],
-      "current_gap": "현실 구분은 둘뿐이고 공간끼리의 연결선이 없다. 일상 공간은 `village` 하나로 고정됐고, 방 참여자는 모델 하나를 같이 쓰며 근거는 글만 받는다.",
+      "current_gap": "여덟 조건을 대본 모델로 증명했다. 실제 모델로 방의 결론이 나아지는지는 재지 않았다. 가정 공간에서 현실 공간으로 돌아가는 연결선은 없고, 결과는 딱지 붙은 알림으로만 돌아온다.",
       "evidence": [
         "clotho-universal-engine-audit",
         "cradle-multi-space-products",
@@ -4711,7 +4711,12 @@
       ],
       "issues": [
         823
-      ]
+      ],
+      "proof": {
+        "commit": "3773a6db3430e1d3e9777be3e7f97f9f72b4353a",
+        "checked_at": "2027-01-02",
+        "evidence": "5708 of 5709 workspace tests passed, the last one (manual length) after a split. Scripted models: links once, stop, restart, limits, models, pictures, two lives. No live model."
+      }
     },
     {
       "id": "cradle/priority-and-watch-hardening",

@@ -558,3 +558,70 @@ fn an_endless_row_of_failures_ends_the_answer_and_the_next_message_goes_on() {
     assert!(told, "{events:?}");
     core.close();
 }
+
+/// A repeatable choice, the same for every run of a case.
+fn pick(seed: &mut u64, of: u64) -> u64 {
+    *seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+    (*seed >> 33) % of
+}
+
+/// Whatever the workers were and however often the provider used a call ID again, a replay
+/// tells what the screen saw, also once the conversation opens again.
+#[test]
+fn any_replay_tells_the_same_before_and_after_the_conversation_opens_again() {
+    let cases = (1..=6_u64).map(|case| {
+        std::thread::spawn(move || {
+            let mut seed = case;
+            // Each message asks for one to three workers, with one of two call IDs each.
+            let messages: Vec<Vec<Value>> = (0..2)
+                .map(|at| {
+                    let steps = 1 + pick(&mut seed, 3);
+                    let step = |step| {
+                        let name = format!("worker-{at}-{step}");
+                        let id = ["same", "other"][pick(&mut seed, 2) as usize];
+                        call(id, "delegate", &json!({"name":name,"task":name}))
+                    };
+                    (0..steps).map(step).chain([text("All done")]).collect()
+                })
+                .collect();
+            let workers = messages.iter().map(|steps| steps.len() - 1).sum::<usize>();
+            let mut steps = messages.clone().into_iter().flatten();
+            let root = tempfile::tempdir().unwrap();
+            let gateway = Gateway::routed(2 * workers + messages.len(), move |bytes| {
+                let own = String::from_utf8_lossy(bytes).contains("Run an errand");
+                let item = own.then(|| steps.next().unwrap());
+                Some(reply(&[item.unwrap_or_else(|| text("Measured"))]))
+            });
+            let ended = |events: &[Value]| -> Vec<_> {
+                let ended = of(events, "child_ended").into_iter();
+                ended
+                    .map(|e| [&e["seq"], &e["name"], &e["session"]].map(Clone::clone))
+                    .collect()
+            };
+            let replay = |core: &mut Core| {
+                core.send(&json!({"type":"replay","id":50,"after":0}));
+                let mut events = core.until(|event| event["id"] == 50);
+                events.pop();
+                events
+            };
+            let mut core = Core::open(root.path(), &gateway, "none");
+            let mut live = Vec::new();
+            for id in 1..=messages.len() {
+                core.send(&json!({"type":"prompt","id":id,"text":"Run an errand"}));
+                live.extend(core.until(|event| event["type"] == "done"));
+            }
+            let first = replay(&mut core);
+            assert_eq!(ended(&live).len(), workers, "case {case}");
+            assert_eq!(ended(&first), ended(&live), "case {case}");
+            core.close();
+            for _ in 0..2 {
+                let mut core = Core::open(root.path(), &gateway, "none");
+                assert_eq!(replay(&mut core), first, "case {case}");
+                core.close();
+            }
+        })
+    });
+    for case in cases.collect::<Vec<_>>() {
+        case.join().unwrap();
+    }
+}

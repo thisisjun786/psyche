@@ -398,6 +398,7 @@ impl Plan {
         let _pins = files.using_all([]).await;
         let capture = self.capture_sessions(source, true).await?;
         let (live, plan) = self.snapshot(source, true).await?;
+        sessions::whole(&live, capture.journals()).await?;
         let mut guard = log.lock()?;
         guard.seal(
             &plan

@@ -276,6 +276,8 @@ pub struct Lane(pub String);
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Private {
     pub looks: Vec<Look>,
+    /// Pictures and other files that belong to the input. The host loads them from its store.
+    pub files: Vec<crate::FileRef>,
     pub owner: Owner,
     pub label: String,
     pub lane: Lane,

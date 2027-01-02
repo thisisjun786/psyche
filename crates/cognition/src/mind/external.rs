@@ -34,9 +34,64 @@ const PAGE: usize = 4096;
 /// Another writer of the same step moved first. Its result counts as much.
 const RACES: usize = 3;
 
+/// What sort of original it is. An address alone makes nothing an outside source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceKind {
+    /// A file that lies in a folder where agents work too.
+    Document,
+    /// A version that somebody put into a library for good, such as a commit.
+    Published,
+    Message,
+    /// What was on a screen or heard.
+    Screen,
+}
+
+/// Who wrote it, as far as the core knows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Author {
+    /// A person, or nobody knows who.
+    Person,
+    /// An agent, by its name.
+    Agent(String),
+}
+
+/// Where a version comes from. [`Originals::promote`] looks at this before it remembers anything.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Provenance {
+    pub kind: SourceKind,
+    pub author: Author,
+    /// Not for anything from a hypothetical or a fictional space. Only what is real says
+    /// something about the world.
+    pub real: bool,
+}
+
+impl Provenance {
+    /// Something real that people write.
+    #[must_use]
+    pub const fn person(kind: SourceKind) -> Self {
+        Self {
+            kind,
+            author: Author::Person,
+            real: true,
+        }
+    }
+}
+
+/// Tells the words of agents from those of people, where an original does not say who wrote it.
+pub trait OwnWords: Send + Sync {
+    /// The quotes of this version that an agent of the owner had put down itself before the
+    /// original became as it is.
+    fn among<'a>(
+        &'a self,
+        owner: &'a Owner,
+        version: &'a Version,
+    ) -> BoxFuture<'a, Result<HashSet<String>, Unsure>>;
+}
+
 /// One version of an original with what is worth remembering of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Version {
+    pub from: Provenance,
     /// The original whatever its version.
     pub root: SourceRef,
     /// This version of it. An identity of its own, so that older ones stand as history.
@@ -301,6 +356,7 @@ pub struct Originals {
     seat: Arc<dyn Commit>,
     /// Shared with whoever looks at it, so that a look at many memories copies none.
     states: Mutex<HashMap<Owner, Arc<State>>>,
+    own: Option<Arc<dyn OwnWords>>,
 }
 
 fn escaped(id: &str) -> String {
@@ -340,7 +396,51 @@ impl Originals {
         Self {
             seat,
             states: Mutex::default(),
+            own: None,
         }
+    }
+
+    /// Asks this before it remembers the words of a file, a message or a screen.
+    #[must_use]
+    pub fn with_own_words(mut self, own: Arc<dyn OwnWords>) -> Self {
+        self.own = Some(own);
+        self
+    }
+
+    /// The version as far as it is an outside source. `None` if it is none: it is not real, a
+    /// record of an engine, or the words of an agent that nobody published. What an agent did
+    /// publish stays, and says whose words they are.
+    async fn admitted(&self, owner: &Owner, version: &Version) -> Result<Option<Version>, Unsure> {
+        let conclusion = |source: &SourceRef| number(&source.id).is_some();
+        let from = &version.from;
+        if !from.real || conclusion(&version.root) || conclusion(&version.source) {
+            return Ok(None);
+        }
+        let mut version = version.clone();
+        match (&from.author, from.kind) {
+            (Author::Agent(name), SourceKind::Published) => {
+                version.title = format!("{} (written by the agent {name})", version.title);
+            }
+            (Author::Agent(_), _) => return Ok(None),
+            (Author::Person, SourceKind::Published) => {}
+            (Author::Person, _) => {
+                let Some(own) = &self.own else {
+                    return Ok(Some(version));
+                };
+                if version.facts.is_empty() {
+                    return Ok(Some(version));
+                }
+                let own = own.among(owner, &version).await?;
+                // What an agent wrote over is gone all the same.
+                let (agents, facts) = std::mem::take(&mut version.facts)
+                    .into_iter()
+                    .partition::<Vec<_>, _>(|fact| own.contains(&fact.quote));
+                version.facts = facts;
+                let gone = agents.into_iter().filter_map(|fact| fact.replaces);
+                version.ended.extend(gone);
+            }
+        }
+        Ok(Some(version))
     }
 
     /// What stands now. Only what came since the last look is read.
@@ -399,7 +499,7 @@ impl Originals {
 
     /// Remembers what one version of an original says. Hand versions of one original in the
     /// order they came. Handing one in again changes nothing and finishes what was cut off.
-    /// `false` if the original is withdrawn.
+    /// `false` if the original is withdrawn or no outside source, see [`Provenance`].
     ///
     /// # Errors
     /// The seat could not be read or written. Nothing is half told: a memory without its link
@@ -407,12 +507,21 @@ impl Originals {
     pub async fn promote(&self, owner: &Owner, version: &Version, now: At) -> Result<bool, Unsure> {
         let (words, links) = (words_key(&version.source), links_key(&version.source));
         let mut races = 0;
+        let mut admitted = None;
         loop {
             let state = self.state(owner).await?;
             if state.done.contains(&links) {
                 let kept = state.original(&version.source.id).is_some();
-                return Ok(kept || version.facts.is_empty());
+                // All it had to say may have been an agent's.
+                let silent = |version: &Version| version.facts.is_empty();
+                return Ok(kept || silent(version) || admitted.as_ref().is_some_and(silent));
             }
+            if admitted.is_none() {
+                admitted = self.admitted(owner, version).await?;
+            }
+            let Some(version) = &admitted else {
+                return Ok(false);
+            };
             let (key, basis, proposals) = if state.done.contains(&words) {
                 let (basis, proposals) = Self::link(&state, version, &words, now)?;
                 (links.clone(), basis, proposals)

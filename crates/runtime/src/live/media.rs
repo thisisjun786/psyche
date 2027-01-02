@@ -33,7 +33,7 @@ fn size(files: &[FileRef]) -> u64 {
 
 /// Put each original that this model takes into the request, and a fixed text
 /// in place of any other file.
-pub(super) async fn fill(
+pub(crate) async fn fill(
     request: &mut Request,
     reads: Reads,
     files: Option<&dyn Files>,

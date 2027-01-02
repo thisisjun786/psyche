@@ -14,7 +14,7 @@ mod forget;
 mod guards;
 pub use guards::{SPINS, WorkGuards};
 mod journal;
-mod media;
+pub(crate) mod media;
 pub use forget::{SessionSeat, forget_message};
 use journal::Journal;
 mod model;

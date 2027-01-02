@@ -75,8 +75,12 @@ pub(crate) fn engines() -> Engines {
             &[Prefix("world_"), Prefix("life_")],
         ),
         // Any space a product declares. It only proposes and notices, so it has nothing but
-        // records of its own.
-        engine("space/", Module::CRADLE, &[Prefix("space_")]),
+        // records of its own, or those of a life if people live there.
+        engine(
+            "space/",
+            Module::CRADLE,
+            &[Prefix("space_"), Prefix("life_")],
+        ),
         // The core itself, for what a space is before anything happens in it.
         engine("clotho", Module::CRADLE, &[Prefix("clotho_")]),
         // Who is who. It is the memory's, and nothing else can rebuild it.

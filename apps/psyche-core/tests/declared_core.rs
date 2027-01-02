@@ -385,3 +385,344 @@ fn a_declared_check_in_comes_only_with_something_open_and_only_once() {
     assert!(!open(&host, &spoken, 10));
     assert_eq!(waiting(), 1);
 }
+
+/// Runs what is always on, without any conversation.
+fn alone(home: &Path, gateway: &MockGateway) -> Output {
+    let mut command = psyche(home, gateway);
+    command.env("PSYCHE_MODEL", "fixture");
+    command.args(["space", "run", "--once"]).output().unwrap()
+}
+
+fn count(seen: &Seen, name: &str) -> usize {
+    named(&seen.lock().unwrap(), name).count()
+}
+
+fn questions(home: &Path, space: &str, file: &Value) {
+    fs::create_dir_all(home.join("spaces")).unwrap();
+    fs::write(home.join(format!("spaces/{space}.json")), file.to_string()).unwrap();
+}
+
+fn told(home: &Path, gateway: &MockGateway, words: &[&str]) -> (bool, String) {
+    let output = psyche(home, gateway).args(words).output().unwrap();
+    let text = [output.stdout, output.stderr].concat();
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&text).into_owned(),
+    )
+}
+
+#[test]
+fn without_a_declared_space_there_is_none_and_no_model_is_asked_in_the_background() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    product(home, "core:\n  engines: {optional: [clotho]}\n");
+    questions(
+        home,
+        "desk",
+        &json!([{"id":"move","question":"Do we leave?",
+            "evidence":[{"id":"contract","text":FEE}]}]),
+    );
+    fs::write(home.join("work/plan.md"), "leave in May").unwrap();
+    let (gateway, seen) = gateway();
+    let output = run(home, &gateway, &[]);
+    assert!(output.status.success(), "{output:?}");
+    let asked = seen.lock().unwrap().clone();
+    assert!(asked.iter().all(|(name, _)| name == "chat"), "{asked:?}");
+    let (ok, why) = told(home, &gateway, &["space", "run", "--once"]);
+    assert!(!ok && why.contains("always_on"), "{why}");
+}
+
+const TWO_ROOMS: &str = "core:
+  engines: {required: [lachesis], optional: [clotho]}
+  spaces:
+    - id: lab
+      reality: hypothetical
+      protocol: blind_round
+      missed_time: each
+      run: always_on
+      models: {reed: {model: openai/gpt-6.2-sol, effort: low}}
+    - {id: desk, reality: real, protocol: blind_round, missed_time: each, run: when_open}
+";
+
+#[test]
+fn closing_the_window_leaves_the_space_that_is_always_on_and_each_member_has_a_model_and_a_picture()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    product(home, TWO_ROOMS);
+    let question = |text: &str, files: &[&str]| {
+        json!([{"id":"move","question":text,"evidence":[
+            {"id":"contract","text":FEE},{"id":"load","text":LOAD,"files":files}]}])
+    };
+    questions(
+        home,
+        "lab",
+        &question("What if we drop this table?", &["berth.png"]),
+    );
+    questions(home, "desk", &question("Do we leave the old server?", &[]));
+    fs::write(home.join("spaces/berth.png"), b"\x89PNG\r\n\x1a\nberth").unwrap();
+    let (gateway, seen) = gateway();
+
+    // Nobody has a window open.
+    let output = alone(home, &gateway);
+    assert!(output.status.success(), "{output:?}");
+    assert!(kept(home, &gateway, "desk").is_empty());
+    let lab = kept(home, &gateway, "lab");
+    assert!(lab.iter().all(|r| r["body"]["reality"] == "hypothetical"));
+    let came = lab.iter().find(|r| r["kind"] == "space_advice").unwrap();
+    assert_eq!(came["body"]["answer"], "Leave on the 15th.");
+    {
+        let asked = seen.lock().unwrap();
+        let opinions = asked.iter().filter(|(name, _)| name == "space_opinion");
+        let mut models: Vec<_> = opinions.clone().map(|(_, body)| &body["model"]).collect();
+        models.sort_by_key(|model| model.to_string());
+        assert_eq!(models.len(), 2);
+        assert_ne!(models[0], models[1]);
+        assert!(models.contains(&&json!("openai/gpt-6.2-sol")), "{models:?}");
+        let picture = "iVBORw0KGgpiZXJ0aA==";
+        assert!(
+            opinions
+                .clone()
+                .any(|(_, body)| body.to_string().contains(picture))
+        );
+        assert!(
+            opinions
+                .clone()
+                .all(|(_, body)| !body.to_string().contains("old server?"))
+        );
+    }
+
+    // Nothing is due any more, so nobody is asked again.
+    let before = seen.lock().unwrap().len();
+    assert!(alone(home, &gateway).status.success());
+    assert_eq!(seen.lock().unwrap().len(), before);
+
+    // With a window the other one works too.
+    assert!(run(home, &gateway, &[]).status.success());
+    let desk = kept(home, &gateway, "desk");
+    assert!(desk.iter().any(|r| r["kind"] == "space_advice"), "{desk:?}");
+}
+
+#[test]
+fn only_a_declared_limit_holds_a_space_back() {
+    let question = json!([{"id":"move","question":"What if we leave?",
+        "evidence":[{"id":"contract","text":FEE},{"id":"load","text":LOAD}]}]);
+    for (most, calls) in [(None, 3), (Some(3), 3), (Some(2), 2), (Some(1), 2)] {
+        let limit = most.map(|most| format!("\n      limit: {{calls: {most}, every_hours: 24}}"));
+        let limit = limit.unwrap_or_default();
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let core = TWO_ROOMS.replace(
+            "\n      run: always_on",
+            &format!("\n      run: always_on{limit}"),
+        );
+        product(home, &core);
+        questions(home, "lab", &question);
+        let (gateway, seen) = gateway();
+        let output = alone(home, &gateway);
+        assert!(output.status.success(), "{output:?}");
+        // The two opinions are one step, which goes whole even if the limit is smaller. What is
+        // held back is the next one.
+        assert_eq!(seen.lock().unwrap().len(), calls, "{limit}");
+        let done = kept(home, &gateway, "lab");
+        let done = done.iter().any(|r| r["kind"] == "space_advice");
+        assert_eq!(done, calls == 3);
+    }
+}
+
+#[test]
+fn one_cause_passes_a_link_once_and_a_stopped_branch_leaves_only_its_records() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let core = "core:
+  engines: {required: [lachesis], optional: [clotho]}
+  spaces:
+    - {id: lab, reality: hypothetical, protocol: blind_round, missed_time: each, run: always_on}
+    - {id: desk, reality: real, protocol: blind_round, missed_time: each, run: always_on}
+  links:
+    - {from: desk, to: lab, asks: What would happen if we did this?}
+";
+    product(home, core);
+    questions(
+        home,
+        "desk",
+        &json!([{"id":"move","question":"Do we leave the old server?",
+            "evidence":[{"id":"contract","text":FEE},{"id":"load","text":LOAD}]}]),
+    );
+    let (gateway, seen) = gateway();
+    for _ in 0..2 {
+        let output = alone(home, &gateway);
+        assert!(output.status.success(), "{output:?}");
+        // Two opinions in each of the two rooms, however often this starts again.
+        assert_eq!(count(&seen, "space_opinion"), 4);
+    }
+    let lab = kept(home, &gateway, "lab");
+    let came = lab.iter().find(|r| r["kind"] == "space_advice").unwrap();
+    assert_eq!(came["body"]["cause"]["through"], json!(["desk"]));
+    let matter = came["body"]["matter"].as_str().unwrap();
+    assert!(matter.starts_with("link-desk-"), "{matter}");
+    assert!(named(&seen.lock().unwrap(), "space_opinion").any(|asked| {
+        asked.contains("What would happen if we did this?") && asked.contains(FEE)
+    }));
+
+    // A branch is stopped. Its records stay, and the space goes on.
+    let (ok, said) = told(home, &gateway, &["space", "stop", "lab", matter]);
+    assert!(ok, "{said}");
+    let (ok, said) = told(home, &gateway, &["space", "stop", "lab", matter]);
+    assert!(!ok && said.contains("no such question"), "{said}");
+    let after = kept(home, &gateway, "lab");
+    assert_eq!(after.len(), lab.len() + 1);
+    assert!(alone(home, &gateway).status.success());
+    assert_eq!(count(&seen, "space_opinion"), 4);
+    let (ok, said) = told(home, &gateway, &["space", "forget", "lab", matter]);
+    assert!(!ok && said.contains("another space"), "{said}");
+
+    // A space that rests takes up nothing until it is started again.
+    questions(
+        home,
+        "lab",
+        &json!([{"id":"cut","question":"What if we cut it?",
+            "evidence":[{"id":"contract","text":FEE},{"id":"load","text":LOAD}]}]),
+    );
+    assert!(told(home, &gateway, &["space", "stop", "lab"]).0);
+    assert!(alone(home, &gateway).status.success());
+    assert_eq!(count(&seen, "space_opinion"), 4);
+    assert!(told(home, &gateway, &["space", "start", "lab"]).0);
+    assert!(alone(home, &gateway).status.success());
+    assert_eq!(count(&seen, "space_opinion"), 6);
+
+    // One that was forgotten is over, and its ID stays taken.
+    assert!(told(home, &gateway, &["space", "forget", "lab"]).0);
+    let (ok, why) = told(home, &gateway, &["space", "start", "lab"]);
+    assert!(!ok && why.contains("forgotten"), "{why}");
+    let left = kept(home, &gateway, "lab");
+    let text = json!(left).to_string();
+    assert!(!text.contains("What if we cut it?"), "{text}");
+    assert!(alone(home, &gateway).status.success());
+    assert_eq!(count(&seen, "space_opinion"), 6);
+}
+
+#[test]
+fn two_lives_keep_their_days_and_their_switches_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let core = "core:
+  engines: {required: [lachesis], optional: [clotho]}
+  spaces:
+    - {id: harbor, reality: fiction, protocol: turns, missed_time: once}
+    - {id: island, reality: fiction, protocol: turns, missed_time: once}
+";
+    product(home, core);
+    // Their day is over and nobody ran it, which takes no model to record.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let hour = 3_600_000;
+    let begin = (now.unwrap().as_millis() as u64 - 10 * hour) / 60_000 * 60_000;
+    let minute = |at: u64| at / 60_000 % 1440;
+    let life = |place: &str| {
+        let person = |id: &str, name: &str| {
+            json!({"id":id,"name":name,"home":place,"wakes":minute(begin),
+                "sleeps":minute(begin + 9 * hour)})
+        };
+        json!({"begin":begin,"utc_offset_min":0,
+            "cast":[person("mara", "Mara"), person("reed", "Reed")],
+            "places":[{"id":place,"name":format!("The {place}")}]})
+    };
+    questions(home, "harbor", &life("pier"));
+    questions(home, "island", &life("cave"));
+    let (gateway, seen) = gateway();
+    let output = run(home, &gateway, &[("PSYCHE_SPACES", "island=off")]);
+    assert!(output.status.success(), "{output:?}");
+    let harbor = kept(home, &gateway, "harbor");
+    assert!(!harbor.is_empty(), "{output:?} {:?}", seen.lock().unwrap());
+    assert!(kept(home, &gateway, "island").is_empty());
+    assert!(
+        run(home, &gateway, &[("PSYCHE_SPACES", "harbor=off")])
+            .status
+            .success()
+    );
+    let island = kept(home, &gateway, "island");
+    assert!(!island.is_empty());
+    assert_eq!(kept(home, &gateway, "harbor"), harbor);
+    assert!(!json!(harbor).to_string().contains("cave"));
+    assert!(!json!(island).to_string().contains("pier"));
+    for (id, rows) in [("harbor", harbor), ("island", island)] {
+        assert!(
+            rows.iter().all(|row| row["body"]["space"] == id),
+            "{rows:?}"
+        );
+    }
+}
+
+/// Ends with the test, also if that fails.
+struct Runner(std::process::Child);
+
+impl Drop for Runner {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The runner of a machine without a window: it takes up a question that is added later, and the
+/// village lives on.
+#[test]
+fn what_is_always_on_takes_up_new_questions_and_runs_the_village() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let core = "core:
+  engines: {required: [lachesis], optional: [clotho]}
+  spaces:
+    - {id: village, reality: fiction, protocol: turns, missed_time: once, run: always_on}
+    - {id: desk, reality: real, protocol: blind_round, missed_time: each, run: always_on}
+";
+    product(home, core);
+    let (gateway, seen) = gateway();
+    // Without its people there is no village to run.
+    let output = alone(home, &gateway);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cradle.json"));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let hour = 3_600_000;
+    let begin = (now.unwrap().as_millis() as u64 - 10 * hour) / 60_000 * 60_000;
+    let minute = |at: u64| at / 60_000 % 1440;
+    let person = |id: &str| {
+        json!({"id":id,"name":id,"home":"pier","wakes":minute(begin),
+            "sleeps":minute(begin + 9 * hour)})
+    };
+    let village = json!({"begin":begin,"utc_offset_min":0,
+        "cast":[person("mara"), person("reed")],"places":[{"id":"pier","name":"The pier"}]});
+    fs::write(home.join("cradle.json"), village.to_string()).unwrap();
+
+    // It rests while the runner begins, and starts again while that runs.
+    assert!(told(home, &gateway, &["space", "stop", "desk"]).0);
+    let mut command = psyche(home, &gateway);
+    command.env("PSYCHE_MODEL", "fixture");
+    let _runner = Runner(command.args(["space", "run"]).spawn().unwrap());
+    let until = |what: &str, holds: &dyn Fn() -> bool| {
+        for _ in 0..300 {
+            if holds() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        panic!("{what}");
+    };
+    // Nobody ran their day, and that is on record.
+    until("the village does not live", &|| {
+        let all = fs::read_to_string(home.join("sessions/engines.json"));
+        all.is_ok_and(|all| all.contains("life_gap"))
+    });
+    assert_eq!(count(&seen, "space_opinion"), 0);
+    questions(
+        home,
+        "desk",
+        &json!([{"id":"move","question":"Do we leave?",
+            "evidence":[{"id":"contract","text":FEE},{"id":"load","text":LOAD}]}]),
+    );
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert_eq!(count(&seen, "space_opinion"), 0);
+    assert!(told(home, &gateway, &["space", "start", "desk"]).0);
+    until("nobody took up the question", &|| {
+        count(&seen, "space_opinion") == 2
+    });
+}

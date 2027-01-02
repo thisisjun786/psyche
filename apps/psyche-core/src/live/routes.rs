@@ -8,10 +8,11 @@ use crate::{
     completion::advice::Tier,
     subscription, windows,
 };
+use psys_contract::core::MemberModel;
 use psys_model::{Gateway, Provider, coralbricks, stencil};
 use psys_outlets::capability::public_name;
 use psys_runtime::{WorkerModel, WorkerSpec};
-use psys_types::{ChildRoute, Format, Opening};
+use psys_types::{CallProfile, ChildRoute, Format, Opening};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
@@ -312,7 +313,7 @@ fn level(named: &str) -> Result<&str, &'static str> {
 fn reach(
     plan: &Plan,
     lanes: &[Lane],
-    parent: &Opening,
+    parent: &CallProfile,
     asked: &str,
     effort: Option<&str>,
     usual: Option<&str>,
@@ -406,6 +407,10 @@ impl Routes {
         spec: &WorkerSpec,
     ) -> Result<WorkerModel, &'static str> {
         let lanes = lanes(plan, &*self.lookup);
+        let parent = &CallProfile {
+            thinking: parent.thinking.clone(),
+            ..CallProfile::new(&*parent.model, &*parent.effort)
+        };
         let Some(placement) = placement(spec.role.as_deref())
             .filter(|_| spec.model.is_none() && placing(&*self.lookup))
         else {
@@ -435,6 +440,20 @@ impl Routes {
                 None,
             ),
         }
+    }
+
+    /// Where the model of one member of a space is, and its settings there. An effort that
+    /// nobody chose for this model gives way if it is known not to work with it.
+    pub fn member(
+        &self,
+        plan: &Plan,
+        one: &MemberModel,
+        usual: &str,
+    ) -> Result<WorkerModel, &'static str> {
+        let lanes = lanes(plan, &*self.lookup);
+        let (asked, effort) = (one.model.trim(), one.effort.as_deref());
+        let nobody = CallProfile::new("", "");
+        reach(plan, &lanes, &nobody, asked, effort, Some(usual))
     }
 
     /// The connection that a recorded route names, and never another one.

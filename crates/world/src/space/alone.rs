@@ -32,8 +32,10 @@ pub fn alone(
         voice: None,
         task: &task,
         points: true,
+        talk: false,
         schema: ask::comparison(),
         input,
+        files: matter.files(None),
     };
     ask::run(owner, Reality::Real, profile, call, request)
 }

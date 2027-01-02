@@ -48,7 +48,16 @@ core:
     check_ins: [{name: morning, every_hours: 24}]
   spaces:
     - {id: village, reality: fiction, protocol: turns, missed_time: skip}
-    - {id: advice, reality: real, protocol: blind_round, missed_time: once}
+    - {id: advice, reality: real, protocol: blind_round, missed_time: once, run: always_on}
+    - id: lab
+      reality: hypothetical
+      protocol: blind_round
+      missed_time: each
+      run: when_open
+      limit: {calls: 20, every_hours: 24}
+      models: {mara: {model: gpt-6.3-astra, effort: medium}}
+  links:
+    - {from: advice, to: lab, asks: What would happen if we did this?}
 ```
 
 - **`engines`**: without a required engine nothing starts, and a run stops when
@@ -59,11 +68,19 @@ core:
   No kind of product decides them.
 - **`rhythm`**: promises, deadlines and clear mistakes may always speak first.
   Anything else has to be a named check-in here, which needs `lachesis`.
-- **`spaces`**: they need `clotho`. `reality` is `real` or `fiction` and never
+- **`spaces`**: they need `clotho`. `reality` is `real`, `hypothetical` or `fiction` and never
   changes after the space is created. `protocol` is `observe`, `blind_round`,
   `turns` or `draft_critique_revise`. `on` is the starting switch. `withdrawal`
-  is `keep` or `remove_derived`, and a real space cannot keep what a withdrawn
+  is `keep` or `remove_derived`, and only a fictional space can keep what a withdrawn
   source left. `missed_time` is `skip`, `once` or `each`.
+  - `run` is `always_on` or `when_open`. The engine has no default of its own.
+  - `limit` is for a product that wants one: `calls`, `tokens` or both within `every_hours`.
+    Without it nothing is counted against the space. A step that asks several members at once
+    waits until all of its calls fit, and goes whole if it is larger than the limit itself.
+  - `models` gives single members a model of their own. Everyone else has the one of the space.
+- **`links`**: what one space comes to is a question for another. `asks` is that question.
+  A link starts at a real space and leads to a real or hypothetical room. Links in a
+  circle are refused.
 
 `name`, `personality`, `voice` and `preferences` of an agent are where it
 starts. What it grows into replaces them, and no field locks them.

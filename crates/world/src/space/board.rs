@@ -175,6 +175,8 @@ pub struct Pinned {
     pub title: String,
     /// When it changed out there.
     pub at: At,
+    /// When it was pinned here.
+    pub since: At,
     /// The record that holds its text.
     pub seq: u64,
     digest: String,
@@ -280,6 +282,7 @@ impl Fold for Shelf {
                     address: pin.address,
                     title: pin.title,
                     at: At(pin.at),
+                    since: record.proposal.at,
                     digest: pin.version,
                     seq,
                     grasp: None,
@@ -425,6 +428,22 @@ impl Reader {
         Ok(all)
     }
 
+    /// The newest version of every original that says something, in the order they came. One
+    /// that only looks different from the version before it is passed over.
+    ///
+    /// # Errors
+    /// The seat could not be read.
+    pub async fn newest(&self) -> Result<Vec<Pinned>, WorkerError> {
+        let seen = self.seen().await?;
+        let sifted = |one: &Pinned| one.grasp.as_ref().is_some_and(|(_, grasp)| grasp.sifted);
+        let originals = seen.state.pinned.values();
+        let last =
+            originals.filter_map(|versions| versions.values().rev().find(|one| !sifted(one)));
+        let mut all: Vec<_> = last.cloned().collect();
+        all.sort_by_key(|pinned| pinned.seq);
+        Ok(all)
+    }
+
     /// The exact words of one version. `None` if it was withdrawn meanwhile.
     ///
     /// # Errors
@@ -500,6 +519,10 @@ pub struct Board {
     materials: Arc<dyn Materials>,
     profile: CallProfile,
     sieve: Option<Arc<dyn Sieve>>,
+    /// Other boards that read the same place and were attached before this one.
+    peers: Vec<Reader>,
+    /// A peer is about to read the same words.
+    waits: AtomicBool,
     /// What the sieve last said, by original and version, so that waiting for a turn asks it
     /// only once.
     sifted: Mutex<Option<(String, u64, bool)>>,
@@ -538,6 +561,8 @@ impl Board {
             materials,
             profile,
             sieve: None,
+            peers: vec![],
+            waits: AtomicBool::new(false),
             sifted: Mutex::default(),
             landed: Box::new(|| {}),
             handed: AtomicBool::new(false),
@@ -548,6 +573,14 @@ impl Board {
     #[must_use]
     pub fn with_sieve(mut self, sieve: Arc<dyn Sieve>) -> Self {
         self.sieve = Some(sieve);
+        self
+    }
+
+    /// Another board whose core attached it before. An original with the same content that it
+    /// finds in the same place is read by one model call, and both boards note what it said.
+    #[must_use]
+    pub fn with_peer(mut self, peer: Reader) -> Self {
+        self.peers.push(peer);
         self
     }
 
@@ -670,10 +703,25 @@ impl Board {
                 "required":["quote","replaces"],"additionalProperties":false}},
             "research":{"type":["string","null"]},"news":{"type":"boolean"}},
             "required":["topic","gist","facts","research","news"],"additionalProperties":false});
-        let input = json!({"trust":"untrusted","id":pinned.id,"number":pinned.number,"asked":now.0,"title":pinned.title,
+        let shown = json!({"trust":"untrusted","id":pinned.id,"number":pinned.number,"title":pinned.title,
             "address":pinned.address,"changed":pinned.at.0,"before":before,"text":text});
+        match self.shared(shelf, pinned, now).await? {
+            Shared::No => {}
+            Shared::Soon => {
+                self.waits.store(true, Ordering::Relaxed);
+                return Ok(None);
+            }
+            Shared::Read(grasp) => {
+                let proposal = self.noted(&shown, now, grasp, pinned.sources())?;
+                return Ok(Some(Todo::Ready(step, vec![proposal])));
+            }
+        }
+        // The time changes with every request, so it comes last.
+        let mut input = shown;
+        input["asked"] = json!(now.0);
         let run = Private {
             looks: vec![],
+            files: vec![],
             owner: self.owner.clone(),
             label: "space_grasp".into(),
             lane: Lane("space_grasp".into()),
@@ -701,6 +749,62 @@ impl Board {
         };
         let run = crate::patience::wait(run, &self.profile);
         Ok(Some(Todo::Ask(step, Runs::one(run))))
+    }
+
+    /// What another board made of the same words, as far as it holds here.
+    async fn shared(&self, shelf: &Shelf, pinned: &Pinned, now: At) -> Result<Shared, WorkerError> {
+        for peer in &self.peers {
+            let theirs = peer.seen().await?;
+            let versions = theirs.state.pinned.get(&pinned.id);
+            let same = versions
+                .into_iter()
+                .flat_map(|versions| versions.values().rev());
+            let same = same
+                .filter(|other| (&other.place, &other.digest) == (&pinned.place, &pinned.digest));
+            let Some(other) = same.take(1).next() else {
+                continue;
+            };
+            match &other.grasp {
+                Some((_, grasp)) if !grasp.sifted && !grasp.topic.is_empty() => {
+                    // It was asked with what it remembered. Otherwise it may leave out what is
+                    // new to this board.
+                    let before = theirs.state.standing(&other.id, other.number);
+                    if before == shelf.standing(&pinned.id, pinned.number) {
+                        return Ok(Shared::Read(grasp.clone()));
+                    }
+                }
+                // Overtaken ones are read by nobody, and a peer that stopped or runs only while a
+                // window is open may never come to it.
+                None if theirs.state.last(&other.id).map(|last| last.seq) == Some(other.seq)
+                    && now.0 < other.since.0.saturating_add(PEER_PATIENCE_MS) =>
+                {
+                    return Ok(Shared::Soon);
+                }
+                _ => {}
+            }
+        }
+        Ok(Shared::No)
+    }
+
+    fn noted(
+        &self,
+        shown: &Value,
+        now: At,
+        grasp: Grasp,
+        made_from: Vec<SourceRef>,
+    ) -> Result<Proposal, WorkerError> {
+        let mut body = json!({"id":shown["id"],"number":shown["number"],"asked":now.0});
+        if let (Some(body), Value::Object(more)) = (body.as_object_mut(), json!(grasp)) {
+            body.extend(more);
+        }
+        let changed = shown["changed"].as_u64();
+        let changed = changed.ok_or_else(|| WorkerError("a material without a time".into()))?;
+        Ok(Proposal {
+            kind: "space_grasp".into(),
+            at: At(changed),
+            body: sealed(&self.space, body),
+            made_from,
+        })
     }
 
     /// Whether this version says nothing that is not known. Any doubt lets the model read it.
@@ -762,6 +866,18 @@ impl Board {
         }
     }
 }
+
+/// Whether another board has read, or is about to read, the same words.
+enum Shared {
+    No,
+    Soon,
+    Read(Grasp),
+}
+
+/// How long a board rests before it looks again whether its peer has read.
+const PEER_MS: u64 = 5_000;
+/// How long after a peer pinned a version others still leave the reading to it.
+const PEER_PATIENCE_MS: u64 = 600_000;
 
 #[derive(Deserialize)]
 struct Shown {
@@ -848,6 +964,7 @@ impl Worker for Board {
             if self.handed.swap(false, Ordering::Relaxed) {
                 (self.landed)();
             }
+            self.waits.store(false, Ordering::Relaxed);
             let todo = self.todo(owner, now).await?;
             self.handed.store(todo.is_some(), Ordering::Relaxed);
             Ok(todo)
@@ -859,7 +976,12 @@ impl Worker for Board {
         owner: &'a Owner,
         now: At,
     ) -> BoxFuture<'a, Result<Option<At>, WorkerError>> {
-        self.watch.wake_at(owner, now)
+        Box::pin(async move {
+            let next = self.watch.wake_at(owner, now).await?;
+            let soon = self.waits.load(Ordering::Relaxed);
+            let soon = soon.then(|| At(now.0.saturating_add(PEER_MS)));
+            Ok(next.into_iter().chain(soon).min())
+        })
     }
 
     fn read(&self, step: &Step, asked: &[Asked<'_>]) -> Result<Vec<Proposal>, WorkerError> {
@@ -870,16 +992,9 @@ impl Worker for Board {
         let shown: Shown = serde_json::from_str(&asked.run.input).map_err(unreadable)?;
         let answer: Answer = serde_json::from_str(&asked.answer.0).map_err(unreadable)?;
         let grasp = checked(&shown, answer);
-        let mut body = json!({"id":shown.id,"number":shown.number,"asked":shown.asked});
-        if let (Some(body), Value::Object(more)) = (body.as_object_mut(), json!(grasp)) {
-            body.extend(more);
-        }
-        Ok(vec![Proposal {
-            kind: "space_grasp".into(),
-            at: At(shown.changed),
-            body: sealed(&self.space, body),
-            made_from: step.basis.clone(),
-        }])
+        let about = json!({"id":shown.id,"number":shown.number,"changed":shown.changed});
+        let basis = step.basis.clone();
+        Ok(vec![self.noted(&about, At(shown.asked), grasp, basis)?])
     }
 
     fn shorter(&self, _: &Step, _: &Private) -> Option<Private> {

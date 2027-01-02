@@ -17,7 +17,7 @@ use psys_world::{
     },
     space::{
         Advice, Attached, Evidence, Kernel, Look, Matter, Missed, Observer, Protocol, Reality,
-        Room, Sight, Space, Surroundings, Withdrawal,
+        Room, Sight, Space, Supposition, Surroundings, Withdrawal,
     },
 };
 use serde_json::{Value, json};
@@ -164,6 +164,7 @@ fn matter(dice: &mut Dice, space: &str, n: u64) -> Matter {
             _ => vec![(*dice.pick(&MEMBERS)).to_owned()],
         };
         Evidence {
+            files: vec![],
             id: id.into(),
             text: format!("It says {}.", token(&from)),
             source: src(&from),
@@ -172,6 +173,7 @@ fn matter(dice: &mut Dice, space: &str, n: u64) -> Matter {
     };
     let asked = source(dice, "ask");
     Matter {
+        cause: None,
         id: format!("m{n}"),
         at: At(dice.below(200)),
         by: dice.flip().then_some(At(HOUR)),
@@ -186,7 +188,7 @@ fn matter(dice: &mut Dice, space: &str, n: u64) -> Matter {
 
 fn made(dice: &mut Dice, n: u64) -> Made {
     let id = format!("room{n}");
-    let reality = *dice.pick(&[Reality::Real, Reality::Fiction]);
+    let reality = *dice.pick(&[Reality::Real, Reality::Fiction, Reality::Hypothetical]);
     let protocol = match dice.below(4) {
         0 => Protocol::Observe,
         1 => Protocol::BlindRound,
@@ -390,7 +392,7 @@ fn traced(case: u64, fiction: bool) -> (BTreeMap<String, Trace>, usize) {
             .unwrap();
     }
     for space in &spaces {
-        let on = fiction || space.space.reality() == Reality::Real;
+        let on = fiction || space.space.reality() != Reality::Fiction;
         space.attach(&mut kernel, &seat, on);
     }
     let running: Vec<Attached> = kernel.running().collect();
@@ -418,7 +420,7 @@ fn traced(case: u64, fiction: bool) -> (BTreeMap<String, Trace>, usize) {
         let shift = dice.below(8) as usize;
         for n in 0..running.len() {
             let space = &running[(n + shift) % running.len()];
-            let real = space.space().reality() == Reality::Real;
+            let real = space.space().reality() != Reality::Fiction;
             let time = match space.space().id() {
                 VILLAGE => At(now * HOUR / 8),
                 _ => At(now),
@@ -507,7 +509,7 @@ fn single(case: u64) -> (Dice, Seat, Made) {
 
 #[test]
 fn no_event_of_a_fictional_space_is_ever_read_as_work() {
-    let mut advice = 0;
+    let (mut advice, mut supposed_any) = (0, 0);
     for case in 0..1500 {
         let (_, seat, made) = single(case);
         let worker = made.worker(&seat);
@@ -528,13 +530,17 @@ fn no_event_of_a_fictional_space_is_ever_read_as_work() {
             let read = Advice::of(&row);
             assert!(real || read.is_none(), "case {case}: {}", row.key.0);
             advice += usize::from(read.is_some());
+            let supposed = Supposition::of(&row);
+            assert!(supposed.is_none() || made.space.reality() == Reality::Hypothetical);
+            supposed_any += usize::from(supposed.is_some());
             // A room is no village either.
             assert!(Ended::of(&row).is_none(), "case {case}");
             // The mark is settled for good.
             let mut other = made.worker(&seat);
             if case % 50 == 0 {
                 let turned = match made.space.reality() {
-                    Reality::Real => Reality::Fiction,
+                    Reality::Real => Reality::Hypothetical,
+                    Reality::Hypothetical => Reality::Fiction,
                     Reality::Fiction => Reality::Real,
                 };
                 let space = Space::new(made.space.id(), turned, made.space.protocol()).unwrap();
@@ -550,7 +556,10 @@ fn no_event_of_a_fictional_space_is_ever_read_as_work() {
             drop(other);
         }
     }
-    assert!(advice > 100, "{advice}");
+    assert!(
+        advice > 100 && supposed_any > 100,
+        "{advice} {supposed_any}"
+    );
 }
 
 #[test]
@@ -695,14 +704,23 @@ fn a_scene_reads_its_voices_once_and_tells_its_end_once() {
             // It answers nothing usable now and then, and the scene ends without an account.
             let stubborn = dice.below(3) == 0;
             for run in rest(&seat, &*worker, At(now), &mut |run| reply(run, stubborn)) {
-                let real = made.space.reality() == Reality::Real;
+                let real = made.space.reality() != Reality::Fiction;
                 assert!(!real || !run.instructions.contains("Tone"), "case {case}");
             }
         }
         let rows = seat.rows(&made.space.engine(), &owner());
         let ends = ["space_advice", "space_revisions", "space_gave_up"];
         for row in &rows {
-            if ends.contains(&row.proposal.kind.as_str()) {
+            // A supposition that failed is told to nobody.
+            let failed = made.space.reality() == Reality::Hypothetical
+                && row.proposal.kind == "space_gave_up";
+            if failed {
+                let matter = row.key.0.split('/').next().unwrap();
+                let id = format!("{}/{matter}", made.space.engine());
+                let mut log = made.voices.log.lock().unwrap();
+                assert!(!log.iter().any(|(what, of)| *what == "ended" && *of == id));
+                log.retain(|(_, of)| *of != id);
+            } else if ends.contains(&row.proposal.kind.as_str()) {
                 let matter = row.key.0.split('/').next().unwrap();
                 begun.insert(format!("{}/{matter}", made.space.engine()));
                 given_up += usize::from(row.proposal.kind == "space_gave_up");
@@ -740,7 +758,7 @@ fn a_space_brings_no_persona_of_its_own() {
             let Some(who) = run.instructions.split("\n\nYou are ").nth(1) else {
                 continue;
             };
-            let (name, _) = who.split_once(".\n\n").unwrap();
+            let name = who.strip_suffix('.').unwrap();
             assert!(MEMBERS.contains(&name), "case {case}: {name}");
         }
     }

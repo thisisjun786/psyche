@@ -3,6 +3,7 @@
 use super::{clotho::World, lachesis::Behavior, memory::Memory, storage::Storage, *};
 use crate::{
     corpus::{Streams, stream},
+    declared::standing::Gate,
     pieria::persona::Behaving,
 };
 use psys_cognition::mind::external::{
@@ -54,22 +55,32 @@ pub(super) fn start(
         village,
         mut kernel,
         attached,
+        members,
+        pictures,
+        ..
     } = world;
     let tiers = &base.models.tiers;
     if let Some((owner, engine)) = village.worker {
-        use crate::clotho::{Engine, Recollection, Shifted, space};
+        use crate::clotho::{Recollection, space};
         let shift = base.models.shift;
         let memories =
             mind.map(|engine| Arc::new(Recollection::new(engine, key.owner.clone(), shift)));
         let engine = engine
             .with_meetings(tiers.profile(CallKind::WorldMeeting))
-            .with_memories(memories);
+            .with_memories(memories)
+            .with_profiles(members.of(crate::declared::VILLAGE))
+            .map_err(|cause| unset(format!("the space village: {}", cause.0)))?;
         // Its events are fiction, whatever a plan or a resident says.
         let on = base.settings.village_on;
-        let attached = match engine {
-            Engine::Planned(world) => kernel.attach(space(), on, owner, Shifted(*world, shift)),
-            Engine::Living(world) => kernel.attach(space(), on, owner, Shifted(*world, shift)),
-        };
+        let stream = owner.clone();
+        let mut attached = engine.attach(&mut kernel, space(), on, owner, shift);
+        let mut declared = base.settings.spaces.iter();
+        if let Some(village) = declared.find(|one| one.id == crate::declared::VILLAGE) {
+            let receipts = tiers.receipts.clone();
+            attached = attached.and_then(|()| {
+                crate::declared::spaces::hold(&mut kernel, village, receipts, stream)
+            });
+        }
         attached.map_err(|_| Failure::new(Exit::Session, Module::CRADLE.cause()))?;
     }
     let told = Arc::new(Notify::new());
@@ -92,7 +103,7 @@ pub(super) fn start(
         let owner = space.owner().clone();
         streams.insert(stream(Worker::name(&space), &owner));
         let of = space.space();
-        let host = tiers.space(crate::clotho::rank(of), of.id());
+        let host = tiers.space(crate::clotho::rank(of), of.id(), pictures.clone(), &members);
         background.start(ask.rt, host, seat.clone(), owner, space);
     }
     let check_ins = ask.product.check_ins();
@@ -146,7 +157,8 @@ fn remember(ask: Ask, base: &Base, memory: &Memory, background: &mut Background)
         let extract = || tiers.profile(CallKind::Extract);
         let originals = memory.originals.as_ref();
         let learned = originals.filter(|_| memory.learning).map(|originals| {
-            let library = crate::git::learned::Library::new(talk.exclusions.clone());
+            let library =
+                crate::git::learned::Library::new(talk.exclusions.clone(), ask.product.members());
             let cancel = background.cancel.clone();
             let hearing = library.clone().hear(&background.wake, cancel);
             background.beside(ask.rt.spawn(hearing));
@@ -182,7 +194,7 @@ fn spaces(
     attached: crate::declared::spaces::Attached,
     told: &Arc<Notify>,
     background: &mut Background,
-) -> Result<Vec<(String, Arc<Minutes>)>, Failure> {
+) -> Result<Vec<(String, Gate, Arc<Minutes>)>, Failure> {
     let Storage { key, seat, .. } = &base.storage;
     let (tiers, news) = (&base.models.tiers, &behavior.news);
     let later = match attached.watching.is_empty() {
@@ -196,10 +208,18 @@ fn spaces(
     for (space, owner, landed) in attached.watching {
         use psys_world::space::{board::Reader, research::Research};
         let research = later.clone().map(|(provider, plan)| {
+            let gate = Arc::new(Gate::new(seat.clone(), owner.clone()));
+            let stands = move || -> psys_outlets::BoxFuture<'static, _> {
+                let gate = gate.clone();
+                Box::pin(async move { Ok(gate.now().await?.ended.is_none()) })
+            };
             Research::new(space.clone(), owner.clone(), seat.clone(), provider, plan)
+                .with_standing(Arc::new(stands))
         });
         let field = crate::clotho::field::Field {
             space: space.id().into(),
+            reality: space.reality(),
+            gate: Gate::new(seat.clone(), owner.clone()),
             board: Reader::new(space, owner, seat.clone()),
             seat: seat.clone(),
             memory: (memory.originals.clone().filter(|_| memory.mind.is_some()))
@@ -213,16 +233,21 @@ fn spaces(
         beside(ask, background, |wakes, cancel| field.run(wakes, cancel));
     }
     let mut rooms = vec![];
-    for (space, owner, ended) in attached.meeting {
+    if let Some(notices) = news.clone().filter(|_| !attached.ended.is_empty()) {
+        let taken_back = crate::clotho::minutes::retract(notices, attached.ended);
+        background.beside(ask.rt.spawn(taken_back));
+    }
+    for (space, owner, minutes, ended) in attached.meeting {
         let id = space.id().to_owned();
-        let minutes = Arc::new(Minutes::new(space, owner, seat.clone()));
-        rooms.push((id.clone(), minutes.clone()));
+        let gate = || Gate::new(seat.clone(), owner.clone());
+        rooms.push((id.clone(), gate(), minutes.clone()));
         let Some(notices) = news.clone() else {
             continue;
         };
         let rounds = crate::clotho::minutes::Rounds {
             space: id,
             minutes,
+            gate: gate(),
             notices,
             ended,
             told: told.clone(),

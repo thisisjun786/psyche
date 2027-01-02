@@ -401,6 +401,42 @@ fn only_real_standing_and_permitted_news_gets_in() {
 }
 
 #[test]
+fn a_supposition_says_so_and_what_was_stopped_is_no_news() {
+    block(async {
+        let world = World::new(script(|_| TELL, |_| "none")).await;
+        let news = |key: &str, version| News {
+            key: format!("{key}/{version}"),
+            about: key.into(),
+            version,
+            title: "The lab".into(),
+            text: "The port would close.".into(),
+            address: "lab".into(),
+            reality: Reality::Hypothetical,
+            sources: vec![],
+        };
+        for key in ["move", "cut"] {
+            assert!(world.notices.offer(&news(key, 1)).await.unwrap());
+        }
+        let waiting = world.notices.waiting().await.unwrap();
+        assert!(
+            waiting
+                .iter()
+                .all(|one| one.title == "Only supposed, not real: The lab")
+        );
+        // Its branch was stopped.
+        assert!(world.notices.retract("cut").await.unwrap());
+        assert!(!world.notices.retract("cut").await.unwrap());
+        let waiting = world.notices.waiting().await.unwrap();
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].about, "move");
+        // It goes on. Nobody was told, so the same is news once more, and only once.
+        assert!(world.notices.offer(&news("cut", 1)).await.unwrap());
+        assert!(!world.notices.offer(&news("cut", 1)).await.unwrap());
+        assert_eq!(world.notices.waiting().await.unwrap().len(), 2);
+    });
+}
+
+#[test]
 fn news_that_was_held_back_is_there_when_the_person_asks() {
     block(async {
         let world = World::new(script(|_| HOLD, |_| "none")).await;

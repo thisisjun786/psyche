@@ -2,9 +2,10 @@
 //! What the core does with the board of a space that watches real work. It carries what was
 //! found in the originals into the memory, offers it to Lachesis as news, lets a longer look
 //! run at a provider that takes its time, and finishes a withdrawal that was cut off.
-use crate::declared::documents::project_of;
+use super::minutes::{Done, retract};
+use crate::declared::{documents::project_of, standing::Gate};
 use psys_behavior::notices::{News, Notices};
-use psys_cognition::mind::external::{Fact, Originals, Version};
+use psys_cognition::mind::external::{Fact, Originals, Provenance, SourceKind, Version};
 use psys_kit::seat::CoreSeat;
 use psys_model::Clock as _;
 use psys_outlets::{BoxFuture, Cancel, Owner, canon::Reality, run::WorkerError};
@@ -13,7 +14,6 @@ use psys_world::space::{
     research::Research,
 };
 use std::{
-    collections::HashSet,
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
@@ -25,6 +25,9 @@ const LOOK: Duration = Duration::from_secs(60);
 pub(crate) struct Field {
     pub space: String,
     pub board: Reader,
+    /// Whether somebody stopped or forgot the whole space meanwhile.
+    pub gate: Gate,
+    pub reality: Reality,
     pub seat: Arc<dyn CoreSeat>,
     /// The memory, and whose it is. Without one nothing is carried over.
     pub memory: Option<(Arc<Originals>, Owner)>,
@@ -35,7 +38,7 @@ pub(crate) struct Field {
     pub told: Arc<Notify>,
     pub research: Option<Research>,
     /// What this process carried over. Doing it again changes nothing and costs reads.
-    pub done: Mutex<HashSet<String>>,
+    pub done: Mutex<Done>,
 }
 
 fn failed(cause: &str) -> WorkerError {
@@ -65,6 +68,14 @@ impl Field {
     /// One pass over the whole board.
     pub async fn pass(&self) -> Result<(), WorkerError> {
         self.forget().await?;
+        let standing = self.gate.now().await?;
+        self.since(standing.last());
+        if standing.ended.is_some() {
+            if let Some(notices) = &self.notices {
+                retract(notices.clone(), vec![self.space.clone()]).await;
+            }
+            return Ok(());
+        }
         let all = self.board.pinned().await?;
         for pinned in &all {
             let newest = !all.iter().any(|other| overtakes(other, pinned));
@@ -91,15 +102,20 @@ impl Field {
         Ok(())
     }
 
+    fn since(&self, last: u64) {
+        let mut done = self.done.lock().unwrap_or_else(PoisonError::into_inner);
+        done.since(last);
+    }
+
     /// Whether this was done in this process already.
     fn once(&self, key: &str) -> bool {
         let done = self.done.lock().unwrap_or_else(PoisonError::into_inner);
-        done.contains(key)
+        done.keys.contains(key)
     }
 
     fn mark(&self, key: String) {
         let mut done = self.done.lock().unwrap_or_else(PoisonError::into_inner);
-        done.insert(key);
+        done.keys.insert(key);
     }
 
     /// Only words that stand in the original enter the memory, and each names the original.
@@ -116,6 +132,10 @@ impl Field {
             replaces: fact.replaces.clone(),
         });
         let version = Version {
+            from: Provenance {
+                real: self.reality == Reality::Real,
+                ..Provenance::person(SourceKind::Document)
+            },
             root: root(&pinned.id),
             source: pinned.version(),
             address: pinned.address.clone(),
@@ -154,7 +174,7 @@ impl Field {
                 title: pinned.title.clone(),
                 text,
                 address: pinned.address.clone(),
-                reality: Reality::Real,
+                reality: self.reality,
                 sources: pinned.sources(),
             };
             // One that was withdrawn since the board was read is no news. The next pass knows.

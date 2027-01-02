@@ -28,6 +28,7 @@ fn a_point_is_grounded_by_words_that_stand_in_what_it_cites() {
             .map(|n| {
                 let length = 1 + dice.below(12);
                 Evidence {
+                    files: vec![],
                     id: format!("e{n}"),
                     source: src(&format!("s{n}")),
                     text: text(&mut dice, length).join(" "),
@@ -54,6 +55,7 @@ fn a_point_is_grounded_by_words_that_stand_in_what_it_cites() {
             .map(|_| format!("e{}", dice.below(evidence.len() as u64 + 1)))
             .collect();
         let matter = Matter {
+            cause: None,
             id: "m".into(),
             at: At(0),
             by: None,

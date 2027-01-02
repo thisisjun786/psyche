@@ -116,8 +116,10 @@ pub(crate) fn members(product: Vec<String>) -> Vec<String> {
 #[derive(Default)]
 pub(crate) struct Running {
     all: BTreeMap<String, Background>,
-    /// Those that this process does not take up again: what is over, and what cannot start.
+    /// Those that this process does not take up again, because they are over.
     done: BTreeSet<String>,
+    /// Those that could not start. Each look tries them again and tells of it once.
+    failed: BTreeSet<String>,
 }
 
 impl Running {
@@ -167,11 +169,15 @@ impl Studio {
                 continue;
             }
             match self.start(one).await {
-                Ok(Some(background)) => drop(running.all.insert(id.clone(), background)),
+                Ok(Some(background)) => {
+                    running.failed.remove(id);
+                    running.all.insert(id.clone(), background);
+                }
                 Ok(None) => drop(running.done.insert(id.clone())),
                 Err(Failure(_, cause)) => {
-                    running.done.insert(id.clone());
-                    crate::report()(&format!("the space {id} does not run ({cause})"));
+                    if running.failed.insert(id.clone()) {
+                        crate::report()(&format!("the space {id} does not run yet ({cause})"));
+                    }
                 }
             }
         }

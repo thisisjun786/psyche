@@ -696,8 +696,9 @@ What follows about news is for declared spaces and for a watch that you asked fo
   as what was true until then.
 - **News.** Lachesis decides whether you hear of a change now, later with other news or only when
   you ask. Say when you want it, as in "summarize it for me every 30 minutes" or "no more of these",
-  and how you take the news teaches it too. Without `PSYCHE_CONTACTS` it speaks up eight times a day at most,
-  not counting times that you named. `PSYCHE_CONTACTS=off` ends all of it. If no judge answers,
+  and how you take the news teaches it too. Without `PSYCHE_CONTACTS` a product that declares
+  such a space speaks up eight times a day at most, not counting times that you named. The coding agent has no such
+  limit. `PSYCHE_CONTACTS=off` ends all of it. If no judge answers,
   news waits for a time that you named or until you ask.
 
 ```sh

@@ -396,8 +396,10 @@ fn policy(cap: u32, check_ins: bool) -> Option<psys_behavior::contacts::Policy> 
 }
 
 /// The policy for an agent whose spaces are opened by talking: promises and news from them.
+/// Lachesis weighs each piece, and nobody chose a limit, so none holds back what is worth telling.
 pub(crate) fn news_alone() -> Option<psys_behavior::contacts::Policy> {
-    policy(NEWS, false)
+    let policy = serde_json::json!({"cap":u32::MAX,"window_ms":1,"first_gap_ms":1});
+    psys_behavior::contacts::Policy::parse(&policy.to_string())
 }
 
 #[cfg(test)]

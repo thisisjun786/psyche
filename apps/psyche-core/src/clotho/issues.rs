@@ -12,7 +12,7 @@ use psys_outlets::{
     judgment::{Judgment, Primitive},
     outlets::SourceRef,
 };
-use psys_types::{Block, Entry, FileRef, Item};
+use psys_types::{Block, Entry, FileRef, How, Item};
 use psys_world::space::board::{Pinned, Reader};
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use tokio::sync::{Notify, watch};
@@ -183,17 +183,30 @@ impl Door {
             .iter()
             .find(|item| source(item) == answer)?
             .run;
-        // A space that was just asked for needs no second one about the same words.
-        let opens = |block: &Block| {
-            matches!(block, Block::Call { tool, args, .. }
-                if tool == psys_kit::space::TOOL && args.0.contains("\"open\""))
-        };
-        let asked_for = entries.items.iter().any(|item| {
-            let here = item.run == run;
-            here && matches!(&item.event, Entry::Answer { answer, .. }
-                if answer.blocks.iter().any(opens))
+        // A space that was just opened on request needs no second one about the same words.
+        let here = || entries.items.iter().filter(|item| item.run == run);
+        let blocks = here().filter_map(|item| match &item.event {
+            Entry::Answer { answer, .. } => Some(&answer.blocks),
+            _ => None,
         });
-        if asked_for {
+        let opens = |args: &str| {
+            let args: serde_json::Value = serde_json::from_str(args).unwrap_or_default();
+            args["do"] == "open"
+        };
+        let calls = blocks.flatten().filter_map(|block| match block {
+            Block::Call { id, tool, args, .. }
+                if tool == psys_kit::space::TOOL && opens(&args.0) =>
+            {
+                Some(id)
+            }
+            _ => None,
+        });
+        let calls: BTreeSet<_> = calls.collect();
+        let opened = here().any(|item| {
+            matches!(&item.event, Entry::ToolResult { id, how: How::Done, .. }
+                if calls.contains(id))
+        });
+        if opened {
             return None;
         }
         let allowed = |text: &str| self.talk.exclusions.receipt(text.into());

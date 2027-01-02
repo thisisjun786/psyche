@@ -894,3 +894,26 @@ fn a_folder_is_followed_again_after_it_was_forgotten_and_rests_elsewhere() {
     );
     open.close();
 }
+
+#[test]
+fn a_room_that_could_not_be_opened_on_request_keeps_no_issue_away() {
+    let dir = tempfile::tempdir().unwrap();
+    let ((writer, _), judge) = (writer(), judge());
+    let mut open = Open::start(psyche(dir.path(), &writer, Some(&judge)), "first");
+    let mut asked = review();
+    asked["question"] = json!("The contract says the 30th. The landlord wrote the 15th. And now?");
+    let thin = json!([{"text":"The contract says the 30th."}]);
+    let evidence = std::mem::replace(&mut asked["evidence"], thin);
+    let refused = open.space(asked.clone()).to_string();
+    assert!(refused.contains("two different pieces"), "{refused}");
+    let all = open.wait("the room of the judge", finished);
+    assert_eq!((all.len(), &all[0]["opened_by"]), (1, &json!("judge")));
+    // One that did open stands alone.
+    asked["evidence"] = evidence;
+    assert_eq!(open.space(asked)["opened"], true);
+    open.say("PLAIN Thank you.");
+    std::thread::sleep(Duration::from_secs(1));
+    let all = open.wait("both", finished);
+    assert_eq!(all.len(), 2, "{all:?}");
+    open.close();
+}

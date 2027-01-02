@@ -9,6 +9,8 @@ mod kept;
 pub mod mcp;
 pub mod outbound;
 pub mod output;
+#[doc(hidden)]
+pub mod pipeline;
 mod process;
 pub mod repeat;
 #[doc(hidden)]

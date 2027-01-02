@@ -7,7 +7,7 @@
 //! Bash keeps the status of every stage. A line added after the command reads
 //! them. The text is only read to tell a failure from an answer, such as `grep`
 //! finding nothing. An unusual form is left alone and keeps its own status.
-use psys_tools::shell;
+use crate::shell;
 
 /// What a status other than 0 or SIGPIPE says about one stage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,7 +24,7 @@ enum Stage {
 }
 
 /// Whether `program` keeps the status of every stage.
-pub(crate) fn supported(program: &str) -> bool {
+pub fn supported(program: &str) -> bool {
     // On macOS this program starts the shell that the link names.
     #[cfg(target_os = "macos")]
     if program == "/bin/sh" {
@@ -35,7 +35,7 @@ pub(crate) fn supported(program: &str) -> bool {
 }
 
 /// The command with its check, or `None` if it does not end in a pipeline.
-pub(crate) fn checked(command: &str) -> Option<String> {
+pub fn checked(command: &str) -> Option<String> {
     let stages = last_pipeline(command)?;
     let (_, writers) = stages.split_last()?;
     if writers.is_empty() {
@@ -207,7 +207,7 @@ mod tests {
 
     /// The exit status and output under Bash, by either of its names.
     fn run(command: &str) -> Option<(i32, String)> {
-        let bash = psys_tools::catalog::full_shell();
+        let bash = crate::catalog::full_shell();
         if !supported(bash) {
             return None;
         }

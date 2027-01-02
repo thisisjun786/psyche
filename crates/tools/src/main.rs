@@ -5,7 +5,6 @@ mod confine;
 mod files;
 #[cfg(target_os = "linux")]
 mod frozen;
-mod pipeline;
 #[cfg(any(target_os = "macos", test))]
 mod seatbelt;
 #[cfg(target_os = "linux")]
@@ -18,6 +17,7 @@ use psys_tools::Kept;
 use psys_tools::catalog;
 use psys_tools::excerpt;
 use psys_tools::output::{FILE, MAX_BYTES};
+use psys_tools::pipeline;
 use psys_tools::stencil;
 use std::fs::{File, TryLockError};
 use std::io::{self, Read, Write};

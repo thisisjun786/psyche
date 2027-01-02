@@ -9,10 +9,14 @@ mod kept;
 pub mod mcp;
 pub mod outbound;
 pub mod output;
+#[doc(hidden)]
+pub mod pipeline;
 mod process;
 pub mod repeat;
 #[doc(hidden)]
 pub mod searches;
+#[doc(hidden)]
+pub mod shell;
 pub mod spotlight;
 #[doc(hidden)]
 pub mod stencil;

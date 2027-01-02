@@ -7,6 +7,7 @@
 //! Bash keeps the status of every stage. A line added after the command reads
 //! them. The text is only read to tell a failure from an answer, such as `grep`
 //! finding nothing. An unusual form is left alone and keeps its own status.
+use crate::shell;
 
 /// What a status other than 0 or SIGPIPE says about one stage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,7 +24,7 @@ enum Stage {
 }
 
 /// Whether `program` keeps the status of every stage.
-pub(crate) fn supported(program: &str) -> bool {
+pub fn supported(program: &str) -> bool {
     // On macOS this program starts the shell that the link names.
     #[cfg(target_os = "macos")]
     if program == "/bin/sh" {
@@ -34,7 +35,7 @@ pub(crate) fn supported(program: &str) -> bool {
 }
 
 /// The command with its check, or `None` if it does not end in a pipeline.
-pub(crate) fn checked(command: &str) -> Option<String> {
+pub fn checked(command: &str) -> Option<String> {
     let stages = last_pipeline(command)?;
     let (_, writers) = stages.split_last()?;
     if writers.is_empty() {
@@ -77,168 +78,38 @@ pub(crate) fn checked(command: &str) -> Option<String> {
 
 /// Whether the command defines a function of this name before it runs one.
 fn defines(command: &str, name: &str) -> bool {
-    command.match_indices(name).any(|(at, _)| {
-        let (before, after) = (command[..at].trim_end(), &command[at + name.len()..]);
-        let after = after.trim_start();
-        let starts = before.is_empty()
-            || before.ends_with([';', '&', '|', '{', '('])
-            || command[..at].trim_end_matches([' ', '\t']).ends_with('\n');
-        let body = after.strip_prefix('(').map(str::trim_start);
-        let body = body
-            .and_then(|rest| rest.strip_prefix(')'))
-            .map(str::trim_start);
-        let opens = |text: &str| text.starts_with(['{', '(']);
-        !name.is_empty()
-            && (starts && body.is_some_and(opens)
-                || before.ends_with("function") && opens(body.unwrap_or(after)))
-    })
+    !name.is_empty()
+        && command.match_indices(name).any(|(at, _)| {
+            let (before, after) = (
+                command[..at].trim_end(),
+                command[at + name.len()..].trim_start(),
+            );
+            let starts = before.is_empty()
+                || before.ends_with([';', '&', '|', '{', '('])
+                || command[..at].trim_end_matches([' ', '\t']).ends_with('\n');
+            let body = after
+                .strip_prefix('(')
+                .and_then(|r| r.trim_start().strip_prefix(')'))
+                .map(str::trim_start);
+            let opens = |t: &str| t.starts_with(['{', '(']);
+            starts && body.is_some_and(opens)
+                || before.ends_with("function") && opens(body.unwrap_or(after))
+        })
 }
 
 /// The stages of the pipeline that ends the command, each as its words.
 fn last_pipeline(command: &str) -> Option<Vec<Vec<String>>> {
-    // A document holds text of another language, and a last backslash would
-    // take in the added line.
-    if command.contains("<<") || command.trim_end().ends_with('\\') {
+    if command.trim_end().ends_with('\\') {
         return None;
     }
-    let mut stages: Vec<Vec<String>> = vec![vec![]];
-    let mut word = String::new();
-    // Whether the list before this pipeline contains `||`.
-    let (mut depth, mut either, mut ended) = (0_usize, false, false);
-    let mut chars = command.chars().peekable();
-    while let Some(c) = chars.next() {
-        let space = c.is_whitespace();
-        // `a;` and a trailing line break end the same pipeline.
-        if ended && !space && c != '#' {
-            (stages, either, ended) = (vec![vec![]], false, false);
-        }
-        match c {
-            '\\' => word.extend(chars.next().filter(|next| *next != '\n')),
-            '\'' => loop {
-                match chars.next()? {
-                    '\'' => break,
-                    c => word.push(c),
-                }
-            },
-            '"' => loop {
-                match chars.next()? {
-                    '"' => break,
-                    '\\' => word.push(chars.next()?),
-                    c => word.push(c),
-                }
-            },
-            '`' => loop {
-                match chars.next()? {
-                    '`' => break,
-                    c => word.push(c),
-                }
-            },
-            '#' if word.is_empty() && depth == 0 => {
-                while chars.next_if(|c| *c != '\n').is_some() {}
-            }
-            '(' => {
-                depth += 1;
-                word.push(c);
-            }
-            ')' => {
-                depth = depth.checked_sub(1)?;
-                word.push(c);
-            }
-            _ if depth > 0 => word.push(c),
-            // `2>&1`, `&>file` and `>|file` belong to a word.
-            '&' if word.ends_with(['>', '<']) || chars.peek() == Some(&'>') => word.push(c),
-            '|' if word.ends_with('>') => word.push(c),
-            '|' | '&' | ';' | '\n' => {
-                push(&mut stages, &mut word);
-                match (c, chars.peek()) {
-                    ('|', Some('|')) => {
-                        chars.next();
-                        (stages, either) = (vec![vec![]], true);
-                    }
-                    ('&', Some('&')) => {
-                        chars.next();
-                        stages = vec![vec![]];
-                    }
-                    ('|', next) => {
-                        if next == Some(&'&') {
-                            chars.next();
-                        }
-                        stages.push(vec![]);
-                    }
-                    // A job in the background has no status yet.
-                    ('&', _) => (stages, either) = (vec![vec![]], false),
-                    // A line can end after `|`, `&&` or nothing at all.
-                    ('\n', _) if stages.last().is_none_or(Vec::is_empty) => {}
-                    _ => ended = true,
-                }
-            }
-            _ if space => push(&mut stages, &mut word),
-            _ => word.push(c),
-        }
-    }
-    push(&mut stages, &mut word);
-    // Whoever wrote `|| true` has already dealt with the failure.
-    let whole = depth == 0 && !either && stages.iter().all(|stage| !stage.is_empty());
-    let first = stages[0].first().map(String::as_str);
-    (whole && first != Some("!")).then_some(stages)
+    let (pipelines, either) = shell::split(command, true)?;
+    let stages = pipelines.into_iter().next_back()?;
+    let whole = !either && stages.iter().all(|stage| !stage.is_empty());
+    (whole && stages[0].first().map(String::as_str) != Some("!")).then_some(stages)
 }
 
-fn push(stages: &mut [Vec<String>], word: &mut String) {
-    if !word.is_empty()
-        && let Some(stage) = stages.last_mut()
-    {
-        stage.push(std::mem::take(word));
-    }
-}
-
-/// The program of a stage without assignments and wrappers, and its arguments.
 fn program(stage: &[String]) -> (&str, &[String]) {
-    let assigns = |word: &str| {
-        word.split_once('=').is_some_and(|(name, _)| {
-            !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        })
-    };
-    let mut rest = stage;
-    while let Some((word, args)) = rest.split_first() {
-        let name = word.rsplit('/').next().unwrap_or(word);
-        rest = args;
-        if assigns(word) {
-            continue;
-        }
-        // `2>/dev/null grep x` may also name the file as a word of its own.
-        let redirect = word.trim_start_matches(|c: char| c.is_ascii_digit() || c == '&');
-        if redirect.starts_with(['<', '>']) {
-            if redirect.trim_start_matches(['<', '>', '|', '&']).is_empty() {
-                rest = args.get(1..).unwrap_or_default();
-            }
-            continue;
-        }
-        // `command -v x` looks a program up instead of running it.
-        let looks = |arg: &String| arg.starts_with("-v") || arg.starts_with("-V");
-        if name == "command" && args.first().is_some_and(looks) {
-            return ("which", args);
-        }
-        // The options that take the next word as their value.
-        let valued: &[&str] = match name {
-            "command" | "nohup" => &[],
-            "env" => &["-u", "--unset", "-C", "--chdir"],
-            "time" => &["-f", "--format", "-o", "--output"],
-            "nice" => &["-n", "--adjustment"],
-            "sudo" => &["-u", "--user", "-g", "--group", "-D", "--chdir"],
-            "timeout" => &["-k", "--kill-after", "-s", "--signal"],
-            "stdbuf" => &["-i", "-o", "-e", "--input", "--output", "--error"],
-            "xargs" => &["-I", "-n", "-P", "-L", "-d", "-s", "-a", "-E"],
-            _ => return (name, args),
-        };
-        while let Some((option, args)) = rest.split_first().filter(|(o, _)| o.starts_with('-')) {
-            let value = usize::from(valued.contains(&option.as_str()));
-            rest = args.get(value..).unwrap_or_default();
-        }
-        if name == "timeout" {
-            rest = rest.get(1..).unwrap_or_default();
-        }
-    }
-    ("", &[])
+    shell::program(stage, &[], false).unwrap_or(("", &[]))
 }
 
 fn kind(stage: &[String]) -> Stage {
@@ -254,7 +125,7 @@ fn kind(stage: &[String]) -> Stage {
         "systemctl" if has(&["status", "is-active", "is-enabled", "is-failed"]) => Stage::Looks,
         "dpkg" if has(&["-s", "-l", "-L", "-S"]) => Stage::Looks,
         "rpm" if args.first().is_some_and(|arg| arg.starts_with("-q")) => Stage::Looks,
-        "git" => match git_verb(args) {
+        "git" => match shell::git_verb(args).map(|(verb, _)| verb) {
             Some("grep" | "diff" | "diff-index" | "diff-files" | "diff-tree") => Stage::Answers,
             Some(
                 "config" | "show-ref" | "check-ignore" | "merge-base" | "ls-files" | "ls-remote"
@@ -272,19 +143,6 @@ fn kind(stage: &[String]) -> Stage {
         _ if name.starts_with('(') || name.contains(['$', ' ']) => Stage::Group,
         _ => Stage::Work,
     }
-}
-
-/// The subcommand after options such as `-C folder`.
-fn git_verb(args: &[String]) -> Option<&str> {
-    let mut args = args.iter().map(String::as_str);
-    while let Some(arg) = args.next() {
-        match arg {
-            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" => drop(args.next()),
-            _ if arg.starts_with('-') => {}
-            verb => return Some(verb),
-        }
-    }
-    None
 }
 
 /// The scripts of `sed`, without its options and file names.
@@ -349,7 +207,7 @@ mod tests {
 
     /// The exit status and output under Bash, by either of its names.
     fn run(command: &str) -> Option<(i32, String)> {
-        let bash = psys_tools::catalog::full_shell();
+        let bash = crate::catalog::full_shell();
         if !supported(bash) {
             return None;
         }
@@ -504,6 +362,246 @@ mod tests {
                 text.starts_with("\n[pipeline exit statuses: "),
                 "{command}: {text}"
             );
+        }
+    }
+
+    mod properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn ident() -> impl Strategy<Value = String> {
+            "[a-z][a-z0-9_]{2,10}".prop_filter("avoid known commands", |name| {
+                kind(std::slice::from_ref(name)) == Stage::Work
+                    && !matches!(
+                        name.as_str(),
+                        "env"
+                            | "sudo"
+                            | "nice"
+                            | "time"
+                            | "timeout"
+                            | "nohup"
+                            | "command"
+                            | "stdbuf"
+                            | "xargs"
+                            | "function"
+                            | "git"
+                            | "systemctl"
+                            | "dpkg"
+                            | "rpm"
+                            | "true"
+                            | "false"
+                            | "exit"
+                    )
+            })
+        }
+
+        fn lookup_or_answer_stage() -> impl Strategy<Value = (String, Stage)> {
+            let answers = prop::sample::select(vec![
+                "grep", "egrep", "fgrep", "rg", "diff", "cmp", "comm", "pgrep", "which", "type",
+            ])
+            .prop_map(|cmd| (format!("{cmd} needle /absent"), Stage::Answers));
+            let git_answers = prop::sample::select(vec![
+                "grep",
+                "diff",
+                "diff-index",
+                "diff-files",
+                "diff-tree",
+            ])
+            .prop_map(|verb| {
+                (
+                    format!("git -C /tmp -c a.b=1 {verb} needle"),
+                    Stage::Answers,
+                )
+            });
+            let looks = prop::sample::select(vec![
+                "cat", "ls", "find", "fd", "du", "stat", "file", "head", "tail", "wc", "getent",
+                "whereis",
+            ])
+            .prop_map(|cmd| (format!("{cmd} /absent"), Stage::Looks));
+            let git_looks = prop::sample::select(vec![
+                "config",
+                "show-ref",
+                "check-ignore",
+                "merge-base",
+                "ls-files",
+                "ls-remote",
+                "ls-tree",
+                "rev-parse",
+                "rev-list",
+                "cat-file",
+                "log",
+                "show",
+                "status",
+                "blame",
+                "describe",
+            ])
+            .prop_map(|verb| (format!("git --no-pager -C /tmp {verb}"), Stage::Looks));
+            prop_oneof![answers, git_answers, looks, git_looks]
+        }
+
+        fn wrapper_prefix() -> impl Strategy<Value = &'static str> {
+            prop::sample::select(vec![
+                "",
+                "LC_ALL=C ",
+                "env -u FOO ",
+                "2>/dev/null ",
+                "2> /dev/null LC_ALL=C ",
+                "nice -n 5 ",
+                "timeout -k 1 30 ",
+                "/usr/bin/",
+            ])
+        }
+
+        fn tail_consumer() -> impl Strategy<Value = &'static str> {
+            prop::sample::select(vec!["cat", "tail -n 5", "sort", "wc -l"])
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(256))]
+
+            /// Past fix `16fa246e5`: lookup (`Stage::Looks`) and answer (`Stage::Answers`)
+            /// pipeline writers never set `psyche_f`, so a missing match or unreadable
+            /// lookup path never fails the enclosing pipeline.
+            #[test]
+            fn prop_lookup_and_answer_stages_never_fail_pipeline(
+                (stage, expected) in lookup_or_answer_stage(),
+                prefix in wrapper_prefix(),
+                tail in tail_consumer(),
+            ) {
+                // Only apply `/usr/bin/` to bare command names without leading options.
+                let full_stage = if prefix == "/usr/bin/" {
+                    format!("/usr/bin/{stage}")
+                } else {
+                    format!("{prefix}{stage}")
+                };
+                let cmd = format!("{full_stage} | {tail}");
+                let wrapped = checked(&cmd).expect("pipeline must be wrapped");
+                prop_assert!(
+                    !wrapped.contains("psyche_f=${psyche_s[1]}"),
+                    "lookup/answer stage must never fail command: {cmd}\n{wrapped}"
+                );
+                if expected == Stage::Answers {
+                    prop_assert!(
+                        wrapped.contains("1|123) ;; "),
+                        "Stage::Answers must ignore exit 1 and 123 silently: {cmd}\n{wrapped}"
+                    );
+                } else {
+                    prop_assert!(
+                        !wrapped.contains("1|123) ;; "),
+                        "Stage::Looks must report status 1 without failing: {cmd}\n{wrapped}"
+                    );
+                }
+            }
+
+            /// Past fix `380bd3cf7`: only an actual shell function definition matching the
+            /// stage's program name downgrades `Stage::Work` to `Stage::Group`; unrelated
+            /// `()` in quotes or another function's name must keep `Stage::Work`.
+            #[test]
+            fn prop_only_matching_defined_function_downgrades_stage_to_group(
+                fn_name in ident(),
+                other_name in ident(),
+                style in 0_u8..3,
+                sep in prop::sample::select(vec!["; ", "\n", " && "]),
+                tail in tail_consumer(),
+            ) {
+                prop_assume!(fn_name != other_name);
+                let def = match style {
+                    0 => format!("{fn_name}() {{ grep x; }}"),
+                    1 => format!("function {fn_name} {{ grep x; }}"),
+                    _ => format!("function {fn_name}() {{ grep x; }}"),
+                };
+                let defined_cmd = format!("{def}{sep}{fn_name} | {tail}");
+                let wrapped_def = checked(&defined_cmd).expect("defined fn pipeline");
+                prop_assert!(
+                    wrapped_def.contains("1) psyche_n=1;; "),
+                    "matching defined function must become Stage::Group: {defined_cmd}\n{wrapped_def}"
+                );
+                prop_assert!(
+                    wrapped_def.contains("psyche_f=${psyche_s[1]}"),
+                    "defined function must still fail on exit >= 2: {defined_cmd}\n{wrapped_def}"
+                );
+
+                // Unrelated function definition must NOT downgrade `other_name`.
+                let unrelated_cmd = format!("{def}{sep}{other_name} | {tail}");
+                let wrapped_unrel = checked(&unrelated_cmd).expect("unrelated fn pipeline");
+                prop_assert!(
+                    !wrapped_unrel.contains("1) psyche_n=1;; "),
+                    "unrelated function must not downgrade stage: {unrelated_cmd}\n{wrapped_unrel}"
+                );
+
+                // Quoted `name() { ... }` inside arguments must NOT downgrade `other_name`.
+                let quoted_cmd = format!("{other_name} '{other_name}() {{ exit 1; }}' | {tail}");
+                let wrapped_quoted = checked(&quoted_cmd).expect("quoted parens pipeline");
+                prop_assert!(
+                    !wrapped_quoted.contains("1) psyche_n=1;; "),
+                    "quoted () must not downgrade stage: {quoted_cmd}\n{wrapped_quoted}"
+                );
+            }
+
+            /// Past fix `ca5be21c6`: unknown/dynamic program names (`$VAR`, `"${VAR:-x}"`,
+            /// backtick substitution, or subshell groups) show exit status 1 without
+            /// failing, while still failing on exit codes >= 2.
+            #[test]
+            fn prop_unknown_dynamic_program_shows_one_and_fails_higher(
+                var in "[A-Z][A-Z0-9_]{1,8}",
+                form in 0_u8..4,
+                tail in tail_consumer(),
+            ) {
+                let stage = match form {
+                    0 => format!("${var} arg"),
+                    1 => format!("\"${{{var}:-grep}}\" arg"),
+                    2 => format!("`echo {var}` arg"),
+                    _ => format!("({var})"),
+                };
+                let cmd = format!("echo a | {stage} | {tail}");
+                let wrapped = checked(&cmd).expect("dynamic stage pipeline");
+                prop_assert!(
+                    wrapped.contains("case ${psyche_s[2]} in 0|141) ;; 1) psyche_n=1;; *) psyche_n=1; psyche_f=${psyche_s[2]};; esac;"),
+                    "dynamic stage must treat 1 as notice-only and >=2 as failure: {cmd}\n{wrapped}"
+                );
+            }
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(32))]
+
+            /// Pillar 4 live Bash differential invariant: for dynamic/unknown writers
+            /// (`$CMD` / defined shell function), real Bash returns 0 + notice on exit 1,
+            /// and returns the exact non-zero exit code + notice on exit 2..=125.
+            #[test]
+            fn prop_bash_dynamic_stage_exit_semantics(
+                code in prop_oneof![Just(0_i32), Just(1_i32), 2_i32..120],
+                use_fn in any::<bool>(),
+            ) {
+                let cmd = if use_fn {
+                    format!("my_step() {{ return {code}; }}; my_step | cat")
+                } else {
+                    format!("STEP=sh; $STEP -c 'exit {code}' | cat")
+                };
+                let Some((status, text)) = run(&cmd) else {
+                    return Ok(());
+                };
+                match code {
+                    0 => {
+                        prop_assert_eq!(status, 0, "{}", cmd);
+                        prop_assert_eq!(text, "", "{}", cmd);
+                    }
+                    1 => {
+                        prop_assert_eq!(status, 0, "{}: {}", cmd, text);
+                        prop_assert!(
+                            text.contains("[pipeline exit statuses: 1 0]"),
+                            "{cmd}: {text}"
+                        );
+                    }
+                    other => {
+                        prop_assert_eq!(status, other, "{}: {}", cmd, text);
+                        prop_assert!(
+                            text.contains(&format!("[pipeline exit statuses: {other} 0]")),
+                            "{cmd}: {text}"
+                        );
+                    }
+                }
+            }
         }
     }
 }

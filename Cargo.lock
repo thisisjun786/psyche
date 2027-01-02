@@ -2637,6 +2637,7 @@ name = "psys-kit"
 version = "0.0.1-alpha.1"
 dependencies = [
  "base16ct",
+ "proptest",
  "psys-contract",
  "psys-outlets",
  "psys-permission",
@@ -2983,6 +2984,7 @@ dependencies = [
  "httpdate",
  "jsonschema",
  "libc",
+ "proptest",
  "psys-contract",
  "psys-outlets",
  "psys-session-journal",

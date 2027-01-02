@@ -10,6 +10,8 @@ mod contacts;
 mod direct;
 #[path = "pieria/extras.rs"]
 mod extras;
+#[path = "pieria/moved.rs"]
+mod moved;
 #[path = "pieria/promised_work.rs"]
 mod promised_work;
 

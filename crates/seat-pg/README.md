@@ -21,6 +21,16 @@ memory. Treat it as a restore and use only one copy. Keep the database and
 the folder together in backups. A crash between creating the database
 entry and publishing the marker can leave an unused empty journal.
 
+## Taking over from another seat
+
+`take_over` makes a journal that nothing has used yet an exact copy of the
+[`Contents`](../outlets/src/seat/contents.rs) of another seat, such as
+`FileSeat::contents`. Record numbers, receipts, withdrawals in their order,
+generations, give-ups and unfinished claims stay as they were. It works in one
+transaction, reads everything back and compares it before the commit. Calling it
+again replaces what an interrupted start left. PostgreSQL text holds no zero
+character, so a seat with one in an ID or key is refused and nothing is saved.
+
 ## Originals of conversations
 
 `files::Originals` connects `Sessions::with_library` to the

@@ -193,6 +193,7 @@ async fn a_village_runs_beside_the_conversation_and_goes_on_after_a_restart() {
     for session in ["first", "second"] {
         let gateway = Gateway::new(vec![answer()]);
         let output = run(dir.path(), &gateway, session)
+            .env("PSYCHE_SEAT_STORAGE", "file")
             .args(["--engines", "cradle", "--wait-engines", "Hello"])
             .output()
             .unwrap();

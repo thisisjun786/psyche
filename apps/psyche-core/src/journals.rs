@@ -7,7 +7,7 @@ use psys_ledger_pg::{PostgresSeat, local_config};
 use psys_outlets::store::StoreError;
 use psys_session_journal::Sessions;
 use psys_session_journal_pg::{Lease, PgJournals};
-use std::{env, path::Path, sync::Arc};
+use std::{path::Path, sync::Arc};
 use tokio_postgres::Config;
 
 fn failed(error: StoreError) -> Failure {
@@ -56,7 +56,7 @@ pub fn of(dir: &Path) -> Result<Sessions, Failure> {
     if !seat::connected(dir) {
         return Ok(Sessions::at(dir));
     }
-    let setting = env::var_os(database::SETTING);
+    let setting = database::chosen()?;
     let setting = setting.as_deref().and_then(|value| value.to_str());
     let setting = setting.ok_or_else(|| {
         Failure::new(
@@ -82,7 +82,7 @@ pub fn of(dir: &Path) -> Result<Sessions, Failure> {
             let binding = seat::binding(&dir.join(seat::MARKER))?;
             // This also proves that the database is the one of this folder.
             let opened = runtime.block_on(PostgresSeat::open_journal(config.clone(), binding));
-            let opened = opened.map_err(|error| failed(StoreError::Unsure(error.0)))?;
+            let opened = opened.map_err(|_| seat::foreign())?;
             let journal = opened
                 .journal()
                 .ok_or_else(|| failed(StoreError::Unsure(String::new())))?;

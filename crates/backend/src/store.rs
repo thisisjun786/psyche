@@ -60,6 +60,27 @@ impl FileStore {
         Log::load(folder, lock, true).map(|log| Self(Mutex::new(log)))
     }
 
+    /// Another store has every row now. The log stays under a new name that ends in
+    /// `.imported`, so the folder is empty for whoever opens it next.
+    ///
+    /// # Errors
+    /// Fails if the log cannot be renamed.
+    pub fn retire(self) -> io::Result<()> {
+        let log = self.0.into_inner().unwrap_or_else(PoisonError::into_inner);
+        if log.rows.is_empty() {
+            fs::remove_file(&log.path)?;
+            return sync_folder(&log.path);
+        }
+        let mut number = 1;
+        let mut kept = log.path.with_extension("jsonl.imported");
+        while kept.try_exists()? {
+            number += 1;
+            kept = log.path.with_extension(format!("jsonl.imported-{number}"));
+        }
+        fs::rename(&log.path, kept)?;
+        sync_folder(&log.path)
+    }
+
     fn with<T>(&self, f: impl FnOnce(&mut Log) -> Result<T, RowError>) -> Result<T, RowError> {
         let mut log = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if log.broken {
@@ -244,7 +265,13 @@ impl SharedStore {
         Some((log.modified().ok()?, log.len()))
     }
 
-    fn with<T>(&self, f: impl FnOnce(&mut Log) -> Result<T, RowError>) -> Result<T, RowError> {
+    /// Hold the log against every other program, or return `None` if `moved` says that
+    /// another store took over. It is asked under the lock, so nobody can empty the
+    /// log between the answer and the work on it.
+    ///
+    /// # Errors
+    /// Fails if another program holds the log for long or it cannot be read.
+    pub fn hold(&self, moved: impl FnOnce() -> bool) -> Result<Option<FileStore>, RowError> {
         let failed = |error: io::Error| RowError::Unsure(error.to_string());
         let lock = lock_file(&self.folder).map_err(failed)?;
         let start = Instant::now();
@@ -254,7 +281,17 @@ impl SharedStore {
             }
             std::thread::sleep(Duration::from_millis(2));
         }
-        f(&mut Log::load(&self.folder, lock, false).map_err(failed)?)
+        if moved() {
+            return Ok(None);
+        }
+        let log = Log::load(&self.folder, lock, false).map_err(failed)?;
+        Ok(Some(FileStore(Mutex::new(log))))
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut Log) -> Result<T, RowError>) -> Result<T, RowError> {
+        let held = self.hold(|| false)?;
+        let held = held.ok_or_else(|| RowError::Unsure("the store moved".into()))?;
+        held.with(f)
     }
 }
 
@@ -318,6 +355,18 @@ mod tests {
         let store = FileStore::open(dir.path()).unwrap();
         assert_eq!(store.scan("").await.unwrap().len(), 1);
         drop(store);
+
+        FileStore::open(dir.path()).unwrap().retire().unwrap();
+        let empty = FileStore::open(dir.path()).unwrap();
+        assert!(empty.scan("").await.unwrap().is_empty());
+        empty.commit(vec![change("c", 0, Some("1"))]).await.unwrap();
+        empty.retire().unwrap();
+        FileStore::open(dir.path()).unwrap().retire().unwrap();
+        assert!(!log.exists());
+        for (kept, row) in [("imported", "b"), ("imported-2", "c")] {
+            let kept = fs::read_to_string(log.with_added_extension(kept)).unwrap();
+            assert!(kept.contains(&format!("[\"{row}\",")), "{kept}");
+        }
 
         fs::write(&log, "{\n").unwrap();
         assert!(FileStore::open(dir.path()).is_err(), "damage is reported");

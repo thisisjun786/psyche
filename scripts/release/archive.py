@@ -38,7 +38,6 @@ Keep this folder together. You can rename it and move it anywhere this user can
 write, because an update replaces the folder as a whole. Your own files belong
 elsewhere. The path must not contain $, `, ", \\ or a comma.
 
-  export PSYCHE_SEAT_POSTGRES=managed    # or the address of a running server
   ./psyche start                         # "database ready", then "core ready"
   ./psyche-terminal
   ./psyche stop

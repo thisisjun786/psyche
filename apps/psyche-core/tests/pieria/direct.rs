@@ -11,10 +11,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const FACT: &str = "Lengths go in centimetres";
+pub const FACT: &str = "Lengths go in centimetres";
 const CONTACTS: &str = r#"{"cap":1,"window_ms":3600000,"first_gap_ms":1,"check_ins":true}"#;
 
-fn ruling(request: &[u8], send: bool) -> String {
+pub fn ruling(request: &[u8], send: bool) -> String {
     let request: Value = serde_json::from_slice(request).unwrap();
     let questions = request["questions"].as_object().unwrap();
     let yes = if send { 0.95 } else { 0.05 };
@@ -40,7 +40,7 @@ fn ruling(request: &[u8], send: bool) -> String {
     json!({"model":"Clef","answers":answers,"usage":usage}).to_string()
 }
 
-fn judged(root: &Path, writer: &Gateway, judge: &Gateway) -> Command {
+pub fn judged(root: &Path, writer: &Gateway, judge: &Gateway) -> Command {
     let mut command = command(root, writer);
     command
         .env("PSYCHE_JUDGMENT_URL", judge.base_url())
@@ -50,20 +50,20 @@ fn judged(root: &Path, writer: &Gateway, judge: &Gateway) -> Command {
 }
 
 /// What the writing model was sent, without any background work.
-fn chats(writer: &Gateway) -> Vec<Value> {
+pub fn chats(writer: &Gateway) -> Vec<Value> {
     let mut requests = writer.requests();
     requests.retain(|body| body["text"]["format"]["type"] != "json_schema");
     requests
 }
 
 /// Everything from the person's latest words on.
-fn latest(writer: &Gateway, words: &str) -> String {
+pub fn latest(writer: &Gateway, words: &str) -> String {
     let input = chats(writer).pop().unwrap()["input"].to_string();
     input[input.rfind(words).unwrap()..].to_owned()
 }
 
 /// One remembered fact, as Moirai would have saved it.
-async fn remember(path: &Path) {
+pub async fn remember(path: &Path) {
     use psys_outlets::{
         At, Json, Owner,
         commit::{Claimed, Commit, Committed, Proposal, Step, StepKey},

@@ -697,18 +697,48 @@ file the agent reads or command output reaches the model and the journal.
 ### Engine storage
 
 PostgreSQL keeps the conversations, the engine records and the search index of a
-folder in one database. Set `PSYCHE_SEAT_POSTGRES` in the process environment.
-Without it, Psyche runs in its light mode: conversations are JSON Lines files and
-engine records one file, and nothing has to be installed. The value is one of
-two things, and neither replaces the other when it fails:
+folder in one database. Nothing has to be set: Psyche creates and runs its own
+server, with its data in `PSYCHE_HOME/postgres`. Its programs come with the
+[release archive](../../scripts/release/README.md). For a `psyche` that was built
+or installed alone, unpack the
+[server archive](../../crates/storage/postgres/server/README.md) as a folder
+named `postgres` next to it, or set `PSYCHE_POSTGRES_PROGRAMS` to the unpacked
+folder. A PostgreSQL that happens to be on `PATH` is never used.
 
-- `managed` selects a server that Psyche creates and runs itself, with its
-  data in `PSYCHE_HOME/postgres`. Unpack the
-  [server archive](../../crates/storage/postgres/server/README.md) as a folder
-  named `postgres` next to the `psyche` program, or set
-  `PSYCHE_POSTGRES_PROGRAMS` to the unpacked folder.
-- The address of a local PostgreSQL server that a person runs. Psyche never
-  starts or stops it.
+These settings in the process environment change the choice:
+
+| Setting | Storage |
+| --- | --- |
+| None | The server that Psyche runs. Files as long as its programs are missing |
+| `PSYCHE_SEAT_POSTGRES=managed` | The server that Psyche runs, and nothing else |
+| `PSYCHE_SEAT_POSTGRES=ADDRESS` | A local PostgreSQL server that a person runs. Psyche never starts or stops it |
+| `PSYCHE_SEAT_STORAGE=file` | The light mode without a database: conversations are JSON Lines files and engine records one file |
+
+A named database never replaces another one when it fails. The last two rows
+contradict each other, so Psyche refuses to start with both.
+
+#### A folder that began in files
+
+The first conversation with a database moves the folder there. It keeps every
+number, so memories, rules, promises and finished work stay linked to each other
+and to the conversations. Nothing has to be repeated, and nothing is deleted:
+
+1. The engine records are copied in one transaction, read back and compared
+   with the file. A difference takes all of it back.
+2. Only then does `engines.postgres` bind the folder to the database, and
+   `engines.json` becomes `engines.json.imported`.
+3. Each conversation moves in a transaction of its own and its file gets the
+   ending `.imported`. The clocks and the delivery ledgers of promised reports
+   follow, for everyone in the folder, with the same ending. A backup waits for them.
+
+A stop in between loses nothing and repeats nothing. Before the second step the
+files still count, and the next start begins again with the same place in the
+database. After it the database counts, and the next start moves what is left.
+
+Without a setting, a folder that has not moved yet also opens if the database
+cannot start, another session still uses its files or a record does not fit. Psyche
+then says why, stays in the files and tries again at the next start. With
+`PSYCHE_SEAT_POSTGRES` it stops instead.
 
 A conversation starts the managed database if needed, and the last one to
 close stops it. To keep it running, use these commands:
@@ -720,22 +750,18 @@ close stops it. To keep it running, use these commands:
 | `psyche stop` | Writes everything to disk and stops. Refuses while a conversation is open |
 | `psyche migrate` | Applies this version's migrations in one transaction, then those of the product in `PSYCHE_PRODUCT` in another |
 
-If `engines.json` already contains engine state, use a new
-folder. If the setting is present and the server is unreachable, Psyche
-refuses to start the conversation before creating a session. It never
-switches to the file seat on a connection error.
+Once a folder is in PostgreSQL it never goes back to files. If its server is
+unreachable, Psyche refuses to start the conversation before creating a session.
+A folder in a server of your own needs `PSYCHE_SEAT_POSTGRES` on every
+conversation open, even with all engines disabled.
 
-An invalid setting stops startup without printing its value. Once a
-folder uses PostgreSQL, you must supply the setting on every conversation
-open, even with all engines disabled. If the server goes away during a
+An invalid setting stops startup without printing its value. If the server goes away during a
 conversation, operations that need it report an engine storage error.
 Psyche stops before sending a request whose sources it cannot check.
 
 Psyche does not mask the setting or its password if they appear in a message
 or tool result. Local socket authentication without a password avoids that.
 
-Conversations that earlier versions kept as files beside such a database move into
-it the first time the folder opens. Each file stays with the ending `.imported`.
 Attached files always stay in the sessions folder. Jobs of a T3 worker keep
 their journals as files in its own state folder.
 
@@ -2263,7 +2289,8 @@ Use an absolute `sessions` setting if you run with `--sessions DIR`.
 Update and rollback require the session folder at `data/sessions` so the
 database and conversations switch together. Keep managed database files
 outside the data folder and use `--sessions` for this layout.
-An existing file seat needs a separate migration to PostgreSQL.
+Open a conversation once before the first backup of a folder that began in files.
+That [moves it](#a-folder-that-began-in-files) into PostgreSQL.
 
 Use a private installation folder and separate, private absolute directories
 for the backup sets, live data, withdrawal ledger and host state. Create the
@@ -2272,8 +2299,8 @@ Retain the latest ledger and host state independently of each other and of the
 sets. Losing either blocks recovery. Never roll both back with an old set.
 
 Set `PSYCHE_RECOVERY` to a trusted JSON file like this one. Set
-`PSYCHE_SEAT_POSTGRES` to `managed` or to the local owner connection in the
-process environment. No gateway connection is required. Keep credentials out of product rows, files
+`PSYCHE_SEAT_POSTGRES` to the local owner connection in the process
+environment, or leave it out for the server that Psyche runs. No gateway connection is required. Keep credentials out of product rows, files
 and Git. The commands never copy the environment or the settings file.
 
 ```json
@@ -2634,7 +2661,7 @@ about anything else. After the fetch the index is built again from the
 conversations and memories, which themselves do not change.
 
 With the file seat, the index is built in memory each time a session opens.
-With `PSYCHE_SEAT_POSTGRES`, it stays in the `psyche_atropos` schema of that
+With PostgreSQL, it stays in the `psyche_atropos` schema of that
 database, and a session adds only what is new. Opening embeds earlier conversations for up to 10 seconds.
 The background worker does the rest, and words find those memories until then.
 `--wait-engines` removes the limit. `PSYCHE_MIND=off` uses neither model.
@@ -2681,7 +2708,7 @@ works as before. The first of these holds the key:
 A key sends the text of your memories and questions to OpenGateway. Set
 `PSYCHE_EMBED_MODEL` to a local model or `off` to keep them here despite a key.
 These requests do not count toward the budgets of Psyche. With the file seat, each
-session embeds earlier conversations again, so prefer `PSYCHE_SEAT_POSTGRES`,
+session embeds earlier conversations again, so prefer PostgreSQL,
 which sends each memory once.
 
 Opening a session asks the service with one word and waits at most three seconds.

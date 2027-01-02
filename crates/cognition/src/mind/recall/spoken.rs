@@ -4,9 +4,11 @@
 //! what was said and what was learned. Statements drawn from what a tool did
 //! stay, without the result itself. Those drawn from a mere lookup, which
 //! earlier versions extracted, leave as well: they quote files that can be read
-//! again and would take the places of what the person said.
+//! again and would take the places of what the person said. So do statements about
+//! the person that were drawn from the agent's own words.
 use crate::mind::{
     claim::{Moment, Ref, Span, Verdict},
+    idle::idle,
     ports::{Batch, Hit, Item, Kept, Mark, Said, Scope, View},
 };
 use psys_outlets::{BoxFuture, Owner, commit::Unsure};
@@ -20,7 +22,10 @@ const REACH: usize = 16;
 
 pub(super) struct Spoken<'v> {
     base: &'v dyn View,
-    /// Whether each line met so far is a tool result.
+    /// Also pass over greetings and commands.
+    live: bool,
+    names: [&'v str; 3],
+    /// Whether each line met so far is a tool result or, live, has no content.
     actions: Mutex<HashMap<Ref, bool>>,
     /// Whether each statement met so far came from a lookup.
     lookups: Mutex<HashMap<u64, bool>>,
@@ -29,9 +34,11 @@ pub(super) struct Spoken<'v> {
 type Reply<'a, T> = BoxFuture<'a, Result<T, Unsure>>;
 
 impl<'v> Spoken<'v> {
-    pub fn new(base: &'v dyn View) -> Self {
+    pub fn new(base: &'v dyn View, live: bool, names: [&'v str; 3]) -> Self {
         Self {
             base,
+            live,
+            names,
             actions: Mutex::default(),
             lookups: Mutex::default(),
         }
@@ -78,10 +85,15 @@ impl<'v> Spoken<'v> {
                 self.base.claims_at(owner, &unread, None).await?
             };
             let mut lookups = self.lookups.lock().unwrap_or_else(PoisonError::into_inner);
-            lookups.extend(claims.iter().map(|row| (row.seq, row.looked_up())));
+            lookups.extend(claims.iter().map(|row| {
+                (
+                    row.seq,
+                    row.looked_up() || row.misattributed(owner, self.names),
+                )
+            }));
             let mut actions = self.actions.lock().unwrap_or_else(PoisonError::into_inner);
             for line in lines {
-                let action = line.action();
+                let action = line.action() || self.live && idle(&line.text, &self.names);
                 actions.insert(line.source, action);
             }
             hits.retain(|hit| match &hit.item {

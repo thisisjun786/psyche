@@ -18,6 +18,8 @@ const GATE: &str = "1886615909, 1818649957";
 
 #[derive(Debug, thiserror::Error)]
 pub enum CatalogError {
+    #[error("invalid browser picture reference")]
+    InvalidPicture,
     #[error("no file of this owner has the sha256 {0}")]
     NotHeld(Sha256),
     #[error("a large file holds at most 5 GiB")]
@@ -249,6 +251,98 @@ impl Catalog {
         let holder: [&(dyn tokio_postgres::types::ToSql + Sync); 4] =
             [&holder.kind.name(), &holder.owner, &holder.id, &live];
         Ok(db.execute(sql, &holder).await?)
+    }
+
+    /// Finish explicitly withdrawn browser originals after the journal sweep.
+    /// Only the final holder releases the bytes. A failed unlink rolls back the
+    /// pending names, and removing an already missing file succeeds on retry.
+    ///
+    /// # Errors
+    /// Fails if the remaining holders cannot be checked or the object cannot be removed.
+    pub async fn finish_browser(&self, journal: &str, owner: &str) -> Result<()> {
+        let mut db = self.db().await?;
+        if !db
+            .query_one(
+                "SELECT to_regclass('psyche_browser.links') IS NOT NULL",
+                &[],
+            )
+            .await?
+            .get::<_, bool>(0)
+        {
+            return Ok(());
+        }
+        let tx = db.transaction().await?;
+        let sql = "DELETE FROM psyche_browser.links
+                   WHERE journal=$1 AND owner=$2 AND withdrawn RETURNING pictures";
+        let rows = tx.query(sql, &[&journal, &owner]).await?;
+        let mut pending = HashSet::new();
+        for row in rows {
+            for name in row.try_get::<_, Vec<String>>(0)? {
+                let sha = name
+                    .parse::<Sha256>()
+                    .map_err(|_| CatalogError::InvalidPicture)?;
+                pending.insert(sha.to_string());
+            }
+        }
+        if !pending.is_empty() {
+            let _pins = self.files.gc_gate.write().await;
+            gate(&tx, true).await?;
+            // Capture and ingest keep their own references outside the catalog.
+            for (table, sql) in crate::schema::STORES
+                .iter()
+                .filter_map(|store| store.large_files)
+            {
+                if !tx
+                    .query_one("SELECT to_regclass($1) IS NOT NULL", &[&table])
+                    .await?
+                    .get::<_, bool>(0)
+                {
+                    continue;
+                }
+                tx.batch_execute(&format!("LOCK TABLE {table} IN SHARE MODE"))
+                    .await?;
+                let names: Vec<_> = pending.iter().collect();
+                let query = format!(
+                    "SELECT sha FROM ({sql}) AS held(bucket,sha,size)
+                    WHERE bucket='files' AND sha=ANY($1)"
+                );
+                for row in tx.query(&query, &[&names]).await? {
+                    pending.remove(row.get::<_, &str>(0));
+                }
+            }
+            // Product file tables have the source guard installed by the
+            // recovery plan and the same object columns as the catalog.
+            let products = "SELECT format('%I.%I', n.nspname, c.relname)
+                FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+                JOIN pg_namespace n ON n.oid=c.relnamespace
+                WHERE t.tgfoid=to_regprocedure('psyche_seat.require_live_source()')
+                AND (SELECT count(*) FROM pg_attribute a WHERE a.attrelid=c.oid
+                     AND a.attname IN ('bucket','sha256','size') AND NOT a.attisdropped)=3";
+            for row in tx.query(products, &[]).await? {
+                let table: &str = row.get(0);
+                tx.batch_execute(&format!("LOCK TABLE {table} IN SHARE MODE"))
+                    .await?;
+                let names: Vec<_> = pending.iter().collect();
+                let sql =
+                    format!("SELECT sha256 FROM {table} WHERE bucket='files' AND sha256=ANY($1)");
+                for row in tx.query(&sql, &[&names]).await? {
+                    pending.remove(row.get::<_, &str>(0));
+                }
+            }
+            for name in pending {
+                let held = "SELECT FROM psyche_files.objects
+                    WHERE bucket='files' AND sha256=$1 AND released IS NULL LIMIT 1";
+                if tx.query_opt(held, &[&name]).await?.is_some() {
+                    continue;
+                }
+                let released = "DELETE FROM psyche_files.objects WHERE bucket='files' AND sha256=$1
+                    AND released IS NOT NULL";
+                tx.execute(released, &[&name]).await?;
+                self.files.delete(Bucket::Files, &name).await?;
+            }
+        }
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Remove objects that nobody has held for [`IDLE`], also those that no row ever named, such as an upload whose

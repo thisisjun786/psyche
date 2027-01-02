@@ -62,6 +62,7 @@ impl Chunk<'_> {
             "hearsay" => Kind::Hearsay,
             _ => return Err(Reason::InvalidClaim),
         };
+        self.warranted(i, kind, text)?;
         let mut held = calendar::span(item.from, item.through)
             .and_then(|span| span.into_utc(line.utc_offset_min))
             .ok_or(Reason::InvalidClaim)?;

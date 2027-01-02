@@ -52,12 +52,20 @@ impl Rpc {
         let mut command = support::binary();
         command
             .current_dir(root.join("work"))
-            .env("PSYCHE_HOME", root)
+            .env("PSYCHE_HOME", root.join("home"))
             .env("PSYCHE_ENGINES", "none")
             .env("PSYCHE_FORMAT", format.name())
             .env("ICARUS_BASE_URL", gateway.base_url())
             .env("ICARUS_API_KEY", "fixture-only")
-            .args(["rpc", "--session", "parent", "--model", "fixture"]);
+            .args([
+                "rpc",
+                "--session",
+                "parent",
+                "--model",
+                "fixture",
+                "--sessions",
+            ])
+            .arg(root.join("sessions"));
         let rpc = Self::spawn(&mut command);
         rpc.until("ready");
         rpc

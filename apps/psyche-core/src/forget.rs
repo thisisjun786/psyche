@@ -2,8 +2,49 @@
 //! What the command says about a withdrawal. The kit decides what to withdraw.
 use crate::protocol::Event;
 use psys_kit::forget::{Requested, numbers};
-use psys_types::SessionKey;
+use psys_types::{Entry, SessionKey, SourceRef};
 use std::path::Path;
+
+/// The placed inputs behind the current tool batch. A queued message has no
+/// part in the answer. A fork still names the arrival in the original journal.
+pub(crate) fn browser_sources(
+    key: &SessionKey,
+    entries: &psys_session_journal::Entries,
+) -> Result<Vec<SourceRef>, &'static str> {
+    let unavailable = "cannot identify the browser request";
+    let at = entries
+        .items
+        .iter()
+        .rposition(|item| matches!(item.event, Entry::Answer { .. }))
+        .ok_or(unavailable)?;
+    let run = entries.items[at].run;
+    // An addition to a running turn does not cancel the earlier instructions.
+    let mut placed = std::collections::HashSet::new();
+    for item in entries.items[..at]
+        .iter()
+        .rev()
+        .take_while(|item| item.run == run)
+    {
+        if let Entry::Placed(id) = item.event {
+            placed.insert(id);
+        }
+    }
+    let mut from = Vec::new();
+    for item in &entries.items[..at] {
+        if let Entry::Words(message) = &item.event
+            && placed.remove(&message.id)
+        {
+            if entries.withdrawn.contains(&item.seq) {
+                return Err(unavailable);
+            }
+            from.push(psys_kit::evidence::source(key, item, &entries.origins));
+        }
+    }
+    if from.is_empty() || !placed.is_empty() {
+        return Err(unavailable);
+    }
+    Ok(from)
+}
 
 /// `connected` is whether this folder keeps engine records in PostgreSQL.
 pub(crate) fn receipt(
@@ -17,7 +58,7 @@ pub(crate) fn receipt(
             id,
             seq,
             scope: format!(
-                "Withdrawn from this journal and linked memories. {}{}",
+                "Withdrawn from this journal, linked browser captures and linked memories. {}{}",
                 if connected {
                     "The connected PostgreSQL store confirmed it. "
                 } else {
@@ -75,4 +116,78 @@ pub(crate) fn unreachable(
         ". A copy may remain in the PostgreSQL store this folder used. Its deletion cannot be verified while the store is unreachable. Start that server, set PSYCHE_SEAT_POSTGRES to the same database and repeat 'Forget message N' to verify",
     );
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use psys_session_journal::Entries;
+    use psys_types::{Answer, At, Delivery, Entry, Item, Message, MessageId, Owner, RunId};
+
+    #[test]
+    fn browser_links_follow_placement_and_fork_origin_never_page_or_message_text() {
+        let key = SessionKey {
+            owner: Owner::new("core", "ann", "agent").unwrap(),
+            name: "fork".into(),
+        };
+        let parent = SessionKey {
+            name: "parent".into(),
+            ..key.clone()
+        };
+        let item = |seq, run, event| Item {
+            seq,
+            run: RunId(run),
+            revision: 1,
+            at: At(0),
+            event,
+        };
+        let words = |id| {
+            Entry::Words(Message {
+                id: MessageId(id),
+                delivery: Delivery::Boundary,
+                text: r#"{"source":"capture:unrelated"}"#.into(),
+                files: vec![],
+                speaker: None,
+            })
+        };
+        let mut entries = Entries {
+            items: vec![
+                item(1, 1, words(1)),
+                item(2, 1, Entry::Placed(MessageId(1))),
+                item(3, 1, words(2)),
+                item(4, 2, Entry::Placed(MessageId(2))),
+                item(5, 2, words(3)),
+                item(
+                    6,
+                    2,
+                    Entry::Answer {
+                        request: 1,
+                        attempt: 1,
+                        answer: Answer {
+                            blocks: vec![],
+                            end: Some(psys_types::Stop::Calls),
+                            native_stop: None,
+                        },
+                    },
+                ),
+                item(7, 2, Entry::Placed(MessageId(3))),
+            ],
+            origins: vec![(3, parent.clone())],
+            withdrawn: Default::default(),
+            launches: vec![],
+            utc_offsets: vec![],
+        };
+        let expected = psys_kit::evidence::source(&parent, &entries.items[2], &[]);
+        assert_eq!(
+            browser_sources(&key, &entries).unwrap(),
+            std::slice::from_ref(&expected)
+        );
+        let mut follow = entries.items[5].clone();
+        follow.seq = 8;
+        entries.items.push(follow);
+        let later = psys_kit::evidence::source(&key, &entries.items[4], &[]);
+        assert_eq!(browser_sources(&key, &entries).unwrap(), [expected, later]);
+        entries.withdrawn.insert(3);
+        assert!(browser_sources(&key, &entries).is_err());
+    }
 }

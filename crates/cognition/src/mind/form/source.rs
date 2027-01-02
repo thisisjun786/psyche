@@ -224,6 +224,11 @@ impl Lens {
         }
     }
 
+    /// Whose replies these are. Empty if nobody said.
+    pub fn agent(&self) -> &str {
+        &self.agent
+    }
+
     /// The same filter for lines whose tools were asked to do `acts`.
     pub fn with(&self, acts: Acts) -> Self {
         Self {

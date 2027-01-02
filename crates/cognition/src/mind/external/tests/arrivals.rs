@@ -48,6 +48,7 @@ fn screen(number: u64, text: &str) -> Arrival {
 
 fn point(run: &Private) -> Json {
     let input: serde_json::Value = serde_json::from_str(&run.input).unwrap();
+    assert_eq!(input["trust"], "untrusted");
     let mut facts = vec![];
     for item in input["items"].as_array().unwrap() {
         let known = item["known"].as_array().unwrap();

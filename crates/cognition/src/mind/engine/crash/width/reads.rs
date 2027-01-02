@@ -47,7 +47,7 @@ fn reads(count: u64, lost: u64) -> usize {
         })
         .collect();
     for n in 1..=lost {
-        seat.withdraw(&format!("line{n}"));
+        seat.withdraw(&format!("line{n}")).unwrap();
     }
     let past = Arc::new(Counted(Talks(talks), AtomicUsize::new(0)));
     let engine = Engine::new(

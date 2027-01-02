@@ -589,7 +589,7 @@ fn local_yesterday_reaches_recall_from_the_hosts_line_and_context() {
 #[test]
 fn withdrawn_before_form_is_neither_a_source_nor_context() {
     let (_dir, seat, worker) = setup();
-    seat.withdraw("home");
+    seat.withdraw("home").unwrap();
     let (step, run) = ask(&worker);
     assert!(!run.input.contains("Oslo"));
     assert!(run.input.contains("cats"));
@@ -600,7 +600,7 @@ fn withdrawn_before_form_is_neither_a_source_nor_context() {
 fn a_paraphrase_survives_reopening_and_withdrawal_of_an_unrelated_line() {
     let (_dir, seat, worker) = setup();
     advance(&seat, &worker);
-    seat.withdraw("home");
+    seat.withdraw("home").unwrap();
     let worker = fixture::engine(seat.clone());
     let (_, run) = ask(&worker);
     assert_eq!(run.label, "moirai_summary");
@@ -626,7 +626,7 @@ fn withdrawal_during_thought_fences_answer_and_next_wake_rebuilds() {
     let Claimed::Yours(c) = block(seat.claim(step.clone(), NOW, HOLD, 3)).unwrap() else {
         panic!()
     };
-    seat.withdraw("home");
+    seat.withdraw("home").unwrap();
     let proposals = read(&worker, &step, &run, &fixture::answer(&run));
     assert_eq!(
         block(seat.commit(c, proposals)).unwrap(),
@@ -641,7 +641,7 @@ fn committed_descendants_fall_and_unrelated_records_survive_reopening() {
     let dir = Scratch::new();
     drive(&dir.0, Cut::None, NOW).unwrap();
     let seat = Arc::new(Seat::open(&dir.0));
-    seat.withdraw("home");
+    seat.withdraw("home").unwrap();
     let worker = fixture::engine(seat.clone());
     let rows = snapshot(&seat).rows;
     assert_eq!(
@@ -720,7 +720,7 @@ fn withdrawn_names_never_survive_in_omission_diagnostics() {
     let mut step = step;
     step.key = StepKey("think/1/concept/example".into());
     write(&seat, step, rows);
-    seat.withdraw("home");
+    seat.withdraw("home").unwrap();
     let remaining = snapshot(&seat).rows;
     assert!(
         remaining

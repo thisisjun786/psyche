@@ -276,6 +276,7 @@ async fn run(folder: &Path, args: &[&str]) -> std::io::Result<Output> {
     tokio::process::Command::new("git")
         .current_dir(folder)
         .env("GIT_TERMINAL_PROMPT", "0")
+        .args(["-c", "core.hooksPath=/dev/null"])
         .args(args)
         .stdin(Stdio::null())
         .kill_on_drop(true)

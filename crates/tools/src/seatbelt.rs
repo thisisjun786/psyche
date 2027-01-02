@@ -80,6 +80,15 @@ fn sandbox(profile: &str, kept: &Kept, program: &str, params: &[(&str, &Path)]) 
             )
         });
     }
+    // A copy is a child's workspace even when kept under the host's data folder.
+    if let Some(own) = kept.free()
+        && kept.folders().any(|folder| own.starts_with(folder))
+    {
+        let allowed = if params.is_empty() { own } else { params[0].1 };
+        rule(0, "COPY", allowed, &|p| {
+            format!("\n(allow file-read* file-write* (subpath {p}))")
+        });
+    }
     command.arg("-p").arg(profile).arg(program);
     command
 }

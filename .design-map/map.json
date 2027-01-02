@@ -6474,7 +6474,7 @@
         "모델 없이 정해진 규칙으로 보고 조작한다. 기본은 열려 있고 확인을 더하지 않는다(0010)",
         "입력은 짧은 독점 리스로 한 에이전트만 갖고 사람이 입력하면 즉시 양보한다",
         "브라우저는 갈아 끼운다. 호스트만 TypeScript를 허용하고 Chromium/Playwright와 경량 CDP를 같은 계약에 둔다",
-        "캡처는 창 제목·상세 주소까지 원문을 기한 없이 보관하고 앱·사이트·시각 색인을 함께 둔다(0001)",
+        "창 제목과 상세 주소까지 기한 없이 보관하고 앱·사이트·시각 색인을 둔다. 메시지를 잊을 때 그 메시지로 만든 캡처도 지운다(0001)",
         "macOS는 Swift 라이브러리만 낸다. 서명 앱·동의 화면·금고는 제품이 맡는다"
       ],
       "not_enough": [
@@ -6528,7 +6528,7 @@
         "한 프로세스에서 두 에이전트가 다른 연결로 같은 탭에 동시에 입력을 요청해도 하나만 리스를 받고 함께 사람에게 양보한다 (test)",
         "읽지 못한 하위 화면은 빠졌다고 표시하고, 그 안에 찾는 글이 없다고 단정하지 않는다 (test)",
         "브라우저를 바꿔 끼워도 같은 시험 묶음이 통과한다 (test)",
-        "오래된 캡처도 본문·창 제목·상세 주소로 찾을 수 있고 자동으로 지워진 것은 0건이다 (test)",
+        "오래된 캡처도 본문·창 제목·상세 주소로 찾고 자동 삭제는 없다. 메시지를 지우면 연결된 캡처와 전용 사진만 사라진다 (test)",
         "백업을 복원하면 캡처 원문과 색인이 같은 시점으로 모두 돌아온다 (test)",
         "캡처를 켜지 않으면 저장이 0건이고 조작에는 추가 확인이 0건이다 (test)"
       ],
@@ -6730,12 +6730,22 @@
       "target_repo": "thisisjun786/psyche",
       "live_paths": [
         "apps/psyche-core/",
+        "crates/kit/",
+        "crates/tools/",
+        "crates/git-sync/",
+        "crates/world/src/space/board.rs",
+        "crates/world/src/space/board/",
+        "crates/cognition/src/mind/external/",
         "crates/permission/",
         "crates/cognition/src/moirai/",
         "crates/storage/"
       ],
       "ignore_paths": [],
       "done_when": [
+        "프시케의 저장 폴더와 아직 없는 설정은 보호하며, 이웃 파일과 일반 링크는 그대로 쓴다 (test)",
+        "제외 요청에서 가릴 값을 나누지 못하면 기록과 전송을 멈추며, 일반 개발 지시는 그대로 보낸다 (test)",
+        "내부 Git 작업은 로컬 훅을 건너뛰고 직접 실행한 Git과 서버 검사는 그대로다 (test)",
+        "외부 웹·화면·문서는 모델에 보낼 때 비신뢰 자료로 표시하며 원문과 인용은 그대로다 (test)",
         "엔진 횡단 통합 시험에서 자식 세션·권한 질문의 사적 상태 누수가 0건이다 (test)",
         "신원 누락 세션과 승인 대상인데 승인이 없는 외부 행동이 플러그 전부 제거 상태에서도 거부된다 (test)",
         "남기지 말라고 한 값은 한 번만 쓰이고 저널·이후 요청에 남지 않으며, 거짓 삭제 주장은 코어가 바로잡는다 (test)"
@@ -6747,9 +6757,9 @@
         240
       ],
       "proof": {
-        "commit": "3fa82f4e998275b0c3e5633d79e34c84bdb278cb",
-        "checked_at": "2026-12-28",
-        "evidence": "2867 tests and 21 doctests passed, 83 skipped. Of 23 password phrases, 21 were used once and two required clarification. Eight remarks stayed intact. 02681349b covers live and PG18 checks."
+        "commit": "05ad2bea0af48f0cd3930d81399705bbdb243c5c",
+        "checked_at": "2027-01-02",
+        "evidence": "59 exclusion, 7 kept-path and 13 PostgreSQL 18 capture tests passed. Chromium confirmed withdrawal of the page and picture. Only a direct Git push ran the hook. macOS passed 18 checks at 918e79078."
       }
     },
     {

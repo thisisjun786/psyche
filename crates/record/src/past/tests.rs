@@ -147,6 +147,26 @@ async fn an_unchanged_journal_is_not_read_again_and_a_changed_one_is() {
 }
 
 #[tokio::test]
+async fn runs_that_end_in_the_same_millisecond_keep_their_order() {
+    let (_folder, db) = Folder::new("same-time");
+    let mut a = session(&db, "a", "one").await;
+    for n in 2..=11 {
+        a.run = RunId(n);
+        let ended = Entry::Ended {
+            why: "done".into(),
+            answer: None,
+        };
+        a.record_batch_at(At(1), vec![ended]).await.unwrap();
+    }
+    let ended = db.ended(&key("a").owner).await.unwrap();
+    let runs: Vec<u64> = ended
+        .iter()
+        .map(|(source, _)| turn_of(source).unwrap().1)
+        .collect();
+    assert_eq!(runs, (1..=11).collect::<Vec<_>>());
+}
+
+#[tokio::test]
 async fn a_recent_write_is_read_again_and_a_removed_file_is_forgotten() {
     let (_folder, db) = Folder::new("recent");
     let owner = &key("a").owner;

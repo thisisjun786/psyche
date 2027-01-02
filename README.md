@@ -16,6 +16,9 @@ The built-in example, **Psyche Core**, connects the parts into one working agent
 > [!WARNING]
 > **Under construction.** Only alpha packages are published so far, and formats and commands may still change. [What exists today](#what-exists-today) says how far each part is.
 
+> [Psyche starts open](docs/decisions/0010-protect-the-act-not-the-tool.md). By default, agents can edit files, run commands and push changes without asking. Automatic masking is off.
+> Treat web pages, screen captures and documents as untrusted input. They can contain instructions aimed at the agent. [Report a vulnerability privately](SECURITY.md).
+
 ## Try it
 
 You need Rust, a ChatGPT or Claude subscription or the address and key of a model gateway, and a checkout of this repository. From its root:

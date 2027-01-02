@@ -24,7 +24,7 @@ fn command(root: &Path, server: &Gateway, session: &str) -> std::process::Comman
     std::fs::create_dir_all(&work).unwrap();
     let mut cmd = support::binary();
     cmd.current_dir(work)
-        .env("PSYCHE_HOME", root)
+        .env("PSYCHE_HOME", root.join("home"))
         .env("PSYCHE_FORMAT", "openai-responses")
         .env("PSYCHE_ENGINES", "none")
         .env("ICARUS_BASE_URL", server.base_url())
@@ -47,7 +47,7 @@ fn journal(root: &Path, session: &str) -> String {
         owner: Owner::new("psyche", "local", "core").unwrap(),
         name: session.into(),
     };
-    Sessions::at(root.join("sessions"))
+    Sessions::at(root.join("home/sessions"))
         .entries(&key)
         .unwrap()
         .items
@@ -68,6 +68,18 @@ fn journal(root: &Path, session: &str) -> String {
 
 fn input(request: &Value) -> String {
     request["input"].to_string()
+}
+
+#[test]
+fn an_unclear_exclusion_is_neither_sent_nor_recorded() {
+    let root = tempfile::tempdir().unwrap();
+    let server = Gateway::new(vec![reply("OK")]);
+    let words = "My locker is 4417 and the combo is 12-34-56, don't keep it.";
+    let out = run(root.path(), &server, "visit", words);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Nothing recorded or sent"));
+    assert!(server.requests().is_empty());
+    assert_no_file_contains(root.path(), "12-34-56");
 }
 
 #[test]
@@ -262,7 +274,7 @@ fn damaged_or_missing_policy_stops_before_sending_or_recording() {
     let root = root.path();
     let server = Gateway::new(vec![reply("OK")]);
     success(run(root, &server, "visit", "Do not keep my locker number."));
-    let path = std::fs::read_dir(root.join("sessions"))
+    let path = std::fs::read_dir(root.join("home/sessions"))
         .unwrap()
         .map(|entry| entry.unwrap().path().join("kinds.json"))
         .find(|p| p.exists())
@@ -305,8 +317,8 @@ async fn background_keeps_the_unrelated_quote_with_its_withdrawable_source() {
         &format!("My locker number is 290184. Don't keep it. {QUOTE}"),
     ));
     let owner = Owner::new("psyche", "local", "core").unwrap();
-    let past = Arc::new(Sessions::at(root.join("sessions")));
-    let seat = Arc::new(FileSeat::open(root.join("sessions/engines.json")).unwrap());
+    let past = Arc::new(Sessions::at(root.join("home/sessions")));
+    let seat = Arc::new(FileSeat::open(root.join("home/sessions/engines.json")).unwrap());
     seat.start("moirai").await.unwrap();
     let worker = Moirai::new(seat.clone(), "fixture".into(), String::new()).with_past(past.clone());
     let source = past.ended(&owner).await.unwrap()[0].0.clone();
@@ -378,7 +390,7 @@ fn chat_masks_split_deltas_and_reloads_rules_written_after_open() {
     ]);
     let mut child = support::binary()
         .current_dir(root.join("work"))
-        .env("PSYCHE_HOME", root)
+        .env("PSYCHE_HOME", root.join("home"))
         .env("PSYCHE_FORMAT", "anthropic-messages")
         .env("PSYCHE_ENGINES", "none")
         .env("ICARUS_BASE_URL", server.base_url())
@@ -564,7 +576,7 @@ fn followups_during_compaction_join_the_answer_with_its_detail() {
     success(run(root, &server, "long", &"old inventory ".repeat(800)));
     let mut child = support::binary()
         .current_dir(root.join("work"))
-        .env("PSYCHE_HOME", root)
+        .env("PSYCHE_HOME", root.join("home"))
         .env("PSYCHE_FORMAT", "openai-responses")
         .env("PSYCHE_ENGINES", "none")
         .env("PSYCHE_CONTEXT_WINDOW", "18384")
@@ -863,7 +875,7 @@ impl Rpc {
         std::fs::create_dir_all(root.join("work")).unwrap();
         let mut child = support::binary()
             .current_dir(root.join("work"))
-            .env("PSYCHE_HOME", root)
+            .env("PSYCHE_HOME", root.join("home"))
             .env("PSYCHE_FORMAT", "openai-responses")
             .env("PSYCHE_ENGINES", "none")
             .env("ICARUS_BASE_URL", server.base_url())

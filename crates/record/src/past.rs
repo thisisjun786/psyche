@@ -459,6 +459,13 @@ fn session_of(source: &SourceRef) -> Option<&str> {
     Some(source.id.strip_prefix("run/")?.rsplit_once('/')?.0)
 }
 
+/// The session of a stretch and its run as a number. Runs can end in the same
+/// millisecond, and as text run 10 would come before run 9.
+fn turn_of(source: &SourceRef) -> Option<(&str, u64)> {
+    let (session, run) = source.id.strip_prefix("run/")?.rsplit_once('/')?;
+    Some((session, run.parse().ok()?))
+}
+
 impl Sessions {
     /// Every ended run without its words, or with `wanted` the sessions of those stretches in
     /// full. Withdrawals and copies cross sessions, so both consult every journal's outline.
@@ -506,11 +513,7 @@ impl Sessions {
         }
         history.sort_by(|(a, t), (b, u)| {
             let (a, b) = (&a.stretch.source, &b.stretch.source);
-            // Within one session the longer number is the later run: 9 comes before 10.
-            t.cmp(u)
-                .then_with(|| session_of(a).cmp(&session_of(b)))
-                .then_with(|| a.id.len().cmp(&b.id.len()))
-                .then_with(|| a.cmp(b))
+            t.cmp(u).then_with(|| turn_of(a).cmp(&turn_of(b)))
         });
         Ok(history)
     }

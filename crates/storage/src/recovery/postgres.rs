@@ -344,6 +344,9 @@ impl Plan {
                         | "psyche_seat.records"
                         | super::MEMORIES
                         | "psyche_backend.rows"
+                        | "psyche_files.objects"
+                        | "psyche_browser.links"
+                        | "psyche_capture.originals"
                 )
             {
                 // Only the seat cursor, tombstones, erased record or memory bodies and
@@ -390,7 +393,11 @@ impl Plan {
         configure(tx).await?;
         self.lock_tables(tx, "ACCESS EXCLUSIVE").await?;
         for store in crate::schema::STORES {
-            if manifest.has_any(store.tables) {
+            // A text-only capture has no picture holder in the archive.
+            if manifest.has_any(store.tables)
+                || (store.schema == crate::schema::FILES.schema
+                    && manifest.has_any(crate::schema::BROWSER.tables))
+            {
                 store.install(tx).await.map_err(refused)?;
             }
         }
@@ -481,7 +488,13 @@ impl Plan {
             if manifest.is_some() && populated {
                 return Err(Error::Occupied);
             }
-            if populated || manifest.is_some_and(|m| m.has_any(store.tables)) {
+            // A pending withdrawal can still name a picture after its page is gone.
+            // Preserve the arrival sequence even if it was the last original.
+            let keep_cursor = manifest.is_none()
+                && store.schema == crate::schema::CAPTURE.schema
+                && has_tables(tx, crate::schema::BROWSER.tables).await?
+                && has_rows(tx, crate::schema::BROWSER.tables).await?;
+            if populated || keep_cursor || manifest.is_some_and(|m| m.has_any(store.tables)) {
                 plan.tables.extend(store.tables.iter().map(|name| Table {
                     name: (*name).to_owned(),
                     role: store.role,
@@ -603,6 +616,7 @@ impl Plan {
             // Exactly the seat's cycle-safe made_from walk and body-erasure trigger.
             tx.execute(crate::schema::WITHDRAW, &[&seat, source])
                 .await?;
+            crate::schema::withdraw_browser(tx, seat, source).await?;
         }
         let expected = self.survivors(tx, manifest, live).await?;
         tx.batch_execute("SET CONSTRAINTS psyche_seat.erase_product_source IMMEDIATE")

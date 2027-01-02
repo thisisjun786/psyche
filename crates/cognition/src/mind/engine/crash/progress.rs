@@ -424,7 +424,7 @@ fn a_lost_page_is_rebuilt_after_restart_using_surviving_claims() {
     let first = finish(&worker);
     assert!(first.text.contains("total 6 kg"));
     assert_eq!(first.rests_on().len(), 3);
-    seat.withdraw("line2");
+    seat.withdraw("line2").unwrap();
     let selection = |engine: &Engine| {
         let Some(Todo::Ready(step, proposals)) = block(engine.next(&owner(), NOW)).unwrap() else {
             panic!("missing replacement page")
@@ -580,7 +580,7 @@ fn failed_vectors_are_found_by_words_then_by_meaning_without_a_seat_write() {
     follow();
     assert_eq!(embed.stored.load(Ordering::SeqCst), 3);
     assert_eq!(hits().len(), 2);
-    seat.withdraw("line1");
+    seat.withdraw("line1").unwrap();
     follow();
     assert!(hits().is_empty());
 }
@@ -736,7 +736,7 @@ fn withdrawing_a_fact_erases_the_page_body_even_with_an_empty_model_edit() {
         })
         .unwrap();
     assert!(page.proposal.body.0.contains("2 kg"));
-    seat.withdraw("line2");
+    seat.withdraw("line2").unwrap();
     respond(json!([]));
     block(worker.follow(&owner(), &Cancel::default())).unwrap();
     let view = block(worker.recall_view(&owner())).unwrap();
@@ -799,14 +799,14 @@ fn a_cold_start_past_the_limit_still_returns_what_the_words_find() {
     // Nobody may have received it, so it stays eligible.
     assert_eq!(ask(&worker), notes);
     // What was forgotten stays forgotten, however late it is.
-    seat.withdraw("line1");
+    seat.withdraw("line1").unwrap();
     for worker in [worker, open()] {
         let notes = ask(&worker);
         assert!(notes[0].text.contains("Nia collected 2 kg"));
         assert!(!notes[0].text.contains("Nia collected 1 kg"));
         assert!(notes[0].from.iter().all(|r| r.id != "line1"));
     }
-    seat.withdraw("line2");
+    seat.withdraw("line2").unwrap();
     assert!(ask(&open()).is_empty());
     cx.cancel.cancel();
     assert!(ask(&open()).is_empty());

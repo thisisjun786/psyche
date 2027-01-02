@@ -202,15 +202,14 @@ fn a_match_brings_two_turns_on_each_side_of_its_original() {
     let wide = [
         "Any news from the yard?",
         "They quoted two prices.",
-        "I went with the cheaper one.",
         "That includes the varnish.",
         "It is ready on Friday.",
     ];
     assert_eq!(originals(&q), wide);
-    // The statement stands right after the words it came from.
+    // The statement stands where the words it came from were said.
     let rows = entries(&note(&view, &q));
     let at = rows.iter().position(|row| row["fact"].is_string()).unwrap();
-    assert_eq!(rows[at - 1]["original"], wide[2]);
+    assert_eq!(rows[at - 1]["original"], wide[1]);
     for off in [
         Limits {
             zoom_sessions: 0,
@@ -226,7 +225,7 @@ fn a_match_brings_two_turns_on_each_side_of_its_original() {
         },
     ] {
         q.limits = off;
-        assert_eq!(originals(&q), wide[1..4]);
+        assert_eq!(originals(&q), wide[1..3]);
     }
 }
 
@@ -273,7 +272,7 @@ fn a_forgotten_turn_never_returns_beside_a_match() {
         let current = note(&view, &q);
         assert!(!current.text.contains(secret), "{}", current.text);
         assert!(!current.from.contains(&SourceRef::from(&gone)));
-        assert!(current.text.contains("cheaper one"));
+        assert!(current.text.contains("lower offer"));
         // Only the seat knows. The view still returns the turn.
         let stale = load(lines.clone(), claims.clone());
         let seat = Withdrawn(gone.clone());
@@ -288,7 +287,7 @@ fn a_forgotten_turn_never_returns_beside_a_match() {
             let guarded = guarded.unwrap().note.unwrap();
             assert!(!guarded.text.contains(secret), "{}", guarded.text);
             assert!(!guarded.from.contains(&SourceRef::from(&gone)));
-            assert!(guarded.text.contains("cheaper one"));
+            assert!(guarded.text.contains("lower offer"));
         }
     }
     // Forgetting the match itself takes the statement and its context along.

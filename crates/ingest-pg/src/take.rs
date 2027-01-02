@@ -121,6 +121,25 @@ impl PgIngest {
         let (stored, skipped) = self.store_files(account, read).await?;
         let mut db = self.db().await?;
         let tx = db.transaction().await.map_err(failed)?;
+        if !stored.is_empty() {
+            // A concurrent browser withdrawal may have removed identical bytes
+            // during the upload. Hold its file sweep off until our rows commit.
+            tx.batch_execute("LOCK TABLE psyche_ingest.attachments IN ROW EXCLUSIVE MODE")
+                .await
+                .map_err(failed)?;
+            for (hash, size) in stored.values() {
+                let missing = || Error::File("the attachment is no longer in the store".into());
+                let hash = hash.parse().map_err(|_| missing())?;
+                if !self
+                    .files
+                    .holds(Bucket::Files, &hash, size.cast_unsigned())
+                    .await
+                    .map_err(|_| missing())?
+                {
+                    return Err(missing());
+                }
+            }
+        }
         let (id, cursor) = self.lock(&tx, account).await?;
         if cursor != ask.cursor {
             return Err(Error::Moved);

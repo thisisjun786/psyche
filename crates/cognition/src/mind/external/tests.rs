@@ -159,7 +159,7 @@ impl Fixture {
     }
 
     fn forget(&self, id: &str) {
-        self.seat.withdraw(id);
+        self.seat.withdraw(id).unwrap();
     }
 }
 

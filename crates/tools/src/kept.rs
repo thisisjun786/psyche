@@ -27,31 +27,30 @@ pub struct Kept {
 }
 
 impl Kept {
-    /// Protect `files` from changes and `folders` from any access if one of
-    /// them lies beneath `root`. Outside `root` the usual limits of the access
-    /// mode apply, so the result is then empty. Paths that do not exist are
-    /// left out, except that a file must exist.
+    /// Protect `files` from changes and `folders` from any access. Full file
+    /// access can reach outside the working folder. Reserve missing names too.
     ///
     /// # Errors
     ///
     /// Fails if a path cannot be resolved.
     pub fn around(root: &Path, files: &[PathBuf], folders: &[PathBuf]) -> io::Result<Self> {
-        let root = real(root)?;
+        real(root)?;
         let mut kept = Self::default();
         for file in files {
             let end = kept.trail(file)?;
             kept.files.insert(end);
         }
         for folder in folders {
-            match kept.trail(folder) {
-                Ok(end) => drop(kept.folders.insert(end)),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e),
-            }
+            let end = kept.trail(folder)?;
+            kept.folders.insert(end);
         }
-        if !kept.paths().any(|path| path.starts_with(&root)) {
-            return Ok(Self::default());
-        }
+        // Covering a parent already hides its children. Mounting a child
+        // after the parent was covered would fail in the shell.
+        let all = kept.folders.clone();
+        kept.folders
+            .retain(|path| !path.ancestors().skip(1).any(|p| all.contains(p)));
+        kept.files
+            .retain(|path| !path.ancestors().any(|p| all.contains(p)));
         Ok(kept)
     }
 
@@ -119,15 +118,33 @@ impl Kept {
         let mut left: VecDeque<_> = parts(&path);
         let mut at = PathBuf::from("/");
         let mut links = 0;
+        let mut missing = 0_usize;
         while let Some(part) = left.pop_front() {
             if part == ".." {
                 at.pop();
+                missing = missing.saturating_sub(1);
+                continue;
+            }
+            if missing != 0 {
+                at.push(part);
+                missing += 1;
                 continue;
             }
             let next = at.join(&part);
-            if !next.symlink_metadata()?.is_symlink() {
-                at = next;
-                continue;
+            match next.symlink_metadata() {
+                Ok(info) if info.is_symlink() => {}
+                Ok(_) => {
+                    at = next;
+                    continue;
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    // Resolve the existing parent with its on-disk spelling.
+                    // No component below a missing name can be a link yet.
+                    at = at.canonicalize()?.join(part);
+                    missing = 1;
+                    continue;
+                }
+                Err(e) => return Err(e),
             }
             links += 1;
             if links > 40 {
@@ -142,7 +159,22 @@ impl Kept {
                 left.push_front(part);
             }
         }
-        real(&at)
+        if missing == 0 { real(&at) } else { Ok(at) }
+    }
+
+    // Keep ordinary project shells usable by programs that launch their own
+    // sandbox. Only wrap a shell where the working tree overlaps kept paths.
+    #[doc(hidden)]
+    pub fn shell_args(&self, root: &Path) -> io::Result<Vec<OsString>> {
+        let root = root.canonicalize()?;
+        if self.free.is_some()
+            || self
+                .paths()
+                .any(|path| path.starts_with(&root) || root.starts_with(path))
+        {
+            return Ok(self.args());
+        }
+        Ok(Vec::new())
     }
 
     #[doc(hidden)]
@@ -270,12 +302,18 @@ mod tests {
         symlink("state", temp.join("home/linked")).unwrap();
         let root = real(&temp).unwrap();
         let files = [temp.join("home/bin/worker")];
-        let folders = [temp.join("home/linked/sessions"), temp.join("home/absent")];
+        let folders = [
+            temp.join("home/missing/../linked/sessions"),
+            temp.join("home/absent"),
+        ];
         let kept = Kept::around(&temp.join("home"), &files, &folders).unwrap();
         for file in ["opt/worker", "home/bin/worker", "home/linked"] {
             assert!(kept.files.contains(&root.join(file)), "{file}: {kept:?}");
         }
-        assert!(kept.folders().eq([root.join("home/state/sessions")]));
+        assert!(
+            kept.folders()
+                .eq([root.join("home/absent"), root.join("home/state/sessions")])
+        );
         assert!(kept.above().contains(root.join("home/bin").as_path()));
         assert_eq!(Kept::from_args(kept.args().into_iter()), kept);
         let held = (kept.clone())
@@ -284,10 +322,17 @@ mod tests {
         assert!(held.frozen().eq([root.join("home")]));
         assert_eq!(held.free(), Some(root.join("home/state").as_path()));
         assert_eq!(Kept::from_args(held.args().into_iter()), held);
-        // Nothing beneath the folder needs protection of its own.
+        // A project beside the records can still name them by absolute path.
         fs::create_dir(temp.join("home/project")).unwrap();
         let apart = Kept::around(&temp.join("home/project"), &files, &folders).unwrap();
-        assert!(apart.is_empty());
+        assert_eq!(apart, kept);
+        assert!(
+            apart
+                .shell_args(&temp.join("home/project"))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(kept.shell_args(&temp.join("home")).unwrap(), kept.args());
         #[cfg(target_os = "macos")]
         {
             let data = Path::new("/System/Volumes/Data").join(root.strip_prefix("/").unwrap());

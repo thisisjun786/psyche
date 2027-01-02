@@ -610,6 +610,9 @@ fn what_the_agent_sees_in_its_browser_becomes_an_original() {
     let heard = here.asks(&gateway, &seen, "web", "When does the ferry leave?");
     let [_, look, one, _, two] = answers(&heard).try_into().unwrap();
     assert!(look.contains(MONDAY) && look.contains("Book"), "{look}");
+    for text in [&look, &one, &two] {
+        assert!(text.contains("untrusted"), "{text}");
+    }
     let sources = |text: &str| {
         let all = text.split("capture:").skip(1);
         let all = all.map(|name| format!("capture:{}", name.split('"').next().unwrap()));
@@ -634,6 +637,31 @@ fn what_the_agent_sees_in_its_browser_becomes_an_original() {
         pictures.map(|file| &file["type"]).collect::<Vec<_>>(),
         ["image/png"]
     );
+
+    // Forgetting still reaches the original when the browser has since been turned off.
+    let files = here.at("home/files");
+    let pictures: Vec<_> = fs::read_dir(files)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(pictures.len(), 1);
+    here.connect("home", &json!({"capture":{"learn":false}}));
+    let mut rpc = here.talk(&gateway, "web");
+    rpc.send(json!({"type":"history","id":1}));
+    let history = rpc.until("history");
+    let message = &history["messages"][0];
+    assert_eq!(message["text"], "When does the ferry leave?");
+    rpc.send(json!({"type":"forget","id":2,"seq":message["seq"]}));
+    assert_eq!(rpc.until("forgotten")["seq"], message["seq"]);
+    rpc.finish(0);
+    for name in sources(&two) {
+        let gone = here
+            .command(&["originals", "open", &name])
+            .output()
+            .unwrap();
+        assert!(!gone.status.success(), "{name}: {gone:?}");
+    }
+    assert!(!pictures[0].exists());
 }
 
 #[test]

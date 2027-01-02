@@ -742,3 +742,156 @@ fn a_tool_result_is_one_line_about_what_was_done_and_what_came_of_it() {
     let all = Lens::new(ExtractSourceFilter::All, owner.agent());
     assert_eq!(all.text(&rows[0], &long), long);
 }
+
+/// A conversation with the agent "core", as the engine reads it.
+fn told(turns: &[(&str, &str)]) -> Vec<Said> {
+    let mut rows = lines(&turns.iter().map(|(_, text)| *text).collect::<Vec<_>>());
+    for (row, (speaker, _)) in rows.iter_mut().zip(turns) {
+        row.speaker = (*speaker).into();
+        row.person = *speaker == "local";
+    }
+    rows
+}
+
+fn kept(rows: &[Said], line: usize, kind: &str, text: &str) -> Result<(), Reason> {
+    let lens = Lens::new(ExtractSourceFilter::default(), "core");
+    let chunks = grouped_chunks(rows, 0, false, &[], &lens);
+    let raw = json!({"line":line,"text":text,"holder":rows[line - 1].speaker,"kind":kind});
+    let mut formed = draw(&chunks[0], json!([raw]));
+    if let Some(dropped) = formed.coverage.dropped.pop() {
+        return Err(dropped.reason);
+    }
+    assert_eq!(formed.claims.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn what_the_agent_said_is_never_laid_in_the_persons_mouth() {
+    let rows = told(&[
+        ("local", "아트로포스 이상한 점 없냐"),
+        ("core", "지금은 UI나 CLI로 볼 수 있는 화면이 없습니다."),
+        ("local", "네"),
+    ]);
+    for text in [
+        "사용자는 UI나 CLI 화면이 없다고 설명했다.",
+        "사용자가 화면이 없다고 말했다.",
+        "The user explained that there is no screen.",
+        "The person said that there is no CLI.",
+        "local said that there is no CLI.",
+    ] {
+        for kind in ["fact", "hearsay", "event", "opinion"] {
+            let found = kept(&rows, 2, kind, text);
+            assert_eq!(found, Err(Reason::PersonFromReply), "{kind} {text}");
+        }
+    }
+    // The person's own line supports the same kind of sentence.
+    assert_eq!(
+        kept(&rows, 1, "fact", "사용자는 아트로포스의 이상을 물었다."),
+        Ok(())
+    );
+}
+
+#[test]
+fn a_general_explanation_or_status_report_of_the_agent_is_no_memory() {
+    let rows = told(&[
+        ("local", "라케시스 규칙이 뭐야"),
+        ("tool:engine_status:Done", "recall ok"),
+        (
+            "core",
+            "회상은 정상입니다. 라케시스는 행동 규칙을 맡습니다.",
+        ),
+        ("local", "그럼 아트로포스는?"),
+    ]);
+    for text in [
+        "라케시스는 행동 규칙을 맡는다.",
+        "회상이 정상으로 동작하고 있다.",
+        "어시스턴트는 회상 상태를 보고했다.",
+        "There is no UI for recall.",
+        "The assistant explained how Lachesis works.",
+    ] {
+        for kind in ["fact", "hearsay", "event"] {
+            assert_eq!(
+                kept(&rows, 3, kind, text),
+                Err(Reason::GeneralReply),
+                "{kind} {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_finding_from_files_stays_and_an_explanation_after_reading_them_does_not() {
+    let found = [
+        "The assistant confirmed that the deployment failure was caused by an expired certificate.",
+        "The deployment failed because the certificate had expired.",
+        "어시스턴트는 인증서 만료를 확인했다.",
+        "배포 실패의 원인은 만료된 인증서였다.",
+    ];
+    let general = [
+        "라케시스는 행동 규칙을 맡는다.",
+        "The assistant explained how Lachesis works.",
+    ];
+    for (tool, inquiry) in [
+        ("tool:read:Done", true),
+        ("tool:grep:Done", true),
+        ("tool:shell lookup:Done", true),
+        ("tool:ls:Done", false),
+        ("tool:engine_status:Done", false),
+    ] {
+        let rows = told(&[
+            ("local", "배포가 왜 실패했어?"),
+            (tool, "notAfter=Dec 31"),
+            ("core", "인증서가 만료돼서 실패했습니다."),
+        ]);
+        let expected = || inquiry.then_some(()).ok_or(Reason::GeneralReply);
+        for text in found {
+            assert_eq!(kept(&rows, 3, "fact", text), expected(), "{tool} {text}");
+        }
+        for text in general {
+            let dropped = kept(&rows, 3, "fact", text);
+            assert_eq!(dropped, Err(Reason::GeneralReply), "{tool} {text}");
+        }
+    }
+}
+
+#[test]
+fn work_promises_and_accepted_proposals_of_the_agent_stay() {
+    let worked = told(&[
+        ("local", "배포가 왜 실패했어?"),
+        ("tool:shell:Done", "cargo test → 1 failed"),
+        ("core", "인증서가 만료돼서 실패했습니다."),
+    ]);
+    assert_eq!(
+        kept(&worked, 3, "fact", "배포 실패의 원인은 만료된 인증서였다."),
+        Ok(())
+    );
+    for text in [
+        "The assistant added a retry handler.",
+        "어시스턴트가 재시도 처리를 추가했다.",
+        "어시스턴트는 인증서 만료를 확인했다.",
+    ] {
+        for kind in ["fact", "event"] {
+            assert_eq!(kept(&worked, 3, kind, text), Ok(()), "{kind} {text}");
+        }
+    }
+    let alone = told(&[
+        ("local", "고쳐 줘"),
+        ("core", "고쳤고 내일 다시 확인하겠습니다."),
+    ]);
+    for text in [
+        "어시스턴트가 로그인 오류를 고쳤다.",
+        "어시스턴트는 내일 다시 확인하겠다고 했다.",
+        "사용자가 요청한 수정을 완료했다.",
+        "The assistant fixed the login error.",
+    ] {
+        assert_eq!(kept(&alone, 2, "fact", text), Ok(()), "{text}");
+    }
+    let plan = "배포는 금요일에 나눠서 한다.";
+    for (answer, expected) in [
+        ("응 그렇게 하자", Ok(())),
+        ("왜?", Err(Reason::GeneralReply)),
+    ] {
+        let rows = told(&[("core", "배포는 금요일에 나눠서 하죠."), ("local", answer)]);
+        assert_eq!(kept(&rows, 1, "fact", plan), expected, "{answer}");
+    }
+}

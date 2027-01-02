@@ -149,6 +149,7 @@ impl<'a> Home<'a> {
         command
             .current_dir(self.dir.path().join("work"))
             .env("PSYCHE_HOME", self.dir.path())
+            .env("PSYCHE_SEAT_STORAGE", "")
             .env("PSYCHE_SEAT_POSTGRES", &self.database.url)
             .env("PSYCHE_FORMAT", "openai-responses")
             .env("ICARUS_BASE_URL", url)
@@ -365,7 +366,7 @@ async fn a_reopened_folder_searches_the_kept_index_and_forgets_with_it() {
 
         // Both ways to forget erase the words before they report success.
         // Neither session selects memory.
-        let receipt = home.talk("day-0", "Forget the message about the granite countertop.");
+        let receipt = home.talk("day-0", "Forget message 2.");
         assert!(
             receipt.contains("PostgreSQL store confirmed it"),
             "{receipt}"
@@ -374,9 +375,9 @@ async fn a_reopened_folder_searches_the_kept_index_and_forgets_with_it() {
         assert!(!source.versions(OTHER).await.is_empty());
         // A reply that repeated the words loses them with the message.
         assert_eq!(source.versions("77120945").await.len(), 2);
-        home.talk("gate", "Forget the message about my gate code.");
+        home.talk("gate", "Forget message 2.");
         assert!(source.versions("77120945").await.is_empty());
-        let receipt = home.forget_live("day-1", "Forget the message about the hallway mirrors.");
+        let receipt = home.forget_live("day-1", "Forget message 2.");
         assert!(
             receipt.contains("PostgreSQL store confirmed it"),
             "{receipt}"
@@ -573,7 +574,7 @@ async fn the_local_index_stands_in_for_a_service_and_forgets_with_it() {
         assert_eq!(made().await, before);
 
         // What is forgotten leaves both indexes, also while the service is away.
-        home.talk("day-0", "Forget the message about the granite countertop.");
+        home.talk("day-0", "Forget message 2.");
         let left = "SELECT count(*) FROM psyche_atropos.shadow_vectors s
             JOIN psyche_atropos.docs d USING(owner,ref) WHERE d.fallen";
         let left: i64 = source.db.query_one(left, &[]).await.unwrap().get(0);

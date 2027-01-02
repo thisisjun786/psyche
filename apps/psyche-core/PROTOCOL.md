@@ -164,7 +164,8 @@ isolate it, Core requests a stop for the active run. Handle `still_running`
 and `stopped` as for a direct stop. Answer the question to withdraw the
 proposed message.
 A notice with `id` 0 after `ready` reports a removal that is unfinished or has
-just been verified.
+just been verified, or that the folder stays in files because PostgreSQL is missing
+or did not start. Show it. It is not repeated in the same connection.
 A detail for one private answer requires an idle session. While that detail
 awaits its first send, additional words return an error without replacing it.
 Wait for the answer or stop the run before resubmitting those words.
@@ -675,9 +676,9 @@ receives an error. A failed recovery releases the session for retry.
 
 ### Message withdrawal
 
-Both profiles accept a prompt such as `Forget what I told you about my locker
-number`. Core resolves it locally. A sentence that names no message, such as
-`Forget the cache`, is an ordinary prompt. The reply appears as ACP agent text or MCP tool
+Both profiles accept a prompt such as `Forget message 17`. Core resolves it
+locally. A sentence about a topic, such as `Forget what I told you about my
+locker number`, is an ordinary prompt: the model finds and deletes the messages. The reply appears as ACP agent text or MCP tool
 content, with details in the final result's `_meta["psyche/withdrawal"]`.
 The client should display the reply and discard cached copies of withdrawn
 messages. The response never includes the matching message bodies.
@@ -685,7 +686,7 @@ messages. The response never includes the matching message bodies.
 - `forget_question` lists matching message numbers in `matches`. If
   `proposed` is a number, the next prompt in this session can be `yes` to
   withdraw that whole message or `no` to cancel. If it is null, specify
-  the topic again. To select a number directly, send `Forget message N`.
+  the number or the file again. To select a number directly, send `Forget message N`.
 - `forget_cancelled` leaves the messages in place.
 - Only `forgotten` confirms withdrawal. It identifies the message in `seq`
   and describes the limits in `scope`. If the bridge reports an unconfirmed

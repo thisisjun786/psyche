@@ -176,7 +176,9 @@ fn psyche(home: &Path, gateway: &MockGateway) -> Command {
         .env("ICARUS_BASE_URL", gateway.base_url())
         .env("ICARUS_API_KEY", "local");
     if let Ok(url) = fs::read_to_string(home.join(DATABASE)) {
-        command.env("PSYCHE_SEAT_POSTGRES", url);
+        command
+            .env("PSYCHE_SEAT_STORAGE", "")
+            .env("PSYCHE_SEAT_POSTGRES", url);
     }
     command
 }

@@ -67,6 +67,7 @@ fn standalone_approval_memory_and_usage_survive_a_restart() {
     let local = || {
         let mut cmd = Command::new(bin.join("psyche"));
         cmd.env_clear()
+            .env("PSYCHE_SEAT_STORAGE", "file")
             .current_dir(&work)
             .env("HOME", root)
             .env("PSYCHE_PRESET", "companion")

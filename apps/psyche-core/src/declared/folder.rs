@@ -6,7 +6,8 @@ use psys_outlets::{At, BoxFuture, run::WorkerError};
 use psys_world::space::{Look, Sight, Surroundings};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
     time::UNIX_EPOCH,
@@ -17,6 +18,8 @@ const EVERY_MS: u64 = 10 * 60 * 1000;
 /// A larger folder is not watched. Reading it again and again would cost more than it tells.
 const MOST: usize = 20_000;
 const NAMED: usize = 20;
+/// The watched folder itself among those that could not be read in full.
+const HERE: &str = ".";
 /// Folders that tools fill by themselves, in any case.
 const MADE: [&str; 9] = [
     "target",
@@ -32,6 +35,24 @@ const MADE: [&str; 9] = [
 
 /// Size and time of each file, by its path in the folder.
 pub(super) type Files = BTreeMap<String, (u64, u128)>;
+
+#[derive(Default)]
+pub(super) struct Listing {
+    pub files: Files,
+    /// The folders that could not be read, or not all of them. Nobody knows what is in there.
+    pub closed: BTreeSet<String>,
+}
+
+impl Listing {
+    /// Whether a file of this name may be there although it is not in the list.
+    pub fn hides(&self, name: &str) -> bool {
+        let inside = |folder: &String| {
+            let rest = name.strip_prefix(folder.as_str());
+            folder == HERE || rest.is_some_and(|rest| rest.starts_with('/'))
+        };
+        self.closed.iter().any(inside)
+    }
+}
 
 pub(crate) struct Folder {
     root: PathBuf,
@@ -57,7 +78,7 @@ impl Folder {
     }
 
     /// The names that may be written down, and how many others there are.
-    fn names(&self, changed: &[&String]) -> String {
+    fn names(&self, changed: &[&String], between: &str) -> String {
         let may = |name: &&&String| {
             let name = name.as_str();
             self.exclusions.receipt(name.into()).as_deref() == Some(name)
@@ -68,10 +89,18 @@ impl Folder {
         if more > 0 {
             text.push(format!("and {more} more"));
         }
-        text.join("\n")
+        text.join(between)
     }
 
-    fn sight(&self, files: Files) -> Sight {
+    fn sight(&self, mut listing: Listing) -> Look {
+        let mut looked = self.looked.lock().unwrap_or_else(PoisonError::into_inner);
+        // What lies in a closed folder is neither gone nor the same. It stays as it was last seen.
+        for (name, is) in looked.recorded.iter().flatten() {
+            if !listing.files.contains_key(name) && listing.hides(name) {
+                listing.files.insert(name.clone(), *is);
+            }
+        }
+        let Listing { files, closed } = listing;
         let mut digest = Sha256::new();
         for (name, (size, time)) in &files {
             digest.update(name.as_bytes());
@@ -80,7 +109,6 @@ impl Folder {
             digest.update([0]);
         }
         let id = base16ct::lower::encode_string(&digest.finalize());
-        let mut looked = self.looked.lock().unwrap_or_else(PoisonError::into_inner);
         let text = match looked.recorded.as_ref() {
             // Nobody knows what changed before this process.
             None => format!("{} files", files.len()),
@@ -90,21 +118,30 @@ impl Folder {
                     .filter(|(name, is)| before.get(*name) != Some(is));
                 let gone = before.keys().filter(|name| !files.contains_key(*name));
                 let changed: Vec<_> = changed.map(|(name, _)| name).chain(gone).collect();
-                self.names(&changed)
+                self.names(&changed, "\n")
             }
         };
         looked.last = Some((id.clone(), files));
-        Sight {
+        let sight = Sight {
             id,
             text,
             sources: vec![],
+        };
+        if closed.is_empty() {
+            return Look::Seen(sight);
         }
+        let closed = self.names(&closed.iter().collect::<Vec<_>>(), ", ");
+        Look::Partly(sight, format!("folders that cannot be read: {closed}"))
     }
 }
 
 /// An error says why nobody knows what is in the folder.
-pub(super) fn list(root: &Path) -> Result<Files, String> {
-    let mut files = Files::new();
+pub(super) fn list(root: &Path) -> Result<Listing, String> {
+    let mut all = Listing::default();
+    let name_of = |path: &Path| match path.strip_prefix(root).unwrap_or(path).to_string_lossy() {
+        here if here.is_empty() => HERE.into(),
+        inside => inside.into_owned(),
+    };
     let mut open = vec![root.to_path_buf()];
     let mut entries = 0;
     while let Some(folder) = open.pop() {
@@ -113,10 +150,19 @@ pub(super) fn list(root: &Path) -> Result<Files, String> {
             Err(error) if folder == root => {
                 return Err(format!("the folder cannot be read: {}", error.kind()));
             }
+            // It went away since its parent was read.
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
             // One closed folder does not hide the others.
-            Err(_) => continue,
+            Err(_) => {
+                all.closed.insert(name_of(&folder));
+                continue;
+            }
         };
-        for entry in read.flatten() {
+        for entry in read {
+            let Ok(entry) = entry else {
+                all.closed.insert(name_of(&folder));
+                continue;
+            };
             entries += 1;
             if entries > MOST {
                 return Err(format!("the folder holds more than {MOST} entries"));
@@ -135,16 +181,22 @@ pub(super) fn list(root: &Path) -> Result<Files, String> {
                 }
                 continue;
             }
-            let Ok(data) = entry.metadata() else { continue };
+            let data = match entry.metadata() {
+                Ok(data) => data,
+                Err(error) => {
+                    if error.kind() != ErrorKind::NotFound {
+                        all.closed.insert(name_of(&folder));
+                    }
+                    continue;
+                }
+            };
             let time = data.modified().ok();
             let time = time.and_then(|time| time.duration_since(UNIX_EPOCH).ok());
-            let path = entry.path();
-            let path = path.strip_prefix(root).unwrap_or(&path);
             let is = (data.len(), time.unwrap_or_default().as_millis());
-            files.insert(path.to_string_lossy().into_owned(), is);
+            all.files.insert(name_of(&entry.path()), is);
         }
     }
-    Ok(files)
+    Ok(all)
 }
 
 impl Surroundings for Folder {
@@ -154,7 +206,7 @@ impl Surroundings for Folder {
             let files = tokio::task::spawn_blocking(move || list(&root)).await;
             let files = files.unwrap_or_else(|_| Err("the look was cut off".into()));
             Ok(match files {
-                Ok(files) => Look::Seen(self.sight(files)),
+                Ok(listing) => self.sight(listing),
                 Err(why) => Look::Unknown(why),
             })
         })
@@ -230,5 +282,49 @@ mod tests {
             panic!("saw a folder that is not there")
         };
         assert_eq!(why, "the folder cannot be read: entity not found");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_closed_subfolder_is_unknown_and_neither_gone_nor_unchanged() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let owner = crate::index::owner();
+        let exclusions = Exclusions::open_with_log(home.path(), &owner, None).unwrap();
+        let folder = Folder::new(root.path(), exclusions);
+        let notes = root.path().join("notes");
+        std::fs::create_dir(&notes).unwrap();
+        std::fs::write(notes.join("today.md"), "call the harbor").unwrap();
+        std::fs::write(root.path().join("plan.md"), "the launch is in May").unwrap();
+        let may = |mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(&notes, mode).unwrap();
+        };
+        let first = seen(&folder, 1).await;
+        folder.recorded(&first.id);
+        // Closed as a whole, and a list of names without what the files are.
+        for mode in [0o000, 0o400] {
+            may(mode);
+            if std::fs::metadata(notes.join("today.md")).is_ok() {
+                // Nothing is closed for the superuser.
+                return;
+            }
+            let Look::Partly(sight, why) = folder.look(At(2)).await.unwrap() else {
+                may(0o700);
+                panic!("took a closed folder for a good look")
+            };
+            assert_eq!(why, "folders that cannot be read: notes");
+            assert_eq!(sight.id, first.id);
+        }
+        // The rest of the folder is still followed.
+        std::fs::write(root.path().join("list.md"), "rope").unwrap();
+        let Look::Partly(sight, _) = folder.look(At(3)).await.unwrap() else {
+            panic!("took a closed folder for a good look")
+        };
+        assert_eq!(sight.text, "list.md");
+        folder.recorded(&sight.id);
+        may(0o700);
+        assert_eq!(seen(&folder, 4).await.id, sight.id);
     }
 }

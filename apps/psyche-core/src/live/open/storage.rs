@@ -17,6 +17,8 @@ pub(super) struct Storage {
     pub collected: Option<crate::corpus::Place>,
     pub seat: Arc<dyn psys_kit::seat::CoreSeat>,
     pub key: SessionKey,
+    /// Why the folder stays in files although nobody chose that.
+    pub notice: Option<String>,
 }
 
 pub(super) fn open(ask: Ask, settings: &mut Settings) -> Result<Storage, Failure> {
@@ -24,7 +26,7 @@ pub(super) fn open(ask: Ask, settings: &mut Settings) -> Result<Storage, Failure
     let setting = std::env::var_os(crate::database::SETTING);
     let named = ask.options.session.as_deref();
     let named = named.map(|name| index::session(owner, name));
-    let select = crate::seat::select_for_chat(dir, setting.as_deref(), &mut settings.hidden);
+    let select = crate::seat::select_with_notice(dir, setting.as_deref(), &mut settings.hidden);
     let crate::seat::Selected {
         seat,
         policy,
@@ -34,6 +36,7 @@ pub(super) fn open(ask: Ask, settings: &mut Settings) -> Result<Storage, Failure
         db,
         place,
         collection: collected,
+        notice,
     } = ask.rt.block_on(select).map_err(|Failure(code, cause)| {
         let cause = crate::forget::unreachable(cause, dir, named.as_ref(), false);
         Failure(code, cause)
@@ -65,5 +68,6 @@ pub(super) fn open(ask: Ask, settings: &mut Settings) -> Result<Storage, Failure
         collected,
         seat,
         key,
+        notice,
     })
 }

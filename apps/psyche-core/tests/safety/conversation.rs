@@ -21,7 +21,8 @@ use std::{
 pub const PRIVATE: &str = "My locker number is 839271";
 pub const KEPT: &str = "The orchard is in Bristol";
 const CARD: &str = "The visitor prefers the west lockers.";
-const FORGET: &str = "Forget the message where I told you my locker number.";
+/// The private message is the first one.
+const FORGET: &str = "Forget message 2.";
 const DIR: &str = "PSYCHE_RECOVERY_DIR";
 const CHECKPOINT: &str = "PSYCHE_RECOVERY_CHECKPOINT";
 
@@ -81,6 +82,7 @@ impl<'a> Core<'a> {
         // Restoring Psyche leaves the project folder where it was.
         cmd.current_dir(self.dir.join("work"))
             .env("PSYCHE_HOME", &self.home)
+            .env("PSYCHE_SEAT_STORAGE", "")
             .env("PSYCHE_SEAT_POSTGRES", self.url)
             .env(DIR, self.dir)
             .env(CHECKPOINT, checkpoint(self.log))

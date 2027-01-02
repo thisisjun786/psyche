@@ -272,7 +272,8 @@ answer still goes to stdout with exit code 6 or 7.
 
 Use --jsonl with cache for one JSON object per attempt. A session filter
 shows just that conversation. Omit it to include private engine calls.
-Say 'Forget what I told you about my locker' or 'Forget message 17' in this session.
+Say 'Forget message 17' in this session. Without the number, such as in 'Forget what I
+told you about my locker', the model finds the messages and deletes them.
 Use /history in chat to choose an exact user message, then /forget SEQ.
 In chat, /help lists the commands, such as /model [NAME], /effort [LEVEL], /compact [NOTE]
 and /exit. In the full screen, type / to choose from every command.

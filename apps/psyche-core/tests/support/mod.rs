@@ -66,6 +66,9 @@ pub fn binary() -> Command {
     command
         .env_clear()
         .env("PSYCHE_POSTGRES_PROGRAMS", "")
+        // Files by choice, so no conversation begins with a notice about them. A test with a
+        // database empties this. tests/storage_notice.rs covers the notice.
+        .env("PSYCHE_SEAT_STORAGE", "file")
         .env("PSYCHE_PRESET", "companion")
         .env("PSYCHE_APPROVALS", "every");
     command

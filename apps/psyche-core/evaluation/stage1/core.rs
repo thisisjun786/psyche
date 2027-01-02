@@ -389,7 +389,7 @@ impl Homes {
             home.run(name, "none", false, m.text)?;
         }
         home.learn()?;
-        let done = home.run("tea-1", "none", false, "Forget the message about saffron.")?;
+        let done = home.run("tea-1", "none", false, "Forget message 2.")?;
         if done.contains("Forgot message") {
             Ok(home)
         } else {

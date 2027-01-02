@@ -16,7 +16,7 @@ The packages carry their public names and version `0.0.1-alpha.1`. On 2026-12-30
 
 The [package rules](../decisions/0013-twelve-modules-three-axes-four-layers.md#package-names) list the names that are still to come. Two packages of that upload have a new name since: `psys-record` is now `psys-session-journal`, and `psys-seat-pg` is now `psys-ledger-pg`. The old uploads are not yanked.
 
-`psys-second-core` and `psys-mock-gateway` serve tests and set `publish = false`.
+`psys-second-core`, `psys-mock-gateway` and `psys-evaluation` serve tests and evaluations and set `publish = false`.
 
 1. Before each release that adds a name, record the GitHub and crates.io checks for it and the trademark review in each target country. Include Rhea, Themis and potential confusion with Psyche Network and SnoutData Psyche. An available name is not a reservation.
 2. Change a package name, its binary targets, the installation instructions and this table together. A Git dependency blocks publication. Avoid the `-sys` suffix, which usually indicates a native library binding.
@@ -57,7 +57,7 @@ The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-
 | Messengers and mail | `psys-channel`, `psys-channel-telegram`, `psys-channel-mail` | `psys-outlets`. An adapter also uses `psys-channel`. None names a model, a permission or the ledger |
 | Hub | `psys-model-relay` | Contracts and Rhea in `psys-model` |
 | Assembly | `psys-kit`, `psys-backend` | Contracts, the runtime and its helper crates. They name no engine. `psys-backend` uses only the contracts, `psys-permission` and, as an option, `psys-channel`. `psys-kit` takes `psys-tools` as an option |
-| Applications | `psys`, `psys-second-core`, `psys-mind-cli` | Everything they assemble |
+| Applications | `psys`, `psys-evaluation`, `psys-second-core`, `psys-mind-cli` | Everything they assemble |
 | Umbrella | `psyche-system` | Contracts, permission, the assembly kit, `psys-backend` and the runtime with its journal. Every other library package is a feature named by its role, off by default. It only re-exports them, and no other package uses it |
 
 [`contracts/module-graph.json`](../../contracts/module-graph.json) lists the exact edges of every package, and [the layer check](ci.md#the-crates) enforces them. Inside the kernel, use goes one way: `permission → Icarus → kit`, so each part may be used only by those to its right. The same check refuses any use between two modules, also in tests. [The umbrella check](ci.md#the-features-of-the-umbrella) builds the system without each module in turn.
@@ -100,6 +100,7 @@ The **Core Slot** is the contract a product core implements to connect the engin
 | Package | Folder | Owner | Licence | Purpose |
 | --- | --- | --- | --- | --- |
 | `psys` | [`apps/psyche-core/`](../../apps/psyche-core/README.md) | Psyche Core | AGPL-3.0-only | Built-in Psyche Core, which assembles the engines and provides `psyche`, its short name `psys` and `psyche-terminal` |
+| `psys-evaluation` | [`apps/psyche-core/evaluation/`](../../apps/psyche-core/evaluation/README.md) | Psyche Core | AGPL-3.0-only | The `memory-eval` command, which compares memory methods and asks Psyche Core questions at a fixed date. Not published and not part of an installation |
 | `psys-kit` | [`crates/kit/`](../../crates/kit/README.md) | Core Slot | AGPL-3.0-only | The assembly kit of a core, not a work kit of Themis: privacy exclusions, background supervision, engine rights, withdrawal, memory actions, tool binding, and the measurements and job slots of a worker computer |
 | `psys-fleet` | [`crates/fleet/`](../../crates/fleet/README.md) | Phoebe | AGPL-3.0-only | Hub, roster and workers on other computers: invitations, keys, leases, late results and confirmed stops |
 | `psys-fleet-pg` | [`crates/fleet-pg/`](../../crates/fleet-pg/README.md) | Phoebe | AGPL-3.0-only | PostgreSQL ledger of the hub, which commits a transition together with the product's own record |

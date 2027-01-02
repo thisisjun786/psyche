@@ -35,6 +35,7 @@ These three only group modules. The module is the unit that is replaced, owns re
 | Change | Start here |
 | --- | --- |
 | Built-in Psyche Core CLI, terminal, T3 and presets (`psyche`) | `apps/psyche-core/` |
+| Memory evaluation of Psyche Core, never published (`memory-eval`) | `apps/psyche-core/evaluation/` |
 | Product declaration contract (`made_for`, agents, features) | `crates/contract/` |
 | Assembly any core can use: privacy exclusions, background supervision, engine rights, withdrawal, job slots | `crates/kit/` |
 | Hub, workers on other computers, job leases and stops (Phoebe) | `crates/fleet/`, `crates/fleet-pg/` (tables in `crates/storage/migrations/fleet/`) |

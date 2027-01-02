@@ -52,6 +52,9 @@ call picks one with `kit` in place of the default worker and can narrow it with
 result of each call names it as `[child session: NAME]`. The runtime starts
 one more run in that child's journal, so its instructions, tools and every
 earlier message reach the provider unchanged and only the new task is added.
+`Parts::child_brief` words that task and can refuse it, as for a fresh child. It
+sees the folder, kit and `read_only` mode that the child keeps, so a child of one
+step gets the scope and completion criteria of the next.
 The child keeps the folder, tools, model and limits it opened with. The limits
 count anew for each run.
 

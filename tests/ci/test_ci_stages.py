@@ -237,8 +237,8 @@ def test_workspace_checks_run_once_and_cover_all_partitions(event):
             # An executable test can run before any suite that builds the worker.
             assert args[:6] == ["build", "--locked", "-p", "psys-tools", "--bin", "psyche-worker"]
             args = args[6:]
-        scope = (["--workspace", "--exclude", "psys", "--features", "psys-mind-cli/test-embed,psyche-system/full"]
-                 if n <= 2 else ["-p", "psys"])
+        scope = (["--workspace", "--exclude", "psys", "--exclude", "psys-evaluation", "--features", "psys-mind-cli/test-embed,psyche-system/full"]
+                 if n <= 2 else ["-p", "psys", "-p", "psys-evaluation"])
         assert args == ["nextest", "run", "--locked", *scope,
                         "--partition", f"hash:{(n - 1) % 2 + 1}/2", "--no-tests", "fail"]
     core, = [step for step in _JOBS["rust-umbrella"]["steps"] if "--test-second-core" in step.get("run", "")]

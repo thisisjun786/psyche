@@ -563,6 +563,12 @@ async fn files_from_an_earlier_place_come_in_and_a_shared_place_keeps_its_own() 
             ));
             assert_eq!(read(&now, "ann", &last).await.unwrap(), b"last");
             assert!(old.join("files").join(lost.to_string()).exists());
+
+            // A damaged copy of the same size here does not cost the good one there.
+            let good = add(&before, holder, b"good").await;
+            fs::write(root.join("files").join(good.to_string()), b"doog").unwrap();
+            assert!(now.bring(&former, own).await.is_err());
+            assert_eq!(read(&before, "ann", &good).await.unwrap(), b"good");
         }
     })
     .await;

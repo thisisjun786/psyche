@@ -150,6 +150,14 @@ impl Catalog {
                 continue;
             }
             let copied = match self.files.holds(Bucket::Files, &sha256, size).await {
+                // Only the size was compared, and the other copy is about to go.
+                Ok(true) if own => {
+                    let mut nowhere = tokio::io::sink();
+                    let read = self
+                        .files
+                        .read_into(Bucket::Files, &sha256, size, &mut nowhere);
+                    read.await
+                }
                 Ok(true) => Ok(()),
                 Ok(false) => former.copy(Bucket::Files, &sha256, size, &self.files).await,
                 // One of the two is damaged. Both stay for whoever looks at them.

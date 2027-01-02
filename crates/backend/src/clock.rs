@@ -402,7 +402,9 @@ impl<'a> Clock<'a> {
     /// Fails if there is no such schedule or it was cancelled.
     pub async fn pause(&self, id: &str) -> Result<Schedule, Error> {
         self.change(id, |schedule| {
-            if schedule.standing == Standing::Active {
+            // An ended one can still owe what an earlier plan left.
+            let ended = schedule.standing == Standing::Ended && schedule.owed.is_some();
+            if schedule.standing == Standing::Active || ended {
                 schedule.standing = Standing::Paused;
             }
             Ok(())

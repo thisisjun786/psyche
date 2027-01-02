@@ -379,10 +379,15 @@ async fn what_a_new_plan_owes_waits_for_a_pause_and_ends_with_a_cancel() {
         clock.put(id, over.clone(), now).await.unwrap();
     }
     clock.cancel("cancelled").await.unwrap();
+    clock.pause("paused").await.unwrap();
     let ended = clock.poll(now).await.unwrap();
     let ids: Vec<_> = ended.fires.iter().map(|fire| &*fire.id).collect();
     let last = format!("@{}", now.0);
-    assert_eq!(ids, [format!("over{last}"), format!("paused{last}")]);
+    assert_eq!(ids, [format!("over{last}")]);
+    assert_eq!(clock.next_wake().await.unwrap(), None);
+    clock.resume("paused", now).await.unwrap();
+    let resumed = clock.poll(now).await.unwrap();
+    assert_eq!(resumed.fires[0].id, format!("paused{last}"));
 
     // A single time that changes is moved, and wakes only then.
     let at = |at_ms| Plan::new(When::Once { at_ms }, Misfire::CoalesceOne);

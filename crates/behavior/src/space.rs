@@ -133,30 +133,22 @@ const JOB: [&str; 24] = [
     "함수",
     "저장소",
 ];
-/// Papers that one writes for work. Asking for one is a task for any agent.
-const DOCUMENTS: [&str; 33] = [
-    "quote",
-    "quotation",
+/// Papers that only work asks for. Asking for one is a task for any agent.
+const PAPERS: [&str; 22] = [
+    "price quote",
+    "quote for",
+    "quotation for",
     "invoice",
-    "contract",
-    "proposal",
-    "report",
-    "memo",
-    "minutes",
-    "agenda",
+    "meeting minutes",
+    "minutes of the",
+    "the minutes",
     "purchase order",
     "press release",
-    "slide",
     "slide deck",
-    "presentation",
-    "cover letter",
+    "slides for",
     "status update",
     "견적",
     "송장",
-    "계약서",
-    "보고서",
-    "제안서",
-    "기획서",
     "공문",
     "회의록",
     "세금계산서",
@@ -164,10 +156,76 @@ const DOCUMENTS: [&str; 33] = [
     "명세서",
     "품의서",
     "사업계획서",
+    "보도자료",
+];
+/// Papers for work, unless the same words say that one is for home or school.
+const DOCUMENTS: [&str; 14] = [
+    "contract",
+    "proposal",
+    "report",
+    "memo",
+    "agenda",
+    "presentation",
+    "cover letter",
+    "계약서",
+    "보고서",
+    "제안서",
+    "기획서",
     "발표 자료",
     "발표자료",
-    "보도자료",
     "이력서",
+];
+/// What sounds like one of them and is none.
+const HOMELY: [&str; 6] = [
+    "weather report",
+    "report card",
+    "book report",
+    "school report",
+    "lab report",
+    "marriage proposal",
+];
+/// Whom or what a paper is for when it is no work.
+const HOME: [&str; 40] = [
+    "mom",
+    "mum",
+    "mother",
+    "dad",
+    "father",
+    "son",
+    "daughter",
+    "kid",
+    "child",
+    "sister",
+    "brother",
+    "grandma",
+    "grandmother",
+    "grandpa",
+    "grandfather",
+    "wife",
+    "husband",
+    "friend",
+    "school",
+    "homework",
+    "엄마",
+    "아빠",
+    "어머니",
+    "아버지",
+    "할머니",
+    "할아버지",
+    "동생",
+    "언니",
+    "오빠",
+    "누나",
+    "아들",
+    "딸아이",
+    "딸에게",
+    "딸한테",
+    "딸 숙제",
+    "아내",
+    "남편",
+    "친구",
+    "학교",
+    "숙제",
 ];
 /// People one writes to for work.
 const PARTNERS: [&str; 18] = [
@@ -345,7 +403,7 @@ const MATTERS: [&str; 126] = [
     "실적",
 ];
 /// What daily life is about.
-const LIFE: [&str; 280] = [
+const LIFE: [&str; 276] = [
     "like",
     "liked",
     "love",
@@ -519,7 +577,6 @@ const LIFE: [&str; 280] = [
     "운동",
     "요리",
     "음식",
-    "밥",
     "커피",
     "마시",
     "마셔",
@@ -528,11 +585,8 @@ const LIFE: [&str; 280] = [
     "맛있",
     "간식",
     "과일",
-    "빵",
-    "잠",
     "잤",
     "낮잠",
-    "꿈",
     "피곤",
     "지쳤",
     "지쳐",
@@ -549,16 +603,13 @@ const LIFE: [&str; 280] = [
     "비가",
     "눈이 오",
     "눈이 내",
-    "봄",
     "여름",
     "가을",
     "겨울",
     "햇볕",
     "햇살",
-    "정원",
     "텃밭",
     "화분",
-    "꽃",
     "나무",
     "바다",
     "여행",
@@ -575,14 +626,12 @@ const LIFE: [&str; 280] = [
     "노래",
     "기타를",
     "피아노",
-    "책",
     "소설",
     "영화",
     "드라마",
     "게임",
     "그림",
     "사진",
-    "춤",
     "뜨개",
     "가족",
     "엄마",
@@ -597,7 +646,6 @@ const LIFE: [&str; 280] = [
     "오빠",
     "누나",
     "아들",
-    "딸",
     "친구",
     "이웃",
     "아내",
@@ -626,6 +674,19 @@ const LIFE: [&str; 280] = [
     "청소",
     "빨래",
     "수다",
+    "정원을 가꾸",
+    "외할머니",
+    "외할아버지",
+    "늦잠",
+    "김밥",
+    "볶음밥",
+];
+/// The same in one Korean syllable, which begins many other words.
+const LIFE_KO: [&str; 9] = ["밥", "빵", "잠", "꿈", "봄", "꽃", "책", "춤", "딸"];
+/// What can follow a noun in Korean.
+const PARTICLES: [&str; 25] = [
+    "을", "를", "이", "가", "은", "는", "도", "만", "과", "와", "에", "의", "으로", "로", "에서",
+    "에게", "한테", "이랑", "랑", "이나", "부터", "까지", "처럼", "마다", "보다",
 ];
 /// Information that stays between the person and the agent.
 const PRIVATE: [&str; 40] = [
@@ -692,6 +753,31 @@ fn says(text: &str, words: &[&str], stems: bool) -> bool {
     })
 }
 
+/// Whether the text is about daily life. "책을 읽었다" is and "책임을 물었다" is not, and
+/// neither is "편집이 끝났다", where "집이" stands inside a word.
+fn lives(text: &str) -> bool {
+    let (english, korean): (Vec<_>, Vec<_>) = LIFE.iter().partition(|word| word.is_ascii());
+    let begins = |word: &str| {
+        let mut at = text.match_indices(word);
+        at.any(|(at, _)| !text[..at].ends_with(char::is_alphanumeric))
+    };
+    let alone = |word: &str| {
+        let rest = LIFE_KO.iter().find_map(|noun| word.strip_prefix(noun));
+        rest.is_some_and(|rest| rest.is_empty() || PARTICLES.contains(&rest))
+    };
+    says(text, &english, false)
+        || korean.into_iter().any(begins)
+        || text.split(|c: char| !c.is_alphanumeric()).any(alone)
+}
+
+/// Whether the text names a paper for work that is no idiom of daily life.
+fn documents(text: &str) -> bool {
+    let plain = HOMELY
+        .iter()
+        .fold(text.to_lowercase(), |text, homely| text.replace(homely, ""));
+    says(&plain, &DOCUMENTS, false)
+}
+
 /// Code, a path, a command or an address of a program.
 fn technical(text: &str) -> bool {
     text.contains("```")
@@ -724,7 +810,8 @@ fn commissioned(text: &str) -> bool {
             .split(|c: char| !c.is_alphanumeric() && c != '\'')
             .filter(|word| !word.is_empty())
             .collect();
-        let paper = || says(sentence, &DOCUMENTS, false);
+        let home = || says(sentence, &HOME, false);
+        let paper = || says(sentence, &PAPERS, false) || (documents(sentence) && !home());
         let korean = || {
             let to = |ending| {
                 let mut all = PARTNERS.iter();
@@ -795,10 +882,11 @@ pub fn everyday(text: &str) -> bool {
         && !long
         && !says(text, &TASK, false)
         && !says(text, &JOB, false)
-        && !says(text, &DOCUMENTS, false)
+        && !says(text, &PAPERS, false)
+        && !documents(text)
         && !says(text, &MATTERS, false)
         && !says(text, &PRIVATE, true)
-        && says(text, &LIFE, false)
+        && lives(text)
 }
 
 #[cfg(test)]
@@ -821,6 +909,12 @@ mod tests {
             "이웃과 인사하고 저녁을 먹었다",
             "요즘 일이 많아서 피곤하다",
             "주말마다 동생과 등산을 간다",
+            "They walk the dog for thirty minutes every morning",
+            "They love a quote from their favourite novel",
+            "The child went down the slide all day",
+            "They check the weather report at breakfast",
+            "자기 전에 책을 읽는다",
+            "봄, 꽃",
         ] {
             assert!(everyday(text), "{text}");
         }
@@ -848,6 +942,10 @@ mod tests {
             "They will not be kept on after March",
             "The board votes on the merger next Tuesday",
             "다음 달에 지분을 넘기기로 했다",
+            "일이 틀어진 책임을 지기로 했다",
+            "글의 편집이 끝났다",
+            "경비가 늘었다",
+            "They wrote a report until late at night",
         ] {
             assert!(!everyday(text), "{text}");
         }
@@ -956,6 +1054,27 @@ mod tests {
                 Focus::Casual,
                 Focus::Casual,
             ),
+            (
+                "Summarize this report for my mother",
+                Focus::Casual,
+                Focus::Casual,
+            ),
+            (
+                "Write a report card for my cat",
+                Focus::Casual,
+                Focus::Casual,
+            ),
+            (
+                "Make tea that is ready in five minutes",
+                Focus::Casual,
+                Focus::Casual,
+            ),
+            (
+                "아들 학교 숙제로 낼 보고서 좀 써 줘",
+                Focus::Work,
+                Focus::Casual,
+            ),
+            ("Draft the quarterly report", Focus::Work, Focus::Work),
             // The same words are a task for one agent and a sigh to another.
             ("The deadline wore me out today", Focus::Work, Focus::Casual),
             (

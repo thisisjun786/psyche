@@ -189,6 +189,17 @@ impl Folder {
     }
 }
 
+/// The conversation that a ranking of this episode was asked in. A replay repeats the question
+/// of the one it runs again. The root is a last resort, for the replay of a replay: in a
+/// delegated conversation it is the parent, which never heard the question.
+fn asked_at(seat: &str, episode: &Episode) -> Option<String> {
+    let lineage = &episode.lineage;
+    let of = lineage.replay_of.as_ref().unwrap_or(&episode.id);
+    [of, &lineage.root]
+        .into_iter()
+        .find_map(|id| journal::name_of(seat, id))
+}
+
 impl Originals for Folder {
     fn find<'a>(&'a self, store: Original, source: &'a SourceRef) -> BoxFuture<'a, Found> {
         Box::pin(async move {
@@ -201,8 +212,7 @@ impl Originals for Folder {
 
     fn question<'a>(&'a self, episode: &'a Episode, words: &'a str) -> BoxFuture<'a, Found> {
         Box::pin(async move {
-            // A replay repeats the question of the conversation at its root.
-            let Some(name) = journal::name_of(&self.seat, &episode.lineage.root) else {
+            let Some(name) = asked_at(&self.seat, episode) else {
                 return Found::Here;
             };
             let key = crate::index::session(&episode.owner, &name);
@@ -246,6 +256,36 @@ impl Originals for Folder {
 mod tests {
     use super::*;
     use psys_types::{At, ChildFirst, Owner, RunId};
+
+    #[test]
+    fn an_old_question_is_looked_up_where_it_was_asked() {
+        use psys_outlets::corpus::{EpisodeKind, Lineage, Module, Origin};
+        let owner = Owner::new("desk", "person", "mara").unwrap();
+        let id = |name: &str| {
+            let key = SessionKey {
+                owner: owner.clone(),
+                name: name.into(),
+            };
+            journal::episode_id("seat", &key)
+        };
+        let episode = |id: String, lineage: Lineage| Episode {
+            id,
+            owner: owner.clone(),
+            module: Module::Icarus,
+            kind: EpisodeKind::Conversation,
+            lineage,
+            at: At(1),
+        };
+        let top = Lineage::top(&id("parent"), Origin::Person);
+        let delegated = episode(id("child"), top.clone());
+        let again = episode("replay/1".into(), top.replayed(&id("child")));
+        let twice = episode("replay/2".into(), top.replayed("replay/1"));
+        let found = |episode| asked_at("seat", episode);
+        assert_eq!(found(&delegated).as_deref(), Some("child"));
+        assert_eq!(found(&again).as_deref(), Some("child"));
+        assert_eq!(found(&twice).as_deref(), Some("parent"));
+        assert_eq!(asked_at("elsewhere", &delegated), None);
+    }
 
     #[test]
     fn a_refusal_of_a_delegated_task_says_what_the_task_was_told() {

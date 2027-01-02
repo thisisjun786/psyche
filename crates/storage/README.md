@@ -315,10 +315,6 @@ server. Close the live one before a swap. The swap changes both names in one
 transaction or neither. `Ledger::last_change` tells whether restored data has
 missed an event.
 
-`links::Neo4j` uses the Query API of a dedicated graph database. The caller
-supplies the authenticated scope and HTTP client. A PostgreSQL fallback tells
-the core to schedule a rebuild. After an unconfirmed commit, read back first.
-
 For databases using migration 0415, register the original dependency
 tables in foreign-key order. The owner-only `links::dependencies::Scope`
 checks the authenticated agent and holder's typed reverse walk against
@@ -401,6 +397,3 @@ creation rights. Set `PSYCHE_RECOVERY_TEST_URL` to its connection string and run
 `cargo nextest run --locked -p psys-storage --features postgres-tests`.
 The same command runs the lifecycle tests, which also need
 `PSYCHE_POSTGRES_PROGRAMS` set to an unpacked server archive.
-For link tests also set `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE` and
-`PSYCHE_TEST_NEO4J_QUERY_URL` for an isolated writable Neo4j Query API v2
-endpoint, then use `--features neo4j-tests`.

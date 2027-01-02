@@ -114,11 +114,6 @@ never stops it: a model that cannot read one gets a line of text. Each send
 reads the originals again and checks their hashes, so its bytes are the same
 after a restart.
 
-When a host supplies an optional graph index, wrap its primary recall Plug
-in `host::graph::GraphRecall`. Matching notes always come from primary
-storage. Graph checks and link repairs run separately, using a second
-reader of the same journal. Neither a model nor a store changes on failure.
-
 A synchronous Plug that blocks its own thread can outlive the deadline.
 Its answers are discarded and that slot stays unavailable.
 

@@ -121,11 +121,18 @@ jobs:
         run: python3 scripts/ci/check_domain_boundaries.py
       - name: No engine reads the projection of another
         run: python3 scripts/ci/check_projections.py
+      - name: Only storage defines database tables
+        run: python3 scripts/ci/check_table_ddl.py
       - run: rustup toolchain install
       - name: Each feature of the umbrella links only its own parts
         run: python3 scripts/ci/check_umbrella.py
       - name: Validate the design map and a temporary render
         run: bash scripts/ci/check_design_map.sh
+      - name: Feature branches leave docs/DESIGN-MAP.md to the summary publisher
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: python3 scripts/ci/check_design_map_doc.py --base HEAD^1 --head HEAD --event pull_request --head-ref "$HEAD_REF"
       - name: Tests of the scripts
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
@@ -660,6 +667,12 @@ jobs:
       - if: needs.changes.outputs.toolbox == 'true'
         run: bun test watch-pr
         working-directory: crates/packs/psys-pack-coding/skills/follow-playbook/scripts
+      - name: Tests of statechart
+        if: needs.changes.outputs.toolbox == 'true'
+        working-directory: crates/packs/psys-pack-coding/skills/statechart/scripts
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
       # A change to a skill script starts no Rust lane, and a kit can name that script.
       - name: Shipped skills, kits and scenarios fit together
         if: needs.changes.outputs.toolbox == 'true'

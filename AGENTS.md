@@ -15,7 +15,7 @@ Korean is allowed only in human-facing maps and decision records under `.design-
 - For the web viewer, install the optional helper CLI from `https://github.com/thisisjun786/design-map` (`npm i -g git+https://github.com/thisisjun786/design-map.git`, or invoke `node <design-map>/bin/design-map.mjs`). Without the CLI installed, read `.design-map/map.json` and the referenced `.design-map/evidence/` JSON files directly to satisfy the same Pre-Code Gate.
 - Before implementing a mapped item, confirm `dialogue: aligned`, open/reuse its issue with `design-map issue open <id> --doc "$(mktemp)"`, review its brief (`design-map brief <id> --agent` or `.design-map/map.json`), and satisfy its Pre-Code Gate. Keep completed cards as `verified` (never delete them). Do not write long spec docs; keep `docs/decisions/` constitutional-only.
 - Edit only paths under `live_paths`. Never treat `ignore_paths` as a specification.
-- On feature branches, update the map, decisions and evidence under `.design-map/` and run `bash scripts/ci/check_design_map.sh`. Leave `docs/DESIGN-MAP.md` out of the commit, including any rewrite from the issue helper. To preview, run `design-map build --out "$(mktemp -d)"` and open the viewer it reports.
+- On feature branches, update the map, decisions and evidence under `.design-map/` and run `bash scripts/ci/check_design_map.sh`. To preview, run `design-map build --out "$(mktemp -d)"` and open the viewer it reports.
 - At the end of a work cycle and before a new design dialogue, run `gh workflow run sync-design-map-doc.yml`, never per merge. [Sync design map summary](.github/workflows/sync-design-map-doc.yml) renders and verifies the latest `main` with `bash scripts/ci/check_design_map.sh --write-doc` and maintains one summary-only pull request. The repository secret `DESIGN_MAP_SYNC_TOKEN` needs Contents and Pull requests write access to this repository so checks start automatically. Do not substitute the default workflow token. GitHub holds those runs for manual approval.
 
 ## Names
@@ -85,7 +85,7 @@ During local iteration, stay fast with crate-scoped builds instead of rebuilding
 - Type-check a single crate: `cargo check -p <crate>`
 - Run unit tests for one crate: `cargo nextest run -p <crate>` (or `cargo test -p <crate>`)
 - Cache compilations locally when installed: `RUSTC_WRAPPER=sccache`
-- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all 46 workspace crates and doctests.
+- Before opening a PR, run `cargo nextest run --locked --workspace` (or `cargo test --locked --workspace`) and `cargo test --locked --workspace --doc` to cover all workspace crates and doctests.
 
 See [current gaps](docs/development/not-running-yet.md) for builds and checks that do not run yet.
 

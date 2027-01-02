@@ -97,6 +97,7 @@ def check_repo(repo: Path) -> list[str]:
 
     errors: list[str] = []
     path_map: dict[str, str] = {}
+    crate_by_path: dict[str, str] = {}
     owners: dict[str, str] = {}
     crates: dict[str, dict] = {}
     for name, entry in sorted(modules.items()):
@@ -105,6 +106,7 @@ def check_repo(repo: Path) -> list[str]:
             errors.append(f"{GRAPH_PATH}: module '{name}' needs an object 'crates', and 'paths' must be a list of strings")
             continue
         module_paths = list(entry.get("paths", []))
+        crate_paths: dict[str, str] = {}
         for crate, spec in sorted(entry["crates"].items()):
             if (not isinstance(spec, dict) or not isinstance(spec.get("path"), str)
                     or not _strings(spec.get("uses")) or not _strings(spec.get("tests_use", []))):
@@ -115,6 +117,7 @@ def check_repo(repo: Path) -> list[str]:
                 continue
             owners[crate], crates[crate] = name, spec
             module_paths.append(spec["path"])
+            crate_paths[spec["path"]] = crate
         for mod_path in module_paths:
             if not mod_path or not (repo / mod_path).is_dir():
                 errors.append(f"{GRAPH_PATH}: module '{name}' path '{mod_path}' does not exist")
@@ -125,6 +128,8 @@ def check_repo(repo: Path) -> list[str]:
                 errors.append(f"{GRAPH_PATH}: duplicate owner for '{mod_path}'")
             else:
                 path_map[mod_path] = name
+                if mod_path in crate_paths:
+                    crate_by_path[mod_path] = crate_paths[mod_path]
 
     # A module may use another exactly where one of its crates may.
     allowed: dict[str, set[str]] = {name: set() for name in modules}
@@ -176,13 +181,25 @@ def check_repo(repo: Path) -> list[str]:
         for member in config["members"]:
             if member not in path_map:
                 errors.append(f"{GRAPH_PATH}: workspace member '{member}' has no owner")
+    repo_resolved = repo.resolve()
     for directory, owner in path_map.items():
         manifest_rel = f"{directory}/Cargo.toml"
         manifest = repo / manifest_rel
         if not manifest.is_file():
             continue
         parsed = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        actual_uses: set[str] = set()
+        actual_tests_use: set[str] = set()
         for section, dep_path in _cargo_path_deps(parsed, manifest.parent, inherited):
+            try:
+                dep_rel = dep_path.resolve().relative_to(repo_resolved).as_posix()
+            except ValueError:
+                dep_rel = None
+            if dep_rel is not None and (dep_crate := crate_by_path.get(dep_rel)):
+                if section == "dev-dependencies":
+                    actual_tests_use.add(dep_crate)
+                else:
+                    actual_uses.add(dep_crate)
             target = _module_for_path(repo, dep_path, path_map)
             if target is None or target == owner:
                 continue
@@ -190,8 +207,35 @@ def check_repo(repo: Path) -> list[str]:
             if target not in permitted.get(owner, ()):
                 errors.append(
                     f"{manifest_rel}: undeclared or forbidden dependency {owner} -> {target} "
-                    f"(via path '{dep_path.resolve().relative_to(repo.resolve())}')"
+                    f"(via path '{dep_path.resolve().relative_to(repo_resolved)}')"
                 )
+        if crate := crate_by_path.get(directory):
+            spec = crates[crate]
+            for target_crate in spec.get("uses", []):
+                if target_crate in owners and target_crate not in actual_uses:
+                    if target_crate in actual_tests_use:
+                        errors.append(
+                            f"{GRAPH_PATH}: crate '{crate}' declares unused 'uses' edge "
+                            f"{crate} -> {target_crate} (used only in dev-dependencies of "
+                            f"{manifest_rel}; move to 'tests_use')"
+                        )
+                    else:
+                        errors.append(
+                            f"{GRAPH_PATH}: crate '{crate}' declares unused 'uses' edge "
+                            f"{crate} -> {target_crate} (not in {manifest_rel})"
+                        )
+            for target_crate in spec.get("tests_use", []):
+                if target_crate in owners and target_crate not in actual_tests_use:
+                    if target_crate in actual_uses:
+                        errors.append(
+                            f"{GRAPH_PATH}: crate '{crate}' declares redundant 'tests_use' edge "
+                            f"{crate} -> {target_crate} (already used in non-dev dependencies of {manifest_rel})"
+                        )
+                    else:
+                        errors.append(
+                            f"{GRAPH_PATH}: crate '{crate}' declares unused 'tests_use' edge "
+                            f"{crate} -> {target_crate} (not in dev-dependencies of {manifest_rel})"
+                        )
 
     # Check relative cross-module imports in the contract tests.
     for owner, dir_rel, patterns in _SCRIPT_SCANS:

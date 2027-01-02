@@ -396,7 +396,6 @@
         "psys-permission": {
           "path": "crates/permission",
           "uses": [
-            "psys-outlets",
             "psys-types"
           ]
         },
@@ -413,7 +412,6 @@
         "psys-session-journal": {
           "path": "crates/record",
           "uses": [
-            "psys-masking",
             "psys-outlets",
             "psys-permission",
             "psys-types"
@@ -548,8 +546,6 @@
           "path": "crates/second-core",
           "note": "Moving work needs a store, and `packs:` needs methods. Only its tests supply them.",
           "uses": [
-            "psys-backend",
-            "psys-harness",
             "psys-kit",
             "psys-outlets",
             "psys-runtime",
@@ -557,9 +553,11 @@
             "psys-types"
           ],
           "tests_use": [
+            "psys-backend",
             "psys-contract",
             "psys-fleet",
             "psys-git-sync",
+            "psys-harness",
             "psys-method",
             "psys-pack-coding",
             "psys-pack-general",
@@ -674,8 +672,7 @@
         "psys-world": {
           "path": "crates/world",
           "uses": [
-            "psys-outlets",
-            "psys-types"
+            "psys-outlets"
           ]
         }
       }

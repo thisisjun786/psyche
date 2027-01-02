@@ -45,10 +45,9 @@ def workspace(tmp_path: Path) -> Path:
         "types": "",
         "loop": 'items = { package = "psys-types", path = "../types" }',
         "outlets": types,
-        "permission": outlets,
+        "permission": types,
         "model": outlets + 'external-library = "1"',
-        "record": outlets + 'psys-permission = { path = "../permission" }\n'
-                            'psys-masking = { path = "../masking" }',
+        "record": outlets + 'psys-permission = { path = "../permission" }\n',
         "masking": "",
     }.items():
         crate(root / "crates" / name, package(name), deps)
@@ -224,6 +223,8 @@ def test_path_outside_workspace_even_with_allowed_name(workspace: Path, name: st
 
 
 def test_dev_cycle_through_masking(workspace: Path) -> None:
+    allow(workspace, "psys-session-journal", "psys-masking")
+    add(workspace, "record", 'psys-masking = { path = "../masking" }')
     add(workspace, "masking", '[dev-dependencies]\npsys-session-journal = { path = "../record" }')
     errors = check_icarus_layers.check_repo(workspace)
     assert any("cycle" in e and "psys-session-journal" in e and "psys-masking" in e for e in errors)
@@ -389,7 +390,7 @@ def assembly(workspace: Path) -> Path:
 
 def test_a_second_core_joins_the_runtime_the_harness_and_the_kit(assembly: Path) -> None:
     crate(assembly / "crates/harness", "psys-harness")
-    add(assembly, "second-core", 'psys-harness = { path = "../harness" }')
+    add(assembly, "second-core", '[dev-dependencies]\npsys-harness = { path = "../harness" }')
     assert check_icarus_layers.check_repo(assembly) == []
 
 

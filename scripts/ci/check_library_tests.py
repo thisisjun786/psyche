@@ -20,6 +20,13 @@ QUOTED = re.compile(r"""["'`]([^"'`\s]+)["'`]""")
 TEST = re.compile(r"\.test\.")
 TEST_SUPPORT = re.compile(r"\.test(-helper)?\.")
 
+# Test files executed by the Toolbox job in .github/workflows/ci.yml (regexes on paths relative to crates/packs).
+CI_TEST_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^[^/]+/skills/[^/]+/scripts/[^/]+\.test\.mjs$"),
+    re.compile(r"^psys-pack-coding/skills/follow-playbook/scripts/watch-pr/[^/]+\.test\.ts$"),
+    re.compile(r"^psys-pack-coding/skills/statechart/scripts/test/[^/]+\.test\.ts$"),
+)
+
 # Paths relative to crates/packs.
 UNTESTED = {
     "psys-pack-coding/skills/follow-playbook/scripts/worktree-audit.sh":
@@ -70,16 +77,46 @@ def untested(packs: Path = PACKS) -> list[str]:
     return sorted(found)
 
 
-def problems(packs: Path = PACKS, listed: dict[str, str] = UNTESTED) -> list[str]:
+def unwired_tests(
+    packs: Path = PACKS,
+    patterns: tuple[re.Pattern[str], ...] = CI_TEST_PATTERNS,
+) -> list[str]:
+    """Test files under ``packs`` that no step of the CI toolbox job runs."""
+    base = packs.resolve()
+    found: list[str] = []
+    for folder in sorted(packs.glob("*/skills/*/scripts")):
+        for p in folder.rglob("*"):
+            if not p.is_file() or "node_modules" in p.parts:
+                continue
+            if not TEST.search(p.name):
+                continue
+            rel = p.resolve().relative_to(base).as_posix()
+            if not any(pattern.fullmatch(rel) for pattern in patterns):
+                found.append(rel)
+    return sorted(found)
+
+
+def problems(
+    packs: Path = PACKS,
+    listed: dict[str, str] = UNTESTED,
+    wired: tuple[re.Pattern[str], ...] | None = CI_TEST_PATTERNS,
+) -> list[str]:
     missing = untested(packs)
     out = [f"crates/packs/{s}: no test names it. Add a test, or list it with the reason in "
            f"UNTESTED of scripts/ci/check_library_tests.py" for s in missing if s not in listed]
     out += [f"crates/packs/{s}: listed in UNTESTED but it has a test or is gone. Remove the line"
             for s in listed if s not in missing]
+    if wired is not None:
+        out += [
+            f"crates/packs/{t}: test file is not run by CI (.github/workflows/ci.yml). "
+            f"Use *.test.mjs directly under scripts/ or wire it into the toolbox job and "
+            f"CI_TEST_PATTERNS in scripts/ci/check_library_tests.py"
+            for t in unwired_tests(packs, wired)
+        ]
     return out
 
 
 if __name__ == "__main__":
     found = problems()
-    print("\n".join(found) or "Every library script has a test or a listed reason.")
+    print("\n".join(found) or "Every library script has a CI-wired test or a listed reason.")
     sys.exit(1 if found else 0)

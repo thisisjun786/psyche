@@ -32,8 +32,12 @@ const NOUNS: &[&str] = &[
 ];
 /// What follows a verb in 고 that is still the same statement: "먹고 싶다".
 const AUXILIARY: &[&str] = &["싶", "있", "계시", "계신", "말"];
-/// Korean words that single out no statement.
+/// Words that single out no statement.
 const COMMON: &[&str] = &[
+    "person",
+    "user",
+    "own",
+    "owns",
     "나",
     "나는",
     "나도",
@@ -61,6 +65,26 @@ const COMMON: &[&str] = &[
     "사용자",
 ];
 
+/// Small numbers, which a paraphrase tends to write as digits.
+const NUMBERS: &[&[&str]] = &[
+    &["one", "하나", "한"],
+    &["two", "둘", "두"],
+    &["three", "셋", "세"],
+    &["four", "넷", "네"],
+    &["five", "다섯"],
+    &["six", "여섯"],
+    &["seven", "일곱"],
+    &["eight", "여덟"],
+    &["nine", "아홉"],
+    &["ten", "열"],
+];
+
+fn digits(word: String) -> String {
+    (NUMBERS.iter())
+        .position(|names| names.contains(&word.as_str()))
+        .map_or(word, |at| (at + 1).to_string())
+}
+
 /// The forms of each word that says what a text is about.
 fn content(text: &str) -> Vec<BTreeSet<String>> {
     text.split(|c: char| !c.is_alphanumeric())
@@ -69,8 +93,47 @@ fn content(text: &str) -> Vec<BTreeSet<String>> {
         .filter(|word| !wording::grammar(word))
         .map(|word| stem(&word).to_owned())
         .filter(|word| !COMMON.contains(&word.as_str()))
-        .map(|word| wording::forms(&word))
+        .map(|word| wording::forms(&digits(word)))
         .collect()
+}
+
+/// A Korean verb at the end of a statement, as in "키운다", "있다" or "삽니다".
+/// A noun there, as in "시민이다", is a value.
+fn verb(word: &str) -> bool {
+    const COPULA: &[&str] = &["였다", "이었다", "입니다", "였습니다", "이었습니다"];
+    let word = word.trim_end_matches(|c: char| !c.is_alphanumeric());
+    // The final consonant of a syllable: 4 is ㄴ, 17 is ㅂ and 20 is ㅆ.
+    let ends = |rest: &str, finals: &[u32]| {
+        (rest.chars().next_back())
+            .filter(|c| matches!(c, '가'..='힣'))
+            .is_some_and(|c| finals.contains(&((c as u32 - '가' as u32) % 28)))
+    };
+    !COPULA.iter().any(|end| word.ends_with(end))
+        && (word
+            .strip_suffix("니다")
+            .is_some_and(|rest| ends(rest, &[17]))
+            || word
+                .strip_suffix('다')
+                .is_some_and(|rest| ends(rest, &[4, 20])))
+}
+
+/// What a statement says beyond who it is about. Its Korean verb is left out,
+/// because a paraphrase nearly always changes the ending.
+fn said(claim: &Claim) -> Vec<BTreeSet<String>> {
+    let text = claim.text.trim_end();
+    let (head, last) = text.rsplit_once(char::is_whitespace).unwrap_or(("", text));
+    let text = if verb(last) { head } else { text };
+    // "2마리" is "2 마리".
+    let mut spaced = String::with_capacity(text.len());
+    let mut digit = false;
+    for c in text.chars() {
+        if digit && matches!(c, '가'..='힣') {
+            spaced.push(' ');
+        }
+        digit = c.is_ascii_digit();
+        spaced.push(c);
+    }
+    only(content(&spaced), &content(&claim.holder))
 }
 
 fn shares(a: &[BTreeSet<String>], b: &[BTreeSet<String>]) -> bool {
@@ -174,13 +237,13 @@ pub(super) fn corrected(claim: &Claim, (change, words): &Correction, line: Optio
             touched = meant;
         }
     }
-    let said = |chosen: bool| -> Vec<_> {
+    let words = |chosen: bool| -> Vec<_> {
         (parts.iter())
             .filter(|part| touched.contains(part) == chosen)
             .flat_map(|part| content(&line[part.clone()]))
             .collect()
     };
-    let (taken, left) = (said(true), said(false));
+    let (taken, left) = (words(true), words(false));
     if left.is_empty() {
         return true;
     }
@@ -193,8 +256,10 @@ pub(super) fn corrected(claim: &Claim, (change, words): &Correction, line: Optio
             (touched.iter()).any(|part| at.start < part.end && part.start < at.end)
         });
     }
-    let says = content(&claim.text);
-    shares(&says, &only(taken.clone(), &left)) || !shares(&says, &only(left, &taken))
+    // A paraphrase stands only if the other facts account for every word of it.
+    // Any other word may be the old value in other words, as Norway is for Oslo.
+    let says = said(claim);
+    !only(says.clone(), &left).is_empty() || !shares(&says, &only(left, &taken))
 }
 
 #[cfg(test)]
@@ -282,6 +347,30 @@ mod tests {
                 "three cats",
                 "The person lives in Oslo.",
                 false,
+            ),
+            // A word that no other fact accounts for may be the old value.
+            (
+                english,
+                "Oslo",
+                "Rome",
+                "The person resides in Norway with 2 cats.",
+                true,
+            ),
+            (english, "Oslo", "Rome", "The person owns two cats.", false),
+            (english, "Oslo", "Rome", "me: has two cats", false),
+            (
+                korean,
+                "서울",
+                "부산",
+                "사용자는 수도에 살며 고양이 2마리를 키운다.",
+                true,
+            ),
+            (
+                korean,
+                "서울",
+                "부산",
+                "사용자는 고양이 2마리를 키우는 수도권 시민이다.",
+                true,
             ),
             // It says both, so it is half wrong.
             (english, "Oslo", "Rome", "The cats live in Oslo.", true),
@@ -414,6 +503,24 @@ mod tests {
             &(change, String::new()),
             None
         ));
+    }
+
+    #[test]
+    fn a_closing_verb_is_not_a_noun() {
+        for word in ["키운다.", "산다", "있다", "일했다", "삽니다", "먹었습니다"]
+        {
+            assert!(verb(word), "{word}");
+        }
+        for word in [
+            "시민이다",
+            "의사다",
+            "시민이었다",
+            "의사였다",
+            "시민입니다",
+            "cats",
+        ] {
+            assert!(!verb(word), "{word}");
+        }
     }
 
     #[test]

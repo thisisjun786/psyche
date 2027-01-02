@@ -294,7 +294,11 @@ fn a_correction_of_one_fact_leaves_the_others_of_its_sentence() {
         let old = snapshot(&seat).rows.pop().unwrap();
         let body: serde_json::Value = serde_json::from_str(&old.proposal.body.0).unwrap();
         let place = FactPlace::from_fact(old.seq, &body["facts"][0]).unwrap();
-        block(facts.replace(&owner(), place, &person("move", new), new, NOW)).unwrap();
+        // Another fact of the correcting line, kept later, corrects nothing.
+        let dog = "강아지도 한 마리 데려왔어.";
+        let moved = person("move", &format!("{new}. {dog}"));
+        block(facts.replace(&owner(), place, &moved, new, NOW)).unwrap();
+        block(facts.keep(&owner(), &moved, dog, NOW)).unwrap();
 
         let input = HeardIn {
             owner: owner(),

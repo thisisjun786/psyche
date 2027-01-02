@@ -7,7 +7,7 @@ use crate::mind::{
 };
 use psys_outlets::{
     BoxFuture, Owner,
-    commit::RecordReader,
+    commit::{Record, RecordReader},
     outlets::{
         Cx, Declaration, Ended, EndedIn, Heard, HeardIn, Look, Note, Opening, OpeningIn, Outlet,
         Plug, PlugError, Plugs, Required, Seen, Shortening, ShorteningIn, SourceRef,
@@ -357,31 +357,9 @@ impl Recall {
         };
         // What each correction says, for a reader who has to tell which part of
         // a longer sentence it corrects. Forgotten words say nothing.
-        let mut corrections = Vec::new();
-        for change in &replaced {
-            let mut words = String::new();
-            for row in records.iter().filter(|row| row.proposal.kind == "memory") {
-                let sources = &row.proposal.made_from;
-                if !sources
-                    .iter()
-                    .any(|s| s.id == change.by && !gone.contains(s))
-                {
-                    continue;
-                }
-                let Ok(body) = serde_json::from_str::<Value>(&row.proposal.body.0) else {
-                    continue;
-                };
-                for fact in body["facts"].as_array().into_iter().flatten() {
-                    if fact["message"] == change.by
-                        && let Some(quote) = fact["quote"].as_str()
-                    {
-                        words.push_str(quote);
-                        words.push('\n');
-                    }
-                }
-            }
-            corrections.push((change.clone(), words));
-        }
+        let corrections: Vec<_> = (replaced.iter())
+            .map(|change| (change.clone(), correcting(change, &records, &gone)))
+            .collect();
         let obsolete = |p: &super::FactPlace| {
             replaced
                 .iter()
@@ -558,6 +536,40 @@ impl Recall {
             corrections,
         }))
     }
+}
+
+/// The words of a correction. A direct one holds them under its own key. Any
+/// other names only its line, which can have been quoted more than once.
+/// Forgotten words say nothing.
+fn correcting(change: &super::Replaced, records: &[Record], gone: &HashSet<SourceRef>) -> String {
+    let key = super::told::replacement_key(&change.line, change.start, change.end, &change.by);
+    let rows = || {
+        records.iter().filter(|row| {
+            let sources = &row.proposal.made_from;
+            row.proposal.kind == "memory"
+                && (sources.iter()).any(|s| s.id == change.by && !gone.contains(s))
+        })
+    };
+    let quotes = |row: &Record| -> Vec<String> {
+        let body = serde_json::from_str::<Value>(&row.proposal.body.0).unwrap_or_default();
+        (body["facts"].as_array().into_iter().flatten())
+            .filter(|fact| fact["message"] == change.by)
+            .filter_map(|fact| fact["quote"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let said = match rows().find(|row| row.key == key) {
+        Some(row) => quotes(row),
+        None => rows().flat_map(quotes).collect(),
+    };
+    // The same words kept twice are still one statement.
+    let mut distinct: Vec<String> = Vec::new();
+    for quote in said {
+        if !distinct.iter().any(|kept| kept.contains(&quote)) {
+            distinct.retain(|kept| !quote.contains(kept.as_str()));
+            distinct.push(quote);
+        }
+    }
+    distinct.join("\n")
 }
 
 pub(crate) type Correction = (super::Replaced, String);

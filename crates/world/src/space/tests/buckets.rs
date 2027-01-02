@@ -537,7 +537,7 @@ fn a_board_that_nobody_runs_any_more_holds_up_no_other() {
 
 struct Until(Mutex<Option<At>>);
 impl Allowance for Until {
-    fn until(&self, _: At) -> BoxFuture<'_, Result<Option<At>, WorkerError>> {
+    fn until(&self, _: At, _: usize) -> BoxFuture<'_, Result<Option<At>, WorkerError>> {
         let at = *self.0.lock().unwrap();
         Box::pin(async move { Ok(at) })
     }

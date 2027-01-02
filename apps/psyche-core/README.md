@@ -611,7 +611,9 @@ behavior parts, check-ins and spaces it runs. Psyche Core then starts exactly th
   `psyche space run --once` ends when nothing is due, for a timer of your system. Both take the folder
   they watch from `--folder` or from where they start. Two that run at once do no step twice.
 - **Limits.** There is none unless the product writes one: `limit: {calls: 20, every_hours: 24}` lets
-  that space rest until the window has passed. Nothing else is held back.
+  that space rest until the window has passed. Nothing else is held back. Questions that go to several
+  members at once are one step. It begins only if all of them fit, or if nothing was spent in the window.
+  A call that is sent again after an error counts too, but does not stop a step that has begun.
 - **Models of single members.** `models: {mara: {model: gpt-6.3-astra, effort: medium}}` gives one
   agent another model in that space. It is found like the model of a [delegated child](#delegation-and-the-sandbox), also on
   another connection. If it cannot be used here, Psyche says so and the model of the space answers.

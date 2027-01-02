@@ -507,7 +507,9 @@ fn closing_the_window_leaves_the_space_that_is_always_on_and_each_member_has_a_m
 fn only_a_declared_limit_holds_a_space_back() {
     let question = json!([{"id":"move","question":"What if we leave?",
         "evidence":[{"id":"contract","text":FEE},{"id":"load","text":LOAD}]}]);
-    for (limit, calls) in [("", 3), ("\n      limit: {calls: 1, every_hours: 24}", 2)] {
+    for (most, calls) in [(None, 3), (Some(3), 3), (Some(2), 2), (Some(1), 2)] {
+        let limit = most.map(|most| format!("\n      limit: {{calls: {most}, every_hours: 24}}"));
+        let limit = limit.unwrap_or_default();
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
         let core = TWO_ROOMS.replace(
@@ -519,11 +521,12 @@ fn only_a_declared_limit_holds_a_space_back() {
         let (gateway, seen) = gateway();
         let output = alone(home, &gateway);
         assert!(output.status.success(), "{output:?}");
-        // The two opinions are one step. What is held back is the next one.
+        // The two opinions are one step, which goes whole even if the limit is smaller. What is
+        // held back is the next one.
         assert_eq!(seen.lock().unwrap().len(), calls, "{limit}");
         let done = kept(home, &gateway, "lab");
         let done = done.iter().any(|r| r["kind"] == "space_advice");
-        assert_eq!(done, limit.is_empty());
+        assert_eq!(done, calls == 3);
     }
 }
 

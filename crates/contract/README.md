@@ -75,7 +75,8 @@ core:
   source left. `missed_time` is `skip`, `once` or `each`.
   - `run` is `always_on` or `when_open`. The engine has no default of its own.
   - `limit` is for a product that wants one: `calls`, `tokens` or both within `every_hours`.
-    Without it nothing is counted against the space.
+    Without it nothing is counted against the space. A step that asks several members at once
+    waits until all of its calls fit, and goes whole if it is larger than the limit itself.
   - `models` gives single members a model of their own. Everyone else has the one of the space.
 - **`links`**: what one space comes to is a question for another. `asks` is that question.
   A link starts at a real space and leads to a real or hypothetical room. Links in a

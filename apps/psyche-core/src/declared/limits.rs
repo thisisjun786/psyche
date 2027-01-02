@@ -41,14 +41,18 @@ impl Allowed {
         u64::from(self.limit.every_hours.get()) * 3_600_000
     }
 
-    /// When enough of it is so long ago that the next call is within the limit.
-    fn held(&self, spent: &VecDeque<(u64, u64)>) -> Option<At> {
+    /// When enough of it is so long ago that the next step is within the limit, with all of its
+    /// `next` calls. A step that is larger than the whole limit goes once nothing else was spent,
+    /// or the space would stand still for ever.
+    fn held(&self, spent: &VecDeque<(u64, u64)>, next: u64) -> Option<At> {
         let (mut calls, mut used) = (spent.len() as u64, 0_u64);
         used = spent
             .iter()
             .fold(used, |sum, (_, one)| sum.saturating_add(*one));
         let over = |calls: u64, used: u64| {
-            self.limit.calls.is_some_and(|most| calls >= most.get())
+            self.limit
+                .calls
+                .is_some_and(|most| calls.saturating_add(next) > most.get())
                 || self.limit.tokens.is_some_and(|most| used >= most.get())
         };
         let mut until = None;
@@ -65,7 +69,7 @@ impl Allowed {
 }
 
 impl Allowance for Allowed {
-    fn until(&self, now: At) -> BoxFuture<'_, Result<Option<At>, WorkerError>> {
+    fn until(&self, now: At, calls: usize) -> BoxFuture<'_, Result<Option<At>, WorkerError>> {
         Box::pin(async move {
             let mut spent = self.spent.lock().unwrap_or_else(PoisonError::into_inner);
             let (mark, sent) = &mut *spent;
@@ -83,7 +87,7 @@ impl Allowance for Allowed {
             }
             let past = |(at, _): &(u64, u64)| at.saturating_add(self.span()) <= now.0;
             sent.retain(|one| !past(one));
-            Ok(self.held(sent))
+            Ok(self.held(sent, calls as u64))
         })
     }
 }
@@ -108,7 +112,8 @@ mod tests {
     #[test]
     fn the_next_call_waits_until_enough_of_the_declared_time_has_passed() {
         let spent = VecDeque::from([(HOUR, 100), (2 * HOUR, 700), (3 * HOUR, 100)]);
-        let until = |calls, tokens| allowed(calls, tokens).held(&spent).map(|at| at.0 / HOUR);
+        let held = |calls, tokens, next| allowed(calls, tokens).held(&spent, next);
+        let until = |calls, tokens| held(calls, tokens, 1).map(|at| at.0 / HOUR);
         assert_eq!(until(Some(4), None), None);
         assert_eq!(until(Some(3), None), Some(25));
         assert_eq!(until(Some(1), None), Some(27));
@@ -116,6 +121,13 @@ mod tests {
         assert_eq!(until(None, Some(900)), Some(25));
         assert_eq!(until(None, Some(300)), Some(26));
         assert_eq!(until(Some(3), Some(300)), Some(26));
+        // A step of several calls needs room for all of them.
+        let step = |calls, next| held(Some(calls), None, next).map(|at| at.0 / HOUR);
+        assert_eq!(step(5, 2), None);
+        assert_eq!(step(4, 2), Some(25));
+        assert_eq!(step(4, 4), Some(27));
+        assert_eq!(step(1, 2), Some(27));
+        assert_eq!(allowed(Some(1), None).held(&VecDeque::new(), 2), None);
     }
 
     #[tokio::test]
@@ -124,6 +136,6 @@ mod tests {
         let receipts = Arc::new(FileReceipts::at(dir.path()));
         let limit = allowed(Some(1), None).limit;
         let allowed = Allowed::new(limit, receipts, crate::index::owner());
-        assert_eq!(allowed.until(At(1)).await.unwrap(), None);
+        assert_eq!(allowed.until(At(1), 2).await.unwrap(), None);
     }
 }

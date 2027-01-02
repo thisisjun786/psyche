@@ -74,9 +74,9 @@ pub enum Running {
 /// What a core allows one space to use up, by its own count. Without one nothing holds the
 /// model calls of a space back.
 pub trait Allowance: Send + Sync {
-    /// `None` lets the next model call go. Otherwise the space waits until this time, and its
-    /// step is not counted as a try.
-    fn until(&self, now: At) -> BoxFuture<'_, Result<Option<At>, WorkerError>>;
+    /// `None` lets the next step go, which makes this many model calls and is kept only as a
+    /// whole. Otherwise the space waits until this time, and the step is not counted as a try.
+    fn until(&self, now: At, calls: usize) -> BoxFuture<'_, Result<Option<At>, WorkerError>>;
 }
 
 /// One space as the core declares it.
@@ -276,8 +276,9 @@ impl Worker for Attached {
         Box::pin(async move {
             let todo = self.worker.next(owner, now).await?;
             let mut until = None;
-            if let (Some(Todo::Ask(..)), Some(allowance)) = (&todo, &self.allowance) {
-                until = allowance.until(now).await?.filter(|at| *at > now);
+            if let (Some(Todo::Ask(_, runs)), Some(allowance)) = (&todo, &self.allowance) {
+                let calls = runs.iter().count();
+                until = allowance.until(now, calls).await?.filter(|at| *at > now);
             }
             *self.held.lock().unwrap_or_else(PoisonError::into_inner) = until;
             Ok(todo.filter(|_| until.is_none()))

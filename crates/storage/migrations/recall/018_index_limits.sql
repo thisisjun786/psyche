@@ -4,9 +4,10 @@
 -- long text and of a very long name can be found. The document itself stays whole.
 
 -- What a name is looked up by. A name that the engine writes has at most 128 letters.
+-- The start of a name, cut the same way, has the same key as the whole.
 CREATE FUNCTION psyche_atropos.name_key(name text) RETURNS text
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE SET search_path=pg_catalog AS $$
-    SELECT psyche_atropos.stem(left(lower(trim(name)),128))
+    SELECT psyche_atropos.stem(lower(trim(left(trim(name),128))))
 $$;
 
 -- As in 016, for the first 128 KiB of a text. A word with hyphens is kept whole and
@@ -21,9 +22,24 @@ LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE SET search_path=pg_catalog AS $$
     CROSS JOIN LATERAL to_tsvector('simple',left(body,most)) words
 $$;
 
--- Words that were stored already fit. A long name that did only because it
--- compresses well gets the key that it is looked up by from now on.
+-- Words that were stored already fit. A long name that did only because it compresses
+-- well gets the key that it is looked up by from now on. Its end is cut before a
+-- particle is, so take it from the document as 017 does.
 UPDATE psyche_atropos.docs SET
-    names=ARRAY(SELECT DISTINCT psyche_atropos.name_key(name) FROM unnest(names) name),
-    subject=psyche_atropos.name_key(subject), object=psyche_atropos.name_key(object)
-WHERE NOT fallen AND EXISTS(SELECT FROM unnest(names) name WHERE length(name)>128);
+    names=ARRAY(SELECT DISTINCT psyche_atropos.name_key(name) FROM (
+        SELECT jsonb_array_elements_text(body->'about') AS name
+        UNION ALL SELECT rel->>'subject'
+        UNION ALL SELECT rel->>'object'
+    ) a WHERE trim(name)<>''),
+    subject=psyche_atropos.name_key(rel->>'subject'),
+    object=psyche_atropos.name_key(rel->>'object')
+FROM (SELECT owner AS o, ref AS r, CASE WHEN body#>>'{replaces,why}' IS DISTINCT FROM 'ended'
+                                       THEN body->'relation' END AS rel
+      FROM psyche_atropos.docs
+      WHERE NOT fallen AND seq IS NOT NULL) kept
+WHERE owner=o AND ref=r AND EXISTS(
+    SELECT FROM (
+        SELECT jsonb_array_elements_text(body->'about') AS name
+        UNION ALL SELECT rel->>'subject'
+        UNION ALL SELECT rel->>'object'
+    ) a WHERE length(trim(name))>128);

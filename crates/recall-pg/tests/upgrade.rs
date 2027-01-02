@@ -79,13 +79,15 @@ async fn rows_from_before_the_index_limits_stay_whole(pool: &Pool) {
         include_str!("../../storage/migrations/recall/016_korean_particles.sql"),
         include_str!("../../storage/migrations/recall/017_korean_nouns.sql"),
         // The second name fits only because it compresses well.
-        r#"INSERT INTO psyche_atropos.marks(owner,record) VALUES('["p","limits","a"]',2);
+        r#"INSERT INTO psyche_atropos.marks(owner,record) VALUES('["p","limits","a"]',3);
            INSERT INTO psyche_atropos.docs(owner,ref,seq,body,known,names,evidence,parents,words,embedding)
            SELECT '["p","limits","a"]',jsonb_build_object('id','record:'||n,'revision',1),n,
                   jsonb_build_object('kind','fact','about',ARRAY[name],'text',text),1,
-                  ARRAY[name],'{}','{}',psyche_atropos.search_words(text),'[1,0]'
+                  ARRAY[psyche_atropos.stem(name)],'{}','{}',psyche_atropos.search_words(text),'[1,0]'
            FROM (SELECT 1,'harbor',string_agg('w'||i,' ') FROM generate_series(1,30000) i
-                 UNION ALL SELECT 2,repeat('quay ',2000)||'x','The quay is closed.') AS rows(n,name,text)"#,
+                 UNION ALL SELECT 2,repeat('quay ',2000)||'x','The quay is closed.'
+                 -- Without its particle this one has no more than 128 letters.
+                 UNION ALL SELECT 3,repeat('역',127)||'한테','The station is open.') AS rows(n,name,text)"#,
     ] {
         db.batch_execute(sql).await.unwrap();
     }
@@ -105,7 +107,7 @@ async fn rows_from_before_the_index_limits_stay_whole(pool: &Pool) {
         }
         let names = |row: usize| after[row].get::<_, Vec<String>>(2);
         assert_eq!(names(0), ["harbor"]);
-        assert_eq!(names(1)[0].chars().count(), 128);
+        assert_eq!(names(1)[0].chars().count(), 127);
         let scope = Default::default();
         // The last word lies beyond what a new text of this length is found by.
         for (word, found) in [("w30000", 1), ("closed", 2)] {
@@ -114,10 +116,15 @@ async fn rows_from_before_the_index_limits_stay_whole(pool: &Pool) {
             let claim = psys_cognition::mind::ports::Item::Claim(found);
             assert_eq!(items, [claim], "{word}");
         }
-        let name = [format!("{}x", "quay ".repeat(2_000))];
-        let hits = view.by_links(&owner, &[], &name, scope, 9).await.unwrap();
-        let second = psys_cognition::mind::ports::Item::Claim(2);
-        assert_eq!(hits[0].item, second);
+        let long = [
+            (2, format!("{}x", "quay ".repeat(2_000))),
+            (3, format!("{}한테", "역".repeat(127))),
+        ];
+        for (found, name) in long {
+            let hits = view.by_links(&owner, &[], &[name], scope, 9).await.unwrap();
+            let claim = psys_cognition::mind::ports::Item::Claim(found);
+            assert_eq!(hits[0].item, claim);
+        }
     }
     let forced = "SELECT bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class
         WHERE oid='psyche_atropos.peer_entries'::regclass";

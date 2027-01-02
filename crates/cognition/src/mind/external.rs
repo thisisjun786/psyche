@@ -470,7 +470,10 @@ impl Originals {
         // An original that never changes has one source for both.
         let mut own = vec![version.root.clone(), version.source.clone()];
         own.dedup();
-        let title: String = version.title.chars().take(LONGEST_NAME).collect();
+        // The index cuts the whole title in the same way, so both are found by either.
+        let title = version.title.trim_matches(' ');
+        let title: String = title.chars().take(LONGEST_NAME).collect();
+        let title = title.trim_end_matches(' ');
         let mut basis = own.clone();
         let mut proposals = vec![];
         let claim = |text: String, evidence, derived_from| Claim {
@@ -485,7 +488,7 @@ impl Originals {
             origin: Some(version.address.clone()),
             text,
             relation: None,
-            about: vec![title.clone()],
+            about: vec![title.to_owned()],
             held: Span {
                 from: Some(moment(version.at)),
                 to: None,

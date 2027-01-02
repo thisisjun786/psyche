@@ -151,6 +151,23 @@ async fn a_name_as_long_as_an_address_is_indexed_and_found() {
     let names = [address];
     let linked = view.by_links(&owner, &[], &names, Scope::default(), 9);
     assert_eq!(linked.await.unwrap()[0].item, Item::Claim(1));
+    // A page is called by the start of its title. The cut can fall behind a space or
+    // within a particle, and the whole title still finds it.
+    let titles = [
+        format!("  {} suffix", "a".repeat(127)),
+        format!("{}한테", "역".repeat(127)),
+    ];
+    for (record, title) in (2..).zip(titles) {
+        let start: String = title.trim().chars().take(128).collect();
+        let told = claim("The quay is closed.", start.trim_end());
+        let next = batch(record, vec![], vec![(record, told)]);
+        view.apply(&owner, &next).await.unwrap();
+        for name in [title, start] {
+            let names = [name];
+            let linked = view.by_links(&owner, &[], &names, Scope::default(), 9);
+            assert_eq!(linked.await.unwrap()[0].item, Item::Claim(record));
+        }
+    }
 }
 
 /// Recall drops a search at its deadline. PostgreSQL would go on with it, and the next

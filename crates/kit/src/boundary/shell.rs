@@ -56,6 +56,8 @@ struct Values {
     known: HashMap<String, String>,
     /// The names that programs started from here also get.
     exported: HashSet<String>,
+    /// The functions that the script defines.
+    functions: HashSet<String>,
 }
 
 struct Said {
@@ -191,11 +193,15 @@ impl Reader<'_> {
                             // The command that reads the pipe can still come.
                             let waits =
                                 words.is_empty() && (pipe || reads && matches!(c, '\n' | '('));
+                            let defined =
+                                (c == '(' && text.get(at) == Some(&')') && words.len() == 1)
+                                    .then(|| words[0].clone());
                             if !waits {
                                 self.command(&words);
                                 words.clear();
                             }
                             reads = pipe || waits;
+                            self.values.functions.extend(defined);
                             let chained = c == '&' && text.get(at) == Some(&'&');
                             at += usize::from(chained);
                             // What a group writes goes into the pipe behind it.
@@ -386,6 +392,9 @@ impl Reader<'_> {
         // What `xargs` adds to the command.
         let more = fed.as_ref().filter(|_| piped);
         let operands = || args.iter().filter(|a| !a.starts_with('-'));
+        if self.values.functions.contains(name) {
+            self.values.forget();
+        }
         self.found |= match name.rsplit('/').next().unwrap_or_default() {
             name @ ("cd" | "pushd") => {
                 let from = self.folder.clone();
@@ -412,6 +421,9 @@ impl Reader<'_> {
             "export" | "readonly" | "local" | "declare" | "typeset" => {
                 let set: Vec<_> = operands().filter(|a| a.contains('=')).cloned().collect();
                 self.values.assign(&set);
+                if operands().any(|a| a.starts_with('$')) {
+                    self.values.forget();
+                }
                 let flag = |c: char| (args.iter()).any(|a| a.starts_with('-') && a.contains(c));
                 let names = operands().map(|a| variable(a).0.to_owned());
                 if name.ends_with("export") && flag('n') {
@@ -427,6 +439,14 @@ impl Reader<'_> {
             "read" | "unset" | "mapfile" | "readarray" | "getopts" => {
                 let names: Vec<_> = operands().cloned().collect();
                 self.values.assign(&names);
+                false
+            }
+            "." | "source" => {
+                self.values.forget();
+                false
+            }
+            "function" => {
+                self.values.functions.extend(args.first().cloned());
                 false
             }
             "for" | "select" => {
@@ -468,6 +488,9 @@ impl Reader<'_> {
                 false
             }
             "eval" => {
+                if args.iter().any(|a| a.starts_with('$')) {
+                    self.values.forget();
+                }
                 self.script(&args.join(" "));
                 false
             }
@@ -725,6 +748,11 @@ fn program<'a>(name: &str, mut words: &'a [String]) -> &'a [String] {
 }
 
 impl Values {
+    /// Something that this reader does not see may have set any of them.
+    fn forget(&mut self) {
+        self.known.retain(|name, _| name == "HOME");
+    }
+
     /// Keep what `NAME=VALUE` says. An empty value is often filled in later in a way
     /// that this reader does not see, so it counts as unknown.
     fn assign(&mut self, words: &[String]) {

@@ -72,6 +72,7 @@ fn words(id: u64, text: &str) -> Entry {
         delivery: Delivery::Boundary,
         text: text.into(),
         files: vec![],
+        speaker: None,
     })
 }
 

@@ -40,7 +40,9 @@ pub use psys_corpus as corpus;
 #[cfg(feature = "embed")]
 /// Embedding and reranking models of Rhea on this computer.
 pub use psys_embed as embed;
-#[cfg(feature = "fleet")]
+/// With `fleet-ledger` alone, the records of jobs and the rules for them. `fleet` adds
+/// the hub, its server, the workers and the SQLite ledger.
+#[cfg(feature = "fleet-ledger")]
 pub use psys_fleet as phoebe;
 #[cfg(feature = "method")]
 pub use psys_method as themis;
@@ -117,7 +119,7 @@ pub use psys_behavior as pieria;
 #[cfg(feature = "cognition")]
 /// The older name of [`atropos`].
 pub use psys_cognition as moirai;
-#[cfg(feature = "fleet")]
+#[cfg(feature = "fleet-ledger")]
 /// The older name of [`phoebe`].
 pub use psys_fleet as fleet;
 #[cfg(feature = "method")]

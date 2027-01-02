@@ -38,7 +38,16 @@ const TABLES: &str = "
         era INTEGER NOT NULL, job TEXT NOT NULL, epoch INTEGER NOT NULL, n INTEGER NOT NULL,
         last INTEGER NOT NULL, body TEXT NOT NULL,
         UNIQUE (era, job, epoch, n)
+    );
+    CREATE TABLE IF NOT EXISTS unconfirmed (
+        era INTEGER NOT NULL, job TEXT NOT NULL, epoch INTEGER NOT NULL,
+        why TEXT NOT NULL, checked INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (era, job, epoch)
     );";
+/// The database in the worker's folder.
+const FILE: &str = "worker.db";
+/// The most of a reason that is kept, in bytes.
+const WHY: usize = 1000;
 /// Two hubs can give out the same job and epoch. Each time the machine joins, a
 /// new era begins, and only what belongs to it is shown to the hub.
 const NOW: &str = "era=(SELECT era FROM identity)";
@@ -66,6 +75,10 @@ pub struct Left {
     pub trace: Value,
     /// It has ended, and the hub does not know yet.
     pub ended: bool,
+    /// Why the runner could not tell whether it has ended.
+    pub unconfirmed: Option<String>,
+    /// A person looked afterwards and found that nothing of it is left.
+    pub checked: bool,
 }
 
 pub struct Spool {
@@ -108,7 +121,7 @@ impl Spool {
         lock.try_lock()
             .map_err(|_| Error::Store("another worker is using this folder".into()))?;
         Ok(Self {
-            db: Mutex::new(open(&folder.join("worker.db"), TABLES)?),
+            db: Mutex::new(open(&folder.join(FILE), TABLES)?),
             _lock: lock,
         })
     }
@@ -310,33 +323,47 @@ impl Spool {
             .map_err(failed)
     }
 
+    /// The runner cannot tell whether this run has ended, and a person has to
+    /// look. Of two runs with the same job and epoch, `left` names the one of
+    /// the present hub unless `stray` is set.
+    ///
+    /// # Errors
+    /// Fails if the spool cannot be written.
+    pub fn doubt(&self, left: &Left, stray: bool, why: &str) -> Result<(), Error> {
+        let why = &why[..why.floor_char_boundary(WHY)];
+        let not = if stray { "NOT" } else { "" };
+        self.db()
+            .execute(
+                &format!(
+                    "INSERT INTO unconfirmed (era,job,epoch,why)
+                     SELECT era,job,epoch,?3 FROM runs
+                     WHERE job=?1 AND epoch=?2 AND NOT ended AND {not} {NOW}
+                     ON CONFLICT (era,job,epoch) DO UPDATE SET why=excluded.why
+                     WHERE why<>excluded.why"
+                ),
+                params![left.job, number(left.epoch)?, why],
+            )
+            .map(drop)
+            .map_err(failed)
+    }
+
+    /// A person looked and found that nothing of this run is left. It counts
+    /// only for a run that the runner was in doubt about.
+    ///
+    /// # Errors
+    /// Fails if the spool cannot be written.
+    pub fn checked(&self, job: &str, epoch: u64) -> Result<(), Error> {
+        self.db()
+            .execute(
+                &format!("UPDATE unconfirmed SET checked=1 WHERE job=?1 AND epoch=?2 AND {NOW}"),
+                params![job, number(epoch)?],
+            )
+            .map(drop)
+            .map_err(failed)
+    }
+
     fn runs(&self, which: &str) -> Result<Vec<Left>, Error> {
-        let db = self.db();
-        let sql =
-            format!("SELECT job,epoch,payload,trace,ended FROM runs WHERE {which} ORDER BY rowid");
-        let mut query = db.prepare_cached(&sql).map_err(failed)?;
-        let rows = query
-            .query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, bool>(4)?,
-                ))
-            })
-            .map_err(failed)?;
-        rows.map(|row| {
-            let (job, epoch, payload, trace, ended) = row.map_err(failed)?;
-            Ok(Left {
-                job,
-                epoch: epoch.unsigned_abs(),
-                payload: parsed(&payload)?,
-                trace: parsed(&trace)?,
-                ended,
-            })
-        })
-        .collect()
+        runs(&self.db(), which)
     }
 
     /// Whether the hub has confirmed every report about this act.
@@ -402,7 +429,83 @@ impl Spool {
                 params![report.job, epoch],
             )
             .map_err(failed)?;
+            tx.execute(
+                &format!("DELETE FROM unconfirmed WHERE job=?1 AND epoch=?2 AND {NOW}"),
+                params![report.job, epoch],
+            )
+            .map_err(failed)?;
         }
         tx.commit().map_err(failed)
     }
+}
+
+fn runs(db: &Connection, which: &str) -> Result<Vec<Left>, Error> {
+    let sql = format!(
+        "SELECT job,epoch,payload,trace,ended,why,coalesce(checked,0)
+         FROM runs LEFT JOIN unconfirmed USING (era,job,epoch)
+         WHERE {which} ORDER BY runs.rowid"
+    );
+    let mut query = db.prepare_cached(&sql).map_err(failed)?;
+    let rows = query
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                (row.get(4)?, row.get(5)?, row.get(6)?),
+            ))
+        })
+        .map_err(failed)?;
+    rows.map(|row| {
+        let (job, epoch, payload, trace, (ended, unconfirmed, checked)) = row.map_err(failed)?;
+        Ok(Left {
+            job,
+            epoch: epoch.unsigned_abs(),
+            payload: parsed(&payload)?,
+            trace: parsed(&trace)?,
+            ended,
+            unconfirmed,
+            checked,
+        })
+    })
+    .collect()
+}
+
+/// The runs that wait for a person to look at this computer, also those of an
+/// earlier hub. It works beside a worker that is using the folder.
+///
+/// # Errors
+/// Fails if the spool cannot be read.
+pub fn unconfirmed(folder: &Path) -> Result<Vec<Left>, Error> {
+    let Some(db) = beside(folder)? else {
+        return Ok(Vec::new());
+    };
+    runs(&db, "NOT ended AND why IS NOT NULL AND NOT checked")
+}
+
+/// A person looked at this computer and found that nothing of this job is left.
+/// The worker then ends its runs and takes new work, at once or when it starts.
+/// Returns how many runs waited for this.
+///
+/// # Errors
+/// Fails if the spool cannot be written.
+pub fn check(folder: &Path, job: &str) -> Result<usize, Error> {
+    let Some(db) = beside(folder)? else {
+        return Ok(0);
+    };
+    db.execute(
+        "UPDATE unconfirmed SET checked=1 WHERE job=?1 AND NOT checked AND EXISTS (
+         SELECT 1 FROM runs WHERE runs.era=unconfirmed.era AND runs.job=unconfirmed.job
+         AND runs.epoch=unconfirmed.epoch AND NOT ended)",
+        [job],
+    )
+    .map_err(failed)
+}
+
+/// Each write here is one statement, so it needs no lock on the folder. `None`
+/// if no worker has used it.
+fn beside(folder: &Path) -> Result<Option<Connection>, Error> {
+    let file = folder.join(FILE);
+    file.exists().then(|| open(&file, TABLES)).transpose()
 }

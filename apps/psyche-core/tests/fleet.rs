@@ -164,6 +164,61 @@ fn two_computers_join_a_hub_work_for_it_and_stop() {
     hub.end();
 }
 
+#[test]
+fn a_person_moves_a_job_from_a_removed_computer_and_settles_one_that_nobody_can() {
+    use psys_fleet::{records::Offer, spool::Spool};
+    let site = Site {
+        root: tempfile::tempdir().unwrap(),
+    };
+    let home = site.root.path().join("hub");
+    let serve = ["fleet", "serve", "--no-local", "--listen", "127.0.0.1:0"];
+    let hub = Running::start(psyche(&home).args(serve));
+    let address = hub.1.strip_prefix("listening on ").unwrap();
+    let address = format!("https://{address}");
+    site.join("old", &address, &[]);
+    let new = site.join("new", &address, &[]);
+    site.hub(&[
+        "assign", "--id", "build", "--node", "old", "--", "echo", "built",
+    ]);
+    site.hub(&["revoke", "old"]);
+    assert_eq!(site.hub(&["jobs"]), "build  needs_node  -\n");
+    assert_eq!(
+        site.hub(&["reassign", "build", "--node", "new"]),
+        "queued\n"
+    );
+
+    // What an earlier worker left there, as after a crash on a Mac.
+    let worker = |args: &[&str]| {
+        let output = psyche(&new).arg("worker").args(args).output().unwrap();
+        let text = [output.stdout, output.stderr].concat();
+        (output.status.success(), String::from_utf8(text).unwrap())
+    };
+    assert_eq!(worker(&["unconfirmed"]), (true, String::new()));
+    let spool = Spool::open(&new.join("fleet/worker")).unwrap();
+    let lost = Offer {
+        job: "lost".into(),
+        epoch: 1,
+        payload: json!({"argv":["true"]}),
+    };
+    assert!(spool.take(&lost).unwrap());
+    let left = &spool.held().unwrap()[0];
+    spool.doubt(left, false, "no number").unwrap();
+    // The commands work beside the program that uses the folder.
+    assert_eq!(worker(&["unconfirmed"]), (true, "lost  no number\n".into()));
+    assert_eq!(worker(&["ended", "lost"]), (true, "done\n".into()));
+    assert_eq!(worker(&["unconfirmed"]), (true, String::new()));
+    let (again, said) = worker(&["ended", "lost"]);
+    assert!(!again && said.contains("no run of lost"), "{said}");
+    assert!(spool.held().unwrap()[0].checked);
+    drop(spool);
+
+    let working = Running::start(psyche(&new).args(["worker", "run"]));
+    let job = site.wait_for("build", "succeeded");
+    assert_eq!(job["result"]["stdout"], "built\n");
+    working.end();
+    hub.end();
+}
+
 /// The same coding job with the approvals off, as installed, and on.
 #[test]
 fn remote_edits_and_commands_ask_nothing_until_approvals_are_on() {

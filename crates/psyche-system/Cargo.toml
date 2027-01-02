@@ -25,10 +25,12 @@ full = [
     "behavior", "capture", "channel-mail", "channel-telegram", "cognition", "connector-runner",
     "corpus", "embed", "fleet", "git-sync", "harness", "ingest", "method", "model",
     "model-relay", "pack-coding", "pack-general", "pg", "storage", "surface-browser",
-    "surface-desktop", "tools", "world",
+    "surface-desktop", "tools", "world", "host",
 ]
 
 # Pieria beside the Core Slot and Icarus
+# Only `outlets::host` has no package of its own.
+host = ["psys-outlets/host"]
 harness = ["dep:psys-harness"]
 git-sync = ["dep:psys-git-sync"]
 tools = ["dep:psys-tools", "psys-kit/tools"]
@@ -51,7 +53,9 @@ capture = ["connector-runner", "dep:psys-capture"]
 surface = ["dep:psys-surface"]
 surface-browser = ["surface", "dep:psys-surface-browser"]
 surface-desktop = ["surface", "dep:psys-surface-desktop"]
-fleet = ["dep:psys-fleet"]
+# The rules and the records of jobs, without a server, a worker or SQLite.
+fleet-ledger = ["dep:psys-fleet"]
+fleet = ["fleet-ledger", "dep:psys-fleet", "psys-fleet/full"]
 channel = ["dep:psys-channel", "psys-backend/channel"]
 channel-mail = ["channel", "dep:psys-channel-mail"]
 channel-telegram = ["channel", "dep:psys-channel-telegram"]
@@ -66,7 +70,7 @@ pg = [
 ]
 capture-pg = ["capture", "storage", "dep:psys-capture-pg"]
 corpus-pg = ["corpus", "storage", "dep:psys-corpus-pg"]
-fleet-pg = ["fleet", "storage", "dep:psys-fleet-pg"]
+fleet-pg = ["fleet-ledger", "storage", "dep:psys-fleet-pg"]
 ingest-pg = ["ingest", "storage", "dep:psys-ingest-pg"]
 ledger-pg = ["storage", "dep:psys-ledger-pg"]
 recall-pg = ["cognition", "storage", "dep:psys-recall-pg"]
@@ -95,7 +99,7 @@ psys-connector-runner = { workspace = true, optional = true }
 psys-corpus = { workspace = true, optional = true }
 psys-corpus-pg = { workspace = true, optional = true }
 psys-embed = { workspace = true, optional = true }
-psys-fleet = { workspace = true, features = ["full"], optional = true }
+psys-fleet = { workspace = true, optional = true }
 psys-fleet-pg = { workspace = true, optional = true }
 psys-git-sync = { workspace = true, optional = true }
 psys-harness = { workspace = true, optional = true }
@@ -120,7 +124,6 @@ psys-world = { workspace = true, optional = true }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 base64 = "0.23.1"
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
-deadpool-postgres = "0.15.0"
 futures-util = "0.3"
 psys-mock-gateway = { path = "../mock-gateway" }
 serde = { version = "1", features = ["derive"] }
@@ -137,6 +140,10 @@ required-features = ["behavior", "cognition", "model", "pack-coding", "storage",
 [[test]]
 name = "large_files"
 required-features = ["capture-pg", "ingest-pg", "ledger-pg"]
+
+[[test]]
+name = "host"
+required-features = ["host"]
 
 [[test]]
 name = "packs"

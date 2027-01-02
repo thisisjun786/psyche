@@ -84,12 +84,12 @@ psys-session-journal-pg.workspace = true
 psys-ledger-pg.workspace = true
 psys-storage.workspace = true
 psys-tools.workspace = true
+base64 = "0.23.1"
 psys-world.workspace = true
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 
 [dev-dependencies]
 serde_norway = "0.9.42"
-base64 = "0.23.1"
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 psys-mock-gateway = { path = "../../crates/mock-gateway" }
 rustix = { version = "1", features = ["pty", "termios"] }

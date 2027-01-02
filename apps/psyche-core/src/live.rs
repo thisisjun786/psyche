@@ -8,6 +8,7 @@ use crate::program::{Backend, Failure, Folder, Start};
 use crate::{bridge::Bridge, config, hands, index, input, listing, session, subscription};
 pub(crate) mod books;
 mod current;
+mod depth;
 #[cfg(any(test, feature = "evaluation-clock"))]
 mod evaluation;
 pub(crate) mod judgments;
@@ -1555,7 +1556,8 @@ impl Backend for App {
             parts.relevance = pass.relevance(lanes.clone(), refusals.clone());
             psys_kit::hands::use_web(pass.web(lanes.clone(), refusals));
         }
-        let folded = psys_kit::outline::Folded::new(parts.relevance.clone());
+        let folded =
+            psys_kit::outline::Folded::new(parts.relevance.clone()).judged(adviser.clone());
         parts.outline = Some(Arc::new(
             folded
                 .reporting(savings.clone())
@@ -1660,7 +1662,8 @@ impl Backend for App {
                 journal: place.seat,
             })
         });
-        let screens = crate::screens::Screens::new(&connected, seen, &product.agent.id);
+        let screens =
+            crate::screens::Screens::new(&connected, seen, &product.agent.id, adviser.clone());
         let hands = screens.wrap(hands, &db, &key);
         let scenarios = crate::scenarios::Scenarios::open(&crate::scenarios::Here {
             product,
@@ -1701,6 +1704,27 @@ impl Backend for App {
         // Programs were bound above, and they hold their results whole.
         parts.child_hands = (parts.child_hands.take())
             .map(|bind| psys_kit::look_back::children(bind, db.clone(), Some(savings.clone())));
+        let placer = adviser.clone().map(|judge| {
+            Arc::new(placing::Placer {
+                judge,
+                choose: connections.worker_model(),
+                opening: opening.clone(),
+                told: Default::default(),
+            })
+        });
+        // One command has no next answer that another effort could serve.
+        if let Some(judge) = adviser.clone().filter(|_| outlive_outage) {
+            let (db, key, noted) = (db.clone(), key.clone(), noted.clone());
+            parts.turn_observer = Some(Arc::new(depth::Depth(Arc::new(depth::Asks {
+                judge,
+                opening: opening.clone(),
+                journal: Box::new(move || Some(db.entries(&key).ok()?.items)),
+                tell: Box::new(move |run, text| {
+                    noted.tell(run, psys_kit::advisor::About::Turn, text);
+                }),
+                told: Default::default(),
+            }))));
+        }
         let goals = Arc::new(if bridged {
             crate::goals::Goals::default()
         } else {
@@ -1724,11 +1748,7 @@ impl Backend for App {
                         .map_err(|e| format!("The journal cannot be read: {e:?}"))?;
                     Ok(entries.items)
                 }),
-                placer: adviser.map(|judge| placing::Placer {
-                    judge,
-                    choose: connections.worker_model(),
-                    opening: opening.clone(),
-                }),
+                placer: placer.clone(),
                 worker: {
                     let dir = dir.to_path_buf();
                     Box::new(move |child| {
@@ -1811,7 +1831,21 @@ impl Backend for App {
         if !bridged {
             let (planning, goals) = (planning.clone(), goals.clone());
             let engine = engine.clone();
+            let (talks, parent, noted) = (db.clone(), key.clone(), noted.clone());
             parts.child_brief = Some(Arc::new(move |items, spec| {
+                // The child starts as it was asked, without waiting for this.
+                if let Some(placer) = placer.clone().filter(|_| placing::open(spec))
+                    && let Some(run) = items.last().map(|item| item.run)
+                {
+                    let (talks, parent, noted) = (talks.clone(), parent.clone(), noted.clone());
+                    let (items, spec) = (items.to_vec(), spec.clone());
+                    tokio::spawn(async move {
+                        let sources = psys_kit::advisor::Advisor::sources(&talks, &parent, run);
+                        if let Some(text) = placer.child(&spec, &items, sources).await {
+                            noted.tell(run, psys_kit::advisor::About::Turn, &text);
+                        }
+                    });
+                }
                 let (planning, goals, contexts) =
                     (planning.clone(), goals.clone(), contexts.clone());
                 let engine = engine.clone();
@@ -1827,6 +1861,18 @@ impl Backend for App {
                     crate::door::brief(items, spec, &planning, &goals, &rules, &kit).await
                 })
             }));
+        }
+        if let Some(engine) = &engine {
+            let engine = engine.clone();
+            advisor.follow(move || {
+                let engine = engine.clone();
+                Box::pin(async move {
+                    engine.approved().await.unwrap_or_else(|cause| {
+                        eprintln!("psyche: An answer was not compared with the rules. {cause}");
+                        vec![]
+                    })
+                })
+            });
         }
         let adaptation = engine.as_ref().and_then(|engine| engine.habits.clone());
         if let Some(rules) = &adaptation {

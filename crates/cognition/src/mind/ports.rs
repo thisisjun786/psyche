@@ -616,7 +616,8 @@ pub trait Judge: Send + Sync {
     /// Legacy judges receive the question and texts only. Scoped judges can verify
     /// the authenticated query before any recalled text leaves the engine, and
     /// compare an extraction with the words it cites. Recheck `sources` for
-    /// withdrawal before every request that carries these passages.
+    /// withdrawal before every request that carries these passages. An answer may
+    /// cover only the first passages. The others then keep their place behind them.
     fn score_recall<'a>(
         &'a self,
         query: &'a super::recall::Query<'_>,

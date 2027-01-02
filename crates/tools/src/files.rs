@@ -20,6 +20,7 @@ use psys_tools::output::MAX_BYTES;
 use psys_tools::spotlight;
 use regex::Regex;
 use std::borrow::Cow;
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::ffi::{CStr, CString};
 use std::fs::{File, Permissions};
@@ -1331,17 +1332,49 @@ pub(crate) fn described(
                     3 * usize::from(name.contains(word)) + usize::from(text.contains(word))
                 };
                 let fit = wanted.iter().map(hit).sum();
-                let opening = if long {
-                    snippet(&opening)
-                } else {
-                    String::new()
+                let opening = match passage(&opening, &wanted).filter(|_| long) {
+                    Some(passage) => format!("{}\t{passage}", snippet(&opening)),
+                    None if long => snippet(&opening),
+                    None => String::new(),
                 };
                 (fit, path, opening)
             })
             .collect();
         found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+        for (_, _, opening) in found.iter_mut().skip(spotlight::QUOTED) {
+            opening.truncate(opening.find('\t').unwrap_or(opening.len()));
+        }
         Ok(spotlight::candidates(&found, &notices, long))
     })
+}
+
+/// The neighbouring lines of an opening in which most of the words stand, on one
+/// line. `None` if none of them stands there.
+fn passage(opening: &str, wanted: &[String]) -> Option<String> {
+    const LINES: usize = 5;
+    const LENGTH: usize = 400;
+    let lines: Vec<&str> = opening.lines().collect();
+    let lower = opening.to_lowercase();
+    let hits: Vec<Vec<bool>> = (lower.lines())
+        .map(|line| wanted.iter().map(|word| line.contains(word)).collect())
+        .collect();
+    let fit = |from: usize| {
+        let near = &hits[from..hits.len().min(from + LINES)];
+        (0..wanted.len())
+            .filter(|word| near.iter().any(|line| line[*word]))
+            .count()
+    };
+    let from = (0..hits.len().min(lines.len())).max_by_key(|at| (fit(*at), Reverse(*at)))?;
+    if fit(from) == 0 {
+        return None;
+    }
+    // Begin with a line that has one of them.
+    let from = (from..hits.len()).find(|at| hits[*at].contains(&true))?;
+    let near = lines.get(from..lines.len().min(from + LINES))?;
+    let near: Vec<_> = near.iter().map(|line| line.trim()).collect();
+    let text = near.join(" ");
+    let clean = |c: char| if c.is_control() { ' ' } else { c };
+    Some(text.chars().map(clean).take(LENGTH).collect())
 }
 
 /// How a text file begins. Empty for one of another kind.
@@ -1540,6 +1573,18 @@ mod tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn a_passage_is_where_most_of_the_words_stand() {
+        let text = "//! Ports\nuse upload;\n\n\n\n\n\nfn send() {\n\t// Retry an upload.\n}\n";
+        let wanted = ["retr", "uplo"].map(String::from);
+        let found = passage(text, &wanted).unwrap();
+        assert!(found.starts_with("// Retry an upload."), "{found}");
+        assert!(passage(text, &["crane".into()]).is_none());
+        assert!(passage("", &wanted).is_none() && passage(text, &[]).is_none());
+        let long = format!("upload {}", "가".repeat(2_000));
+        assert_eq!(passage(&long, &wanted).unwrap().chars().count(), 400);
+    }
 
     // Keep cwd unchanged so these cases can run in parallel.
     pub(super) struct Tree(String);

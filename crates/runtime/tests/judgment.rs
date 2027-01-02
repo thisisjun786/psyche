@@ -102,6 +102,7 @@ impl JudgmentProvider for Script {
                 "stale" => self.1.stale.store(true, SeqCst),
                 "partial" if questions[0].id == 3 => {
                     return JudgmentResponse {
+                        provenance: Provenance::Dedicated,
                         answers: Err(ProviderError::Transient),
                         usage: None,
                     };
@@ -143,6 +144,7 @@ impl JudgmentProvider for Script {
                 _ => (),
             }
             JudgmentResponse {
+                provenance: Provenance::Dedicated,
                 answers: match self.0 {
                     "down" | "concurrent" | "racing-outage" => Err(ProviderError::GatewayOutage),
                     "billed" => Err(ProviderError::Transient),
@@ -367,6 +369,7 @@ async fn a_slow_provider_gets_the_time_it_asks_for_and_its_own_budget_reason() {
             Box::pin(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(20)).await;
                 JudgmentResponse {
+                    provenance: Provenance::Dedicated,
                     answers: self
                         .0
                         .map(|()| vec![(questions[0].id, Judgment::Noul { yes: 0.9 })])
@@ -757,6 +760,7 @@ async fn a_provider_that_sends_again_sees_a_withdrawal_first() {
                     self.0.sends.fetch_add(1, SeqCst);
                 }
                 JudgmentResponse {
+                    provenance: Provenance::Dedicated,
                     answers: Err(ProviderError::Transient),
                     usage: None,
                 }
@@ -790,4 +794,54 @@ async fn admission_without_time_to_send_does_not_contact_the_provider() {
     );
     assert_eq!(host.receipts.lock().unwrap().len(), 1);
     memory.settle(Charge::default(), Completion::Completed);
+}
+
+#[tokio::test]
+async fn a_stand_in_needs_more_confidence_than_the_judge_it_replaces() {
+    struct Voice(Provenance, f32);
+    impl JudgmentProvider for Voice {
+        fn model_path(&self) -> &str {
+            "clef"
+        }
+        fn batch_cap(&self) -> std::num::NonZeroUsize {
+            2.try_into().unwrap()
+        }
+        fn send<'a>(
+            &'a self,
+            questions: &'a [JudgmentQuestion],
+            _: &'a Cancel,
+        ) -> BoxFuture<'a, JudgmentResponse> {
+            Box::pin(async {
+                JudgmentResponse {
+                    answers: Ok(vec![(questions[0].id, Judgment::Noul { yes: self.1 })]),
+                    usage: None,
+                    provenance: self.0,
+                }
+            })
+        }
+    }
+    for (voice, yes, wanted, accepted) in [
+        (Provenance::Dedicated, 0.75, 0.7, true),
+        // It is flagged, and a caller that has no other judge chose this threshold for it.
+        (Provenance::Text, 0.75, 0.7, true),
+        (Provenance::StandIn, 0.75, 0.7, false),
+        (Provenance::StandIn, 0.9, 0.7, true),
+        (Provenance::StandIn, 0.1, 0.7, true),
+        (Provenance::StandIn, 0.55, 0.0, true),
+    ] {
+        let host = Arc::new(Host::default());
+        let runner = JudgmentRunner::new(Some(Arc::new(Voice(voice, yes))), host.clone());
+        let mut asked = question(1);
+        asked.min_confidence = wanted;
+        let request = JudgmentBatchRequest {
+            questions: vec![asked],
+        };
+        let answers = runner.judge(request, &Cancel::default()).await.unwrap();
+        let expected = match accepted {
+            true => Ok(Judgment::Noul { yes }),
+            false => Err(FallbackReason::LowConfidence),
+        };
+        assert_eq!(answers, [expected], "{voice:?} {yes} {wanted}");
+        assert_eq!(host.receipts.lock().unwrap()[0].provenance, Some(voice));
+    }
 }

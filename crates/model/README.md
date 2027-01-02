@@ -573,6 +573,12 @@ it. Prose, a missing answer or an unknown option gets one more try and then
 counts as no answer. The second try does not repeat the rejected answer, and
 each further send first checks that the sources still stand. It cannot judge boxes.
 
+What a writing model calls 0.8 is no calibrated probability. Every `JudgmentResponse` therefore
+carries its `Provenance`: `Dedicated`, `Text` for a `ModelJudge`, or `StandIn` for a writing model
+that took the place of a dedicated judge in a `FailoverJudge`. A question sets its `min_confidence`
+for the judge it was meant for, so an answer of a `StandIn` has to lie halfway between that and
+certainty: 0.85 instead of 0.7. A product whose only judge is a `ModelJudge` keeps its own thresholds.
+
 A model takes seconds and costs a full request, so ask it only rare questions
 that nobody waits for. `ModelJudge::opening` asks for a model per batch, so a host
 can record receipts for each one. It allows 60 seconds per send. Meter the `Gateway` with

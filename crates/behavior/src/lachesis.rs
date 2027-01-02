@@ -173,6 +173,14 @@ impl Lachesis {
         }
     }
 
+    /// The rules that the person approved, for a look at an answer that is out.
+    pub async fn approved(&self) -> Result<Vec<Note>, String> {
+        match &self.habits {
+            Some(habits) => habits.approved().await,
+            None => Ok(vec![]),
+        }
+    }
+
     /// The agent's one voice, for a conversation, a space or a notification.
     pub async fn voice(&self) -> Result<Voice, String> {
         let mut voice = Voice::default();

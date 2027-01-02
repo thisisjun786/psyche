@@ -13,7 +13,7 @@ use psys_outlets::{
     judgment::{
         FallbackReason, Judgment, JudgmentBatchRequest, JudgmentError, JudgmentOutcome,
         JudgmentOutlet, JudgmentProvider, JudgmentQuestion, JudgmentScope, JudgmentUsage,
-        Primitive, SourceCheck,
+        Primitive, Provenance, SourceCheck,
     },
 };
 use psys_runtime::{
@@ -30,6 +30,8 @@ use std::{
 };
 
 pub const CONFIDENCE: f32 = 0.7;
+/// How long an abandoned call may take to book its cost.
+const BOOKED: Duration = Duration::from_secs(1);
 
 /// Private host callback. Never append these to the conversation. Return
 /// promptly without blocking the writer.
@@ -138,7 +140,7 @@ impl Witness {
         module: Module,
         question: &JudgmentQuestion,
         answer: Result<&JudgmentOutcome, JudgmentError>,
-        called: Called,
+        (called, by): (Called, Option<Provenance>),
         sources: &[SourceRef],
     ) -> Step {
         let (kind, options) = match &question.primitive {
@@ -156,14 +158,27 @@ impl Witness {
             Err(JudgmentError::Cancelled) => (Outcome::Cut, serde_json::Value::Null),
             Err(why) => (Outcome::Failed, format!("{why:?}").into()),
         };
+        // The shares of a writing model are no calibrated ones, so say whose they are.
+        let by = by.map(|by| match by {
+            Provenance::Dedicated => "dedicated",
+            Provenance::Text => "text",
+            Provenance::StandIn => "stand_in",
+        });
         let body = serde_json::json!({
             "question": kind, "options": options, "answer": said,
             "about": question.scope.visibility_scope, "needed": question.min_confidence,
-            "asked_model": question.scope.model_path,
+            "asked_model": question.scope.model_path, "by": by,
         });
+        let mut prompt = question.prompt.clone();
+        if let Primitive::Box { images } = &question.primitive {
+            // A picture written out as text teaches nothing and takes megabytes.
+            for image in images.iter().filter(|image| image.starts_with("data:")) {
+                prompt = prompt.replace(image, "[picture]");
+            }
+        }
         let mut refs = vec![Reference {
             role: "prompt".into(),
-            target: Target::Text(question.prompt.clone()),
+            target: Target::Text(prompt),
         }];
         refs.extend(self.made_from(sources));
         Step {
@@ -197,8 +212,8 @@ fn said(judgment: &Judgment) -> serde_json::Value {
     }
 }
 
-/// The questions of one send and what it used.
-type Sent = (Vec<u64>, JudgmentUsage);
+/// The questions of one send, what it used and who answered.
+type Sent = (Vec<u64>, Option<JudgmentUsage>, Option<Provenance>);
 
 /// The latest send for one asker, when it ended and what it used. Engines
 /// share a judge, so each keeps its own.
@@ -220,12 +235,22 @@ struct Spent(Arc<Mutex<Vec<Sent>>>, Last);
 
 impl Spent {
     fn note(&self, receipt: &JudgmentReceipt) {
-        if let Some(usage) = &receipt.usage {
+        if receipt.usage.is_some() || receipt.provenance.is_some() {
             let mut sends = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            sends.push((receipt.question_ids.clone(), usage.clone()));
-            let mut last = self.1.0.lock().unwrap_or_else(PoisonError::into_inner);
-            *last = Some((crate::background::wall(), usage.clone()));
+            let ids = receipt.question_ids.clone();
+            sends.push((ids, receipt.usage.clone(), receipt.provenance));
+            if let Some(usage) = &receipt.usage {
+                let mut last = self.1.0.lock().unwrap_or_else(PoisonError::into_inner);
+                *last = Some((crate::background::wall(), usage.clone()));
+            }
         }
+    }
+
+    /// Who answered the last send that had this question, if anybody did.
+    fn by(&self, question: &JudgmentQuestion) -> Option<Provenance> {
+        let sends = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut sends = sends.iter().rev();
+        sends.find(|(ids, ..)| ids.contains(&question.id))?.2
     }
 
     /// The connection and model of the last send that had this question. What
@@ -234,8 +259,8 @@ impl Spent {
         let sends = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let mut sends = sends.iter().rev();
         let tokens = sends
-            .find(|(ids, _)| ids.contains(&question.id))
-            .map(|(_, usage)| &usage.tokens);
+            .find(|(ids, usage, _)| usage.is_some() && ids.contains(&question.id))
+            .and_then(|(_, usage, _)| Some(&usage.as_ref()?.tokens));
         let model = tokens.and_then(|tokens| tokens.model.as_deref());
         let via = tokens.and_then(|tokens| tokens.route.as_deref());
         Called::new(
@@ -266,10 +291,13 @@ impl<J> Seen<J> {
                 Ok(all) => all.get(at).unwrap_or(&Err(FallbackReason::Transient)),
                 Err(why) => {
                     let called = self.spent.called(question, &self.route);
+                    let by = self.spent.by(question);
+                    let called = (called, by);
                     return witness.step(self.module, question, Err(*why), called, &self.sources);
                 }
             };
             let called = self.spent.called(question, &self.route);
+            let called = (called, self.spent.by(question));
             witness.step(self.module, question, Ok(answer), called, &self.sources)
         });
         witness.observe(steps.collect());
@@ -680,6 +708,58 @@ pub enum Judge {
 }
 
 impl Judge {
+    /// Ask once and give up after `within`. There is no answer where the judge is
+    /// away, late or less than `sure`. What an abandoned call has cost is still
+    /// booked.
+    pub async fn ask(
+        &self,
+        (visibility, sources): (String, Vec<SourceRef>),
+        questions: Vec<(String, Primitive)>,
+        sure: f32,
+        within: Duration,
+        cancel: &Cancel,
+    ) -> Vec<Option<Judgment>> {
+        let none = vec![None; questions.len()];
+        if questions.is_empty() {
+            return none;
+        }
+        let (scope, outlet) = self.snapshot(visibility, sources);
+        let question = |(id, (prompt, primitive))| JudgmentQuestion {
+            id,
+            scope: scope.clone(),
+            prompt,
+            primitive,
+            // A stand-in for a dedicated judge has to be surer still.
+            min_confidence: sure,
+            depends_on: None,
+        };
+        let request = JudgmentBatchRequest {
+            questions: (0..).zip(questions).map(question).collect(),
+        };
+        let own = Cancel::default();
+        let mut call = outlet.judge(request, &own);
+        let answers = tokio::select! {
+            biased;
+            answers = &mut call => answers,
+            () = async {
+                tokio::select! {
+                    _ = cancel.cancelled() => {}
+                    () = tokio::time::sleep(within) => {}
+                }
+            } => {
+                own.cancel();
+                let _ = tokio::time::timeout(BOOKED, call).await;
+                return none;
+            }
+        };
+        match answers {
+            Ok(answers) if answers.len() == none.len() => {
+                answers.into_iter().map(Result::ok).collect()
+            }
+            _ => none,
+        }
+    }
+
     /// The model that is asked first, for a person to read.
     #[must_use]
     pub fn model(&self) -> &str {
@@ -890,14 +970,15 @@ mod tests {
         let judge = seen(&told, answers.clone());
         judge.spent.0.lock().unwrap().push((
             vec![1],
-            JudgmentUsage {
+            Some(JudgmentUsage {
                 tokens: psys_outlets::model::Usage {
                     route: Some("real-route".into()),
                     model: Some("real-model".into()),
                     ..Default::default()
                 },
                 cost_micros: None,
-            },
+            }),
+            Some(Provenance::StandIn),
         ));
         let cancel = Cancel::default();
         assert_eq!(judge.judge(batch(At(9)), &cancel).await, answers);
@@ -913,6 +994,12 @@ mod tests {
             (call.route().to_owned(), call.model().to_owned())
         };
         assert_eq!(called(0), ("real-route".into(), "real-model".into()));
+        // A writing model in place of the dedicated judge is marked as one.
+        let by = |at: usize| {
+            let body: serde_json::Value = serde_json::from_str(&steps[at].body.0).unwrap();
+            body["by"].clone()
+        };
+        assert_eq!((by(0), by(1)), ("stand_in".into(), ().into()));
         // No send says anything about this one, so it has what was asked.
         assert_eq!(called(1), ("asked-route".into(), "judge".into()));
         assert!(steps.iter().all(|step| step.module == Module::Lachesis));

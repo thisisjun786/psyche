@@ -765,7 +765,7 @@ async fn files_come_by_how_well_they_fit_a_description() {
     let args = format!(r#"{{"about":"{about}"}}"#);
     let listed = candidates(&found, &notices, true);
     let order = async |scorer: Option<&dyn Relevance>, text: &str| {
-        files(scorer, &args, text, &focus(), &Cancel::default()).await
+        files((scorer, None), &args, text, &focus(), &Cancel::default()).await
     };
     let scorer = Needle(Mutex::default());
     let (list, gaps) = order(Some(&scorer), &listed).await.unwrap();
@@ -790,4 +790,66 @@ async fn files_come_by_how_well_they_fit_a_description() {
             .await
             .is_none()
     );
+}
+
+/// Each of its answers is for the texts with that word. It hears what it is asked.
+struct Reads(Vec<(&'static str, f32)>, Mutex<Vec<String>>);
+
+impl Fits for Reads {
+    fn fits<'a>(
+        &'a self,
+        about: &'a str,
+        texts: &'a [String],
+        _: Duration,
+        _: &'a Cancel,
+    ) -> BoxFuture<'a, Vec<Option<f32>>> {
+        assert_eq!(about, "where uploads are retried");
+        self.1.lock().unwrap().extend_from_slice(texts);
+        let answer = |text: &String| {
+            let known = self.0.iter().find(|(word, _)| text.contains(word));
+            known.map(|(_, yes)| *yes)
+        };
+        let known = !self.0.is_empty();
+        let answers = texts.iter().filter(|_| known).map(answer).collect();
+        Box::pin(async { answers })
+    }
+}
+
+#[tokio::test]
+async fn a_closer_look_moves_the_likeliest_files_and_drops_none() {
+    let found: Vec<_> = (0..20)
+        .map(|n| (0, format!("src/{n}.rs"), format!("File {n}\tbody {n};")))
+        .collect();
+    let found: Vec<_> = (found.iter())
+        .map(|(fit, path, opening)| (*fit, path.as_str(), opening.clone()))
+        .collect();
+    let listed = candidates(&found, &[], true);
+    let args = r#"{"about":"where uploads are retried"}"#;
+    let order = async |fits: Option<&dyn Fits>| {
+        let (list, _) = files((None, fits), args, &listed, &focus(), &Cancel::default())
+            .await
+            .unwrap();
+        let paths = list.strip_prefix(DESCRIBED).unwrap().lines();
+        paths.map(ToOwned::to_owned).collect::<Vec<_>>()
+    };
+    let usual = order(None).await;
+    assert_eq!((usual.len(), &*usual[0]), (20, "src/0.rs"));
+    let reads = Reads(
+        vec![("body 5;", 0.9), ("body 0;", 0.1), ("body 1;", 0.5)],
+        Mutex::default(),
+    );
+    let moved = order(Some(&reads)).await;
+    assert_eq!(moved[..3], ["src/5.rs", "src/1.rs", "src/2.rs"]);
+    assert_eq!(moved[7], "src/0.rs");
+    assert_eq!(moved[8..], usual[8..]);
+    let asked = reads.1.lock().unwrap().clone();
+    assert_eq!((asked.len(), &*asked[0]), (8, "src/0.rs: File 0\n…body 0;"));
+    // No answer leaves every file in its place.
+    assert_eq!(order(Some(&Reads(vec![], Mutex::default()))).await, usual);
+    // A scorer never gets the excerpt.
+    let scorer = Needle(Mutex::default());
+    let both = (Some(&scorer as &dyn Relevance), None);
+    let list = files(both, args, &listed, &focus(), &Cancel::default()).await;
+    assert!(list.is_some());
+    assert_eq!(scorer.0.lock().unwrap()[0].items[3], "src/3.rs: File 3");
 }

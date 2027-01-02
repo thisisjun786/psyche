@@ -388,6 +388,7 @@ impl JudgmentGateway {
         let failed = |error| JudgmentResponse {
             answers: Err(error),
             usage: None,
+            provenance: Provenance::Dedicated,
         };
         let transient = || failed(ProviderError::Transient);
         if cancel.is_cancelled()

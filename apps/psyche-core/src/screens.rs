@@ -4,6 +4,7 @@
 use crate::{browsing, connections::Connections, desktop, live::Wall};
 use psys_capture::{Kind as Shown, Original, Span};
 use psys_capture_pg::PgCapture;
+use psys_kit::judgments::Judge;
 use psys_model::Clock as _;
 use psys_outlets::{original::OriginalRef, store::Files};
 use psys_session_journal::{Sessions, tools::Tools};
@@ -39,13 +40,20 @@ pub(crate) struct Screens {
 
 impl Screens {
     /// `seen` is the store for what the agent sees, if there is one.
-    pub fn new(connected: &Connections, seen: Option<Arc<Seen>>, agent: &str) -> Self {
+    /// `judge` can point at an element of a page.
+    pub fn new(
+        connected: &Connections,
+        seen: Option<Arc<Seen>>,
+        agent: &str,
+        judge: Option<Judge>,
+    ) -> Self {
         let kept = connected.capture.as_ref();
         let store = |on: Option<bool>| seen.clone().filter(|_| on == Some(true));
         let browser = browsing::Desk::new(
             connected.browser.clone(),
             agent.into(),
             store(kept.map(|capture| capture.browser)),
+            judge,
         );
         let desktop = desktop::Desk::new(
             connected.desktop.clone(),

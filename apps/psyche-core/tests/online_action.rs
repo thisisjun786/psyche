@@ -76,6 +76,7 @@ impl JudgmentProvider for Provider {
             JudgmentResponse {
                 answers: Ok(answers),
                 usage: None,
+                provenance: Default::default(),
             }
         })
     }

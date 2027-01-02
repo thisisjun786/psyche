@@ -334,6 +334,9 @@ For an extracted claim, the grounding question includes the current words
 around its citations. A claim without a citation, or with one that no
 longer resolves, is never sent and ranks behind the other judged passages.
 
+A judge with little room can score only the first passages it gets. The others keep their order
+behind them. `recall::axes` and `RecallScore::of` give such a judge the same four questions.
+
 `TypedJudge::claim_advice` compares two claims that the ledger left
 undecided. It returns nothing if a rule already settles the pair or a
 citation is stale. It asks whether the cited words support each paraphrase,

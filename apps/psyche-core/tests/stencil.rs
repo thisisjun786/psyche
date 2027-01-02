@@ -14,7 +14,7 @@ use psys_outlets::{
     image::Picture,
     judgment::{
         Judgment, JudgmentProvider, JudgmentQuestion, JudgmentResponse, JudgmentScope,
-        JudgmentUsage, Primitive, ProviderError, SourceCheck,
+        JudgmentUsage, Primitive, Provenance, ProviderError, SourceCheck,
     },
     model::{Model, Piece},
     receipt::{LaneReceipt, Outcome},
@@ -39,6 +39,7 @@ impl Clock for Still {
 /// The judge that the product already had.
 struct Usual {
     boxes: bool,
+    provenance: Provenance,
     answers: Result<f32, ProviderError>,
     asked: Mutex<Vec<Vec<JudgmentQuestion>>>,
 }
@@ -50,6 +51,7 @@ impl Usual {
     fn with(boxes: bool, answers: Result<f32, ProviderError>) -> Arc<Self> {
         let asked = Mutex::default();
         Arc::new(Self {
+            provenance: Provenance::Text,
             boxes,
             answers,
             asked,
@@ -89,6 +91,7 @@ impl JudgmentProvider for Usual {
         Box::pin(async move {
             JudgmentResponse {
                 answers,
+                provenance: self.provenance,
                 usage: Some(JudgmentUsage {
                     tokens,
                     cost_micros: Some(2),
@@ -260,6 +263,32 @@ async fn any_failure_ends_with_the_usual_judge_and_a_pause() {
         assert_eq!(asked.scope.model_path, "Clef");
         assert_eq!(asked.scope.deadline, At(u64::MAX));
     }
+}
+
+#[tokio::test]
+async fn an_answer_says_whether_the_service_or_a_stand_in_gave_it() {
+    let send = async |server: &MockGateway, usual: &Arc<Usual>| {
+        let judge = judge(server, usual);
+        let response = judge.send(&[noul(1)], &Cancel::default()).await;
+        (yes(&response), response.provenance)
+    };
+    let up = server();
+    assert_eq!(
+        send(&up, &Usual::new()).await,
+        (0.75, Provenance::Dedicated)
+    );
+    let down = MockGateway::answering(|_| Reply::Limited(30));
+    assert_eq!(
+        send(&down, &Usual::new()).await,
+        (0.25, Provenance::StandIn)
+    );
+    // Another dedicated judge behind the pass keeps its own word.
+    let mut clef = Arc::into_inner(Usual::new()).unwrap();
+    clef.provenance = Provenance::Dedicated;
+    assert_eq!(
+        send(&down, &Arc::new(clef)).await,
+        (0.25, Provenance::Dedicated)
+    );
 }
 
 #[tokio::test]

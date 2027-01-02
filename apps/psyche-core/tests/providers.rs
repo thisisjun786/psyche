@@ -256,7 +256,10 @@ fn a_conversation_moves_to_a_model_of_the_pass_and_back() {
         (&json!("zai/glm-5.4"), &json!("omp-pass"))
     );
     turn(&mut rpc, "Remember the word plum.");
-    assert_eq!(pass.requests()[0].body["model"], "zai/glm-5.4");
+    // The judge of the pass reads the message beside the writing model.
+    let requests = pass.requests();
+    let wrote = (requests.iter()).find(|request| request.body["messages"].is_array());
+    assert_eq!(wrote.unwrap().body["model"], "zai/glm-5.4");
     change(&mut rpc, "claude-opus-5-6", None);
     turn(&mut rpc, "What was the word?");
     let asked = home.requests("claude");

@@ -518,6 +518,10 @@ advice: it starts nothing and permits nothing, and the agent may choose
 otherwise. Without such a model, or without a clear answer within two seconds,
 nothing is added.
 
+A child that the agent starts without naming a role, a model or an effort gets the same look.
+The judge then also reads the name and the first 300 characters of the task. The child starts
+at once as it was asked, and a note tells you if another role or effort may suit such work better.
+
 ## Choose a product
 
 The default is a [coding agent](coding/). `PSYCHE_PRESET=companion` starts the
@@ -998,9 +1002,16 @@ setting stops the start. With the route set:
 - With the default Mind engine, Atropos asks four questions about each recalled
   passage and reorders them. A passage that the judge is sure has nothing to do with the
   question is left out, so a question that no memory fits gets none. Doubt keeps it.
-- Once an answer is out, it reads the answer beside the tool calls of that turn. If it is
-  sure that the answer claims an action that no call shows, a note says so. No turn
-  waits for it, and the answer stays as it is.
+- Once an answer is out, it reads the answer beside the tool calls of that turn. A note says so
+  if it is sure that the answer claims an action that no call shows, ends by announcing work that
+  nobody is doing, or breaks a [rule](#corrections-and-contacts) that you approved. Corrections that you have not
+  approved are never compared. No turn waits for it, it takes at most five seconds, and the answer
+  stays as it is. Plain wordings in English and Korean are noticed without a judge.
+- While an answer is being written, it reads your message and weighs how much thought it needs. If
+  another effort clearly suits it better, a note after the answer names the `/effort` command, once
+  for each change. Psyche never changes the effort itself.
+- A `find` that describes a file gets its eight likeliest files checked against a part of their
+  text, and a look of the [browser](#accounts-screens-and-a-browser) can name the element it seeks.
 - Lachesis asks it before a check-in or draft and about a repeated correction, as
   described below. A direct question goes straight to the writing model.
 - Judgment calls share the token, cost and call limits above, but not the
@@ -1330,6 +1341,9 @@ runs and no tool is offered. `ingest` and `capture` need the
   an unclear sending is looked up.
 - **`browser`** gives the agent a Chromium with its own profile in `PSYCHE_HOME/browser`. `program`,
   `profile`, `window` and `args` change that, and `connect` uses one that already runs.
+  A look can say which element it seeks. With a model that judges, the answer then names the likely
+  element and, in a picture of the view, its place. The judge gets the names of at most 60 elements
+  and that picture, never what stands in a field. It clicks nothing, and every act asks as before.
 - **`desktop`** gives the agent the windows of this Mac. macOS lets only a signed app see and operate
   them, and Psyche ships none, so name one built with
   [`PsycheSurface`](../../crates/surface-desktop/README.md#in-your-app). `program` starts it for the
@@ -1539,7 +1553,7 @@ A key that cannot be used costs one line of warning. The session goes on.
 
 | Setting | Default | What the pass does, and what happens without it |
 | --- | --- | --- |
-| `PSYCHE_STENCIL_JUDGMENT` | on | Answers typed judgments and orders the 32 best memories. The usual model judges, and the local reranker orders. |
+| `PSYCHE_STENCIL_JUDGMENT` | on | Answers typed judgments and checks the 8 best memories for relevance, evidence, a wrong premise and hidden instructions. If none of them fits, it looks for one that does among the next 24. Otherwise those follow in the order of the local reranker. Without the pass, the usual model judges and the local reranker orders all 32. |
 | `PSYCHE_STENCIL_SPOTLIGHT` | on | Picks the lines of a long page or file that `web_fetch` or `read` asked `about`, and the parts of long tool output, earlier turns and paths described [below](#shorter-tool-output). The ordinary text comes back. |
 | `PSYCHE_STENCIL_SEARCH` | on | Searches first for `web_search`. DuckDuckGo searches. |
 | `PSYCHE_STENCIL_CHAT` | on | Offers its three writing models for conversations and children. The other models stay. |
@@ -1615,7 +1629,8 @@ never changes, so the provider's cache still fits.
 - A `web_fetch` with `about` keeps up to 256 KiB of the page in the journal, so
   `look_back` reads what was left out without fetching the page again.
 - `find` with `about` describes a file instead of naming it. Then, and only then, how
-  the files begin goes to the pass. Without a pass their words decide on this computer.
+  the files begin goes to the pass, and up to 400 characters of the eight likeliest go to its judge.
+  Without a pass their words decide on this computer.
 - Lines that an earlier result still shows are replaced by one line that names it,
   on this computer alone. They come back once a summary or a withdrawal took the
   earlier ones away, and a look at a file after an edit shows it as it is.

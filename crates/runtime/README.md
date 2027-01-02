@@ -185,7 +185,9 @@ The runtime never links a model crate. Hand it a `Model`, a `MeasuredModel` and 
 `budget::Allowance` from [psys-outlets](../outlets/README.md).
 
 The judgment runner takes any `JudgmentProvider`, waits as long as its
-`time_limit_ms` allows and sends prompts unchanged.
+`time_limit_ms` allows and sends prompts unchanged. Each `JudgmentReceipt` names the
+`Provenance` of its answers, and a stand-in for a dedicated judge needs
+[more confidence](../model/README.md#judgments-without-a-dedicated-judge).
 Pass originals that can be withdrawn through `judge_while`. The runner rechecks
 them before every split send and before releasing answers.
 `judge` requires one scope for the whole batch. `judge_independent` groups
@@ -295,7 +297,7 @@ frontier. A child has its own key. The host controls who may see each warning.
 - Before publishing the final answer, `assess` receives the text and tool
   result sequences from the current request. Link claims to the specific results
   they require. Report missing support or a conflict with other visible sources.
-  The fallback recognizes simple English execution claims. A claim stands if a tool
+  The fallback recognizes simple execution claims in English and Korean. A claim stands if a tool
   that does more than read succeeded. A failed command still ran. "Done" is none if no tool ran, as
   the work can be the text itself.
   It cannot establish semantic agreement between a command and its output. The warning leaves the

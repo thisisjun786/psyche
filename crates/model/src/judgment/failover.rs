@@ -38,7 +38,9 @@ const GEMINI_PICTURE_BYTES: usize = 11_500_000;
 
 /// Made by [`Cloud::judge`](crate::stencil::Cloud::judge). Jev answers what
 /// fits it, Gemini Decision 2 answers longer text and other pictures, and the
-/// usual judge answers whenever the service does not.
+/// usual judge answers whenever the service does not. A writing model is then
+/// marked as [`Provenance::StandIn`], so that its numbers do not pass for the
+/// calibrated ones of the service.
 ///
 /// It never reports a [`ProviderError::GatewayOutage`], not even one of the
 /// usual judge. The caller then has no advice and goes on.
@@ -282,7 +284,7 @@ impl FailoverJudge {
         standing: &SourceCheck<'_>,
         cancel: &Cancel,
         spent: &mut Option<JudgmentUsage>,
-    ) -> Result<Vec<(u64, Judgment)>, ProviderError> {
+    ) -> Result<(Vec<(u64, Judgment)>, Provenance), ProviderError> {
         // The caller sent boxes along because the service finds them. Decline
         // those alone, so that the other questions still get their answers.
         let boxes = self.usual.supports_box();
@@ -297,10 +299,14 @@ impl FailoverJudge {
         let standing = || standing();
         let response = self.usual.send_while(&known, &standing, cancel).await;
         add(spent, response.usage, false);
+        let provenance = match response.provenance {
+            Provenance::Dedicated => Provenance::Dedicated,
+            Provenance::Text | Provenance::StandIn => Provenance::StandIn,
+        };
         match response.answers {
             Ok(mut answers) => {
                 answers.extend(declined.iter().map(|q| (q.id, Judgment::Refused)));
-                Ok(answers)
+                Ok((answers, provenance))
             }
             Err(ProviderError::GatewayOutage) => Err(ProviderError::Transient),
             Err(error) => Err(error),
@@ -461,7 +467,7 @@ impl JudgmentProvider for FailoverJudge {
             } else {
                 let usual = self.usual.time_limit_ms();
                 match (self.ask(questions, usual, standing, cancel, &mut usage)).await {
-                    Ok(Some(answers)) => Ok(answers),
+                    Ok(Some(answers)) => Ok((answers, Provenance::Dedicated)),
                     Err(Ended) => Err(ProviderError::Transient),
                     // The caller reports a withdrawal.
                     Ok(None) if cancel.is_cancelled() || !standing().await => {
@@ -473,7 +479,15 @@ impl JudgmentProvider for FailoverJudge {
                     }
                 }
             };
-            JudgmentResponse { answers, usage }
+            let (answers, provenance) = match answers {
+                Ok((answers, provenance)) => (Ok(answers), provenance),
+                Err(error) => (Err(error), Provenance::default()),
+            };
+            JudgmentResponse {
+                answers,
+                usage,
+                provenance,
+            }
         })
     }
 }

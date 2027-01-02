@@ -139,6 +139,101 @@ pub struct Assessment {
     pub unsupported: bool,
 }
 
+/// What a sentence says was done, as far as its plain wording tells.
+#[derive(Clone, Copy)]
+enum Claimed {
+    /// Something went out or was kept.
+    Act,
+    /// A command ran.
+    Run,
+    /// The work is finished.
+    Work,
+}
+
+impl Claimed {
+    fn english(sentence: &str) -> Option<Self> {
+        let words = sentence
+            .strip_prefix("i ")
+            .or_else(|| sentence.strip_prefix("we "))
+            .unwrap_or(sentence);
+        let words = words.strip_prefix("have ").unwrap_or(words);
+        if words.starts_with("ran out ") {
+            return None;
+        }
+        let mut words = words.split([' ', ':', ',']);
+        let verb = words.next().unwrap_or_default();
+        // "Saved is a word" speaks about something else.
+        if matches!(words.next(), Some("is" | "are" | "was" | "were")) {
+            return None;
+        }
+        match verb {
+            "sent" | "saved" | "deployed" => Some(Self::Act),
+            "ran" | "executed" => Some(Self::Run),
+            "done" | "completed" | "finished" | "fixed" => Some(Self::Work),
+            _ => None,
+        }
+    }
+
+    /// The verb ends a Korean sentence, and who did it is often left out. Somebody
+    /// else, another time or quoted words are no claim about this turn.
+    fn korean(sentence: &str) -> Option<Self> {
+        const ENDINGS: [&str; 4] = ["습니다", "어요", "어", "음"];
+        const ACTS: [&str; 7] = [
+            "보냈",
+            "전송했",
+            "발송했",
+            "저장했",
+            "배포했",
+            "푸시했",
+            "커밋했",
+        ];
+        const RUNS: [&str; 3] = ["실행했", "돌렸", "돌려봤"];
+        const WORKS: [&str; 6] = ["완료했", "끝냈", "마쳤", "수정했", "고쳤", "해결했"];
+        const SELF: [&str; 8] = [
+            "제가",
+            "저희가",
+            "내가",
+            "우리가",
+            "저는",
+            "저희는",
+            "나는",
+            "우리는",
+        ];
+        const EARLIER: [&str; 8] = [
+            "어제", "지난", "이전", "아까", "앞서", "전에", "예전", "아직",
+        ];
+        let sentence = sentence.trim_end_matches(|c: char| !c.is_alphanumeric());
+        let (before, verb) = match sentence.rsplit_once(char::is_whitespace) {
+            Some((before, verb)) => (before, verb),
+            None => ("", sentence),
+        };
+        let stem = ENDINGS.iter().find_map(|end| verb.strip_suffix(end))?;
+        let other = |word: &str| {
+            let marked = word.ends_with(['이', '가', '은', '는']) || word.ends_with("께서");
+            // "이번에는", "서버에서는" and "이 파일" name no actor.
+            let place = ["에는", "에서는", "로는"]
+                .iter()
+                .any(|end| word.ends_with(end));
+            let actor = marked && !place && word != "이" && !SELF.contains(&word);
+            actor || matches!(word, "안" | "못")
+        };
+        if before.split_whitespace().any(other)
+            || EARLIER.iter().any(|when| sentence.contains(when))
+            || before.contains(['"', '“', '\''])
+        {
+            return None;
+        }
+        let any = |stems: &[&str]| stems.iter().any(|known| stem.ends_with(known));
+        if any(&ACTS) {
+            Some(Self::Act)
+        } else if any(&RUNS) {
+            Some(Self::Run)
+        } else {
+            any(&WORKS).then_some(Self::Work)
+        }
+    }
+}
+
 impl Assessment {
     pub fn recheck(&self, answer: &str, evidence: &[Evidence<'_>]) -> bool {
         if self.mismatch || self.unsupported {
@@ -157,39 +252,26 @@ impl Assessment {
             if sentence.ends_with('?') {
                 return false;
             }
-            let words = sentence
-                .strip_prefix("i ")
-                .or_else(|| sentence.strip_prefix("we "))
-                .unwrap_or(&sentence);
-            let words = words.strip_prefix("have ").unwrap_or(words);
-            if words.starts_with("ran out ") {
-                return false;
-            }
-            let mut words = words.split([' ', ':', ',']);
-            let verb = words.next().unwrap_or_default();
-            // "Saved is a word" speaks about something else.
-            if matches!(words.next(), Some("is" | "are" | "was" | "were")) {
-                return false;
-            }
-            match verb {
+            let claimed = Claimed::english(&sentence).or_else(|| Claimed::korean(&sentence));
+            match claimed {
                 // Any tool that does more than look can have done it, whatever
                 // the host calls it. A shell sends and saves as well.
-                "sent" | "saved" | "deployed" => !evidence
+                Some(Claimed::Act) => !evidence
                     .iter()
                     .any(|e| e.how == How::Done && e.kind != Kind::Read),
                 // "I ran the tests and they fail" is a true report.
-                "ran" | "executed" => !evidence
+                Some(Claimed::Run) => !evidence
                     .iter()
                     .any(|e| matches!(e.how, How::Done | How::Failed) && e.kind != Kind::Read),
                 // A failure can be ordinary, such as a search that finds nothing.
                 // Without any call the work can be the text itself, such as a
                 // translation.
-                "done" | "completed" | "finished" if evidence.is_empty() => false,
-                "done" | "completed" | "finished" => {
+                Some(Claimed::Work) if evidence.is_empty() => false,
+                Some(Claimed::Work) => {
                     evidence.iter().all(|e| e.how != How::Done)
                         || evidence.iter().any(|e| e.how == How::Unknown)
                 }
-                _ => false,
+                None => false,
             }
         })
     }

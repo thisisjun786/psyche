@@ -74,9 +74,12 @@ fn reading(body: &Value) -> bool {
         || reviewing(body)
 }
 
-/// Whether a judge is asked about an answer that is out.
+/// Whether a judge is asked about an answer that is out, or beside it how much
+/// thought the message needs. No message waits for either.
 fn reviewing(body: &Value) -> bool {
-    body.to_string().contains("An AI agent ended its turn")
+    let body = body.to_string();
+    body.contains("An AI agent ended its turn")
+        || body.contains("How much reasoning does an AI agent need")
 }
 
 /// The reply to such a request in which the message meant nothing for later,

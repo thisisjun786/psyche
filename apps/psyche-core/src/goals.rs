@@ -49,7 +49,7 @@ pub(crate) struct Desk {
     /// This conversation's journal, for the runs that prove something.
     pub journal: Box<Read>,
     /// Suggests who could do a step, if a judge answers here.
-    pub placer: Option<crate::live::placing::Placer>,
+    pub placer: Option<Arc<crate::live::placing::Placer>>,
     /// The journal of a child of this conversation. `None` for one that worked in
     /// a disposable copy, because what ran there shows nothing about the project.
     pub worker: Box<Worker>,

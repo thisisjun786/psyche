@@ -3,6 +3,9 @@
 //! the steps that are left and at the roles that a child can have here, and the
 //! conversation is told what it suggests. The model still chooses whether and
 //! how to delegate, and every call meets the same questions as without it.
+//!
+//! A child that the model starts on its own gets the same look. It runs as it was
+//! asked, and the person reads the suggestion meanwhile.
 use super::{judgments::Judge, routes};
 use crate::completion::{
     self,
@@ -10,11 +13,18 @@ use crate::completion::{
 };
 use psys_harness::{Ledger, State};
 use psys_runtime::{ChildModel, WorkerSpec};
-use psys_types::{Cancel, Item, Opening};
-use std::{collections::BTreeSet, fmt::Write as _, sync::Arc, time::Duration};
+use psys_types::{Cancel, Item, Opening, SourceRef};
+use std::{
+    collections::BTreeSet,
+    fmt::Write as _,
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 
 /// The person waits for the answer to their command.
 const TIMEOUT: Duration = Duration::from_secs(2);
+/// How much of a task the judge reads.
+const TASK: usize = 300;
 /// The name of staying with the conversation's own model.
 const OWN: &str = "own";
 
@@ -23,6 +33,41 @@ pub(crate) struct Placer {
     pub choose: Arc<ChildModel>,
     /// As the conversation opened.
     pub opening: Opening,
+    /// What was already suggested for a child. Saying it again teaches nothing.
+    pub told: Mutex<BTreeSet<String>>,
+}
+
+/// The step of an effort that a suggestion can name. A model that was told none
+/// thinks an ordinary amount. `None` for an effort that nobody here knows.
+pub(super) fn level(effort: &str) -> Option<Effort> {
+    match effort {
+        "none" | "minimal" | "low" => Some(Effort::Low),
+        "" | "medium" => Some(Effort::Medium),
+        "high" | "xhigh" | "max" => Some(Effort::High),
+        _ => None,
+    }
+}
+
+pub(super) const fn name(effort: Effort) -> &'static str {
+    match effort {
+        Effort::Low => "low",
+        Effort::Medium => "medium",
+        Effort::High => "high",
+    }
+}
+
+/// Whether the call leaves it open who does the work. Whoever named a model, a
+/// role or an effort has chosen, and an earlier child keeps what it has.
+pub(crate) fn open(spec: &WorkerSpec) -> bool {
+    [
+        &spec.model,
+        &spec.role,
+        &spec.effort,
+        &spec.kit,
+        &spec.resume,
+    ]
+    .into_iter()
+    .all(Option::is_none)
 }
 
 /// The unfinished steps with what they still wait for. Only names and edges go
@@ -66,11 +111,7 @@ const fn weight(tier: Tier) -> u64 {
 fn words(advice: &Advice<'_>, step: &str) -> Option<String> {
     // Without an answer of the judge everything stays as it is.
     let of = advice.steps.get(step).filter(|_| advice.judged)?;
-    let effort = match of.effort {
-        Effort::Low => "low",
-        Effort::Medium => "medium",
-        Effort::High => "high",
-    };
+    let effort = name(of.effort);
     let who = match of.worker.id {
         OWN => "no role, so this conversation's model".to_owned(),
         role => format!("role `{role}` ({})", of.worker.model),
@@ -97,11 +138,71 @@ impl Placer {
     ) -> Option<String> {
         // The person may have changed the model since. Delegation asks the same way.
         let opening = psys_runtime::current_opening(&self.opening, items);
+        let about = (format!("goal/{goal}"), vec![]);
+        self.advised(&opening, rest(ledger), about, |advice| words(advice, step))
+            .await?
+    }
+
+    /// One line about a child that is about to start, or none if it suits as it
+    /// is. A call that names who does the work is never looked at.
+    pub async fn child(
+        &self,
+        spec: &WorkerSpec,
+        items: &[Item],
+        sources: Vec<SourceRef>,
+    ) -> Option<String> {
+        if !open(spec) {
+            return None;
+        }
+        let opening = psys_runtime::current_opening(&self.opening, items);
+        let task: String = spec.task.chars().take(TASK).collect();
+        let id = format!("{}: {task}", spec.name);
+        let goal = completion::Goal {
+            steps: vec![completion::Step {
+                id: id.clone(),
+                requires: vec![],
+                parts: vec![completion::Part::Text(String::new())],
+                send_to: None,
+            }],
+        };
+        let now = level(&opening.effort).filter(|_| opening.thinking.is_none());
+        let about = (format!("child/{}", self.opening.grant.folder), sources);
+        let better = |advice: &Advice<'_>| {
+            let of = advice.steps.get(&id).filter(|_| advice.judged)?;
+            let effort = now.is_some_and(|now| now != of.effort);
+            let effort = effort.then(|| format!("effort `{}`", name(of.effort)));
+            match (of.worker.id, effort) {
+                (OWN, effort) => effort,
+                (role, None) => Some(format!("role `{role}` ({})", of.worker.model)),
+                (role, Some(effort)) => {
+                    Some(format!("role `{role}` ({}) with {effort}", of.worker.model))
+                }
+            }
+        };
+        let better = self.advised(&opening, goal, about, better).await??;
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        if !told.insert(better.clone()) {
+            return None;
+        }
+        Some(format!(
+            "For work like the child {:?}, {better} may suit better. It runs as it was asked. You \
+             can ask for that the next time.",
+            spec.name
+        ))
+    }
+
+    async fn advised<T>(
+        &self,
+        opening: &Opening,
+        goal: completion::Goal,
+        (visibility, sources): (String, Vec<SourceRef>),
+        read: impl FnOnce(&Advice<'_>) -> T,
+    ) -> Option<T> {
         let roles: Vec<_> = routes::weights()
             .filter_map(|(role, work, tier)| {
                 let mut spec = WorkerSpec::new(role, work);
                 spec.role = Some(role.into());
-                let chosen = (self.choose)(&opening, &spec).ok()?;
+                let chosen = (self.choose)(opening, &spec).ok()?;
                 // A role without a model of its own here adds no choice.
                 let other = chosen.connection.is_some() || chosen.model != opening.model;
                 other.then_some((role, work, tier, chosen.model))
@@ -124,15 +225,15 @@ impl Placer {
             external: false,
         });
         let pool: Vec<_> = std::iter::once(own).chain(roles).collect();
-        let (scope, outlet) = self.judge.snapshot(format!("goal/{goal}"), vec![]);
+        let (scope, outlet) = self.judge.snapshot(visibility, sources);
         let policy = Policy {
             pool: &pool,
             budget: None,
             timeout: TIMEOUT,
         };
-        let advice = rest(ledger)
+        let advice = goal
             .advise(policy, Some((outlet.as_ref(), scope)), &Cancel::default())
             .await;
-        words(&advice.ok()??, step)
+        Some(read(&advice.ok()??))
     }
 }

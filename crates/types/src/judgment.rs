@@ -225,11 +225,39 @@ pub enum ProviderError {
     GatewayOutage,
 }
 
+/// Who stands behind the probabilities of an answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Provenance {
+    /// A model made for decisions. Its shares are calibrated.
+    #[default]
+    Dedicated,
+    /// A writing model that filled numbers into a schema. They say how sure it
+    /// sounds and not how often it is right.
+    Text,
+    /// A writing model in place of a dedicated judge that did not answer. The
+    /// caller chose its threshold for the dedicated one.
+    StandIn,
+}
+
+impl Provenance {
+    /// The confidence that an answer needs if the caller asked for `wanted`. A
+    /// stand-in may leave only half as much doubt. A caller that takes every
+    /// answer still gets every answer.
+    #[must_use]
+    pub fn required(self, wanted: f32) -> f32 {
+        match self {
+            Self::StandIn if wanted > 0.0 => f32::midpoint(wanted, 1.0),
+            _ => wanted,
+        }
+    }
+}
+
 /// Report known usage even if the send failed after billing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct JudgmentResponse {
     pub answers: Result<Vec<(u64, Judgment)>, ProviderError>,
     pub usage: Option<JudgmentUsage>,
+    pub provenance: Provenance,
 }
 
 #[cfg(test)]

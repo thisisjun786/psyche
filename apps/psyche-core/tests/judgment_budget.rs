@@ -57,6 +57,7 @@ impl JudgmentProvider for Script {
             }
             JudgmentResponse {
                 answers: Ok(vec![(id, Judgment::Noul { yes: 0.9 })]),
+                provenance: Default::default(),
                 usage: Some(JudgmentUsage {
                     tokens: psys_types::Usage {
                         input: Some(7),

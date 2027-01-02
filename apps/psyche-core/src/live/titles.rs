@@ -80,10 +80,11 @@ pub(crate) fn opener(entries: &Entries) -> Option<(u64, String)> {
     })
 }
 
-/// Drop the title of a conversation whose first message goes.
+/// Drop the title of a conversation whose first message goes. A name that a person
+/// chose stays.
 pub(crate) fn drop_for(db: &Sessions, key: &SessionKey, seq: u64, before: &Entries) {
     if opener(before).is_some_and(|(first, _)| first == seq)
-        && db.title(key).is_ok_and(|title| title.is_some())
+        && db.title_is_generated(key).unwrap_or_default()
     {
         clear(db, key);
     }
@@ -125,7 +126,6 @@ impl Titles {
     pub fn new(
         (db, key): (Sessions, SessionKey),
         entries: Option<&Entries>,
-        named: bool,
         writers: Vec<Writer>,
         events: SyncSender<Input>,
     ) -> Self {
@@ -135,6 +135,7 @@ impl Titles {
             opener: entries.and_then(opener),
             ..State::default()
         };
+        let named = state.title.is_some() && !db.title_is_generated(&key).unwrap_or_default();
         Self(Arc::new(Inner {
             db,
             key,
@@ -153,10 +154,10 @@ impl Titles {
     }
 
     /// The person wrote something. Without a title yet, ask for one.
-    pub fn heard(&self, seq: u64, text: &str) -> Option<Event> {
+    pub fn heard(&self, seq: u64, text: &str) {
         let mut state = self.0.state();
         if state.title.is_some() || text.trim().is_empty() {
-            return None;
+            return;
         }
         let fresh = state.opener.is_none();
         let opener = state.opener.get_or_insert_with(|| (seq, text.into()));
@@ -166,8 +167,10 @@ impl Titles {
             state.tries += 1;
             state.asking = Some(tokio::spawn(self.0.clone().ask(seq, text)));
         }
-        let title = state.stand_in().filter(|_| fresh)?;
-        Some(Event::SessionTitle { title })
+        drop(state);
+        if fresh {
+            tokio::spawn(self.0.clone().announce());
+        }
     }
 
     /// A message was withdrawn. A title made from it goes too.
@@ -255,7 +258,10 @@ impl Inner {
         tokio::task::block_in_place(|| {
             let mut state = self.state();
             let stands = state.opener.as_ref().is_some_and(|(at, _)| *at == seq);
-            if !stands || state.title.is_some() || self.db.set_title(&self.key, &title).is_err() {
+            if !stands
+                || state.title.is_some()
+                || self.db.set_generated_title(&self.key, &title).is_err()
+            {
                 return false;
             }
             state.title = Some(title);

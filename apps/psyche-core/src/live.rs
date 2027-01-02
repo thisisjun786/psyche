@@ -2682,14 +2682,13 @@ impl Backend for App {
             rt.block_on(live.say_with(words, attachments, delivery, None))
                 .map_err(|e| runtime_failure(e, &hidden))?;
         }
-        let named = options.name.is_some();
         if let Some(name) = options.name {
             db.set_title(&key, &name)?;
         }
         let titles = interactive.then(|| {
             let writers = tiers.titles(&key.owner, |model| calls.usual(model));
             let (here, events) = ((db.clone(), key.clone()), events.clone());
-            titles::Titles::new(here, recorded.as_ref(), named, writers, events)
+            titles::Titles::new(here, recorded.as_ref(), writers, events)
         });
         let workflow = self
             .bridge_scope

@@ -981,21 +981,26 @@ mod tests {
 
     #[test]
     fn scrolled_text_stays_put_when_its_layout_drops_rows_above_it() {
-        let mut log = Transcript::default();
-        let mut text = format!("start{}", "\n".repeat(60));
-        for n in 0..30 {
-            text += &format!("**line {n}**\n\n\n");
+        for start in [
+            "start",
+            &"<https://x.org/ab> [x.org/cd](x.org/cd) ".repeat(20),
+        ] {
+            let mut log = Transcript::default();
+            let mut text = format!("{start}{}", "\n".repeat(60));
+            for n in 0..30 {
+                text += &format!("**line {n}**\n\n\n");
+            }
+            log.chunk("r", &text);
+            log.view(40, 9);
+            log.scroll = 20;
+            let last = |view: Vec<Line>| {
+                let rows = view.iter().rev().map(|row| row.text().replace('*', ""));
+                rows.into_iter().find(|row| !row.is_empty()).unwrap()
+            };
+            let reading = last(log.view(40, 9));
+            log.finish("r", Some(text));
+            assert_eq!(last(log.view(40, 9)), reading);
         }
-        log.chunk("r", &text);
-        log.view(40, 9);
-        log.scroll = 20;
-        let last = |view: Vec<Line>| {
-            let rows = view.iter().rev().map(|row| row.text().replace('*', ""));
-            rows.into_iter().find(|row| !row.is_empty()).unwrap()
-        };
-        let reading = last(log.view(40, 9));
-        log.finish("r", Some(text));
-        assert_eq!(last(log.view(40, 9)), reading);
     }
 
     #[test]

@@ -38,10 +38,10 @@ fn letters(text: &str) -> impl Iterator<Item = (usize, char)> {
         .filter(|(_, c)| !c.is_whitespace() && !c.is_ascii_punctuation())
 }
 
-/// The row of `new` that starts with the same words as row `at` of `old`. Blank rows
-/// before it count as far as `new` has them too.
-pub fn same_row(old: &[Line], new: &[Line], at: usize) -> usize {
-    let before = |rows: &[Line]| {
+/// The row of `after` that starts with the same words as row `at` of `before`. Blank
+/// rows in front of it count as far as `after` has them too.
+pub fn same_row(before: &[Line], after: &[Line], at: usize) -> usize {
+    let sums = |rows: &[Line]| {
         let mut sum = 0;
         let mut counts = vec![0];
         counts.extend(rows.iter().map(|row| {
@@ -50,15 +50,29 @@ pub fn same_row(old: &[Line], new: &[Line], at: usize) -> usize {
         }));
         counts
     };
-    let (old, new) = (before(old), before(new));
-    let letters = old[at];
-    let blank = at - old.partition_point(|n| *n < letters);
-    let first = new.partition_point(|n| *n < letters);
-    let Some(here) = new.get(first) else {
-        return new.len() - 1;
+    let (old, new) = (sums(before), sums(after));
+    let count = old[at];
+    let blank = at - old.partition_point(|n| *n < count);
+    let first = new.partition_point(|n| *n < count);
+    let counted = match new.get(first) {
+        Some(here) => (first + blank).min(new.partition_point(|n| n <= here) - 1),
+        None => new.len() - 1,
     };
-    let last = new.partition_point(|n| n <= here) - 1;
-    (first + blank).min(last)
+    // A link that is its own label loses one of the two, so the count can be off.
+    // The same words close to that place are the better witness.
+    let words = |row: &Line| letters(row.words()).map(|(_, c)| c).collect::<String>();
+    let Some(row) = (0..at).rev().find(|n| !words(&before[*n]).is_empty()) else {
+        return counted;
+    };
+    let wanted = words(&before[row]);
+    let same = (0..after.len()).filter(|n| words(&after[*n]) == wanted);
+    let Some(found) = same.min_by_key(|n| (n + 1).abs_diff(counted)) else {
+        return counted;
+    };
+    let blanks = after[found + 1..]
+        .iter()
+        .take_while(|row| words(row).is_empty());
+    found + 1 + blanks.count().min(at - row - 1)
 }
 
 /// One character of an entry, or the end of one of its rows.

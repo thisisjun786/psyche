@@ -35,6 +35,8 @@ struct Core {
     child: Child,
     events: mpsc::Receiver<Value>,
     last: u64,
+    /// Events that were passed over. A title and an answer come in either order.
+    passed: Vec<Value>,
 }
 
 impl Core {
@@ -57,6 +59,7 @@ impl Core {
             child,
             events,
             last: 0,
+            passed: Vec::new(),
         }
     }
 
@@ -77,6 +80,9 @@ impl Core {
 
     /// Every event up to the wanted one, which comes last.
     fn until(&mut self, wanted: impl Fn(&Value) -> bool) -> Vec<Value> {
+        if let Some(at) = self.passed.iter().position(&wanted) {
+            return vec![self.passed.remove(at)];
+        }
         let mut seen = Vec::new();
         loop {
             let event = self.events.recv_timeout(Duration::from_secs(20));
@@ -84,6 +90,7 @@ impl Core {
             if wanted(seen.last().unwrap()) {
                 return seen;
             }
+            self.passed.extend(seen.last().cloned());
         }
     }
 
@@ -346,4 +353,19 @@ fn a_name_that_the_person_chose_is_never_replaced() {
     core.close();
     assert!(!gateway.requests().iter().any(asks_title));
     assert_eq!(listed(root.path(), &gateway)["name"], "Mine");
+    // Nor does it go with the first message, whoever withdraws that.
+    for (interactive, text) in [(false, "Count the plums"), (true, "Then the pears")] {
+        let mut core = Core::open(root.path(), &gateway, interactive);
+        core.send(json!({"type":"prompt","text":"Then the pears"}));
+        core.until(is("done"));
+        core.send(json!({"type":"history"}));
+        let history = core.until(is("history")).pop().unwrap();
+        let mut messages = history["messages"].as_array().unwrap().iter();
+        let first = messages.find(|message| message["role"] == "user").unwrap();
+        assert_eq!(first["text"], text);
+        core.send(json!({"type":"forget","seq":first["seq"]}));
+        core.until(is("forgotten"));
+        core.close();
+        assert_eq!(listed(root.path(), &gateway)["name"], "Mine");
+    }
 }

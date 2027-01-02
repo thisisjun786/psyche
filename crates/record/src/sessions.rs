@@ -40,6 +40,9 @@ impl std::fmt::Debug for Sessions {
     }
 }
 
+/// Ends a stored title that a model worded. A name has no line break.
+const GENERATED: char = '\n';
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionInfo {
     pub key: SessionKey,
@@ -328,7 +331,20 @@ impl Sessions {
 
     /// What the conversation is called, if it has a name.
     pub fn title(&self, key: &SessionKey) -> Result<Option<String>, StoreError> {
-        Ok(self.journals.title(key)?.filter(|title| !title.is_empty()))
+        let title = self.journals.title(key)?;
+        let title = title.map(|title| title.trim_end_matches(GENERATED).to_owned());
+        Ok(title.filter(|title| !title.is_empty()))
+    }
+
+    /// Whether a model worded the title, so that it may go without asking.
+    pub fn title_is_generated(&self, key: &SessionKey) -> Result<bool, StoreError> {
+        let title = self.journals.title(key)?;
+        Ok(title.is_some_and(|title| title.ends_with(GENERATED)))
+    }
+
+    /// Save a title that no person chose.
+    pub fn set_generated_title(&self, key: &SessionKey, title: &str) -> io::Result<()> {
+        self.journals.set_title(key, &format!("{title}{GENERATED}"))
     }
 
     /// An empty title takes the name away.

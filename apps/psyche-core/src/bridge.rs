@@ -1383,7 +1383,7 @@ impl Bridge {
         });
         events.extend(closed);
         if let (Some(titles), Entry::Words(words)) = (&self.titles, &arrival.item.event) {
-            events.extend(titles.heard(arrival.item.seq, &words.text));
+            titles.heard(arrival.item.seq, &words.text);
         }
         // The message itself steers this answer. The record steers later ones.
         if hear(self.behaving.as_deref(), &self.live, &self.journal.key).await

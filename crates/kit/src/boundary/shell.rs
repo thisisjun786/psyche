@@ -3,7 +3,7 @@
 //! disk. This prevents an accident and does not contain hostile code. What the
 //! reader does not understand runs, because ordinary shell work is full of it.
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::{Component, Path, PathBuf},
 };
 
@@ -19,11 +19,12 @@ const MAX_WORDS: usize = 64;
 /// spelling of the home folder.
 pub(super) fn wipes(command: &str, folder: &Path, homes: &[PathBuf]) -> bool {
     let mut reader = Reader {
+        whole: command,
         homes,
         folder: Some(folder.to_owned()),
         stayed: None,
         left: Vec::new(),
-        values: Values::default(),
+        values: HashMap::new(),
         said: None,
         listens: None,
         depth: 0,
@@ -34,6 +35,8 @@ pub(super) fn wipes(command: &str, folder: &Path, homes: &[PathBuf]) -> bool {
 }
 
 struct Reader<'a> {
+    /// All that runs.
+    whole: &'a str,
     homes: &'a [PathBuf],
     /// Where the next command runs, if known.
     folder: Option<PathBuf>,
@@ -41,23 +44,14 @@ struct Reader<'a> {
     stayed: Option<PathBuf>,
     /// The folders that `popd` returns to.
     left: Vec<Option<PathBuf>>,
-    /// The variables that this script gave a value.
-    values: Values,
+    /// The variables that hold one value from here on. See `assign`.
+    values: HashMap<String, String>,
     /// What the command before writes into the pipe, if known.
     said: Option<Said>,
     /// What the last command knows, if it was a shell that takes its script from the input.
-    listens: Option<Values>,
+    listens: Option<HashMap<String, String>>,
     depth: usize,
     found: bool,
-}
-
-#[derive(Clone, Default)]
-struct Values {
-    known: HashMap<String, String>,
-    /// The names that programs started from here also get.
-    exported: HashSet<String>,
-    /// The functions that the script defines.
-    functions: HashSet<String>,
 }
 
 struct Said {
@@ -193,15 +187,11 @@ impl Reader<'_> {
                             // The command that reads the pipe can still come.
                             let waits =
                                 words.is_empty() && (pipe || reads && matches!(c, '\n' | '('));
-                            let defined =
-                                (c == '(' && text.get(at) == Some(&')') && words.len() == 1)
-                                    .then(|| words[0].clone());
                             if !waits {
                                 self.command(&words);
                                 words.clear();
                             }
                             reads = pipe || waits;
-                            self.values.functions.extend(defined);
                             let chained = c == '&' && text.get(at) == Some(&'&');
                             at += usize::from(chained);
                             // What a group writes goes into the pipe behind it.
@@ -259,24 +249,10 @@ impl Reader<'_> {
     }
 
     /// Read the script of a shell that starts with these values.
-    fn started(&mut self, values: Values, text: &str) {
+    fn started(&mut self, values: HashMap<String, String>, text: &str) {
         let before = std::mem::replace(&mut self.values, values);
         self.inside(text);
         self.values = before;
-    }
-
-    /// What a program knows that starts from here with these values of its own.
-    fn handed(&self, own: &[String], kept: &Kept, given: &[String]) -> Values {
-        let mut values = self.values.clone();
-        values.assign(own);
-        values.export(own);
-        let exported = &values.exported;
-        values.known.retain(|name, _| {
-            name == "HOME" || !kept.all && exported.contains(name) && !kept.names.contains(name)
-        });
-        values.assign(given);
-        values.export(given);
-        values
     }
 
     /// Read what follows a `$` or a backquote and return where it ends. Known are
@@ -322,7 +298,7 @@ impl Reader<'_> {
                 let value = match name.as_str() {
                     "HOME" => Some(self.home()),
                     _ if !kept => None,
-                    name => self.values.known.get(name).cloned().or_else(|| match name {
+                    name => self.values.get(name).cloned().or_else(|| match name {
                         "PWD" => self.here(),
                         "USER" | "LOGNAME" => self.user().map(ToOwned::to_owned),
                         _ => None,
@@ -343,7 +319,6 @@ impl Reader<'_> {
     /// What `HOME` says, as a script can work with another one.
     fn home(&self) -> String {
         self.values
-            .known
             .get("HOME")
             .cloned()
             .unwrap_or_else(|| self.own())
@@ -357,13 +332,31 @@ impl Reader<'_> {
         Some(self.folder.as_ref()?.to_str()?.to_owned())
     }
 
+    /// Something that this reader does not see may have set any of them.
+    fn forget(&mut self) {
+        self.values.retain(|name, _| name == "HOME");
+    }
+
+    /// Keep what `NAME=VALUE` says if nothing else in the whole script can change it.
+    /// Otherwise the variable stays unknown, because only a shell can follow it. `HOME`
+    /// always counts, as a script that moves it works there.
+    fn assign(&mut self, words: &[String]) {
+        for (name, value) in words.iter().filter_map(|word| word.split_once('=')) {
+            if value.is_empty() {
+                self.values.remove(name);
+            } else if name == "HOME" || assigned(name) && once(self.whole, name) {
+                self.values.insert(name.to_owned(), value.to_owned());
+            }
+        }
+    }
+
     fn command(&mut self, words: &[String]) {
         let fed = self.said.take();
         self.listens = None;
         let mut words = words;
         let (mut set, mut piped, mut mark) = (Vec::new(), false, None);
-        // What `env` and `sudo` give to the command alone, and what they keep from it.
-        let (mut given, mut kept) = (Vec::new(), Kept::default());
+        // What `env` gives to the command alone.
+        let mut homes = Vec::new();
         while let Some((first, rest)) = words.split_first() {
             words = match first.rsplit('/').next().unwrap_or_default() {
                 "if" | "then" | "elif" | "else" | "while" | "until" | "do" | "!" | "{" => rest,
@@ -376,8 +369,7 @@ impl Reader<'_> {
                         piped = true;
                         mark = placeholder(options);
                     }
-                    kept.add(name, options);
-                    given.extend(options.iter().filter(|a| a.contains('=')).cloned());
+                    homes.extend(options.iter().filter(|a| a.starts_with("HOME=")).cloned());
                     runs
                 }
                 _ if first.contains('=') => {
@@ -388,15 +380,12 @@ impl Reader<'_> {
             };
         }
         let Some((name, args)) = words.split_first() else {
-            self.values.assign(&set);
+            self.assign(&set);
             return;
         };
         // What `xargs` adds to the command.
         let more = fed.as_ref().filter(|_| piped);
         let operands = || args.iter().filter(|a| !a.starts_with('-'));
-        if self.values.functions.contains(name) {
-            self.values.forget();
-        }
         self.found |= match name.rsplit('/').next().unwrap_or_default() {
             name @ ("cd" | "pushd") => {
                 let from = self.folder.clone();
@@ -422,37 +411,14 @@ impl Reader<'_> {
             }
             "export" | "readonly" | "local" | "declare" | "typeset" => {
                 let set: Vec<_> = operands().filter(|a| a.contains('=')).cloned().collect();
-                self.values.assign(&set);
+                self.assign(&set);
                 if operands().any(|a| a.starts_with('$')) {
-                    self.values.forget();
+                    self.forget();
                 }
-                let flag = |c: char| (args.iter()).any(|a| a.starts_with('-') && a.contains(c));
-                let names = operands().map(|a| variable(a).0.to_owned());
-                if name.ends_with("export") && flag('n') {
-                    for name in names {
-                        self.values.exported.remove(&name);
-                    }
-                } else if name.ends_with("export") || flag('x') {
-                    self.values.exported.extend(names);
-                }
-                false
-            }
-            // From here on they hold something that this reader does not know.
-            "read" | "unset" | "mapfile" | "readarray" | "getopts" => {
-                let names: Vec<_> = operands().cloned().collect();
-                self.values.assign(&names);
                 false
             }
             "." | "source" => {
-                self.values.forget();
-                false
-            }
-            "function" => {
-                self.values.functions.extend(args.first().cloned());
-                false
-            }
-            "for" | "select" => {
-                self.values.assign(args.get(..1).unwrap_or_default());
+                self.forget();
                 false
             }
             "echo" => {
@@ -463,10 +429,6 @@ impl Reader<'_> {
                 });
                 false
             }
-            "printf" if args.first().is_some_and(|a| a == "-v") => {
-                self.values.assign(args.get(1..2).unwrap_or_default());
-                false
-            }
             "printf" => {
                 self.said = printed(args);
                 false
@@ -475,11 +437,12 @@ impl Reader<'_> {
                 let runs =
                     |a: &String| a.starts_with('-') && !a.starts_with("--") && a.contains('c');
                 let mut after = args.iter().skip_while(|a| !runs(a)).skip(1);
-                if name.ends_with("su") {
-                    let login = |a: &String| ["-", "-l", "--login"].contains(&a.as_str());
-                    kept.all |= args.iter().any(login);
-                }
-                let values = self.handed(&set, &kept, &given);
+                // Of the values here, a program that starts surely gets only this one.
+                homes.extend(set.into_iter().filter(|a| a.starts_with("HOME=")));
+                let before = self.values.clone();
+                self.forget();
+                self.assign(&homes);
+                let values = std::mem::replace(&mut self.values, before);
                 if name.rsplit('/').next() != Some("su") && only_checks(args) {
                     // It reads the script and runs none of it.
                 } else if let Some(script) = after.find(|a| !a.starts_with('-')) {
@@ -494,7 +457,7 @@ impl Reader<'_> {
             }
             "eval" => {
                 if args.iter().any(|a| a.starts_with('$')) {
-                    self.values.forget();
+                    self.forget();
                 }
                 self.script(&args.join(" "));
                 false
@@ -762,74 +725,27 @@ fn program<'a>(name: &str, mut words: &'a [String]) -> &'a [String] {
     words
 }
 
-/// What does not reach a program that `env`, `sudo` or `su` starts.
-#[derive(Default)]
-struct Kept {
-    all: bool,
-    names: Vec<String>,
-}
-
-impl Kept {
-    fn add(&mut self, program: &str, options: &[String]) {
-        let has = |names: &[&str]| options.iter().any(|a| names.contains(&a.as_str()));
-        match program {
-            "env" => {
-                self.all |= has(&["-", "-i", "--ignore-environment"]);
-                for (at, option) in options.iter().enumerate() {
-                    self.names.extend(match option.strip_prefix("-u") {
-                        Some("") => options.get(at + 1).cloned(),
-                        Some(name) => Some(name.to_owned()),
-                        None => option.strip_prefix("--unset=").map(ToOwned::to_owned),
-                    });
-                }
-            }
-            "sudo" | "doas" => {
-                let keeps = |a: &String| a.starts_with("--preserve-env") || a == "-E";
-                self.all |= !options.iter().any(keeps);
-            }
-            _ => {}
-        }
-    }
-}
-
-impl Values {
-    fn export(&mut self, words: &[String]) {
-        let names = words.iter().map(|word| variable(word).0.to_owned());
-        self.exported.extend(names);
-    }
-
-    /// Something that this reader does not see may have set any of them.
-    fn forget(&mut self) {
-        self.known.retain(|name, _| name == "HOME");
-    }
-
-    /// Keep what `NAME=VALUE` says. An empty value is often filled in later in a way
-    /// that this reader does not see, so it counts as unknown.
-    fn assign(&mut self, words: &[String]) {
-        for word in words {
-            let (name, value) = variable(word);
-            if word[name.len()..].starts_with("+=") {
-                if let Some(known) = self.known.get_mut(name) {
-                    known.push_str(value);
-                }
-            } else if value.is_empty() {
-                self.known.remove(name);
-            } else if assigned(name) {
-                self.known.insert(name.to_owned(), value.to_owned());
-            }
-        }
-    }
-}
-
-/// The name and the value in `NAME=VALUE`, `NAME+=VALUE` or `NAME`.
-fn variable(word: &str) -> (&str, &str) {
-    let (name, value) = word.split_once('=').unwrap_or((word, ""));
-    (name.strip_suffix('+').unwrap_or(name), value)
-}
-
 /// Whether this is an `-I` of `xargs` behind options without a value, as in `-0I`.
 fn joined(option: &str) -> bool {
     option.starts_with('-') && option.trim_start_matches(['-', '0', 'r', 't', 'p', 'x']) == "I"
+}
+
+/// Whether a script names this variable once besides its uses as `$NAME`, and has no
+/// functions that run at another place than they stand.
+fn once(script: &str, name: &str) -> bool {
+    // Bash sets these on its own.
+    let own = ["REPLY", "MAPFILE", "OPTARG", "OPTIND", "COPROC"];
+    let part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let named = script.match_indices(name).filter(|(at, _)| {
+        let (before, after) = (&script[..*at], &script[at + name.len()..]);
+        !before.ends_with(|c| part(c) || c == '$')
+            && !before.ends_with("${")
+            && !after.starts_with(part)
+    });
+    !own.contains(&name)
+        && named.count() == 1
+        && !script.contains("()")
+        && !script.contains("function ")
 }
 
 /// Whether this can be the name of a variable.

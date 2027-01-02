@@ -96,6 +96,9 @@ pub struct Query<'a> {
     pub seeds: &'a [Item],
     /// UTF-8 ranges still visible in this request, after compaction.
     pub given: &'a [Quote],
+    /// Those of `given` that a correction took back. They are never shown, but
+    /// a statement that outlives the correction is still news.
+    pub corrected: &'a [Quote],
     /// The conversation keeps every note it got, so tell each thing once.
     /// `given` then also names the records whose statements it shows, and the
     /// rest of a long original returns only for a word the shown part lacks.
@@ -138,6 +141,7 @@ impl<'a> Query<'a> {
             floor: None,
             seeds: &[],
             given: &[],
+            corrected: &[],
             once: false,
             judge: None,
             usage: None,

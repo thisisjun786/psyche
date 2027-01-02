@@ -232,6 +232,13 @@ impl Engine {
         };
         let key = (owner.clone(), session.clone());
         let given = self.sessions.snapshot(&key);
+        let taken: Vec<_> = (covered.iter())
+            .filter(|q| {
+                let (start, end) = (q.start as usize, q.end as usize);
+                (corrections.iter()).any(|(old, _)| old.covers(&q.line.id, start, end))
+            })
+            .cloned()
+            .collect();
         let visible = if covered.is_empty() {
             given.as_slice()
         } else {
@@ -364,6 +371,7 @@ impl Engine {
                         query.vector = &question.vector;
                         query.floor = question.floor;
                         query.given = visible;
+                        query.corrected = &taken;
                         query.once = true;
                         query.person_label = self.person_label(owner);
                         query.usage = habits.as_ref().map(|habits| &habits.usage);

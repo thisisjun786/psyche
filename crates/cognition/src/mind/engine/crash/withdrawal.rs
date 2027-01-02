@@ -310,7 +310,7 @@ fn a_correction_of_one_fact_leaves_the_others_of_its_sentence() {
         let heard = block(Plug::<Heard>::at(&worker, &input, &cx)).unwrap();
         let heard: String = heard.into_iter().map(|note| note.text).collect();
         assert!(heard.contains("고양이"), "{quote}: {heard}");
-        assert!(!heard.contains("서울에 거주한다"), "{quote}: {heard}");
+        assert!(!heard.contains("서울"), "{quote}: {heard}");
     }
 }
 

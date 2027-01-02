@@ -119,6 +119,11 @@ impl Evidence {
             self.ranges.insert(id.clone(), kept);
         }
         self.lines.retain(|_, line| !line.text.is_empty());
+        for q in query.corrected {
+            if let Some(spans) = visible.get_mut(&q.line) {
+                spans.retain(|span| *span != (q.start, q.end));
+            }
+        }
         for (&id, row) in &self.claims {
             if query.once && visible.contains_key(&record(id)) {
                 self.covered.insert(id);

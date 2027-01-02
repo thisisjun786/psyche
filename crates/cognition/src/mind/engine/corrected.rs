@@ -77,6 +77,24 @@ fn shares(a: &[BTreeSet<String>], b: &[BTreeSet<String>]) -> bool {
     a.iter().any(|a| b.iter().any(|b| !a.is_disjoint(b)))
 }
 
+/// The word a statement is built around: the first one in English, as in "live
+/// in Oslo", and the verb at the end in Korean. Any other word can be a value
+/// that two facts share, so it does not tell which one is meant.
+fn core(text: &str) -> Option<BTreeSet<String>> {
+    let hangul = |c: char| matches!(c, '가'..='힣');
+    let korean = text.contains(hangul);
+    let kept: Vec<_> = text
+        .split_whitespace()
+        .filter(|word| !korean || !AUXILIARY.iter().any(|verb| word.starts_with(verb)))
+        .collect();
+    let mut words = content(&kept.join(" "));
+    if korean {
+        words.pop()
+    } else {
+        (!words.is_empty()).then(|| words.swap_remove(0))
+    }
+}
+
 /// The words of `a` that `b` does not have.
 fn only(a: Vec<BTreeSet<String>>, b: &[BTreeSet<String>]) -> Vec<BTreeSet<String>> {
     a.into_iter()
@@ -142,13 +160,15 @@ pub(super) fn corrected(claim: &Claim, (change, words): &Correction, line: Optio
     let mut touched: Vec<_> = (parts.iter())
         .filter(|part| part.start < change.end && change.start < part.end)
         .collect();
-    // A saved fact can quote the whole sentence. Words that the new statement
-    // repeats tell which part it is about. Two new statements could each be
-    // about another part, so only a single one counts.
-    if touched.len() > 1 && clauses(words).len() == 1 {
-        let new = content(words);
+    // A saved fact can quote the whole sentence. A new statement built around
+    // the same word tells which part it is about. Two new statements could each
+    // be about another part, so only a single one counts.
+    if touched.len() > 1
+        && clauses(words).len() == 1
+        && let Some(new) = core(words)
+    {
         let meant: Vec<_> = (touched.iter().copied())
-            .filter(|part| shares(&content(&line[(*part).clone()]), &new))
+            .filter(|part| core(&line[(*part).clone()]).is_some_and(|old| !old.is_disjoint(&new)))
             .collect();
         if !meant.is_empty() {
             touched = meant;
@@ -235,6 +255,8 @@ mod tests {
     fn a_correction_takes_back_only_the_fact_it_is_about() {
         let english = "I live in Oslo and have two cats.";
         let korean = "나는 서울에 살고 고양이를 두 마리 키워.";
+        let value = "I live in Oslo and I work in Rome.";
+        let value_ko = "나는 서울에 살고 부산에서 일해.";
         for (line, old, new, text, expected) in [
             (english, "Oslo", "Rome", "The person lives in Norway.", true),
             (
@@ -299,6 +321,63 @@ mod tests {
                 english,
                 "I moved to Rome.",
                 "The person has 2 cats.",
+                true,
+            ),
+            (
+                english,
+                english,
+                "I live in Rome now.",
+                "The person lives up north.",
+                true,
+            ),
+            (
+                korean,
+                korean,
+                "이제 부산에 살고 있어",
+                "사용자는 고양이 2마리를 키운다.",
+                false,
+            ),
+            (
+                korean,
+                korean,
+                "이제 부산에 살고 있어",
+                "사용자는 서울에 거주한다.",
+                true,
+            ),
+            // The new value is also that of another fact.
+            (
+                value,
+                value,
+                "I moved to Rome.",
+                "The person lives in Oslo.",
+                true,
+            ),
+            (
+                value,
+                value,
+                "I live in Rome.",
+                "The person lives in Oslo.",
+                true,
+            ),
+            (
+                value,
+                value,
+                "I live in Rome.",
+                "The person works in Rome.",
+                false,
+            ),
+            (
+                value_ko,
+                value_ko,
+                "부산으로 이사했어",
+                "사용자는 서울에 산다.",
+                true,
+            ),
+            (
+                value_ko,
+                value_ko,
+                "이제 부산에 살고 있어",
+                "사용자는 서울에 산다.",
                 true,
             ),
             (english, english, "", "The person has 2 cats.", true),

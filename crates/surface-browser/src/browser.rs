@@ -26,7 +26,7 @@ pub struct Browser {
 }
 
 pub struct Link {
-    pub wire: Wire,
+    pub wire: Arc<Wire>,
     /// The tabs used here. They keep their keyboard for as long as this connection lives.
     used: Mutex<HashMap<String, Shared>>,
     life: tokio::sync::Mutex<Life>,
@@ -152,7 +152,7 @@ impl Browser {
     fn new(wire: Wire, life: Life) -> Self {
         Self {
             link: Arc::new(Link {
-                wire,
+                wire: Arc::new(wire),
                 used: Mutex::default(),
                 life: tokio::sync::Mutex::new(life),
             }),
@@ -164,20 +164,7 @@ impl Browser {
     /// # Errors
     /// The browser refused or is gone.
     pub async fn tabs(&self) -> Result<Vec<Tab>, Error> {
-        let mut targets = self.link.wire.ask("Target.getTargets", json!({})).await?;
-        let Value::Array(targets) = targets["targetInfos"].take() else {
-            return Ok(Vec::new());
-        };
-        Ok(targets
-            .iter()
-            .filter(|target| target["type"] == "page")
-            .map(|target| Tab {
-                id: text(&target["targetId"]),
-                title: text(&target["title"]),
-                address: text(&target["url"]),
-                opener: target["openerId"].as_str().map(Into::into),
-            })
-            .collect())
+        tabs(&self.link.wire).await
     }
 
     /// Open an empty tab.
@@ -241,56 +228,81 @@ impl Browser {
     /// its profile may be missing.
     pub async fn close(self) -> Result<(), Error> {
         let life = std::mem::take(&mut *self.link.life.lock().await);
-        let (left, running) = match life {
-            Life::Free => return Ok(()),
-            Life::Own(running) => (None, Some(running)),
-            Life::Shared {
-                seat,
-                started,
-                running,
-            } => {
-                let left = seat.leave().await?;
-                if !(left.last && started) {
-                    return self.close_tabs().await;
-                }
-                (Some(left), running)
-            }
-        };
-        // The socket may close before the answer. Only the end of the program counts.
-        let asked = self.link.wire.send(None, "Browser.close", json!({}));
-        let ended = match (running, &left) {
-            (Some(mut running), _) => match timeout(ENDS_WITHIN, running.child.wait()).await {
-                Ok(Ok(_)) => true,
-                _ => {
-                    let killed = running.child.kill().await;
-                    killed.map_err(|error| Error::Refused(format!("stop the browser: {error}")))?;
-                    false
-                }
-            },
-            (None, Some(left)) => left.released(ENDS_WITHIN).await,
-            (None, None) => true,
-        };
-        drop(asked);
-        if ended { Ok(()) } else { Err(Error::Late) }
+        let used = self.link.used().keys().cloned().collect();
+        // Given up halfway, it still ends.
+        let ended = tokio::spawn(end(self.link.wire.clone(), life, used));
+        ended.await.unwrap_or(Err(Error::Closed))
     }
+}
 
-    /// Close the tabs used here and those that they opened.
-    async fn close_tabs(&self) -> Result<(), Error> {
-        let mut mine: HashSet<String> = self.link.used().keys().cloned().collect();
-        let tabs = self.tabs().await?;
-        // A tab can stand before the one that opened it.
-        while let Some(tab) = tabs.iter().find(|tab| {
-            !mine.contains(&tab.id) && tab.opener.as_ref().is_some_and(|id| mine.contains(id))
-        }) {
-            mine.insert(tab.id.clone());
+async fn tabs(wire: &Wire) -> Result<Vec<Tab>, Error> {
+    let mut targets = wire.ask("Target.getTargets", json!({})).await?;
+    let Value::Array(targets) = targets["targetInfos"].take() else {
+        return Ok(Vec::new());
+    };
+    Ok(targets
+        .iter()
+        .filter(|target| target["type"] == "page")
+        .map(|target| Tab {
+            id: text(&target["targetId"]),
+            title: text(&target["title"]),
+            address: text(&target["url"]),
+            opener: target["openerId"].as_str().map(Into::into),
+        })
+        .collect())
+}
+
+/// What [`Browser::close`] does, also for one that was only dropped.
+async fn end(wire: Arc<Wire>, life: Life, used: HashSet<String>) -> Result<(), Error> {
+    // The turn is kept until the browser has ended, so that nobody finds it meanwhile.
+    let (left, running) = match life {
+        Life::Free => return Ok(()),
+        Life::Own(running) => (None, Some(running)),
+        Life::Shared {
+            seat,
+            started,
+            running,
+        } => {
+            let left = seat.leave().await?;
+            if !(left.last && started) {
+                return close_tabs(&wire, used).await;
+            }
+            (Some(left), running)
         }
-        for tab in tabs.iter().filter(|tab| mine.contains(&tab.id)) {
-            let target = json!({"targetId": tab.id});
-            // One may close itself meanwhile.
-            self.link.wire.ask("Target.closeTarget", target).await.ok();
-        }
-        Ok(())
+    };
+    // The socket may close before the answer. Only the end of the program counts.
+    let asked = wire.send(None, "Browser.close", json!({}));
+    let ended = match (running, &left) {
+        (Some(mut running), _) => match timeout(ENDS_WITHIN, running.child.wait()).await {
+            Ok(Ok(_)) => true,
+            _ => {
+                let killed = running.child.kill().await;
+                killed.map_err(|error| Error::Refused(format!("stop the browser: {error}")))?;
+                false
+            }
+        },
+        (None, Some(left)) => left.released(ENDS_WITHIN).await,
+        (None, None) => true,
+    };
+    drop(asked);
+    if ended { Ok(()) } else { Err(Error::Late) }
+}
+
+/// Close these tabs and those that they opened.
+async fn close_tabs(wire: &Wire, mut mine: HashSet<String>) -> Result<(), Error> {
+    let tabs = tabs(wire).await?;
+    // A tab can stand before the one that opened it.
+    while let Some(tab) = tabs.iter().find(|tab| {
+        !mine.contains(&tab.id) && tab.opener.as_ref().is_some_and(|id| mine.contains(id))
+    }) {
+        mine.insert(tab.id.clone());
     }
+    for tab in tabs.iter().filter(|tab| mine.contains(&tab.id)) {
+        let target = json!({"targetId": tab.id});
+        // One may close itself meanwhile.
+        wire.ask("Target.closeTarget", target).await.ok();
+    }
+    Ok(())
 }
 
 /// The browser at this address, if it answers.
@@ -303,44 +315,14 @@ async fn found(address: &str) -> Result<Wire, Error> {
 /// Nobody closed it. One of its own ends with its process handle.
 impl Drop for Link {
     fn drop(&mut self) {
-        let Life::Shared {
-            seat,
-            started,
-            running,
-        } = std::mem::take(self.life.get_mut())
-        else {
-            return;
-        };
-        if let Some(left) = seat.leave_now().filter(|left| left.last && started) {
-            let asked = match running {
-                Some(mut running) => {
-                    running.child.start_kill().ok();
-                    Some(running)
-                }
-                None => {
-                    self.wire.send(None, "Browser.close", json!({})).ok();
-                    None
-                }
-            };
-            // Nobody may find the browser while it ends, so the turn is kept until then.
-            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-                runtime.spawn(async move {
-                    match asked {
-                        Some(mut running) => {
-                            running.child.wait().await.ok();
-                        }
-                        None => {
-                            left.released(ENDS_WITHIN).await;
-                        }
-                    }
-                    drop(left);
-                });
-            }
+        let life = std::mem::take(self.life.get_mut());
+        if !matches!(life, Life::Shared { .. }) {
             return;
         }
-        for tab in self.used().keys() {
-            let target = json!({"targetId": tab});
-            self.wire.send(None, "Target.closeTarget", target).ok();
+        // Without a runtime the next launch finds the browser and ends it after its own use.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let used = self.used().keys().cloned().collect();
+            runtime.spawn(end(self.wire.clone(), life, used));
         }
     }
 }

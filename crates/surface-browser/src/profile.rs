@@ -83,18 +83,9 @@ impl Seat {
     /// Stop taking part. With the turn, nobody can have come since, if this says that
     /// nobody else is left.
     pub async fn leave(self) -> Result<Left, Error> {
+        // The seat is given up only with the turn. Of two that leave at once, the second
+        // then knows that it is the last.
         let turn = turn(&self.folder).await?;
-        self.left(turn)
-    }
-
-    /// The same without waiting. Whoever has the turn is about to use the browser.
-    pub fn leave_now(self) -> Option<Left> {
-        let file = lock_file(&self.folder, TURN).ok()?;
-        held(file.try_lock()).ok()??;
-        self.left(Turn(file)).ok()
-    }
-
-    fn left(self, turn: Turn) -> Result<Left, Error> {
         self.users.unlock().map_err(failed)?;
         let last = held(self.users.try_lock())?.is_some();
         // Let go again, or the next one would count this as a user.
@@ -162,15 +153,15 @@ mod tests {
         let (first, turn) = take().await.unwrap();
         drop(turn);
         let (second, turn) = take().await.unwrap();
-        // Somebody is about to use the browser.
-        assert!(first.leave_now().is_none());
         drop(turn);
         let (third, turn) = take().await.unwrap();
         drop(turn);
         assert!(!third.leave().await.unwrap().last);
-        let left = second.leave_now().unwrap();
-        assert!(left.last);
-        drop(left);
+        // However many leave at once, exactly one is the last.
+        let (first, second) = tokio::join!(async { first.leave().await.unwrap().last }, async {
+            second.leave().await.unwrap().last
+        });
+        assert!(first != second);
         let (again, turn) = take().await.unwrap();
         drop(turn);
         assert!(again.leave().await.unwrap().last);

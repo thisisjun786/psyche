@@ -71,13 +71,26 @@ async fn a_launch_never_gets_a_browser_that_is_ending() {
         return;
     };
     for _ in 0..5 {
-        let endpoint = address(profile.path());
+        // The next one joins before it ends, or starts another after it has.
         drop(browser);
         browser = here().await.unwrap();
-        assert_ne!(address(profile.path()), endpoint);
         assert_eq!(look(&visited(&browser, site).await).await.title, "Order");
     }
-    browser.close().await.unwrap();
+    // Two that are dropped at once leave nobody behind to end it.
+    let other = here().await.unwrap();
+    let endpoint = address(profile.path());
+    tokio::join!(async { drop(browser) }, async { drop(other) });
+    ended(&endpoint).await;
+}
+
+async fn ended(endpoint: &str) {
+    tokio::time::timeout(SOON, async {
+        while Browser::connect(endpoint).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the browser ended");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -95,13 +108,7 @@ async fn a_launch_that_is_given_up_leaves_no_browser() {
             _ => tokio::time::sleep(Duration::from_millis(5)).await,
         }
     };
-    tokio::time::timeout(SOON, async {
-        while Browser::connect(&endpoint).await.is_ok() {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("the browser ended");
+    ended(&endpoint).await;
 }
 
 /// Only does something in the process that the test below starts.

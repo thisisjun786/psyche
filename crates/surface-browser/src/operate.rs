@@ -236,16 +236,17 @@ impl Page {
                         ((width / 2.0, height / 2.0), false)
                     }
                 };
-                let before = timeout(STIRS, self.scrolled(x, y)).await;
+                let before = timeout(STIRS, self.scrolled(x, y))
+                    .await
+                    .ok()
+                    .and_then(Result::ok);
                 self.may(lease, moved)?;
                 let wheel =
                     json!({"type": "mouseWheel", "x": x, "y": y, "deltaX": right, "deltaY": down});
                 self.fire("Input.dispatchMouseEvent", [wheel], moved)
                     .await?;
-                if let Ok(Ok(before)) = before {
-                    // The wheel has turned. Whatever this cannot tell, the next look does.
-                    timeout(GLIDES, self.settle(x, y, before)).await.ok();
-                }
+                // The wheel has turned. Whatever this cannot tell, the next look does.
+                timeout(GLIDES, self.settle(x, y, before)).await.ok();
                 Ok(())
             }
             Act::Choose { from, option } => {
@@ -269,15 +270,16 @@ impl Page {
     }
 
     /// Wait until what was scrolled stands still, so that the next look sees where it
-    /// ended. At the end of a page nothing moves, and then this gives up soon.
-    async fn settle(&self, x: f64, y: f64, before: Value) -> Result<(), Fail> {
+    /// ended. At the end of a page nothing moves, and then this gives up soon. So it does
+    /// if a busy page could not say where it stood `before`.
+    async fn settle(&self, x: f64, y: f64, before: Option<Value>) -> Result<(), Fail> {
         let start = Instant::now();
         let mut last = before.clone();
         loop {
             sleep(LOOKS).await;
-            let now = self.scrolled(x, y).await?;
+            let now = Some(self.scrolled(x, y).await?);
             let still = now == last;
-            if still && (now != before || start.elapsed() >= STIRS) {
+            if still && (before.is_some() && now != before || start.elapsed() >= STIRS) {
                 return Ok(());
             }
             last = now;

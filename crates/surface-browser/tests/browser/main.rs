@@ -698,6 +698,8 @@ async fn a_scroll_waits_for_a_page_that_glides() {
         // It starts late and moves for a while.
         (&[0, 0, 0, 90, 210, 300][..], 7),
         (&[0, 300], 3),
+        // The look before the wheel failed, and nobody knows that it will move.
+        (&[light::UNSEEN, 0, 0, 90, 210, 300], 0),
     ] {
         {
             let mut light = light.lock().unwrap();
@@ -708,7 +710,8 @@ async fn a_scroll_waits_for_a_page_that_glides() {
         let light = light.lock().unwrap();
         assert_eq!(light.tops, [300], "it was done before the page was there");
         let asked = light.heard.iter().filter(|m| *m == "Runtime.evaluate");
-        assert_eq!(asked.count(), looks);
+        // Without a place to compare with, it looks for as long as it may take to start.
+        assert!(looks == 0 || asked.count() == looks);
     }
 }
 

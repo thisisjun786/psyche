@@ -54,6 +54,9 @@ pub struct State {
     )>,
 }
 
+/// A look at the place of the page that fails.
+pub const UNSEEN: u32 = u32::MAX;
+
 pub type Light = Arc<Mutex<State>>;
 
 pub async fn serve() -> (SocketAddr, Light) {
@@ -200,7 +203,10 @@ impl State {
                     0 | 1 => self.tops.front().copied(),
                     _ => self.tops.pop_front(),
                 };
-                value(json!([0, top.unwrap_or_default()]))
+                match top {
+                    Some(UNSEEN) => Some(json!({"exceptionDetails": {"text": "busy"}})),
+                    top => value(json!([0, top.unwrap_or_default()])),
+                }
             }
             "Runtime.evaluate" => value(json!({
                 "address": self.address, "title": "Order", "state": "complete", "drawn": 0,

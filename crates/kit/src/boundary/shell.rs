@@ -266,15 +266,16 @@ impl Reader<'_> {
     }
 
     /// What a program knows that starts from here with these values of its own.
-    fn handed(&self, own: &[String]) -> Values {
+    fn handed(&self, own: &[String], kept: &Kept, given: &[String]) -> Values {
         let mut values = self.values.clone();
-        let exported = &values.exported;
-        values
-            .known
-            .retain(|name, _| name == "HOME" || exported.contains(name));
         values.assign(own);
-        let names = own.iter().map(|word| variable(word).0.to_owned());
-        values.exported.extend(names);
+        values.export(own);
+        let exported = &values.exported;
+        values.known.retain(|name, _| {
+            name == "HOME" || !kept.all && exported.contains(name) && !kept.names.contains(name)
+        });
+        values.assign(given);
+        values.export(given);
         values
     }
 
@@ -361,8 +362,8 @@ impl Reader<'_> {
         self.listens = None;
         let mut words = words;
         let (mut set, mut piped, mut mark) = (Vec::new(), false, None);
-        // What `env` gives to the command alone.
-        let mut given = Vec::new();
+        // What `env` and `sudo` give to the command alone, and what they keep from it.
+        let (mut given, mut kept) = (Vec::new(), Kept::default());
         while let Some((first, rest)) = words.split_first() {
             words = match first.rsplit('/').next().unwrap_or_default() {
                 "if" | "then" | "elif" | "else" | "while" | "until" | "do" | "!" | "{" => rest,
@@ -375,6 +376,7 @@ impl Reader<'_> {
                         piped = true;
                         mark = placeholder(options);
                     }
+                    kept.add(name, options);
                     given.extend(options.iter().filter(|a| a.contains('=')).cloned());
                     runs
                 }
@@ -473,8 +475,11 @@ impl Reader<'_> {
                 let runs =
                     |a: &String| a.starts_with('-') && !a.starts_with("--") && a.contains('c');
                 let mut after = args.iter().skip_while(|a| !runs(a)).skip(1);
-                set.extend(given);
-                let values = self.handed(&set);
+                if name.ends_with("su") {
+                    let login = |a: &String| ["-", "-l", "--login"].contains(&a.as_str());
+                    kept.all |= args.iter().any(login);
+                }
+                let values = self.handed(&set, &kept, &given);
                 if name.rsplit('/').next() != Some("su") && only_checks(args) {
                     // It reads the script and runs none of it.
                 } else if let Some(script) = after.find(|a| !a.starts_with('-')) {
@@ -678,11 +683,19 @@ fn listed(args: &[String]) -> Option<Said> {
 
 /// What `xargs` puts each name in place of, by its own options.
 fn placeholder(options: &[String]) -> Option<&str> {
-    let at = options.iter().position(|a| a.starts_with("-I"))?;
-    match &options[at][2..] {
-        "" => options.get(at + 1).map(String::as_str),
-        mark => Some(mark),
-    }
+    options.iter().enumerate().find_map(|(at, option)| {
+        if let Some(mark) = option.strip_prefix("--replace") {
+            return Some(mark.strip_prefix('=').unwrap_or("{}"));
+        }
+        let short = option.strip_prefix('-').filter(|a| !a.starts_with('-'))?;
+        // Options without a value can stand in front.
+        let short = short.trim_start_matches(['0', 'r', 't', 'p', 'x']);
+        match (short.strip_prefix('I'), short.strip_prefix('i')) {
+            (Some(""), _) => options.get(at + 1).map(String::as_str),
+            (_, Some("")) => Some("{}"),
+            (mark, other) => mark.or(other),
+        }
+    })
 }
 
 /// The lines that `printf` writes. They stay unknown when its format holds more than `%s`.
@@ -738,7 +751,9 @@ fn program<'a>(name: &str, mut words: &'a [String]) -> &'a [String] {
     };
     while let Some((first, rest)) = words.split_first() {
         words = match first.as_str() {
-            text if pairs.contains(&text) => rest.get(1..).unwrap_or_default(),
+            text if pairs.contains(&text) || name == "xargs" && joined(text) => {
+                rest.get(1..).unwrap_or_default()
+            }
             text if text.starts_with(|c: char| c == '-' || c.is_ascii_digit()) => rest,
             text if text.contains('=') => rest,
             _ => break,
@@ -747,7 +762,42 @@ fn program<'a>(name: &str, mut words: &'a [String]) -> &'a [String] {
     words
 }
 
+/// What does not reach a program that `env`, `sudo` or `su` starts.
+#[derive(Default)]
+struct Kept {
+    all: bool,
+    names: Vec<String>,
+}
+
+impl Kept {
+    fn add(&mut self, program: &str, options: &[String]) {
+        let has = |names: &[&str]| options.iter().any(|a| names.contains(&a.as_str()));
+        match program {
+            "env" => {
+                self.all |= has(&["-", "-i", "--ignore-environment"]);
+                for (at, option) in options.iter().enumerate() {
+                    self.names.extend(match option.strip_prefix("-u") {
+                        Some("") => options.get(at + 1).cloned(),
+                        Some(name) => Some(name.to_owned()),
+                        None => option.strip_prefix("--unset=").map(ToOwned::to_owned),
+                    });
+                }
+            }
+            "sudo" | "doas" => {
+                let keeps = |a: &String| a.starts_with("--preserve-env") || a == "-E";
+                self.all |= !options.iter().any(keeps);
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Values {
+    fn export(&mut self, words: &[String]) {
+        let names = words.iter().map(|word| variable(word).0.to_owned());
+        self.exported.extend(names);
+    }
+
     /// Something that this reader does not see may have set any of them.
     fn forget(&mut self) {
         self.known.retain(|name, _| name == "HOME");
@@ -775,6 +825,11 @@ impl Values {
 fn variable(word: &str) -> (&str, &str) {
     let (name, value) = word.split_once('=').unwrap_or((word, ""));
     (name.strip_suffix('+').unwrap_or(name), value)
+}
+
+/// Whether this is an `-I` of `xargs` behind options without a value, as in `-0I`.
+fn joined(option: &str) -> bool {
+    option.starts_with('-') && option.trim_start_matches(['-', '0', 'r', 't', 'p', 'x']) == "I"
 }
 
 /// Whether this can be the name of a variable.

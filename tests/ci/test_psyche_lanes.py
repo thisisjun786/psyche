@@ -227,6 +227,8 @@ def test_every_live_workspace_member_selects_its_direct_lanes():
     "apps/psyche-core/src/recovery_sessions.rs",
     "apps/psyche-core/src/recovery_sessions/tests.rs",
     "apps/psyche-core/src/live.rs",
+    "apps/psyche-core/src/live/open.rs",
+    "apps/psyche-core/src/live/open/storage.rs",
     "apps/psyche-core/src/maintenance.rs",
     "apps/psyche-core/src/product.rs",
     "apps/psyche-core/src/service.rs",

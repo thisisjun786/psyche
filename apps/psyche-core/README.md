@@ -599,6 +599,12 @@ behavior parts, check-ins and spaces it runs. Psyche Core then starts exactly th
   without the others. `PSYCHE_SPACES=harbor=off,attic=on` switches single spaces, and
   `PSYCHE_WORLD=off` all fictional ones. Work, memory and the other spaces go on.
   A space that was once real cannot come back as fiction, or the other way round.
+- **The field of a coding agent.** The coding agent has one real `observe` space for its folder
+  without any declaration, so it notices what changed there. `PSYCHE_SPACES=field=off` switches
+  it off. Daily life in a village still needs `cradle.json` or a product.
+
+### What a declared space does
+
 - **When a space runs.** With `run: when_open`, or without `run`, a space works while a conversation is open.
   One with `run: always_on` also works without one, as long as `psyche space run` runs.
   `psyche space run --once` ends when nothing is due, for a timer of your system. Both take the folder
@@ -612,9 +618,6 @@ behavior parts, check-ins and spaces it runs. Psyche Core then starts exactly th
   space comes to into a question for another. Only the originals go along as evidence. Each cause
   passes a link once, also after a restart, and links work with the memory switched off. What
   comes late in a conversation may be taken up in the next one.
-- **The field of a coding agent.** The coding agent has one real `observe` space for its folder
-  without any declaration, so it notices what changed there. `PSYCHE_SPACES=field=off` switches
-  it off. Daily life in a village still needs `cradle.json` or a product.
 
 What a space does follows from its `protocol`. `observe` notices which files in the folder of
 the conversation changed, by name, size and time, without opening one or asking a model.

@@ -2,8 +2,12 @@
 //! The same contract as the files, and what only a database does. Each test makes
 //! a database of its own on the server of `PSYCHE_RECOVERY_TEST_URL`.
 #![cfg(unix)]
+#[path = "../../record/tests/support/cases.rs"]
+mod cases;
 #[path = "../../record/tests/support/library.rs"]
 mod library;
+#[path = "../../record/tests/support/siblings.rs"]
+mod siblings;
 #[path = "../../record/tests/support/store.rs"]
 mod store;
 
@@ -17,6 +21,7 @@ use psys_storage::{
 use psys_types::*;
 use std::{env, fs, path::Path};
 use store::{create, exchange, key, open, seen};
+use tokio::runtime::Runtime;
 use tokio_postgres::{Client, Config, NoTls};
 
 async fn connect(config: &Config) -> Client {
@@ -119,6 +124,66 @@ async fn deletion_and_withdrawal_reach_every_copy() {
     .await;
     clear.close().await;
     purge.close().await;
+}
+
+/// Each case has a store of its own in one database.
+fn stores(count: u64, property: impl Fn(&Runtime, &Client, PgJournals, &mut cases::Source)) {
+    let run = Runtime::new().unwrap();
+    let (lab, next) = (run.block_on(Lab::new()), std::cell::Cell::new(0));
+    let admin = run.block_on(connect(&lab.config));
+    cases::check(count, |from| {
+        let store = format!("case {}", next.replace(next.get() + 1));
+        let folder = lab.folder.path().join(&store);
+        let journals = PgJournals::open(lab.config.clone(), &store, folder, None).unwrap();
+        property(&run, &admin, journals, from);
+    });
+    run.block_on(lab.close());
+}
+
+#[test]
+#[ignore = "requires an isolated PostgreSQL test server"]
+fn any_changes_read_the_same_as_without_anything_kept() {
+    stores(40, |run, admin, journals, from| {
+        // Whoever asks for sessions again starts without what the first ones kept.
+        let db = journals.sessions();
+        run.block_on(siblings::any_changes(
+            &db,
+            from,
+            || (),
+            async |key, blow| {
+                let id = "SELECT max(id) FROM psyche_session.sessions WHERE name=$1";
+                let id: i64 = admin.query_one(id, &[&key.name]).await.unwrap().get(0);
+                let sql = match blow {
+                    siblings::Blow::Damage => {
+                        "WITH l AS (UPDATE psyche_session.lines SET body='{' WHERE session=$1)
+                         UPDATE psyche_session.sessions SET edition=edition+1 WHERE id=$1"
+                    }
+                    siblings::Blow::Remove => {
+                        admin
+                            .execute("DELETE FROM psyche_session.lines WHERE session=$1", &[&id])
+                            .await
+                            .unwrap();
+                        "DELETE FROM psyche_session.sessions WHERE id=$1"
+                    }
+                };
+                admin.execute(sql, &[&id]).await.unwrap();
+            },
+            |names| {
+                assert_eq!(
+                    siblings::beside(&db, names),
+                    siblings::beside(&journals.sessions(), names)
+                )
+            },
+        ));
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated PostgreSQL test server"]
+fn a_deleted_message_is_never_in_the_next_request_of_an_open_conversation() {
+    stores(40, |run, _, journals, from| {
+        run.block_on(siblings::deleted_while_open(&journals.sessions(), from))
+    });
 }
 
 #[tokio::test]

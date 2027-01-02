@@ -186,6 +186,64 @@ fn a_quick_cancel_reaches_a_promise_that_is_not_booked_yet() {
     }
 }
 
+/// However quickly the next words come, each turn ends with its promise kept or called off,
+/// and no later turn or start changes that.
+#[test]
+fn every_order_of_promises_and_quick_cancels_keeps_exactly_what_was_not_called_off() {
+    const CANCELS: [&str; 8] = [
+        "Cancel that",
+        "cancel it",
+        "Never mind",
+        "nevermind",
+        "취소",
+        "취소해",
+        "취소해줘",
+        "취소해주세요",
+    ];
+    const OTHERS: [&str; 3] = ["Thanks, that is all.", "고마워요", "The kettle is on."];
+    let cases = (0..8_usize).map(|case| {
+        std::thread::spawn(move || {
+            let mut desk = Desk::new(9, HOUR);
+            let replies = (0..3).flat_map(|turn| {
+                let text = format!("Sure! I'll remind you in {} minutes.", 20 + turn);
+                let promise = json!({"type":"message","role":"assistant",
+                    "content":[{"type":"output_text","text":text}]});
+                [message(&promise), answer()]
+            });
+            desk.writer = Gateway::new(replies.collect());
+            let mut rpc = desk.open("ada");
+            let mut kept = 0;
+            for turn in 0..3 {
+                rpc.say("Remind me about the tea");
+                let cancels = case >> turn & 1 == 1;
+                let words = match cancels {
+                    true => CANCELS[(case + turn) % CANCELS.len()],
+                    false => OTHERS[(case + turn) % OTHERS.len()],
+                };
+                rpc.say(words);
+                kept += u64::from(!cancels);
+                // The review of the turn can still be booking what it promised.
+                let end = Instant::now() + Duration::from_secs(10);
+                while room(&mut rpc)["promised"] != kept && Instant::now() < end {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                assert_eq!(room(&mut rpc)["promised"], kept, "case {case}: {words}");
+            }
+            rpc.close();
+            let mut rpc = desk.open("ada");
+            assert_eq!(
+                room(&mut rpc)["promised"],
+                kept,
+                "case {case} after a restart"
+            );
+            rpc.close();
+        })
+    });
+    for case in cases.collect::<Vec<_>>() {
+        case.join().unwrap();
+    }
+}
+
 #[test]
 fn a_spoken_promise_is_kept_without_a_setting_and_no_agent_speaks_first() {
     let mut desk = Desk::new(9, HOUR);

@@ -15,7 +15,7 @@ use std::{
 };
 
 /// The folder of the questions.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct Pictures(PathBuf);
 
 fn mime(name: &str) -> &'static str {

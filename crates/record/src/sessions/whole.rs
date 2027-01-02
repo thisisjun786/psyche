@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use crate::past::{line_source, visible, withdrawals};
+use crate::past::{Journal, Want, line_source, visible, withdrawals};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,30 +61,26 @@ fn omissions(sources: &BTreeSet<Omission>) -> [u8; 32] {
 }
 
 type Related = (HashSet<SourceRef>, HashMap<String, u64>);
-impl Sessions {
-    pub(super) fn related(&self, key: &SessionKey, items: &[Item]) -> Result<Related, StoreError> {
-        self.related_in(key, items, self.keys(&key.owner)?)
-    }
 
-    fn related_in(
-        &self,
-        key: &SessionKey,
-        items: &[Item],
-        others: Vec<SessionKey>,
-    ) -> Result<Related, StoreError> {
-        let mut fallen = withdrawals(items);
-        let mut through = HashMap::new();
-        for other in others {
-            if other != *key
-                && let Ok(other_items) = self.items(&other)
-            {
-                fallen.extend(withdrawals(&other_items));
-                if let Some(last) = other_items.last() {
-                    through.insert(other.name, last.seq);
-                }
-            }
-        }
-        Ok((fallen, through))
+fn related_in(items: &[Item], others: &[(SessionKey, Arc<Journal>)]) -> Related {
+    let mut fallen = withdrawals(items);
+    let mut through = HashMap::new();
+    for (other, journal) in others {
+        fallen.extend(journal.fallen.iter().cloned());
+        through.extend(journal.last.map(|last| (other.name.clone(), last)));
+    }
+    (fallen, through)
+}
+
+impl Sessions {
+    /// What any journal of the owner withdrew, and where each of the others ends.
+    /// Unchanged ones are not read again.
+    pub(super) fn related(&self, key: &SessionKey, items: &[Item]) -> Result<Related, StoreError> {
+        let others = self.outlined(&key.owner, |other| match other == key {
+            true => Want::Nothing,
+            false => Want::Outline,
+        })?;
+        Ok(related_in(items, &others))
     }
 
     /// Trusted application view. Sequence numbers include gaps for raw records.
@@ -108,19 +104,21 @@ impl Sessions {
     fn view(&self, key: &SessionKey, own: bool) -> Result<RebuildView, StoreError> {
         let journal = self.journal(key)?;
         let mut items = journal.items;
-        let others = if own {
-            let mut names: Vec<_> = journal.origins.iter().map(|(_, name)| name).collect();
-            names.sort();
-            names.dedup();
-            let session = |name: &String| SessionKey {
-                owner: key.owner.clone(),
-                name: name.clone(),
+        let (fallen, through) = if own {
+            let names: BTreeSet<_> = journal.origins.iter().map(|(_, name)| name).collect();
+            let read = |name: &String| {
+                let origin = SessionKey {
+                    owner: key.owner.clone(),
+                    name: name.clone(),
+                };
+                let journal = self.journal(&origin).ok()?;
+                Some((origin, Arc::new(journal.into())))
             };
-            names.into_iter().map(session).collect()
+            let others = names.into_iter().filter(|name| **name != key.name);
+            related_in(&items, &others.filter_map(read).collect::<Vec<_>>())
         } else {
-            self.keys(&key.owner)?
+            self.related(key, &items)?
         };
-        let (fallen, through) = self.related_in(key, &items, others)?;
         let origins: Vec<_> = journal
             .origins
             .into_iter()
@@ -320,3 +318,6 @@ fn redact_pending_handoffs(items: &mut [Item], withdrawn: &mut BTreeSet<u64>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

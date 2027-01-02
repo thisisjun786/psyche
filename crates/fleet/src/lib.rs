@@ -25,4 +25,4 @@ pub mod tunnel;
 #[cfg(feature = "full")]
 pub mod worker;
 
-pub use ledger::{Applied, BoxFuture, Change, Error, Ledger, Refusal, Rows, apply};
+pub use ledger::{Applied, BoxFuture, Change, Contents, Error, Ledger, Refusal, Rows, apply};

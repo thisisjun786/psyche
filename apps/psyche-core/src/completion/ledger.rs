@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! One immutable chain per owner and work ID, shared by ordered and concurrent work.
-use super::{Edition, Output, Report, Result, orchestration::Plan};
+//! One immutable chain per owner and work ID.
+use super::{Edition, Report, Result};
 use crate::live::Wall;
 use psys_model::Clock;
 use psys_outlets::commit::{Claimed, Commit, Committed, Proposal, Step, StepKey};
@@ -26,13 +26,14 @@ pub(super) struct Log {
     retry: String,
     pub edition: Option<Edition>,
     pub history: Vec<Report>,
-    pub plan: Option<Plan>,
-    pub outputs: std::collections::BTreeMap<String, Output>,
+    /// An earlier version ran concurrent work under this ID. Its records stay,
+    /// and the ID never gets a second meaning.
+    planned: bool,
 }
 
 impl Log {
-    pub(super) fn next(&self) -> (&'static str, u64) {
-        if self.plan.is_some() {
+    fn next(&self) -> (&'static str, u64) {
+        if self.planned {
             return ("artifact", self.seq.expect("recorded plan"));
         }
         let revision = self.history.len() as u64 + 1;
@@ -121,14 +122,8 @@ impl<'a> Ledger<'a> {
                 let body = &record.proposal.body.0;
                 match record.proposal.kind.as_str() {
                     "give_up" => log.retry = format!("/after/{}", record.seq),
-                    "plan" if (kind, revision) == ("edition", 1) => {
-                        log.plan = Some(serde_json::from_str(body).map_err(|_| "invalid plan")?);
-                    }
-                    "artifact" if kind == "artifact" => {
-                        let file: Output =
-                            serde_json::from_str(body).map_err(|_| "invalid artifact")?;
-                        log.outputs.insert(file.step.id.clone(), file);
-                    }
+                    "plan" if (kind, revision) == ("edition", 1) => log.planned = true,
+                    "artifact" if kind == "artifact" => {}
                     "edition" if kind == "edition" => {
                         let next: Edition =
                             serde_json::from_str(body).map_err(|_| "invalid edition")?;
@@ -170,16 +165,13 @@ impl<'a> Ledger<'a> {
     ) -> Result<T> {
         // Each predecessor has just one possible successor key. Other work
         // under this owner can advance independently of this chain.
-        // A plan reserves the same first key as an ordered edition. The
-        // same work ID can never acquire two meanings, even in a race.
-        let key_kind = if kind == "plan" { "edition" } else { kind };
-        if (key_kind, revision) != log.next() {
+        if (kind, revision) != log.next() {
             return Err("work already recorded");
         }
         let step = Step {
             engine: ENGINE.into(),
             owner: self.owner.clone(),
-            key: StepKey(format!("{}/{key_kind}/{revision}{}", self.id, log.retry)),
+            key: StepKey(format!("{}/{kind}/{revision}{}", self.id, log.retry)),
             basis: log
                 .seq
                 .map(|seq| SourceRef {

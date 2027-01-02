@@ -240,7 +240,7 @@ fn open_items_stand_once_beside_every_summary_until_they_are_done() {
     // Each command is a new process, so the list also survives a restart.
     let run = |words: &str| {
         let output = command(root.path(), &gateway)
-            .env("PSYCHE_CONTEXT_WINDOW", "25400")
+            .env("PSYCHE_CONTEXT_WINDOW", "25900")
             .args(["run", "--session", "work", "--model", "fixture", words])
             .output()
             .unwrap();
@@ -294,7 +294,7 @@ fn a_reopened_screen_shows_the_list_that_the_model_still_has() {
     // Every process is a restart, and the small window forces a summary.
     let open = || {
         let mut command = command(root.path(), &gateway);
-        command.env("PSYCHE_CONTEXT_WINDOW", "25400");
+        command.env("PSYCHE_CONTEXT_WINDOW", "25900");
         let rpc = Rpc::spawn(command.args(["rpc", "--session", "work", "--model", "fixture"]));
         rpc.until("ready");
         rpc

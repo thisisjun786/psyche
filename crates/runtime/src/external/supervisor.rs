@@ -4,7 +4,8 @@ mod confine;
 mod filter;
 
 use std::{
-    fs::File,
+    ffi::OsString,
+    fs::{self, File},
     io::{self, Read, Write},
     os::{
         fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
@@ -52,7 +53,8 @@ fn watch(fd: i32) -> libc::pollfd {
     }
 }
 
-pub(super) fn run(worker: &Path, proof: &Path) -> io::Result<bool> {
+/// `open` holds the arguments of a worker that runs without the sandbox.
+pub(super) fn run(worker: &Path, proof: &Path, open: Option<Vec<OsString>>) -> io::Result<bool> {
     let id = std::env::var("PSYCHE_LAUNCH").map_err(io::Error::other)?;
     if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) || !worker.is_absolute() {
         return Ok(false);
@@ -69,14 +71,14 @@ pub(super) fn run(worker: &Path, proof: &Path) -> io::Result<bool> {
         checked(libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0).into())?;
     }
 
-    let success = released(worker)?;
+    let success = released(worker, open.as_deref())?;
     let mut file = File::create_new(proof)?;
     file.write_all(marker.as_bytes())?;
     file.sync_all()?;
     Ok(success)
 }
 
-fn released(worker: &Path) -> io::Result<bool> {
+fn released(worker: &Path, open: Option<&[OsString]>) -> io::Result<bool> {
     // Check the original parent after pinning the host. A different process
     // may have inherited a pipe writer, even before the supervisor started.
     let expected = std::env::var("PSYCHE_HOST_PID")
@@ -110,20 +112,30 @@ fn released(worker: &Path) -> io::Result<bool> {
         return Ok(false);
     }
     // No worker exists on setup failure. Command also reaps failed execs.
-    let Ok(child) = launch(worker, request) else {
+    let Ok(child) = launch(worker, open, request) else {
         return Ok(false);
     };
-    supervise(child, host)
+    supervise(child, host, open.is_some())
 }
 
-fn launch(worker: &Path, frame: &[u8]) -> io::Result<Child> {
+fn launch(worker: &Path, open: Option<&[OsString]>, frame: &[u8]) -> io::Result<Child> {
     // One atomic PIPE_BUF-sized request. A worker that never reads cannot
     // block the supervisor, and it never inherits the control pipe.
     let (reader, mut writer) = io::pipe()?;
     writer.write_all(frame)?;
     drop(writer);
-    let sandbox = confine::Sandbox::new(worker)?;
     let mut command = Command::new(worker);
+    if let Some(args) = open {
+        return command
+            .args(args)
+            .env_remove("PSYCHE_LAUNCH")
+            .env_remove("PSYCHE_HOST_PID")
+            .process_group(0)
+            .stdin(reader)
+            .stderr(Stdio::null())
+            .spawn();
+    }
+    let sandbox = confine::Sandbox::new(worker)?;
     command.env_clear().stdin(reader).stderr(Stdio::null());
     // SAFETY: all allocations and path resolution precede fork. The callback
     // does only descriptor and kernel setup, then returns directly to exec.
@@ -131,13 +143,13 @@ fn launch(worker: &Path, frame: &[u8]) -> io::Result<Child> {
     command.spawn()
 }
 
-fn supervise(child: Child, host: OwnedFd) -> io::Result<bool> {
+fn supervise(child: Child, host: OwnedFd, open: bool) -> io::Result<bool> {
     let pid = child.id() as libc::pid_t;
     let outcome = wait_for_exit(pid, host);
     // Do not reap the leader (or allow its PID to be reused) until both
     // signals have been sent. Even a failed poll must tear down the group.
     let signals = kill(pid).and(kill(-pid));
-    let status = reap(pid)?;
+    let status = reap(pid, open)?;
     signals?;
     Ok(outcome? && status == 0)
 }
@@ -162,13 +174,34 @@ fn kill(target: libc::pid_t) -> io::Result<()> {
     }
 }
 
-fn reap(leader: libc::pid_t) -> io::Result<i32> {
+/// Kill everything that has come to this process since its parent ended. The
+/// sandbox keeps a helper in the group of its leader, so only an open worker can
+/// have one elsewhere. Nothing reaps them but `reap`, so no PID is another's.
+fn hunt() -> io::Result<()> {
+    let own = std::process::id();
+    for entry in fs::read_dir("/proc")? {
+        let name = entry?.file_name();
+        let Some(pid) = name.to_str().and_then(|name| name.parse().ok()) else {
+            continue;
+        };
+        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        let parent = stat.rsplit_once(')');
+        let parent = parent.and_then(|(_, tail)| tail.split_whitespace().nth(1)?.parse().ok());
+        if parent == Some(own) {
+            kill(pid)?;
+        }
+    }
+    Ok(())
+}
+
+fn reap(leader: libc::pid_t, open: bool) -> io::Result<i32> {
     let mut exit = None;
     loop {
         let mut status = 0;
+        let wait = if open { libc::WNOHANG } else { 0 };
         // SAFETY: the status slot is writable. Only ECHILD proves that the
         // leader and every descendant adopted by this subreaper are gone.
-        match unsafe { libc::waitpid(-1, &mut status, 0) } {
+        match unsafe { libc::waitpid(-1, &mut status, wait) } {
             -1 => {
                 let err = io::Error::last_os_error();
                 match err.raw_os_error() {
@@ -176,6 +209,11 @@ fn reap(leader: libc::pid_t) -> io::Result<i32> {
                     Some(libc::ECHILD) => return exit.ok_or(err),
                     _ => return Err(err),
                 }
+            }
+            // Whoever loses a parent next becomes a child here, and is next.
+            0 => {
+                hunt()?;
+                std::thread::sleep(std::time::Duration::from_millis(5));
             }
             pid if pid == leader => exit = Some(status),
             _ => {}

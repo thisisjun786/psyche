@@ -80,6 +80,12 @@ impl Channels {
         self.payloads = Some(payloads);
     }
 
+    fn sender(&self, message: &Outbound) -> Result<&Arc<dyn Sends>, Error> {
+        let name = &message.place.channel;
+        let sender = self.senders.get(name);
+        sender.ok_or_else(|| Error::NoChannel(name.clone()))
+    }
+
     async fn words(&self, message: &Outbound) -> Result<Words, Error> {
         let Some(payload) = &message.payload else {
             return Ok(Words::Ready(Box::new(message.clone())));
@@ -176,6 +182,27 @@ impl Channels {
         Ok(taken)
     }
 
+    /// Find out how an earlier attempt ended, and send nothing. A delivery that the
+    /// channel is certain it never got is [`State::Planned`] again.
+    ///
+    /// # Errors
+    /// Fails if there is no such delivery or channel, or the store fails.
+    pub async fn look(&self, store: &dyn Store, id: &str, now: At) -> Result<Delivery, Error> {
+        let ledger = Deliveries::new(store);
+        let delivery = ledger.caught_up(id, now).await?;
+        let (State::Uncertain { .. }, Some(message)) = (&delivery.state, &delivery.message) else {
+            return Ok(delivery);
+        };
+        let sender = self.sender(message)?;
+        let words = self.words(message).await?;
+        let known = match &words {
+            Words::Ready(whole) => whole,
+            Words::Withdrawn | Words::Altered => message,
+        };
+        let found = sender.look_up(id, known).await;
+        ledger.resolve(id, delivery.attempts, found, now).await
+    }
+
     /// Send one delivery from the ledger, once.
     ///
     /// If an earlier attempt may have arrived, this looks for it first. It sends
@@ -191,29 +218,18 @@ impl Channels {
     pub async fn deliver(&self, store: &dyn Store, id: &str, now: At) -> Result<Delivery, Error> {
         let ledger = Deliveries::new(store);
         let mut delivery = ledger.caught_up(id, now).await?;
-        let Some(message) = delivery.message.clone() else {
-            return Ok(delivery);
-        };
-        let name = &message.place.channel;
-        let sender = self
-            .senders
-            .get(name)
-            .ok_or_else(|| Error::NoChannel(name.clone()))?;
-        let mut words = self.words(&message).await?;
         if matches!(delivery.state, State::Uncertain { .. }) {
-            let known = match &words {
-                Words::Ready(whole) => whole,
-                Words::Withdrawn | Words::Altered => &message,
-            };
-            let found = sender.look_up(id, known).await;
-            delivery = ledger.resolve(id, delivery.attempts, found, now).await?;
+            delivery = self.look(store, id, now).await?;
             if delivery.state != State::Planned {
                 return Ok(delivery);
             }
-            // They can be withdrawn or changed while the channel looks.
-            words = self.words(&message).await?;
         }
-        let message = match words {
+        let Some(message) = delivery.message.clone() else {
+            return Ok(delivery);
+        };
+        let sender = self.sender(&message)?;
+        // They can be withdrawn or changed while the channel looks.
+        let message = match self.words(&message).await? {
             Words::Ready(message) => message,
             Words::Withdrawn => return ledger.cancel(id, now).await,
             Words::Altered => return ledger.altered(id, now).await,

@@ -239,6 +239,17 @@ impl Catalog {
         Ok(rows.iter().map(entry).collect())
     }
 
+    /// The ID of everyone of this kind and owner who holds a file.
+    ///
+    /// # Errors
+    /// The database does not answer.
+    pub async fn holders(&self, kind: Kind, owner: &str) -> Result<Vec<String>> {
+        let sql = "SELECT DISTINCT holder FROM psyche_files.objects
+            WHERE bucket='files' AND kind=$1 AND owner=$2 AND released IS NULL";
+        let rows = self.db().await?.query(sql, &[&kind.name(), &owner]).await?;
+        Ok(rows.iter().map(|row| row.get(0)).collect())
+    }
+
     /// Let go of everything that this holder kept, except `live`.
     ///
     /// # Errors

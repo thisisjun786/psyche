@@ -94,11 +94,12 @@ fn decode(protocol: Protocol, bytes: &[u8]) -> Option<Line> {
 // after exactly one receipt. Progress cannot block cancellation or convey text.
 pub(super) fn collect(
     stream: impl Read,
+    most: u64,
     protocol: Protocol,
     mut event: Progress,
     send: &mpsc::Sender<Progress>,
 ) -> Option<Vec<Artifact>> {
-    let mut input = BufReader::new(stream.take(256 * 1024));
+    let mut input = BufReader::new(stream.take(most));
     let mut bytes = Vec::new();
     let mut receipt = None;
     loop {

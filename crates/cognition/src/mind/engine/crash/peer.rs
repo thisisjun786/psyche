@@ -12,7 +12,7 @@ use crate::mind::{
 use psys_outlets::{
     BoxFuture, Cancel, Json,
     commit::{Proposal, Refusal, Step, StepKey},
-    outlets::SourceRef,
+    outlets::{Cx, Note, Opening, OpeningIn, Plug, SourceRef},
     past::{By, Line, Of, Past, Stretch, What},
     run::Private,
 };
@@ -988,4 +988,74 @@ fn withdrawing_a_world_event_erases_what_was_derived_from_it() {
         .map(|r| (r.seq, r.proposal.kind, r.proposal.made_from))
         .collect();
     assert!(left.is_empty());
+}
+
+fn opening(engine: &Engine) -> Vec<Note> {
+    let input = OpeningIn {
+        owner: owner(),
+        session: "new".into(),
+    };
+    let cx = Cx {
+        now: NOW,
+        utc_offset_min: None,
+        deadline: At(4000),
+        cancel: Cancel::default(),
+    };
+    block(Plug::<Opening>::at(engine, &input, &cx)).unwrap()
+}
+
+#[test]
+fn a_card_forms_with_no_list_and_opens_the_next_conversation() {
+    let mut case = Case::new(2);
+    case.policy = Dreamer::every(owner());
+    let engine = case.open();
+    case.draw(&engine);
+    assert!(opening(&engine).iter().all(|n| !n.text.contains("person")));
+    case.deduce(&engine, "taste");
+    // The second call hears how the first one named the topic.
+    let (_, run) = case.ask(&engine);
+    let asked: serde_json::Value = serde_json::from_str(&run.input).unwrap();
+    assert_eq!(asked["known_topics"], json!(["tea"]));
+    case.deduce(&engine, "taste");
+    case.induce(&engine, "Enjoys tea.");
+    let engine = case.open();
+    assert!(block(engine.next(&owner(), NOW)).unwrap().is_none());
+    let (seq, entry) = case.entries(&engine).pop().unwrap();
+    let card = &opening(&engine)[0];
+    let data: serde_json::Value = serde_json::from_str(&card.text).unwrap();
+    assert_eq!(
+        data["person"],
+        json!([{"kind":"taste","text":"Enjoys tea.","confidence":"high"}])
+    );
+    // It goes with the words it rests on.
+    for source in [record(seq), SourceRef::from(&entry.evidence[0].line)] {
+        assert!(card.from.contains(&source));
+    }
+    case.seat.withdraw("line-1").unwrap();
+    assert!(
+        opening(&case.open())
+            .iter()
+            .all(|n| !n.text.contains("Enjoys tea."))
+    );
+}
+
+#[test]
+fn two_statements_of_one_line_are_one_witness() {
+    let mut case = Case::new(0);
+    let text = "I like tea. Tea warms me.";
+    case.past.0.push(stretch(0, text));
+    case.policy = Dreamer::every(owner());
+    let engine = case.open();
+    case.settle(
+        &engine,
+        "form_draw",
+        json!({"claims":[
+            {"line":1,"text":"I like tea.","holder":"Nia","kind":"opinion"},
+            {"line":1,"text":"Tea warms me.","holder":"Nia","kind":"opinion"}]}),
+    );
+    for _ in 0..2 {
+        case.deduce(&engine, "taste");
+    }
+    assert!(block(engine.next(&owner(), NOW)).unwrap().is_none());
+    assert!(case.entries(&engine).is_empty());
 }

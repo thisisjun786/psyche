@@ -292,6 +292,7 @@
             "psys-corpus-pg",
             "psys-embed",
             "psys-fleet",
+            "psys-fleet-pg",
             "psys-git-sync",
             "psys-harness",
             "psys-ingest",
@@ -312,6 +313,7 @@
             "psys-storage",
             "psys-surface",
             "psys-surface-browser",
+            "psys-surface-desktop",
             "psys-tools",
             "psys-types",
             "psys-world"

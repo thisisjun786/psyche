@@ -26,6 +26,37 @@ pub(crate) async fn heard(hangup: &mut Option<Signal>) -> Option<()> {
     }
 }
 
+/// The ways to ask a program without a conversation to end.
+pub(crate) struct Stops([Signal; 2], Option<Signal>);
+
+impl Stops {
+    pub fn new() -> io::Result<Self> {
+        let stops = [
+            signal(SignalKind::interrupt())?,
+            signal(SignalKind::terminate())?,
+        ];
+        Ok(Self(stops, hangup()?))
+    }
+
+    pub async fn next(&mut self) -> Exit {
+        let Self([interrupt, terminate], hangup) = self;
+        tokio::select! {
+            _ = interrupt.recv() => Exit::Stopped,
+            _ = terminate.recv() => Exit::Terminated,
+            Some(()) = heard(hangup) => Exit::Terminated,
+        }
+    }
+
+    /// Asked once more. One closed terminal can be reported twice and does not count.
+    pub async fn again(&mut self) {
+        let Self([interrupt, terminate], _) = self;
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
+    }
+}
+
 fn warn() {
     let _ = writeln!(io::stderr(), "psyche: a tool may still be running");
 }

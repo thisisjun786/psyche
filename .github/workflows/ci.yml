@@ -413,6 +413,17 @@ jobs:
       - name: Commit the hub's ledger with the product's own records
         if: matrix.shard == 1
         run: cargo test --locked -p psys-fleet-pg -- --ignored --test-threads=1
+      - name: Run a hub with its jobs in PostgreSQL
+        if: matrix.shard == 2
+        env:
+          PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
+        run: cargo test --locked -p psys --test fleet -- --ignored
+      - name: Bring the files of a hub back in step with its jobs
+        if: matrix.shard == 2
+        env:
+          PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
+        run: |
+          cargo test --locked -p psys --lib fleet:: -- --ignored
       - name: Keep, fork, delete and restore conversations in PostgreSQL
         if: matrix.shard == 1
         env:

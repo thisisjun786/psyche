@@ -158,9 +158,8 @@ saves how the goal ended, and nobody can after `Hold::end`.
 
 [`psys-second-core`](../second-core/tests/voyage.rs) kills its process in the
 third step and goes on. Psyche Core uses the same machine for the
-[goals of a project](../../apps/psyche-core/README.md#open-a-goal), and for
-[local file work](../../apps/psyche-core/README.md#run-independent-reviews-on-one-computer),
-with its own records.
+[goals of a project](../../apps/psyche-core/README.md#open-a-goal), with its own
+records.
 
 ```sh
 cargo test --locked -p psys-harness

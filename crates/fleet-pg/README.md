@@ -9,6 +9,8 @@ nothing from it.
 
 `FleetLedger::open` brings the tables up to this version. Pass the result to
 `psys_fleet::hub::Hub::new`. One database can hold several hubs, each under its own name.
+`FleetLedger::adopt` takes over what `SqliteLedger::contents` read from a hub that kept a file
+until now. `psyche fleet` uses both once [`PSYCHE_SEAT_POSTGRES`](../../apps/psyche-core/README.md#work-on-several-computers) is set.
 
 | The product's own record of a job | Use |
 | --- | --- |

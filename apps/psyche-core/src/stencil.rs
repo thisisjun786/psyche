@@ -241,19 +241,21 @@ const SPARE: Duration = Duration::from_millis(50);
 impl Reranker {
     /// What the pass says about the first passages. If none of them fits, it also
     /// looks for one that does among the others, so that only a question without
-    /// any memory gets none. They stay unread if that second look fails.
+    /// any memory gets none. They stay unread if that second look fails. It ends
+    /// before `certain`, when the caller may drop what the first one said.
     async fn ask(
         &self,
         q: &Query<'_>,
         passages: &[Passage],
         sources: &[SourceRef],
         within: Duration,
+        certain: tokio::time::Instant,
     ) -> Option<Vec<RecallScore>> {
-        let started = tokio::time::Instant::now();
         let (first, others) = passages.split_at(passages.len().min(JUDGED));
         let mut scores = self.put(q, (first, AXES.len()), sources, within).await?;
         if !others.is_empty() && scores.iter().all(|one| one.irrelevant) {
-            let left = within.saturating_sub(started.elapsed());
+            let left = certain.saturating_duration_since(tokio::time::Instant::now());
+            let left = left.saturating_sub(SPARE);
             let more = self.put(q, (others, 1), sources, left).await;
             scores.extend(more.into_iter().flatten());
         }
@@ -388,11 +390,12 @@ impl Judge for Reranker {
             // the order they already have.
             let local = self.local.as_ref();
             let Some(local) = local.filter(|local| local.reads(q.question, passages)) else {
-                let scores = self.ask(q, passages, sources, within).await;
+                let end = tokio::time::Instant::now() + within;
+                let scores = self.ask(q, passages, sources, within, end).await;
                 return scores.ok_or_else(|| PortError("the pass did not answer".into()));
             };
             let local = local.score_recall(q, passages, sources);
-            let cloud = self.ask(q, passages, sources, within);
+            let cloud = self.ask(q, passages, sources, within, certain);
             let (mut local, mut cloud) = (std::pin::pin!(local), std::pin::pin!(cloud));
             tokio::select! {
                 biased;
@@ -403,7 +406,8 @@ impl Judge for Reranker {
                     }
                     None => local.await,
                 },
-                scores = &mut local => match tokio::time::timeout_at(certain, cloud).await {
+                // A little longer than the service has, so that its silence is noticed.
+                scores = &mut local => match tokio::time::timeout_at(certain + SPARE / 2, cloud).await {
                     Ok(Some(better)) => Ok(followed(better, scores.ok())),
                     _ => scores,
                 },

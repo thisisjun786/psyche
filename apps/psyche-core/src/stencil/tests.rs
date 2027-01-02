@@ -444,6 +444,28 @@ mod reranking {
     }
 
     #[tokio::test]
+    async fn a_silent_second_look_keeps_what_the_first_one_said() {
+        let server = MockGateway::answering(|r| {
+            if r.body["questions"]
+                .as_object()
+                .is_some_and(|q| q.len() < 32)
+            {
+                return Reply::Hold(vec![]);
+            }
+            lanes::stencil(r, |_, _| Some(vec![0.02, 0.98]), |_| 0.0)
+        });
+        let judge = reranker(&server, Some(Arc::new(Local)));
+        let left = Duration::from_millis(1300);
+        let started = std::time::Instant::now();
+        let scores = ranked(&judge, Some(left)).await.unwrap();
+        assert!(started.elapsed() < left);
+        assert_eq!(server.requests().len(), 2);
+        // The local model would have given each of them one half.
+        assert!(scores[..JUDGED].iter().all(|score| *score < 0.1));
+        assert!(scores[JUDGED..].iter().all(|score| *score < 0.0));
+    }
+
+    #[tokio::test]
     async fn a_silent_pass_leaves_the_local_order_while_it_still_counts() {
         let server = MockGateway::answering(|_| Reply::Hold(vec![]));
         let judge = reranker(&server, Some(Arc::new(Local)));

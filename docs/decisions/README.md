@@ -17,7 +17,7 @@ This folder holds only constitutional boundary decisions (safety, balance betwee
 | [0009](0009-agpl-dual-license-and-cla.md) | All of Psyche is AGPL-3.0-only with a commercial licence, and contributors sign a CLA | Accepted |
 | [0010](0010-protect-the-act-not-the-tool.md) | Protect the one harmful act, and leave the tool and ordinary work alone | Accepted, partly built |
 | [0011](0011-one-hub-many-workers.md) | Psyche runs on several servers through one hub and outbound workers | Accepted, partly built. Owners named by 0013 |
-| [0012](0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md) | Atropos knows, Lachesis acts, Clotho is the living field, and one ledger keeps all three. Names of Brand v1.1 | Final and locked, partly built. Axes and module names superseded by 0013 |
+| [0012](0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md) | Atropos knows, Lachesis acts, Clotho is the living field, and one ledger keeps all three. Names of Brand v1.1 | Final and locked, partly built. Extended 2027-01-02: each Core declares Clotho's spaces, and suppositions are a third reality. Axes and module names superseded by 0013 |
 | [0013](0013-twelve-modules-three-axes-four-layers.md) | One kernel, two engines and twelve modules, and each module is replaced by itself. Names of Brand v1.2 | Accepted, partly built |
 
 ## Reading the safety records

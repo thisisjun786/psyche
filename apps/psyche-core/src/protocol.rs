@@ -847,6 +847,13 @@ pub struct MoiraiView {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PieriaView {
+    /// Judgments or steps in a row that brought nothing. Absent for a single one, which
+    /// is ordinary, and once one succeeds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failures: Option<u32>,
+    /// Why the last of them failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     /// The model that judges, or the background model where no judge is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,

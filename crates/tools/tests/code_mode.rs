@@ -431,7 +431,7 @@ async fn a_worker_that_does_not_answer_is_refused() {
     let ScriptStep::Failed { reason, .. } = other.next(vec![]).await else {
         panic!("another program is not the worker")
     };
-    assert!(reason.contains("same version"), "{reason}");
+    assert!(reason.contains("same build"), "{reason}");
     assert!(
         CodeMode::new("worker".into())
             .start("", Stored::new())

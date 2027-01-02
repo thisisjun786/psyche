@@ -122,7 +122,7 @@ impl Script {
         let request = if let Some(start) = self.start.take() {
             match self.line(START).await {
                 Ok(hello) if hello == wire::HELLO => {}
-                _ => return Err("install psyche-worker of the same version as this program"),
+                _ => return Err("install psyche-worker from the same build as this program"),
             }
             wire::line(&start)
         } else {

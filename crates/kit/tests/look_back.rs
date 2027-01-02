@@ -2,6 +2,7 @@
 //! `look_back` in a live session of a core without Psyche Core: what the
 //! provider has read stays byte for byte, and a withdrawal in the middle of a
 //! run reaches the results, the calls and the events that repeated the words.
+use psys_kit::look_back::delete::{self, Refresh};
 use psys_kit::{hands, look_back};
 use psys_outlets::{
     BoxFuture,
@@ -36,6 +37,7 @@ impl Answering for Reply {
 enum Turn {
     Say(&'static str),
     Look(Value),
+    Delete(Value),
     /// Report that the request arrived, and look only once told to.
     Wait(Value),
 }
@@ -86,14 +88,17 @@ impl Model for Script {
             }
             let pieces = match turn {
                 Turn::Say(text) => vec![Piece::Text(text.into()), Piece::End(Stop::Done)],
-                Turn::Look(args) => vec![
+                Turn::Look(ref args) | Turn::Delete(ref args) => vec![
                     Piece::Block(Block::Call {
                         id: match self.same.load(Ordering::Relaxed) {
                             true => "look".into(),
                             false => format!("look-{count}"),
                         },
                         item_id: None,
-                        tool: look_back::LOOK_BACK.into(),
+                        tool: match turn {
+                            Turn::Delete(_) => delete::DELETE_MESSAGES.into(),
+                            _ => look_back::LOOK_BACK.into(),
+                        },
                         args: Json(args.to_string()),
                     }),
                     Piece::End(Stop::Calls),
@@ -113,7 +118,7 @@ fn key() -> SessionKey {
 }
 
 async fn open(dir: &Path, format: Format, how: Open) -> (Live, Arc<Script>, Sessions) {
-    open_with(dir, format, how, key()).await
+    open_with(dir, format, how, key(), None).await
 }
 
 /// `served` is the session that the tool was made for.
@@ -122,6 +127,7 @@ async fn open_with(
     format: Format,
     how: Open,
     served: SessionKey,
+    refresh: Option<Refresh>,
 ) -> (Live, Arc<Script>, Sessions) {
     let script = Arc::new(Script {
         format,
@@ -140,7 +146,8 @@ async fn open_with(
         }
         .map_err(|e| StoreError::Unsure(e.to_string()))
     });
-    parts.hands = Some(look_back::alone(db.clone(), served));
+    let look = look_back::alone(db.clone(), served.clone());
+    parts.hands = Some(delete::wrap(look, db.clone(), served, refresh));
     parts.classify = hands::classify;
     parts.seat = Some(Arc::new(FileSeat::open(dir.join("seat")).unwrap()));
     let opening = Opening {
@@ -157,7 +164,7 @@ async fn open_with(
         parent: None,
         grant: ChildGrant {
             folder: dir.canonicalize().unwrap().to_str().unwrap().into(),
-            tools: vec![look_back::LOOK_BACK.into()],
+            tools: vec![look_back::LOOK_BACK.into(), delete::DELETE_MESSAGES.into()],
             limits: Limits {
                 turns: 10,
                 retries: 1,
@@ -166,7 +173,7 @@ async fn open_with(
                 ms: 60_000,
             },
         },
-        tools: vec![look_back::tool()],
+        tools: vec![look_back::tool(), delete::tool()],
     };
     let live = Icarus::new(parts)
         .open(key(), opening, how, None)
@@ -351,7 +358,8 @@ async fn a_tool_made_for_another_session_answers_nothing() {
     let end = db.entries(&key()).unwrap().items.last().unwrap().seq;
     let served = db.fork(&key(), end, "copy").await.unwrap();
 
-    let (live, script, _) = open_with(dir.path(), Format::Messages, Open::Resume, served).await;
+    let (live, script, _) =
+        open_with(dir.path(), Format::Messages, Open::Resume, served, None).await;
     let mut events = live.events();
     script.next([
         Turn::Look(json!({"query":"answers to"})),
@@ -438,4 +446,50 @@ async fn a_withdrawal_that_stopped_before_this_file_is_finished_before_the_next_
     say(&live, &mut events, "Look again.").await;
     live.close().await.unwrap();
     assert!(!format!("{:?}", script.sent()).contains("eriwinkle"));
+}
+
+#[tokio::test]
+async fn a_deletion_brings_the_search_index_along_before_it_reports_success() {
+    for works in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        // What the index would still read from the journal when it is told.
+        let left: Arc<Mutex<Vec<bool>>> = Arc::default();
+        let refresh: Refresh = Arc::new({
+            let (left, past) = (left.clone(), Sessions::at(dir.path().join("sessions")));
+            move || {
+                let entries = past.entries(&key()).unwrap();
+                let held = format!("{entries:?}").contains("eriwinkle");
+                left.lock().unwrap().push(held);
+                Box::pin(async move { works })
+            }
+        });
+        let (live, script, db) = open_with(
+            dir.path(),
+            Format::Messages,
+            Open::Create,
+            key(),
+            Some(refresh),
+        )
+        .await;
+        let mut events = live.events();
+        script.next([Turn::Say("Noted.")]);
+        say(&live, &mut events, SAID).await;
+        let items = db.entries(&key()).unwrap().items;
+        let said = items
+            .iter()
+            .find(|item| matches!(&item.event, Entry::Words(words) if words.text == SAID));
+        // Neither a search nor a deletion of nothing needs the index.
+        script.next([
+            Turn::Delete(json!({"find":"no such words"})),
+            Turn::Delete(json!({"delete":[{"seq":999}]})),
+            Turn::Delete(json!({"delete":[{"seq":said.unwrap().seq}]})),
+            Turn::Say("Gone."),
+        ]);
+        say(&live, &mut events, "Drop what I said about the gate.").await;
+        live.close().await.unwrap();
+        assert_eq!(*left.lock().unwrap(), [false]);
+        let last = script.sent().pop().unwrap().to_string();
+        assert!(last.contains("Deleted the text"), "{last}");
+        assert_eq!(last.contains("could not follow now"), !works, "{last}");
+    }
 }

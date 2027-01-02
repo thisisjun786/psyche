@@ -4,9 +4,19 @@
 pub use psys_outlets::catalog::*;
 use serde_json::{Value, json};
 
-/// The private launch protocol is tested with the matching workspace build.
-pub const WORKER_HELLO: &[u8] =
-    concat!("psyche-worker/2 ", env!("CARGO_PKG_VERSION"), "\n").as_bytes();
+/// Names the sources of this crate that a program was built from. Two builds of
+/// one version differ in it as soon as a tool does.
+pub const BUILD: &str = env!("PSYCHE_TOOLS_BUILD");
+/// The private launch protocol is tested with the matching workspace build. A
+/// worker that says anything else gets no request.
+pub const WORKER_HELLO: &[u8] = concat!(
+    "psyche-worker/3 ",
+    env!("CARGO_PKG_VERSION"),
+    " ",
+    env!("PSYCHE_TOOLS_BUILD"),
+    "\n"
+)
+.as_bytes();
 /// The worker writes these to its error stream around a wait for the folder,
 /// which another command holds. Neither is written if the folder is free.
 pub const FOLDER_BUSY: &[u8] = b"\n[psyche: the folder is busy]\n";

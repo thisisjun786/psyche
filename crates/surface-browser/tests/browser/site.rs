@@ -55,6 +55,15 @@ const HIDDEN: &str = r#"<!doctype html><title>Hidden</title><iframe id="menu" sr
 <iframe src="http://localhost:PORT/other" width="0" height="0"></iframe>
 <button onclick="menu.style.display = 'none'">Hide</button>"#;
 
+/// Glides to where it is scrolled, as a page can ask for. A box and a frame move alone.
+const LONG: &str = r#"<!doctype html><title>Long</title><style>html { scroll-behavior: smooth }</style>
+<body style="height: 6000px"><p id="boxed"></p><p id="framed"></p>
+<div id="box" style="width: 200px; height: 100px; overflow: auto"><button>Box</button>
+<div style="height: 2000px"></div></div><iframe id="frame" src="/tall" width="200" height="100"></iframe>
+<script>box.onscroll = () => boxed.textContent = "Box at " + Math.round(box.scrollTop);
+  frame.onload = () => frame.contentWindow.onscroll = () =>
+    framed.textContent = "Frame at " + Math.round(frame.contentWindow.scrollY)</script>"#;
+
 pub async fn serve() -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -83,6 +92,11 @@ async fn answer(mut stream: TcpStream, port: u16) {
         "/form" => ("", FORM.into()),
         "/layers" => ("", LAYERS.into()),
         "/hidden" => ("", HIDDEN.replace("PORT", &port.to_string())),
+        "/long" => ("", LONG.into()),
+        "/tall" => (
+            "",
+            "<!doctype html><body style='height: 2000px'><button>Frame</button>".into(),
+        ),
         "/inner" => (
             "",
             "<p>Inner words</p><button onclick='this.textContent=\"Pressed\"'>Inner</button><input aria-label=Inside value=old>"

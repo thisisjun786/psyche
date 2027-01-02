@@ -331,7 +331,7 @@ fn engine_status_tells_the_model_what_the_screen_shows_and_changes_nothing() {
         let mut seen = core.ask(&json!({"type":"debug","id":id}));
         let pieria = seen["pieria"].as_object_mut().unwrap();
         // Each message is read, whatever the model looks at.
-        for read in ["messages", "waiting", "latest"] {
+        for read in ["messages", "waiting", "latest", "failures", "reason"] {
             pieria.remove(read);
         }
         (

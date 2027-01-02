@@ -3,6 +3,7 @@
 //! by their words, in any conversation of this person, and names what goes. The
 //! text leaves every copy for good, and the order of what happened stays.
 use super::{Phrase, View, around};
+use psys_outlets::BoxFuture;
 use psys_session_journal::{Sessions, tools::Tools};
 use psys_types::{ActResult, Json, SessionKey, Tool};
 use serde::Deserialize;
@@ -60,32 +61,66 @@ pub fn tool() -> Tool {
     }
 }
 
-/// Serve [`DELETE_MESSAGES`] beside the session's other tools.
+/// Brings a search index that copies these conversations up to date with them.
+/// `false` means that it could not be done now.
+pub type Refresh = Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
+
+/// Serve [`DELETE_MESSAGES`] beside the session's other tools. An index that
+/// keeps copies of the lines has to follow before the tool reports success, so
+/// `refresh` runs after every deletion. Without one there is no such index.
 #[must_use]
-pub fn wrap(tools: Arc<dyn Tools>, sessions: Sessions, key: SessionKey) -> Arc<dyn Tools> {
-    crate::actions::answered_in(tools, DELETE_MESSAGES, move |session, call| {
+pub fn wrap(
+    tools: Arc<dyn Tools>,
+    sessions: Sessions,
+    key: SessionKey,
+    refresh: Option<Refresh>,
+) -> Arc<dyn Tools> {
+    crate::actions::answered_later_in(tools, DELETE_MESSAGES, move |session, call| {
         // A product can hand the same tools to another session by mistake.
-        if *session != key {
-            return ActResult::Failed("This session has no record to delete from.".into());
-        }
-        let asked = match serde_json::from_str::<Arguments>(&call.args) {
-            Ok(asked) => asked,
-            Err(error) => {
-                return ActResult::Failed(format!("invalid {DELETE_MESSAGES} arguments: {error}"));
-            }
+        let asked = match *session == key {
+            true => serde_json::from_str::<Arguments>(&call.args)
+                .map_err(|error| format!("invalid {DELETE_MESSAGES} arguments: {error}")),
+            false => Err("This session has no record to delete from.".into()),
         };
-        let phrase = asked.find.as_deref().map(str::trim).unwrap_or_default();
-        let result = match (phrase, asked.delete.as_slice()) {
-            ("", []) => Err("Give either find or delete.".into()),
-            ("", places) => delete(&sessions, &key, places),
-            (phrase, []) if phrase.len() <= super::QUERY * 4 => {
-                find(&sessions, &key, phrase, asked.offset.unwrap_or(0))
+        let result = asked.and_then(|asked| answer(&sessions, &key, &asked));
+        let refresh = refresh.clone();
+        Box::pin(async move {
+            match result {
+                Ok(Answer::Found(result)) => result,
+                Ok(Answer::Deleted(mut text)) => {
+                    if let Some(refresh) = refresh
+                        && !refresh().await
+                    {
+                        text.push_str(
+                            "\nThe search index of memory could not follow now. It can hold a copy of \
+                             the deleted text until a later conversation with memory brings it up to date.",
+                        );
+                    }
+                    ActResult::Completed(text)
+                }
+                Err(why) => ActResult::Failed(why),
             }
-            (_, []) => Err("The phrase is too long. Use a short one.".into()),
-            _ => Err("Give find or delete, not both.".into()),
-        };
-        result.unwrap_or_else(ActResult::Failed)
+        })
     })
+}
+
+enum Answer {
+    Found(ActResult),
+    /// At least one line is gone.
+    Deleted(String),
+}
+
+fn answer(sessions: &Sessions, key: &SessionKey, asked: &Arguments) -> Result<Answer, String> {
+    let phrase = asked.find.as_deref().map(str::trim).unwrap_or_default();
+    match (phrase, asked.delete.as_slice()) {
+        ("", []) => Err("Give either find or delete.".into()),
+        ("", places) => delete(sessions, key, places).map(Answer::Deleted),
+        (phrase, []) if phrase.len() <= super::QUERY * 4 => {
+            find(sessions, key, phrase, asked.offset.unwrap_or(0)).map(Answer::Found)
+        }
+        (_, []) => Err("The phrase is too long. Use a short one.".into()),
+        _ => Err("Give find or delete, not both.".into()),
+    }
 }
 
 fn find(
@@ -154,7 +189,7 @@ fn find(
     })
 }
 
-fn delete(sessions: &Sessions, key: &SessionKey, places: &[Place]) -> Result<ActResult, String> {
+fn delete(sessions: &Sessions, key: &SessionKey, places: &[Place]) -> Result<String, String> {
     if places.len() > ITEMS {
         return Err(format!("Delete at most {ITEMS} messages in one call."));
     }
@@ -190,7 +225,7 @@ fn delete(sessions: &Sessions, key: &SessionKey, places: &[Place]) -> Result<Act
         );
     }
     if failed.is_empty() {
-        return Ok(ActResult::Completed(text));
+        return Ok(text);
     }
     let failed = format!(
         "Not deleted: {}. There is no such message, or its conversation cannot be changed now.",
@@ -198,6 +233,6 @@ fn delete(sessions: &Sessions, key: &SessionKey, places: &[Place]) -> Result<Act
     );
     match text.is_empty() {
         true => Err(failed),
-        false => Ok(ActResult::Completed(format!("{text}\n{failed}"))),
+        false => Ok(format!("{text}\n{failed}")),
     }
 }

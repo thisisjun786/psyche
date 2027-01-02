@@ -11,6 +11,8 @@ pub mod outbound;
 pub mod output;
 mod process;
 pub mod repeat;
+#[doc(hidden)]
+pub mod searches;
 pub mod spotlight;
 #[doc(hidden)]
 pub mod stencil;

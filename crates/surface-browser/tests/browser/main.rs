@@ -517,12 +517,9 @@ async fn clicks_reach_what_they_name_or_say_why_not() {
     })
     .await
     .unwrap();
-    let moved = async {
-        while look(&page).await.view.unwrap().top > scrolled - 299.0 {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    };
-    tokio::time::timeout(SOON, moved).await.unwrap();
+    // The very next look sees where it ended.
+    let after = look(&page).await.view.unwrap().top;
+    assert!((after - scrolled + 300.0).abs() < 1.5, "{scrolled} {after}");
 
     // A dialog ends the wait for the click, and the page goes on once it is answered.
     let asked = does(click(find(&form, "button", "Ask"))).await.unwrap();
@@ -639,6 +636,83 @@ async fn tabs_and_history_can_be_walked() {
     let never = Until::Text("never".into());
     let waited = page.wait(&never, Duration::from_millis(300)).await;
     assert_eq!(waited, Err(Error::Late));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scroll_is_done_once_the_page_or_the_box_stands_still() {
+    let site = site::serve().await;
+    let Some(browser) = chrome(None).await else {
+        return;
+    };
+    let page = browser.open().await.unwrap();
+    let lease = page.hands().take("Mara").unwrap();
+    let long = visit(&page, &lease, &format!("http://{site}/long")).await;
+    let scroll = async |at: Option<Target>, down: f64| {
+        let act = Act::Scroll {
+            at,
+            right: 0.0,
+            down,
+        };
+        page.act(&lease, &act).await.unwrap();
+        look(&page).await
+    };
+    // Every turn of the wheel counts from where the one before it ended.
+    for turns in 1..=4 {
+        let seen = scroll(None, 400.0).await;
+        let top = seen.view.unwrap().top;
+        assert!(
+            (top - 400.0 * f64::from(turns)).abs() < 1.5,
+            "{turns} {top}"
+        );
+    }
+    // At the end nothing moves, and that is no reason to wait for long.
+    scroll(None, -9000.0).await;
+    let start = std::time::Instant::now();
+    assert!(scroll(None, -400.0).await.view.unwrap().top < 1.0);
+    assert!(start.elapsed() < Duration::from_secs(3));
+    // A box or a frame inside the page moves alone.
+    for name in ["Box", "Frame"] {
+        let button = find(&long, "button", name).id.clone();
+        let seen = scroll(Some(Target::Element(button)), 300.0).await;
+        assert!(
+            seen.text.contains(&format!("{name} at 300")),
+            "{}",
+            seen.text
+        );
+    }
+}
+
+/// A browser that glides to its place, without a real one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scroll_waits_for_a_page_that_glides() {
+    let (address, light) = light::serve().await;
+    let (_browser, page) = lit(address, &format!("ws://{address}/session")).await;
+    let lease = page.hands().take("Mara").unwrap();
+    visit(&page, &lease, "http://light/order").await;
+    let scroll = Act::Scroll {
+        at: None,
+        right: 0.0,
+        down: 300.0,
+    };
+    for (glides, looks) in [
+        // It starts late and moves for a while.
+        (&[0, 0, 0, 90, 210, 300][..], 7),
+        (&[0, 300], 3),
+        // The look before the wheel failed, and nobody knows that it will move.
+        (&[light::UNSEEN, 0, 0, 90, 210, 300], 0),
+    ] {
+        {
+            let mut light = light.lock().unwrap();
+            light.tops = glides.iter().copied().collect();
+            light.heard.clear();
+        }
+        page.act(&lease, &scroll).await.unwrap();
+        let light = light.lock().unwrap();
+        assert_eq!(light.tops, [300], "it was done before the page was there");
+        let asked = light.heard.iter().filter(|m| *m == "Runtime.evaluate");
+        // Without a place to compare with, it looks for as long as it may take to start.
+        assert!(looks == 0 || asked.count() == looks);
+    }
 }
 
 /// The person may take over while the browser still looks for the element.

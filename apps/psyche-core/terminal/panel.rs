@@ -225,11 +225,21 @@ fn pieria(view: Option<&PieriaView>) -> Vec<Line> {
         Some(ContactPreference::Quiet) => part("check-ins").with(Ink::Muted, "quiet"),
         Some(ContactPreference::Stopped) => part("check-ins").with(Ink::Muted, "stopped"),
     };
-    let mut rows = vec![
-        Line::new(Ink::Accent, "active").with(Ink::Text, rules),
-        corrections,
-        check_ins,
-    ];
+    let mut rows = match view.failures {
+        // The rules it has go on. What it should learn and decide does not.
+        Some(times) => {
+            let why = view.reason.as_deref().unwrap_or("will retry");
+            vec![
+                Line::new(Ink::Failed, "failing").with(Ink::Text, rules),
+                Line::new(
+                    Ink::Waiting,
+                    format!("failed {times} times in a row, {why}"),
+                ),
+            ]
+        }
+        None => vec![Line::new(Ink::Accent, "active").with(Ink::Text, rules)],
+    };
+    rows.extend([corrections, check_ins]);
     rows.extend(
         view.correction
             .as_ref()
@@ -338,6 +348,25 @@ mod tests {
             tally.add(&serde_json::from_value(usage).unwrap());
         }
         assert_eq!((tally.context, tally.read, tally.output), (915, 1600, 10));
+    }
+
+    #[test]
+    fn behavior_whose_judge_keeps_failing_is_not_shown_as_active() {
+        let text = |view: &PieriaView| {
+            let rows = pieria(Some(view));
+            let rows: Vec<_> = rows.iter().map(Line::text).collect();
+            rows.join("\n")
+        };
+        let mut view = PieriaView {
+            rules: Some(2),
+            ..PieriaView::default()
+        };
+        assert!(text(&view).starts_with("active \u{b7} 2 rules\ncorrections"));
+        (view.failures, view.reason) = (Some(5), Some("the model is unavailable".into()));
+        let shown = text(&view);
+        let top = "failing \u{b7} 2 rules\nfailed 5 times in a row, the model is unavailable\n";
+        assert!(shown.starts_with(top), "{shown}");
+        assert!(!shown.contains("active"));
     }
 
     #[test]

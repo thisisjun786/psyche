@@ -23,12 +23,14 @@ fn say(line: &str) -> Result<(), Failure> {
 }
 
 pub fn setting() -> Result<String, Failure> {
-    let text = database::chosen()?.ok_or_else(|| {
-        Failure::new(
-            Exit::Config,
-            "set PSYCHE_SEAT_POSTGRES to \"managed\" or to a running local PostgreSQL server",
-        )
-    })?;
+    let text = match database::chosen()? {
+        Some(text) => text,
+        None if database::files_asked()? => {
+            let cause = "PSYCHE_SEAT_STORAGE=file keeps everything in files, so there is no database. Unset it to use one";
+            return Err(Failure::new(Exit::Config, cause));
+        }
+        None => return Err(database::missing()?),
+    };
     text.into_string()
         .map_err(|_| Failure::new(Exit::Config, database::INVALID))
 }
@@ -37,6 +39,14 @@ pub fn execute(args: &[String]) -> Result<Exit, Failure> {
     let [command] = args else {
         return Err(Failure::new(Exit::Usage, "unexpected extra argument"));
     };
+    if command == "status" && database::chosen()?.is_none() && !database::bound()? {
+        say("no database: conversations and memory stay in files")?;
+        if !database::files_asked()? {
+            say("Psyche works as it is, and nothing has to be started.")?;
+            say(&format!("To use PostgreSQL, {}", database::WAYS))?;
+        }
+        return Ok(Exit::Success);
+    }
     let setting = setting()?;
     let managed = setting == MANAGED;
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -55,6 +65,9 @@ pub fn execute(args: &[String]) -> Result<Exit, Failure> {
         "stop" => say("external database left running")?,
         "status" if managed => {
             let server = database::server()?;
+            if !server.installed() {
+                return Err(database::missing()?);
+            }
             if !server.ready().map_err(failed)? {
                 say("database stopped")?;
                 return Ok(Exit::Failed);

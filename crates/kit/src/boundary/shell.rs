@@ -266,7 +266,7 @@ impl Reader<'_> {
             let known = match script.trim() {
                 "pwd" => reader.here(),
                 "whoami" | "id -un" => reader.user().map(ToOwned::to_owned),
-                _ => None,
+                script => looked_up(script),
             };
             known.unwrap_or_else(|| "$".into())
         };
@@ -497,6 +497,7 @@ impl Reader<'_> {
                 }
                 found
             }
+            "rsync" => emptied(args).is_some_and(|to| self.whole(to)),
             "dd" => (args.iter().filter_map(|a| a.strip_prefix("of="))).any(disk),
             "shred" | "wipefs" | "blkdiscard" => args.iter().any(|a| disk(a)),
             "diskutil" => args.first().is_some_and(|verb| {
@@ -580,6 +581,124 @@ fn recursive(args: &[String]) -> bool {
         Some(name) => !name.is_empty() && "recursive".starts_with(name),
         None => a.starts_with('-') && a.contains(['r', 'R']),
     })
+}
+
+/// The program that `$(which rm)` or `$(command -v rm)` stands for.
+fn looked_up(script: &str) -> Option<String> {
+    let words: Vec<_> = script.split_whitespace().collect();
+    let (["which", name] | ["command", "-v", name] | ["type", "-P" | "-p", name]) = words[..]
+    else {
+        return None;
+    };
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._+-".contains(c);
+    (name.chars().all(plain) && name.contains(|c: char| c.is_ascii_alphanumeric()))
+        .then(|| name.to_owned())
+}
+
+/// The folder in which `rsync` deletes all that its sources lack. A source without a slash
+/// at its end gets a folder of its own there, and nothing beside that one goes.
+fn emptied(args: &[String]) -> Option<&str> {
+    // These take the next word with them.
+    let pairs = [
+        "--rsh",
+        "--exclude",
+        "--include",
+        "--exclude-from",
+        "--include-from",
+        "--filter",
+        "--log-file",
+        "--link-dest",
+        "--compare-dest",
+        "--copy-dest",
+        "--temp-dir",
+        "--partial-dir",
+        "--suffix",
+        "--password-file",
+        "--port",
+        "--bwlimit",
+        "--timeout",
+        "--max-size",
+        "--min-size",
+        "--rsync-path",
+        "--chmod",
+        "--chown",
+        "--out-format",
+        "--info",
+        "--debug",
+        "--block-size",
+        "--modify-window",
+    ];
+    let (mut deletes, mut limited, mut places) = (false, false, Vec::new());
+    // A number below zero is no limit.
+    let limits = |most: &str| most.parse::<u64>().is_ok();
+    // A rule for every name leaves alone what an earlier rule did not choose.
+    let every = |name: &str| ["*", "/*", "**", "/**"].contains(&name);
+    let (mut excluded, mut kept, mut excluded_too) = (false, false, false);
+    let rule = |rule: &str, excluded: &mut bool, kept: &mut bool| {
+        let (kind, name) = rule.split_once([' ', '_']).unwrap_or_default();
+        *excluded |= ["-", "exclude"].contains(&kind) && every(name);
+        *kept |= ["P", "protect"].contains(&kind) && every(name);
+    };
+    let mut words = args.iter().map(String::as_str);
+    while let Some(word) = words.next() {
+        match word {
+            "--" => places.extend(words.by_ref()),
+            // Nothing goes in a rehearsal, and with whole paths each source has its own place.
+            "--dry-run" | "--list-only" | "--relative" => return None,
+            // A list names what this is about, and a backup keeps what goes.
+            "--files-from" | "--backup" | "--backup-dir" | "--only-write-batch" => return None,
+            word if ["--files-from=", "--backup-dir=", "--only-write-batch="]
+                .iter()
+                .any(|option| word.starts_with(option)) =>
+            {
+                return None;
+            }
+            "--del" | "--delete" | "--delete-before" | "--delete-during" | "--delete-delay"
+            | "--delete-after" => deletes = true,
+            "--delete-excluded" => (deletes, excluded_too) = (true, true),
+            // Who allows only so many deletions does not empty the folder. The last one counts.
+            "--max-delete" => limited = words.next().is_some_and(limits),
+            word if word.starts_with("--max-delete=") => {
+                limited = word.strip_prefix("--max-delete=").is_some_and(limits);
+            }
+            word if word.starts_with("--") => {
+                let (name, value) = match word.split_once('=') {
+                    Some((name, value)) => (name, Some(value)),
+                    None if pairs.contains(&word) => (word, words.next()),
+                    None => (word, None),
+                };
+                let value = value.unwrap_or_default();
+                excluded |= name == "--exclude" && every(value);
+                if name == "--filter" {
+                    rule(value, &mut excluded, &mut kept);
+                }
+            }
+            word if word.len() > 1 && word.starts_with('-') => {
+                // The rest of the word, or the next one, belongs to an option with a value.
+                let value = word.find(|c| "efBTM@".contains(c));
+                if word[..value.unwrap_or(word.len())].contains(['n', 'R', 'b']) {
+                    return None;
+                }
+                if let Some(at) = value {
+                    let own = Some(&word[at + 1..]).filter(|own| !own.is_empty());
+                    let value = own.or_else(|| words.next()).unwrap_or_default();
+                    if word[at..].starts_with('f') {
+                        rule(value, &mut excluded, &mut kept);
+                    }
+                }
+            }
+            word => places.push(word),
+        }
+    }
+    let to = places.pop().filter(|_| deletes && !limited && !kept)?;
+    if excluded && !excluded_too {
+        return None;
+    }
+    let inside = |from: &str| {
+        let last = from.rsplit(['/', ':']).next().unwrap_or_default();
+        ["", ".", ".."].contains(&last)
+    };
+    places.into_iter().any(inside).then_some(to)
 }
 
 /// The arguments of the `rm` that `find` starts.

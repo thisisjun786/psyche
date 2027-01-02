@@ -100,11 +100,10 @@ impl StencilSearch {
         (!resting).then_some([(URL, &self.url), (KEY, &self.key)])
     }
 
-    /// Take the worker's note, if any, from behind the `len` bytes of its result.
-    pub(crate) fn hear(&self, text: &mut String, len: usize) {
-        if let Some(pause) = text.get(len..).and_then(noted) {
+    /// Heed what the worker noted about the service, if anything.
+    pub(crate) fn hear(&self, notes: &str) {
+        if let Some(pause) = notes.lines().find_map(noted) {
             self.pause(pause);
-            text.truncate(len);
         }
     }
 
@@ -141,9 +140,9 @@ pub fn note(pause: Duration) -> String {
     format!("{NOTE}{} ms]\n", pause.as_millis())
 }
 
-/// The pause in what a worker wrote behind its result.
-fn noted(text: &str) -> Option<Duration> {
-    let count = text.strip_prefix(NOTE)?.strip_suffix(" ms]\n")?;
+/// The pause in one line of a worker's notes.
+fn noted(line: &str) -> Option<Duration> {
+    let count = line.strip_prefix(NOTE.trim_start())?.strip_suffix(" ms]")?;
     count.parse().ok().map(Duration::from_millis)
 }
 
@@ -207,12 +206,10 @@ mod tests {
         let search = read(&[(KEY, "pass")]).unwrap();
         let other = search.clone();
         assert!(other.settings().is_some());
-        let mut text = "1. A page".to_owned();
-        search.hear(&mut text, 9);
+        let asked = crate::searches::asked(crate::searches::STENCIL);
+        search.hear(&asked);
         assert!(other.settings().is_some());
-        text += &note(Duration::from_secs(9));
-        search.hear(&mut text, 9);
-        assert_eq!(text, "1. A page");
+        search.hear(&(asked + &note(Duration::from_secs(9))));
         assert!(other.settings().is_none());
         // A shorter pause later does not wake it.
         other.pause(Duration::ZERO);

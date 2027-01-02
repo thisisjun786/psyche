@@ -215,17 +215,60 @@ fn said(judgment: &Judgment) -> serde_json::Value {
 /// The questions of one send, what it used and who answered.
 type Sent = (Vec<u64>, Option<JudgmentUsage>, Option<Provenance>);
 
-/// The latest send for one asker, when it ended and what it used. Engines
-/// share a judge, so each keeps its own.
+/// The latest send for one asker, when it ended and what it used, and how many
+/// judgments in a row brought it nothing. Engines share a judge, so each keeps its own.
 #[derive(Clone, Default)]
-pub struct Last(Arc<Mutex<Option<(At, JudgmentUsage)>>>);
+pub struct Last(Arc<Mutex<Heard>>);
+
+#[derive(Default)]
+struct Heard {
+    used: Option<(At, JudgmentUsage)>,
+    /// Judgments in a row without an answer, and why the last one had none.
+    missed: Option<(u32, Missing)>,
+}
 
 impl Last {
+    fn heard(&self) -> std::sync::MutexGuard<'_, Heard> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// `None` until a send reported what it used.
     #[must_use]
     pub fn get(&self) -> Option<(At, JudgmentUsage)> {
-        let last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        last.clone()
+        self.heard().used.clone()
+    }
+
+    /// How many judgments in a row had no answer, and why the last one had none. `None`
+    /// once any question was answered. Doubt and a refusal are answers.
+    #[must_use]
+    pub fn missed(&self) -> Option<(u32, Missing)> {
+        self.heard().missed
+    }
+
+    fn note(&self, answers: &Answers) {
+        use FallbackReason::{BudgetDeferred, LowConfidence, Refused};
+        let why = match answers {
+            // The asker had no more use for an answer.
+            Err(JudgmentError::Cancelled | JudgmentError::StaleRevision) => return,
+            Err(why) => Missing::Batch(*why),
+            Ok(answers) => {
+                let answered = |answer| matches!(answer, &Ok(_) | &Err(LowConfidence | Refused));
+                if answers.iter().any(answered) {
+                    self.heard().missed = None;
+                    return;
+                }
+                // Another judgment was on its way. Nobody was asked.
+                let sent = answers.iter().filter_map(|answer| answer.as_ref().err());
+                let mut sent = sent.filter(|why| **why != BudgetDeferred(BudgetStop::Busy));
+                match sent.next() {
+                    Some(why) => Missing::Answer(*why),
+                    None => return,
+                }
+            }
+        };
+        let mut heard = self.heard();
+        let before = heard.missed.map_or(0, |(times, _)| times);
+        heard.missed = Some((before.saturating_add(1), why));
     }
 }
 
@@ -240,8 +283,7 @@ impl Spent {
             let ids = receipt.question_ids.clone();
             sends.push((ids, receipt.usage.clone(), receipt.provenance));
             if let Some(usage) = &receipt.usage {
-                let mut last = self.1.0.lock().unwrap_or_else(PoisonError::into_inner);
-                *last = Some((crate::background::wall(), usage.clone()));
+                self.1.heard().used = Some((crate::background::wall(), usage.clone()));
             }
         }
     }
@@ -282,6 +324,7 @@ struct Seen<J> {
 
 impl<J> Seen<J> {
     fn tell(&self, questions: &[JudgmentQuestion], answers: &Answers) {
+        self.spent.1.note(answers);
         let Some(witness) = &self.witness else {
             return;
         };
@@ -314,12 +357,10 @@ impl<J: JudgmentOutlet> JudgmentOutlet for Seen<J> {
         request: JudgmentBatchRequest,
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Answers> {
-        if self.witness.is_none() {
-            return self.judge.judge(request, cancel);
-        }
         Box::pin(async move {
-            let answers = self.judge.judge(request.clone(), cancel).await;
-            self.tell(&request.questions, &answers);
+            let told = self.witness.as_ref().map(|_| request.questions.clone());
+            let answers = self.judge.judge(request, cancel).await;
+            self.tell(&told.unwrap_or_default(), &answers);
             answers
         })
     }
@@ -330,13 +371,10 @@ impl<J: JudgmentOutlet> JudgmentOutlet for Seen<J> {
         standing: &'a SourceCheck<'a>,
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Answers> {
-        if self.witness.is_none() {
-            return self.judge.judge_while(request, standing, cancel);
-        }
         Box::pin(async move {
-            let told = request.questions.clone();
+            let told = self.witness.as_ref().map(|_| request.questions.clone());
             let answers = self.judge.judge_while(request, standing, cancel).await;
-            self.tell(&told, &answers);
+            self.tell(&told.unwrap_or_default(), &answers);
             answers
         })
     }
@@ -871,6 +909,33 @@ mod tests {
             let answers = answers.collect();
             self.seen.lock().unwrap().push(ids);
             Box::pin(async { Ok(answers) })
+        }
+    }
+
+    #[test]
+    fn only_judgments_without_any_answer_in_a_row_are_counted() {
+        let last = Last::default();
+        let down = Ok(vec![Err(FallbackReason::Transient); 2]);
+        let late = Ok(vec![TAKEN, Err(FallbackReason::TimedOut)]);
+        last.note(&down);
+        last.note(&late);
+        // Neither of these asked anybody, or anybody still waited.
+        last.note(&Ok(vec![TAKEN]));
+        last.note(&Err(JudgmentError::Cancelled));
+        let why = Missing::Answer(FallbackReason::TimedOut);
+        assert_eq!(last.missed(), Some((2, why)));
+        last.note(&Err(JudgmentError::InvalidRequest));
+        let why = Missing::Batch(JudgmentError::InvalidRequest);
+        assert_eq!(last.missed(), Some((3, why)));
+        for answer in [
+            Ok(Judgment::Noul { yes: 0.9 }),
+            Err(FallbackReason::LowConfidence),
+            Err(FallbackReason::Refused),
+        ] {
+            last.note(&Ok(vec![Err(FallbackReason::Transient), answer]));
+            assert_eq!(last.missed(), None);
+            last.note(&down);
+            assert!(matches!(last.missed(), Some((1, _))));
         }
     }
 

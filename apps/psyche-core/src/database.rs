@@ -74,6 +74,12 @@ fn failed(error: impl std::fmt::Display) -> Failure {
     Failure::new(Exit::Session, format!("managed database: {error}"))
 }
 
+/// How a person gets the managed server, or another one.
+pub const WAYS: &str = "do one of these:
+  - Install Psyche from an archive that includes PostgreSQL.
+  - Set PSYCHE_POSTGRES_PROGRAMS to a folder with bin/postgres, bin/initdb and bin/pg_ctl.
+  - Set PSYCHE_SEAT_POSTGRES to the address of a PostgreSQL server that runs on this computer.";
+
 /// Why the managed server does not run. Missing programs are the person's to add.
 pub fn unavailable(error: &Error) -> Failure {
     let Error::Programs(folder) = error else {
@@ -82,14 +88,29 @@ pub fn unavailable(error: &Error) -> Failure {
     Failure::new(
         Exit::Config,
         format!(
-            "this needs PostgreSQL, and its programs are not in {}.\n\
-             Do one of these:\n  \
-             - Install Psyche from an archive that includes PostgreSQL.\n  \
-             - Set {PROGRAMS} to a folder with bin/postgres, bin/initdb and bin/pg_ctl.\n  \
-             - Set {SETTING} to the address of a PostgreSQL server that runs on this computer.",
+            "this needs PostgreSQL, and its programs are not in {}.\nTo use it, {WAYS}",
             folder.display()
         ),
     )
+}
+
+/// The same when nothing was started, because its programs are not installed.
+///
+/// # Errors
+/// Fails if nothing says where they belong.
+pub fn missing() -> Result<Failure, Failure> {
+    let folder = programs(&env::current_exe()?)?;
+    Ok(unavailable(&Error::Programs(folder)))
+}
+
+/// Whether the usual folder of conversations already lives in a database, which
+/// it then needs.
+///
+/// # Errors
+/// Fails without a home folder.
+pub fn bound() -> Result<bool, Failure> {
+    let home = config::home().map_err(|cause| Failure::new(Exit::Config, cause))?;
+    Ok(crate::seat::connected(&home.join("sessions")))
 }
 
 /// The folder of the managed server's programs. It is `postgres` next to the

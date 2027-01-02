@@ -285,13 +285,9 @@ pub(crate) fn answered_in(
     name: &'static str,
     answer: impl Fn(&SessionKey, &Call) -> ActResult + Send + Sync + 'static,
 ) -> Arc<dyn Tools> {
-    Arc::new(AnsweredTools {
-        tools,
-        name,
-        answer: Box::new(move |session, call| {
-            let result = answer(session, call);
-            Box::pin(async move { result })
-        }),
+    answered_later_in(tools, name, move |session, call| {
+        let result = answer(session, call);
+        Box::pin(async move { result })
     })
 }
 
@@ -301,10 +297,19 @@ pub fn answered_later(
     name: &'static str,
     answer: impl Fn(&Call) -> BoxFuture<'static, ActResult> + Send + Sync + 'static,
 ) -> Arc<dyn Tools> {
+    answered_later_in(tools, name, move |_, call| answer(call))
+}
+
+/// The same for an answer that also depends on the session.
+pub(crate) fn answered_later_in(
+    tools: Arc<dyn Tools>,
+    name: &'static str,
+    answer: impl Fn(&SessionKey, &Call) -> BoxFuture<'static, ActResult> + Send + Sync + 'static,
+) -> Arc<dyn Tools> {
     Arc::new(AnsweredTools {
         tools,
         name,
-        answer: Box::new(move |_, call| answer(call)),
+        answer: Box::new(answer),
     })
 }
 

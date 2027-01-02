@@ -27,8 +27,8 @@ use psys_cognition::mind::{
     ports::View,
     recall::MemoryView,
 };
-use psys_kit::assembly;
 pub use psys_kit::judgments::JudgmentObserver;
+use psys_kit::{assembly, look_back::delete};
 use psys_model::{Clock, Gateway};
 use psys_outlets::commit::Commit;
 use psys_outlets::store::{Opened, StoreError, Writer};
@@ -1560,6 +1560,11 @@ impl Backend for App {
         if let Some(pass) = crate::stencil::pass() {
             parts.relevance = pass.relevance(lanes.clone(), refusals.clone());
             psys_kit::hands::use_web(pass.web(lanes.clone(), refusals));
+        } else {
+            psys_kit::hands::use_web(psys_kit::hands::WebAccess {
+                receipts: Some(lanes.clone()),
+                ..Default::default()
+            });
         }
         let folded =
             psys_kit::outline::Folded::new(parts.relevance.clone()).judged(adviser.clone());
@@ -1628,7 +1633,16 @@ impl Backend for App {
         );
         let worker =
             psys_kit::look_back::counted(worker, db.clone(), key.clone(), Some(savings.clone()));
-        let worker = psys_kit::look_back::delete::wrap(worker, db.clone(), key.clone());
+        // The recall index copies every line, so it follows a deletion at once.
+        let refresh = durable.clone().map(|index| -> delete::Refresh {
+            let (owner, seat, past) = (key.owner.clone(), seat.clone(), db.clone());
+            Arc::new(move || {
+                let (index, owner) = (index.clone(), owner.clone());
+                let (seat, past) = (seat.clone(), past.clone());
+                Box::pin(async move { index.erase(&owner, seat, past).await.is_ok() })
+            })
+        });
+        let worker = delete::wrap(worker, db.clone(), key.clone(), refresh);
         let worker = crate::directory::wrap(worker, seat.clone(), key.owner.clone());
         let worker = psys_kit::guide::wrap(worker, crate::guide::manual());
         let hands = list.wrap(worker);

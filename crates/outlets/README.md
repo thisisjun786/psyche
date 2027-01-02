@@ -52,8 +52,8 @@ share, so that neither depends on the other. Engines do not need it.
   may change.
 - [`delayed`](src/delayed.rs) hands in work that a provider may finish hours later,
   asks for it by its `Ticket`, cancels it and deletes it.
-- [`receipt`](src/receipt.rs) is what one embed, rerank, decision or image send
-  leaves behind.
+- [`receipt`](src/receipt.rs) is what one embed, rerank, decision or image send,
+  or one web search, leaves behind.
 - [`budget`](src/budget.rs) has the `Allowance` a sender asks before background
   work. The host supplies the count, such as `psys_model::meter::Meter`, which
   refuses nothing because of its size. A product that wants a limit brings its own.

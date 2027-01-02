@@ -752,7 +752,7 @@ close stops it. To keep it running, use these commands:
 | Command | Result |
 | --- | --- |
 | `psyche start` | Prints `database ready`, applies this version's migrations and prints `core ready` |
-| `psyche status` | Prints whether the database is ready. Exits 1 if it is stopped |
+| `psyche status` | Prints whether the database is ready. Exits 1 if it is stopped. Without a database it says that everything stays in files and how to add one |
 | `psyche stop` | Writes everything to disk and stops. Refuses while a conversation is open |
 | `psyche migrate` | Applies this version's migrations in one transaction, then those of the product in `PSYCHE_PRODUCT` in another |
 
@@ -1307,7 +1307,9 @@ audition". The model finds the messages with `delete_messages`, in this and earl
 conversations, decides which belong to the request and deletes them for good. It
 needs no approval. The text and files leave every fork and every search result
 that quoted them. The order of the conversation stays, with a mark where the
-words were. Memory stops quoting a deleted line at once. A memory or summary in
+words were. Memory stops quoting a deleted line at once, and the
+copy in the PostgreSQL recall index goes before the tool reports success. If the index
+cannot be reached, the result says so. A memory or summary in
 other words can remain, and so can an old backup.
 
 "Forget message N" and the exact requests under
@@ -2064,8 +2066,9 @@ keep their reported counts for inspection and are excluded from totals
 and misses. A question mark indicates a missing count. `cost_usd` holds the
 price the gateway reported for an engine call, or null without one.
 
-Searches through OpenGateway and lines scored by Spotlight leave one receipt for
-each send, also if it failed. `psyche cache` without `--session` lists them
+Web searches, searches through OpenGateway and lines scored by Spotlight leave one
+receipt for each send, also if it failed. A web search names the service that was
+asked and has no token count. `psyche cache` without `--session` lists them
 after the engines, and `--jsonl` marks them `lane_usage`. No total includes
 them, because other models at other prices did that work.
 

@@ -39,6 +39,7 @@ pub fn standard(lane: Lane) -> Vec<Capability> {
         Lane::Rerank => vec![Rank],
         Lane::Decision => vec![Noul, Choice, Score, Box],
         Lane::Image => vec![Generate, Edit, Mask, References],
+        Lane::Search => Vec::new(),
     }
 }
 

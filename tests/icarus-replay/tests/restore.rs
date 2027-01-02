@@ -85,6 +85,7 @@ fn reopened_run_checks_an_interrupted_outward_action_before_retrying() {
         delivery: Delivery::Boundary,
         text: "Send the review.".into(),
         files: vec![],
+        speaker: None,
     };
     block(session.record(Entry::Words(message.clone()))).unwrap();
     drop(session);

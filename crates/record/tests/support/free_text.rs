@@ -137,6 +137,30 @@ async fn free_text_round_trips_unchanged() {
 }
 
 #[tokio::test]
+async fn a_title_says_whether_a_model_worded_it_and_keeps_every_letter() {
+    let folder = Folder::new("titles");
+    let db = Sessions::at(&folder.0);
+    drop(start(&db).await);
+    let key = key();
+    let texts = TEXTS.iter().copied().map(str::to_owned);
+    let marks = ["Plum\u{1}generated", "Plum\u{1}chosen", "\u{1}generated"].map(str::to_owned);
+    for text in texts.chain(marks) {
+        for generated in [false, true] {
+            if generated {
+                db.set_generated_title(&key, &text).unwrap();
+            } else {
+                db.set_title(&key, &text).unwrap();
+            }
+            assert_eq!(db.title(&key).unwrap().as_ref(), Some(&text));
+            assert_eq!(db.title_is_generated(&key).unwrap(), generated, "{text:?}");
+            assert_eq!(db.list(&key.owner).unwrap()[0].title.as_ref(), Some(&text));
+        }
+    }
+    db.set_title(&key, "").unwrap();
+    assert_eq!(db.title(&key).unwrap(), None);
+}
+
+#[tokio::test]
 async fn identifiers_and_backslashes_survive() {
     let folder = Folder::new("identifier");
     let db = Sessions::at(&folder.0);

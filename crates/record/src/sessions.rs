@@ -40,8 +40,10 @@ impl std::fmt::Debug for Sessions {
     }
 }
 
-/// Ends a stored title that a model worded. A name has no line break.
-const GENERATED: char = '\n';
+/// What a stored title ends with if a model worded it, or if a person chose one that
+/// ends like these. Any other title is stored as it is.
+const GENERATED: &str = "\u{1}generated";
+const CHOSEN: &str = "\u{1}chosen";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionInfo {
@@ -331,8 +333,12 @@ impl Sessions {
 
     /// What the conversation is called, if it has a name.
     pub fn title(&self, key: &SessionKey) -> Result<Option<String>, StoreError> {
-        let title = self.journals.title(key)?;
-        let title = title.map(|title| title.trim_end_matches(GENERATED).to_owned());
+        let title = self.journals.title(key)?.map(|stored| {
+            let marked = [GENERATED, CHOSEN]
+                .iter()
+                .find_map(|m| stored.strip_suffix(m));
+            marked.map(str::to_owned).unwrap_or(stored)
+        });
         Ok(title.filter(|title| !title.is_empty()))
     }
 
@@ -349,6 +355,9 @@ impl Sessions {
 
     /// An empty title takes the name away.
     pub fn set_title(&self, key: &SessionKey, title: &str) -> io::Result<()> {
+        if [GENERATED, CHOSEN].iter().any(|mark| title.ends_with(mark)) {
+            return self.journals.set_title(key, &format!("{title}{CHOSEN}"));
+        }
         self.journals.set_title(key, title)
     }
     /// The folder this session opened with. This reads only the first batch, so

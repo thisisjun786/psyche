@@ -169,9 +169,16 @@ impl Witness {
             "about": question.scope.visibility_scope, "needed": question.min_confidence,
             "asked_model": question.scope.model_path, "by": by,
         });
+        let mut prompt = question.prompt.clone();
+        if let Primitive::Box { images } = &question.primitive {
+            // A picture written out as text teaches nothing and takes megabytes.
+            for image in images.iter().filter(|image| image.starts_with("data:")) {
+                prompt = prompt.replace(image, "[picture]");
+            }
+        }
         let mut refs = vec![Reference {
             role: "prompt".into(),
-            target: Target::Text(question.prompt.clone()),
+            target: Target::Text(prompt),
         }];
         refs.extend(self.made_from(sources));
         Step {

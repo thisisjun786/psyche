@@ -99,8 +99,9 @@ pub(super) async fn find(
     });
     let boxed = questions.len();
     if let Some((_, image)) = &shown {
+        // A provider that takes the picture apart finds its place by the reference.
         questions.push((
-            format!("Find this on the web page in the picture: {seek:?}"),
+            format!("Find this on the web page in the picture {image}: {seek:?}"),
             Primitive::Box {
                 images: vec![image.clone()],
             },
@@ -152,6 +153,9 @@ mod tests {
         }
         fn batch_cap(&self) -> NonZeroUsize {
             NonZeroUsize::MAX
+        }
+        fn supports_box(&self) -> bool {
+            true
         }
         fn send<'a>(
             &'a self,

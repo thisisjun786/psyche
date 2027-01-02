@@ -285,9 +285,9 @@ fn busy(items: &[Item], run: RunId) -> bool {
 /// Whether the answer ends by announcing work that the agent is about to do. Only
 /// plain wordings count. A draft, an offer and a promise for later are none.
 fn announces(answer: &str) -> bool {
-    let sentences = answer.split_inclusive(['.', '!', '?', '\n', '…']);
+    let mut sentences = answer.split_inclusive(['.', '!', '?', '\n', '…']);
     let words = |text: &&str| text.contains(char::is_alphanumeric);
-    let Some(last) = sentences.filter(words).next_back() else {
+    let Some(last) = sentences.rfind(words) else {
         return false;
     };
     let last = last.trim().replace('’', "'").to_lowercase();

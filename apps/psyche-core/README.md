@@ -2585,8 +2585,8 @@ Run these from the workspace root. Each writes a JSON report to stdout.
 The default uses no credentials or network and runs in the workspace test suite.
 
 ```sh
-cargo run --locked -p psys --example memory-eval
-cargo run --locked -p psys --example memory-eval -- --live
+cargo run --locked -p psys-evaluation
+cargo run --locked -p psys-evaluation -- --live
 ```
 
 Live mode makes two calls per arm and question to Experiential
@@ -2627,10 +2627,10 @@ does not install the runtimes or verify an external adapter's model choice.
 ### LongMemEval-style memory suites
 
 ```sh
-cargo run --locked -p psys --example memory-eval -- --longmemeval
-cargo run --locked -p psys --example memory-eval -- --longmemeval --suite heldout6 --live
-cargo build --locked -p psys --bins --features evaluation-clock
-cargo run --locked -p psys --example memory-eval -- --longmemeval --live --core
+cargo run --locked -p psys-evaluation -- --longmemeval
+cargo run --locked -p psys-evaluation -- --longmemeval --suite heldout6 --live
+cargo build --locked -p psys-tools --bin psyche-worker
+cargo run --locked -p psys-evaluation -- --longmemeval --live --core
 ```
 
 The first command checks isolation and prints contexts without calling a model.
@@ -2683,10 +2683,11 @@ string have the same value.
 `--seats DIR` reuses what an earlier run stored, for work on recall alone.
 Do not publish a score from it.
 
-`--core` requires a `psyche` build with `evaluation-clock`. Both workers
+`--core` runs Psyche Core inside `memory-eval` and needs `psyche-worker` built
+beside it. Both workers
 interpret questions on June 29, 2025 UTC, the same day as Stage 1.
-The clock advances during each command so timeouts still work. Normal
-builds reject the evaluation flag. Dated session journals are
+The clock advances during each command so timeouts still work. The
+`psyche` command has no evaluation flag. Dated session journals are
 learned by its background worker. Every question then opens a new session in a
 private copy of that home. The same questions go to the default memory and to
 `PSYCHE_MIND=off`. Set `PSYCHE_EMBED_CACHE` to a fetched folder to include the

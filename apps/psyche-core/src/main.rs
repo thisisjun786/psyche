@@ -230,19 +230,6 @@ fn start() -> Result<Exit, Failure> {
         return psys::telegram::execute(&args);
     }
     let app = psys::live::App::command();
-    #[cfg(feature = "evaluation-clock")]
-    let (app, args) = match args.as_slice() {
-        [flag, ms, run, ..] if flag == "--evaluation-at-ms" && run == "run" => {
-            let at = ms
-                .parse()
-                .map_err(|_| Failure::new(Exit::Usage, "invalid evaluation time"))?;
-            (
-                app.with_evaluation_time(psys_types::At(at)),
-                args.into_iter().skip(2).collect(),
-            )
-        }
-        _ => (app, args),
-    };
     let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
     if args.is_empty() && interactive {
         full_screen(&app, None)?;

@@ -111,11 +111,11 @@ def check_engine_workspace(root: Path, tracked: list[str], tests: list[str]) -> 
 
         manifest = (root / "Cargo.toml").read_text(encoding="utf-8")
         # Keep workspace inheritance and future members intact. A dependency on the
-        # missing application must still fail, so only remove its membership.
+        # missing application must still fail, so only remove the membership of what `apps/` holds.
         members = tomllib.loads(manifest).get("workspace", {}).get("members", [])
-        if "apps/psyche-core" in members:
-            members.remove("apps/psyche-core")
-            manifest = re.sub(r"(?m)^[ \t]*members\s*=\s*\[[^]]*\]", f"members = {json.dumps(members)}", manifest, count=1)
+        kept = [member for member in members if not member.startswith("apps/")]
+        if kept != members:
+            manifest = re.sub(r"(?m)^[ \t]*members\s*=\s*\[[^]]*\]", f"members = {json.dumps(kept)}", manifest, count=1)
         (workspace / "Cargo.toml").write_text(manifest, encoding="utf-8")
         metadata = subprocess.run(
             ["cargo", "metadata", "--format-version", "1", "--no-deps", "--offline"],

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Paired memory evaluation. No live adapter or credentials on the default path.
 mod cases;
+mod dated;
 mod experiential;
 #[cfg(test)]
 mod experiential_tests;
@@ -123,9 +124,21 @@ fn exit_status(report: &Report) -> ExitCode {
     }
 }
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    // Psyche Core starts its own executable again to watch over outside programs.
+    #[cfg(target_os = "linux")]
+    if let Some(status) = psys_runtime::external::supervisor_entry() {
+        return status;
+    }
     let args: Vec<_> = env::args().skip(1).collect();
+    match args.split_first() {
+        Some((flag, rest)) if flag == dated::FLAG => dated::run(rest),
+        _ => evaluate(args),
+    }
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn evaluate(args: Vec<String>) -> ExitCode {
     if args.first().is_some_and(|a| a == "--longmemeval") {
         return stage1::run(&args[1..]).await;
     }

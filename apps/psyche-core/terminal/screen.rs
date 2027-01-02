@@ -2399,6 +2399,34 @@ mod tests {
     }
 
     #[test]
+    fn a_link_that_shows_its_address_once_does_not_end_a_selection_behind_it() {
+        let link = "[https://x.org](https://x.org)";
+        let raw = format!("{link} target one {link} target two");
+        // Forwards, backwards, and the second of two equal words.
+        for (from, to, left) in [
+            ((31, 0), (36, 0), "target"),
+            ((40, 0), (31, 0), "target one"),
+            ((73, 0), (78, 0), "target"),
+        ] {
+            let mut screen = ready();
+            screen.session.log.chunk("r", &raw);
+            let row = row_of(&screen.frame(120, 16), "target");
+            mark(&mut screen, (MARGIN + from.0, row), (MARGIN + to.0, row));
+            assert_eq!(screen.copies.take().as_deref(), Some(left));
+            screen.session.log.finish("r", Some(raw.clone()));
+            let frame = screen.frame(120, 16);
+            assert_eq!(marked(&frame), [left]);
+            assert_eq!(screen.session.log.selected().as_deref(), Some(left));
+            let text = frame.rows[row].left.text().to_owned();
+            assert_eq!(text, "https://x.org target one https://x.org target two");
+            // The stretch goes on from the same place.
+            screen.session.log.stretch(row, MARGIN + text.len(), MARGIN);
+            let on = screen.session.log.selected().unwrap();
+            assert!(on.ends_with("two") || from.0 == 40, "{on}");
+        }
+    }
+
+    #[test]
     fn a_click_selects_nothing_and_an_edge_scrolls_while_the_button_is_held() {
         let mut screen = ready();
         for n in 0..60 {

@@ -130,6 +130,51 @@ impl Place {
     }
 }
 
+/// How many letters on each side tell the same words apart.
+const AROUND: usize = 32;
+
+/// The letters selected in one entry, and those next to them.
+#[derive(Debug)]
+struct Words {
+    block: u64,
+    chosen: Vec<char>,
+    before: Vec<char>,
+    after: Vec<char>,
+}
+
+impl Words {
+    fn new(block: u64, text: &str, part: Range<usize>) -> Self {
+        let of = |text: &str| letters(text).map(|(_, c)| c).collect::<Vec<_>>();
+        let (before, after) = (of(&text[..part.start]), of(&text[part.end..]));
+        Self {
+            block,
+            chosen: of(&text[part]),
+            before: before[before.len().saturating_sub(AROUND)..].to_vec(),
+            after: after[..after.len().min(AROUND)].to_vec(),
+        }
+    }
+
+    /// Where the same words stand now: the place whose neighbors agree best, and
+    /// the one closest to letter `near` of those.
+    fn find(&self, text: &str, near: usize) -> Option<Range<usize>> {
+        let all: Vec<_> = letters(text).collect();
+        let chars: Vec<_> = all.iter().map(|(_, c)| *c).collect();
+        let size = self.chosen.len();
+        let agree = |at: &usize| {
+            let before = chars[..*at].iter().rev().zip(self.before.iter().rev());
+            let after = chars[at + size..].iter().zip(&self.after);
+            before.take_while(|(a, b)| a == b).count() + after.take_while(|(a, b)| a == b).count()
+        };
+        let places = chars.windows(size.max(1)).enumerate();
+        let places = places.filter(|(_, found)| *found == self.chosen);
+        let at = places
+            .map(|(at, _)| at)
+            .max_by_key(|at| (agree(at), std::cmp::Reverse(at.abs_diff(near))))?;
+        let (last, c) = all[at + size - 1];
+        Some(all[at].0..last + c.len_utf8())
+    }
+}
+
 #[derive(Debug)]
 pub struct Selection {
     anchor: Place,
@@ -137,6 +182,8 @@ pub struct Selection {
     head: Option<Place>,
     /// The letters between both, to notice when the text became another one.
     marked: String,
+    /// What is selected in the first and the last entry.
+    ends: Vec<Words>,
 }
 
 /// An entry of the conversation, by its identity and rows.
@@ -148,6 +195,7 @@ impl Selection {
             anchor,
             head: None,
             marked: String::new(),
+            ends: Vec::new(),
         }
     }
 
@@ -166,6 +214,13 @@ impl Selection {
         }
         self.head = Some(head);
         self.marked = self.letters(entries);
+        let parts = self.parts(entries);
+        let ends = [parts.first(), parts.last()].into_iter().flatten();
+        let words = |(id, part): &(u64, Range<usize>)| {
+            let rows = entries.iter().find(|(own, _)| own == id)?.1;
+            Some(Words::new(*id, &plain(rows), part.clone()))
+        };
+        self.ends = ends.filter_map(words).collect();
     }
 
     /// The selected part of each entry, in reading order.
@@ -217,6 +272,44 @@ impl Selection {
             };
             place.settle(&plain(rows));
         }
+        self.letters(entries) == self.marked || self.search(entries)
+    }
+
+    /// The layout can also drop letters, as a link that is its own label shows its
+    /// address once. Look for the words themselves then.
+    fn search(&mut self, entries: &[Entry]) -> bool {
+        let Some(head) = &mut self.head else {
+            return false;
+        };
+        let index = |id: u64| entries.iter().position(|(own, _)| *own == id);
+        let order = |place: &Place| (index(place.block), place.before);
+        let (first, last) = if order(&self.anchor) <= order(head) {
+            (&mut self.anchor, head)
+        } else {
+            (head, &mut self.anchor)
+        };
+        let [start, end] = &self.ends[..] else {
+            return false;
+        };
+        let found = |words: &Words, near: usize| {
+            let text = plain(entries[index(words.block)?].1);
+            let part = words.find(&text, near)?;
+            Some((text, part))
+        };
+        let (Some((top, from)), Some((bottom, to))) =
+            (found(start, first.before), found(end, first.before))
+        else {
+            return false;
+        };
+        let one = |text: &str, at: usize| text[at..].graphemes(true).next().map_or(0, str::len);
+        *first = Place::new(
+            start.block,
+            &top,
+            from.start..from.start + one(&top, from.start),
+        );
+        let tail = bottom[..to.end].grapheme_indices(true).next_back();
+        let tail = tail.map_or(to.end, |(at, _)| at);
+        *last = Place::new(end.block, &bottom, tail..to.end);
         self.letters(entries) == self.marked
     }
 }

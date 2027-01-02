@@ -139,9 +139,8 @@ impl Watch {
                 latest: latest(&read(&clotho.owner), &clotho.engine),
                 folder: spaces
                     .iter()
-                    .find(|one| one.kind == "watch" && one.is_active())
-                    .and(self.spaces.desk())
-                    .map(|desk| desk.all.folder.clone()),
+                    .filter(|one| one.is_active())
+                    .find_map(|one| one.folder.clone()),
                 active: spaces.iter().filter(|one| one.is_active()).count() as u64,
                 recent: (spaces.iter())
                     .max_by_key(|one| one.latest_ms)

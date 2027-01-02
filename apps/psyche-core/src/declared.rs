@@ -227,10 +227,9 @@ pub(crate) fn field(folder: &Path) -> Space {
     }
 }
 
-/// Whether this is the space of a followed folder.
-pub(crate) fn follows(id: &str) -> bool {
-    id.strip_prefix(FIELD)
-        .is_some_and(|rest| rest.starts_with('-'))
+/// Whether this is the space of this followed folder. A product may name its own ones alike.
+pub(crate) fn follows(id: &str, folder: &Path) -> bool {
+    id == field(folder).id
 }
 
 /// The stream of one space.

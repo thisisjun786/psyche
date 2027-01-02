@@ -45,7 +45,8 @@ pub(crate) struct Rounds {
     pub manner: Manner,
     /// Asked first whether a conclusion that nobody asked for is worth telling.
     pub worth: Option<Judge>,
-    /// Whether all of it was over before, so that one look is enough.
+    /// Whether all of it was over before. Then it looks again only once somebody stopped or
+    /// started the space.
     pub once: bool,
     /// Rings when a matter is over.
     pub ended: Arc<Notify>,
@@ -240,14 +241,17 @@ impl Rounds {
                 ));
             }
             reported = failed.is_some();
-            if self.once && !reported {
-                return;
-            }
-            tokio::select! {
-                () = cancel.cancelled() => return,
-                () = self.ended.notified() => {}
-                woken = wakes.changed() => if woken.is_err() { return },
-                () = tokio::time::sleep(LOOK) => {}
+            loop {
+                tokio::select! {
+                    () = cancel.cancelled() => return,
+                    () = self.ended.notified() => {}
+                    woken = wakes.changed() => if woken.is_err() { return },
+                    () = tokio::time::sleep(LOOK) => {}
+                }
+                let still = self.once && !reported;
+                if !still || !matches!(self.gate.now().await, Ok(now) if now.last() == done.last) {
+                    break;
+                }
             }
         }
     }

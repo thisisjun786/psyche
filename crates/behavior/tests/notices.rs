@@ -555,6 +555,22 @@ fn a_result_that_was_asked_for_comes_at_once_and_without_a_judge() {
 }
 
 #[test]
+fn the_talk_goes_on_after_a_result_that_was_asked_for() {
+    block(async {
+        let world = World::new(script(|_| TELL, |_| "was bothered")).await;
+        world.talk.say("m1", "Open a room on the move");
+        world.as_to(Manner::Asked, "move", 1, "Wait a week.").await;
+        assert_eq!(world.until(5).await.len(), 1);
+        world.say("m2", "Fix the build").await;
+        assert!(world.judge.asked.lock().unwrap().is_empty());
+        assert!(world.desk.rows("pieria_notice_feedback").is_empty());
+        // Words about the news themselves still count.
+        world.say("m3", "Stop sending me news").await;
+        assert_eq!(world.judge.asked.lock().unwrap().len(), 1);
+    });
+}
+
+#[test]
 fn a_quiet_change_waits_for_a_question_or_for_somebody_who_comes_back() {
     block(async {
         let world = World::new(script(|_| TELL, |_| "none")).await;

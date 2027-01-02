@@ -6,7 +6,7 @@ use super::{JournalTalks, Wall, steps, tiers::Tiers};
 use crate::{
     cli::Exit,
     clotho::{
-        opened::Catalog,
+        opened::{Catalog, short_name},
         studio::{self, Studio},
     },
     config,
@@ -334,16 +334,21 @@ pub(crate) async fn change(
                 let gone = seat.withdraw_source(source).await;
                 gone.map_err(|_| Failure::new(Exit::Session, unsure))
             };
-            let sources = own_sources(seat.as_ref(), &engine, space, &owner).await;
-            for source in sources.map_err(unavailable)? {
-                gone(&source).await?;
-            }
             let catalog = Catalog {
                 seat: seat.clone(),
                 home: home.clone(),
             };
             let opened = catalog.all().await.map_err(unavailable)?;
-            if opened.iter().any(|one| one.brief.id == space) {
+            let opened = opened.iter().any(|one| one.brief.id == space);
+            if opened {
+                // A step that is out may rest on no original. It cannot be committed after this.
+                seat.stop(&engine).await.map_err(unavailable)?;
+            }
+            let sources = own_sources(seat.as_ref(), &engine, space, &owner).await;
+            for source in sources.map_err(unavailable)? {
+                gone(&source).await?;
+            }
+            if opened {
                 // A story rests on no original, so each of its records goes by itself.
                 for seq in left(seat.as_ref(), &engine, &owner).await? {
                     gone(&crate::clotho::opened::record(seq).id).await?;
@@ -404,13 +409,14 @@ async fn edited(folder: &Path, tell: impl Fn()) {
     }
 }
 
-/// The right to run what closed windows left behind. `None` while another process has it.
-fn only(sessions: &Path) -> Result<Option<std::fs::File>, Failure> {
+/// The right to run what closed windows of this agent left behind. `None` while another process
+/// has it. Each agent has spaces of its own, so none waits for the process of another.
+fn only(sessions: &Path, home: &Owner) -> Result<Option<std::fs::File>, Failure> {
     let lock = std::fs::File::options()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(sessions.join("spaces.lock"))?;
+        .open(sessions.join(format!("spaces-{}.lock", short_name(home))))?;
     Ok(lock.try_lock().is_ok().then_some(lock))
 }
 
@@ -441,7 +447,7 @@ fn run(
     // Several windows may close one after the other. One process is enough for what they leave.
     let mut alone = None;
     if till == Till::Done {
-        alone = only(&sessions)?;
+        alone = only(&sessions, &product.owner)?;
         if alone.is_none() {
             return Ok(Exit::Success);
         }
@@ -696,7 +702,7 @@ fn run(
         if left.iter().all(|id| tried.contains(id)) {
             return Ok(Exit::Success);
         }
-        alone = only(&sessions)?;
+        alone = only(&sessions, &product.owner)?;
         if alone.is_none() {
             return Ok(Exit::Success);
         }

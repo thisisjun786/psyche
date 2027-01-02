@@ -618,9 +618,18 @@ fn patient(gate: &Gate) -> (MockGateway, Seen) {
         if name == "chat" {
             return said(&[chat(body)]);
         }
+        let answer = match name {
+            "life_day" => text(
+                &json!({"tries":[],"comments":[],"reworded":[],"plans":[
+                {"move":"new","purpose":"Learn to row","next":
+                    {"days":1,"at":"10:00","place":"house","what":"Mend the oars"}}]})
+                .to_string(),
+            ),
+            _ => advice(body),
+        };
         let mut gate = gate.0.lock().unwrap();
-        let (Reply::Raw(raw), false) = (said(&[advice(body)]), gate.0) else {
-            return said(&[advice(body)]);
+        let (Reply::Raw(raw), false) = (said(std::slice::from_ref(&answer)), gate.0) else {
+            return said(&[answer]);
         };
         let (send, held) = channel();
         gate.1.push(send);
@@ -629,10 +638,10 @@ fn patient(gate: &Gate) -> (MockGateway, Seen) {
     (gateway, seen)
 }
 
-fn concluded(home: &Path, writer: &MockGateway, id: &str) {
+fn concluded(command: impl Fn() -> Command, id: &str) {
     let end = Instant::now() + PATIENCE;
     loop {
-        let output = psyche(home, writer, None).args(["space", id]).output();
+        let output = command().args(["space", id]).output();
         let output = String::from_utf8(output.unwrap().stdout).unwrap();
         if output.contains("space_advice") {
             return;
@@ -659,7 +668,7 @@ fn rooms_go_on_with_the_windows_closed() {
     }
     gate.open();
     for id in &ids {
-        concluded(home, &writer, id);
+        concluded(|| psyche(home, &writer, None), id);
     }
     // Nothing is left, so there is nothing to run.
     let left = psyche(home, &writer, None)
@@ -682,7 +691,7 @@ fn a_talk_also_ends_early_with_the_window_closed() {
     let id = open.space(asked)["id"].as_str().unwrap().to_owned();
     open.close();
     gate.open();
-    concluded(home, &writer, &id);
+    concluded(|| psyche(home, &writer, None), &id);
     // One of them may have been cut off by the end of the window.
     assert!(count(&seen, "space_turn") <= 3);
 }
@@ -701,7 +710,10 @@ fn what_one_command_asked_for_goes_on_after_it() {
         .unwrap();
     let answer = String::from_utf8(output.stdout).unwrap();
     let at = answer.find("review-").unwrap_or_else(|| panic!("{answer}"));
-    concluded(home, &writer, &answer[at..at + "review-".len() + 8]);
+    concluded(
+        || psyche(home, &writer, None),
+        &answer[at..at + "review-".len() + 8],
+    );
 }
 
 #[test]
@@ -743,5 +755,142 @@ fn an_issue_between_two_greetings_is_not_missed_and_goes_with_its_message() {
     open.send(json!({"type":"forget","seq":asked["seq"]}));
     open.until("forgotten");
     assert!(open.opened().is_empty());
+    open.close();
+}
+
+/// An agent of another product that may open spaces.
+fn second_agent(home: &Path, writer: &MockGateway) -> Command {
+    let product = home.join("product");
+    fs::create_dir_all(product.join("agents")).unwrap();
+    let head = "format: unstable-1\nname: harbor\nmade_for: 0.0.1-alpha.1\n";
+    fs::write(product.join("product.yaml"), head).unwrap();
+    let agent = "name: Mara\ntools: [read, space]\n";
+    fs::write(product.join("agents/mara.yaml"), agent).unwrap();
+    let mut command = psyche(home, writer, None);
+    command
+        .env("PSYCHE_PRODUCT", product)
+        .env("PSYCHE_ENGINES", "pieria,clotho");
+    command
+}
+
+#[test]
+fn each_agent_has_its_own_rooms_gone_on_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let gate = Gate::default();
+    let (writer, _) = patient(&gate);
+    // The second window closes while a process goes on with the room of the other agent.
+    let first = || psyche(home, &writer, None);
+    let second = || second_agent(home, &writer);
+    let leave = |command, session| {
+        let mut open = Open::start(command, session);
+        let id = open.space(review())["id"].as_str().unwrap().to_owned();
+        open.close();
+        id
+    };
+    let ids = [leave(first(), "first"), leave(second(), "second")];
+    assert_ne!(ids[0], ids[1]);
+    gate.open();
+    concluded(first, &ids[0]);
+    concluded(second, &ids[1]);
+}
+
+#[test]
+fn a_story_that_was_forgotten_in_the_middle_of_a_step_leaves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let gate = Gate::default();
+    let (writer, seen) = patient(&gate);
+    let mut command = psyche(home, &writer, None);
+    command.env("PSYCHE_SPACES", "field=off");
+    let mut open = Open::start(command, "first");
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    let begin = now.unwrap().as_millis() as u64 - 3 * 86_400_000;
+    let life = json!({"do":"open","kind":"life","title":"The harbor","people":{"begin":begin,
+        "cast":[{"id":"ada","character":"Curious","home":"house"}],
+        "places":[{"id":"house","name":"The house"}]}});
+    let id = open.space(life)["id"].as_str().unwrap().to_owned();
+    let end = Instant::now() + PATIENCE;
+    while seen.lock().unwrap().iter().all(|(name, _)| name == "chat") {
+        assert!(Instant::now() < end, "waited for the first step");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Somebody else forgets it, so the window does not know of it before its step is through.
+    let gone = psyche(home, &writer, None)
+        .args(["space", "forget", &id])
+        .output()
+        .unwrap();
+    assert!(gone.status.success(), "{gone:?}");
+    gate.open();
+    std::thread::sleep(Duration::from_secs(1));
+    open.close();
+    let left = psyche(home, &writer, None).args(["space", &id]).output();
+    let left = String::from_utf8(left.unwrap().stdout).unwrap();
+    assert_eq!(left, "");
+}
+
+#[test]
+fn a_finished_room_that_is_started_again_is_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let (writer, _) = writer();
+    let mut command = psyche(home, &writer, None);
+    command.env("PSYCHE_CONTACTS", "off");
+    let mut open = Open::start(command, "first");
+    let id = open.space(review())["id"].as_str().unwrap().to_owned();
+    open.wait("the review", finished);
+    assert_eq!(open.space(json!({"do":"stop","id":id}))["stopped"], true);
+    open.close();
+    let mut open = Open::start(psyche(home, &writer, None), "second");
+    open.say("Good morning.");
+    assert_eq!(open.opened()[0]["state"], "stopped");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(open.told.is_empty());
+    assert_eq!(open.space(json!({"do":"open","id":id}))["started"], true);
+    assert!(open.hear().contains(&id));
+    open.close();
+}
+
+#[test]
+fn a_folder_is_followed_again_after_it_was_forgotten_and_rests_elsewhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let (writer, _) = writer();
+    let mut open = Open::start(psyche(home, &writer, None), "first");
+    let watch = || json!({"do":"open","kind":"watch","title":"The harbor papers"});
+    let first = open.space(watch());
+    assert_eq!(first["opened"], true, "{first}");
+    assert_eq!(open.space(watch())["already_open"], true);
+    let gone = open.space(json!({"do":"forget","id":first["id"]}));
+    assert_eq!(gone["forgotten"], true, "{gone}");
+    let second = open.space(watch());
+    assert_eq!(second["opened"], true, "{second}");
+    assert_ne!(first["id"], second["id"]);
+    let again = open.space(watch());
+    assert_eq!(
+        (&again["already_open"], &again["id"]),
+        (&json!(true), &second["id"])
+    );
+    let all = open.opened();
+    assert_eq!((all.len(), &all[0]["state"]), (1, &json!("watching")));
+    open.close();
+
+    // Somewhere else it rests, and the side panel names the folder that is open.
+    let other = home.join("elsewhere");
+    fs::create_dir(&other).unwrap();
+    let mut command = psyche(home, &writer, None);
+    command.current_dir(&other);
+    let mut open = Open::start(command, "second");
+    open.say("Good morning.");
+    let all = open.opened();
+    assert_eq!(all[0]["state"], "resting");
+    assert!(all[0]["folder"].as_str().unwrap().ends_with("work"));
+    open.send(json!({"type":"debug"}));
+    let clotho = open.until("debug")["cradle"].clone();
+    assert_eq!(clotho["active"], 1, "{clotho}");
+    assert!(
+        clotho["folder"].as_str().unwrap().ends_with("elsewhere"),
+        "{clotho}"
+    );
     open.close();
 }

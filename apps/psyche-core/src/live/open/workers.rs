@@ -260,24 +260,19 @@ fn spaces(
             rung: Default::default(),
         })
     };
-    let greets = peers
-        .iter()
-        .find(|(space, _)| crate::declared::follows(space.id()));
+    let follows = |id: &str| settings.field_on && crate::declared::follows(id, talk.folder());
+    let greets = peers.iter().find(|(space, _)| follows(space.id()));
     let mut greets = greets.and_then(|(space, _)| back(space.id()));
-    let rooms =
-        tending().start(
-            ask.rt.handle(),
-            background,
-            attached,
-            |id| match crate::declared::follows(id) {
-                true => How {
-                    manner: Manner::Quiet,
-                    back: greets.take(),
-                    ..How::default()
-                },
-                false => How::default(),
+    let rooms = tending().start(ask.rt.handle(), background, attached, |id| {
+        match follows(id) {
+            true => How {
+                manner: Manner::Quiet,
+                back: greets.take(),
+                ..How::default()
             },
-        );
+            false => How::default(),
+        }
+    });
     let Some(cast) = cast.filter(|_| opens) else {
         return Ok(rooms);
     };

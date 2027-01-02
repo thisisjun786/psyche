@@ -47,7 +47,8 @@ pub(crate) struct How {
     pub manner: Manner,
     /// Says whether a conclusion is worth telling at all. Nobody asked for it.
     pub worth: Option<Judge>,
-    /// Whether a room was over before this process, so that one look at it is enough.
+    /// Whether a room was over before this process, so that it changes only if somebody
+    /// stops or starts it.
     pub once: bool,
     /// The line for somebody who comes back to the folder.
     pub back: Option<Back>,

@@ -201,7 +201,7 @@ impl Desk {
             }
             _ => None,
         };
-        let id = id(kind, &words.to_string());
+        let id = id(kind, &self.key.owner, &words.to_string());
         let usual = match kind {
             Kind::Watch => folder.clone().unwrap_or_default(),
             Kind::Life => id.clone(),
@@ -238,10 +238,21 @@ impl Desk {
         let id = match &asked.id {
             Some(id) => id.clone(),
             None => {
-                let brief = self.brief(asked)?;
-                let opened = catalog.open(&brief, Wall.now()).await;
+                let mut brief = self.brief(asked)?;
+                let (first, mut again) = (brief.id.clone(), 1);
+                let fresh = loop {
+                    let opened = catalog.open(&brief, Wall.now()).await;
+                    let fresh = opened.map_err(|why| why.0)?;
+                    if fresh || brief.kind != Kind::Watch || self.stands(&brief.id).await? {
+                        break fresh;
+                    }
+                    // It went with the message that asked for it, or was forgotten, and its name
+                    // stays taken. The folder can still be followed again.
+                    again += 1;
+                    brief.id = format!("{first}-{again}");
+                };
                 let id = brief.id.clone();
-                if opened.map_err(|why| why.0)? {
+                if fresh {
                     self.bell.notify_one();
                     return Ok(json!({"id":id,"opened":true,"always_on":brief.always_on,
                         "note":"It works beside this conversation. What it comes to is told here by itself."}));
@@ -259,6 +270,12 @@ impl Desk {
             None if self.show(&id).await.is_ok() => Ok(json!({"id":id,"already_open":true})),
             None => Err(missing(&id)),
         }
+    }
+
+    /// Whether nobody took this space back. It may rest.
+    async fn stands(&self, id: &str) -> Result<bool, String> {
+        let all = self.all.catalog.all().await.map_err(|why| why.0)?;
+        Ok(all.iter().any(|one| one.brief.id == id))
     }
 
     async fn show(&self, id: &str) -> Result<Value, String> {

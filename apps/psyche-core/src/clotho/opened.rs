@@ -164,8 +164,15 @@ pub(crate) struct Brief {
     pub people: Option<Value>,
 }
 
-/// A name for what these words open, the same for the same words.
-pub(crate) fn id(kind: Kind, words: &str) -> String {
+/// Tells one agent from another where a whole name does not fit.
+pub(crate) fn short_name(home: &Owner) -> String {
+    let words = json!([home.product(), home.person(), home.agent()]).to_string();
+    base16ct::lower::encode_string(&Sha256::digest(words)[..6])
+}
+
+/// A name for what these words open, the same for the same words of the same agent.
+pub(crate) fn id(kind: Kind, home: &Owner, words: &str) -> String {
+    let words = format!("{}/{words}", short_name(home));
     let digest = base16ct::lower::encode_string(&Sha256::digest(words)[..4]);
     format!("{}-{digest}", kind.name().replace('_', "-"))
 }
@@ -502,12 +509,16 @@ pub struct SpaceView {
     pub kind: String,
     /// `real`, `hypothetical` or `fiction`.
     pub reality: String,
-    /// `watching`, `running`, `finished` or `stopped`.
+    /// `watching`, `running`, `finished`, `stopped`, or `resting` for a watch that goes on once
+    /// a conversation opens in its folder.
     pub state: String,
     /// `product`, `person` or `judge`.
     pub opened_by: String,
     #[serde(default)]
     pub always_on: bool,
+    /// What a watch follows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     /// What it came to last, in a few words, and when, in Unix milliseconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latest: Option<String>,
@@ -558,9 +569,11 @@ impl Everything {
         brief: Option<&Brief>,
     ) -> Result<(SpaceView, Look), Unsure> {
         let look = self.catalog.look(space).await?;
+        let here = Path::new(&self.folder);
+        let rests = brief.is_some_and(|brief| !is_here(brief, Some(here)));
         let title = match brief {
             Some(brief) => brief.title.clone(),
-            None if declared::follows(&space.id) => self.folder.clone(),
+            None if declared::follows(&space.id, here) => self.folder.clone(),
             None => space.id.clone(),
         };
         let view = SpaceView {
@@ -568,7 +581,11 @@ impl Everything {
             title,
             kind: brief.map_or(kind(space), |brief| brief.kind.name()).into(),
             reality: reality(space.reality).into(),
-            state: look.state(space).into(),
+            state: match look.state(space) {
+                "watching" if rests => "resting",
+                state => state,
+            }
+            .into(),
             opened_by: match brief.map(|brief| brief.by) {
                 None => "product",
                 Some(By::Person) => "person",
@@ -578,6 +595,10 @@ impl Everything {
             always_on: match brief {
                 Some(brief) => brief.always_on,
                 None => space.run == Some(Running::AlwaysOn),
+            },
+            folder: match brief {
+                Some(brief) => brief.folder.clone(),
+                None => (space.protocol == Way::Observe).then(|| self.folder.clone()),
             },
             latest: look.items.first().map(|(_, text)| short(text, LATEST)),
             latest_ms: look.items.first().map(|(at, _)| at.0),
@@ -643,9 +664,13 @@ mod tests {
         }
     }
 
+    fn agent(name: &str) -> Owner {
+        Owner::new("psyche", "local", name).unwrap()
+    }
+
     fn brief(kind: Kind, by: By) -> Brief {
         Brief {
-            id: id(kind, "Do we move?"),
+            id: id(kind, &agent("core"), "Do we move?"),
             kind,
             by,
             title: "The move".into(),
@@ -690,7 +715,9 @@ mod tests {
         psys_world::space::check(&[one.matter(record(7), &members, At(5)).unwrap()], &members)
             .unwrap();
         // The same words are the same space.
-        assert_eq!(one.id, id(Kind::Review, "Do we move?"));
+        assert_eq!(one.id, id(Kind::Review, &agent("core"), "Do we move?"));
+        // Another agent has a space of its own for them.
+        assert_ne!(one.id, id(Kind::Review, &agent("second"), "Do we move?"));
         assert!(
             brief(Kind::Watch, By::Person)
                 .matter(record(7), &members, At(5))

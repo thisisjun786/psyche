@@ -225,6 +225,10 @@ about engines that failed several times in a row or gave up on their last steps.
 is absent while there are none. `Status` and `Debug`
 leave an open `forget_question` standing.
 
+`Spaces` returns every space of this agent that was not forgotten. `state` is
+`watching`, `running`, `finished`, `stopped`, or `resting` for a watch that goes on
+once a conversation opens in its `folder`.
+
 `Shorten` replaces the conversation with the given `words`. `Compact` has the
 model write that summary instead, with `focus` as a hint. It takes effect when
 the next message arrives in this process, and `shortened` follows. If there is

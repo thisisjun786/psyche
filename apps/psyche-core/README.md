@@ -1918,7 +1918,8 @@ Ask "which spaces are there?", "show me that review", "stop it", "go on with it"
 same way. A space that is stopped keeps what it found. Only forgetting removes it, with all that was made
 from it. `/spaces` shows all of them at a glance and changes nothing: what is real, only supposed or fiction, the
 state and the latest line. In the full screen, the side panel names the folder that is followed, how
-many spaces are active and what happened last.
+many spaces are active and what happened last. A watch of another folder that is not always on rests until you
+open a conversation there.
 
 - **Your folder.** The coding agent follows the documents of its folder from the start and says nothing
   while you work. If some changed since you were last here, you get one line when you come back. Ask when

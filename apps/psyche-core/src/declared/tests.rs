@@ -548,3 +548,11 @@ async fn a_picture_that_is_missing_holds_back_only_its_own_question() {
     std::fs::write(dir.path().join("spaces/plan.png"), b"berth").unwrap();
     assert_eq!(asked().await, ["drawn", "plain"]);
 }
+
+#[test]
+fn only_the_followed_folder_is_quiet_and_not_a_space_that_is_named_alike() {
+    let (here, other) = (Path::new("/work/quay"), Path::new("/work/pier"));
+    assert!(follows(&field(here).id, here));
+    assert!(!follows(&field(other).id, here));
+    assert!(!follows("field-reports", here));
+}

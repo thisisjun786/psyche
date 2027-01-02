@@ -481,7 +481,7 @@ impl Product {
         let mut switches = Switches::from_env()?;
         let Some(core) = &self.core else {
             let unset = env::var_os("PSYCHE_CONTACTS").is_none();
-            if unset && self.coding && self.opens_spaces(None)? {
+            if unset && self.opens_spaces(None)? {
                 switches.contacts = declared::news_alone();
             }
             return Ok(switches);
@@ -492,8 +492,11 @@ impl Product {
         if env::var_os("PSYCHE_CONTACTS").is_none() {
             // Promises belong to the same part as the rules.
             let promises = core.behavior.contains(&Part::RulesAndIntervention);
-            switches.contacts =
-                declared::contacts(core).or_else(|| promises.then(Policy::promises_only));
+            let opens = self.opens_spaces(None)?;
+            switches.contacts = declared::contacts(core)
+                // Who asked for a room waits for what it comes to.
+                .or_else(|| opens.then(declared::news_alone).flatten())
+                .or_else(|| promises.then(Policy::promises_only));
         }
         Ok(switches)
     }
@@ -875,6 +878,17 @@ mod tests {
         let kept = "core: {engines: {required: [lachesis]}, behavior: [rules_and_intervention]}\n";
         let kept = product(kept, "").switches().unwrap();
         assert!(!kept.contacts.unwrap().check_ins());
+        // Who can open a room also hears what it came to, whatever else the product declares.
+        let same = |one: &Policy| format!("{one:?}") == format!("{:?}", Policy::promises_only());
+        let core = "core: {engines: {required: [lachesis, clotho]}}\n";
+        let rules = core.replace("}}", "}, behavior: [rules_and_intervention]}");
+        for core in [core, &rules] {
+            let told = product(core, "tools: [space]\n").switches().unwrap();
+            let told = told.contacts.unwrap();
+            assert!(!told.check_ins() && !same(&told));
+            let without = product(core, "tools: [read]\n").switches().unwrap();
+            assert!(without.contacts.is_none_or(|policy| same(&policy)));
+        }
     }
 
     #[test]

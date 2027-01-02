@@ -8,7 +8,7 @@ use crate::pieria::host::{Exchange, Talk};
 use psys_kit::{evidence, judgments::Judge};
 use psys_model::Clock as _;
 use psys_outlets::{
-    Cancel,
+    Cancel, Owner,
     judgment::{Judgment, Primitive},
     outlets::SourceRef,
 };
@@ -98,7 +98,7 @@ impl Issue {
     }
 
     /// The room that these answers ask for, if they do.
-    fn decided(self, answers: &[Option<Judgment>], known: bool) -> Option<Brief> {
+    fn decided(self, home: &Owner, answers: &[Option<Judgment>], known: bool) -> Option<Brief> {
         let Some(Some(Judgment::Choice { probabilities })) = answers.first() else {
             return None;
         };
@@ -133,7 +133,7 @@ impl Issue {
             ),
         };
         Some(Brief {
-            id: id(kind, &self.source.id),
+            id: id(kind, home, &self.source.id),
             kind,
             by: By::Judge,
             title: self.title,
@@ -288,7 +288,7 @@ impl Door {
         let about = ("space/door".to_owned(), issue.sources.clone());
         let asked = issue.questions(&known);
         let answers = self.judge.ask(about, asked, SURE, WITHIN, cancel).await;
-        let Some(brief) = issue.decided(&answers, !known.is_empty()) else {
+        let Some(brief) = issue.decided(&self.all.catalog.home, &answers, !known.is_empty()) else {
             return Ok(());
         };
         let now = crate::live::Wall.now();
@@ -383,7 +383,8 @@ mod tests {
     #[test]
     fn a_room_opens_only_for_a_sure_judge_and_enough_evidence() {
         let clear = choice([0.9, 0.05, 0.05]);
-        let of = |answers: &[Option<Judgment>], known| issue().decided(answers, known);
+        let home = Owner::new("psyche", "local", "core").unwrap();
+        let of = |answers: &[Option<Judgment>], known| issue().decided(&home, answers, known);
         // In doubt words stay and a picture goes.
         let brief = of(&[clear.clone(), None, noul(0.9), None], false).unwrap();
         assert_eq!((brief.kind, brief.by), (Kind::Review, By::Judge));

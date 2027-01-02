@@ -264,6 +264,8 @@ struct Book {
     open: BTreeMap<u64, Notice>,
     told: BTreeMap<u64, (String, At)>,
     last_told: Option<(Vec<u64>, At)>,
+    /// When the person last heard news that they did not ask for.
+    spoke_up: Option<At>,
     rhythm: Option<(String, At)>,
     feedback: Vec<(Vec<u64>, Wish, String)>,
     /// The messages that changed something.
@@ -386,6 +388,9 @@ impl Notices {
                     let told: Told = read(text)?;
                     for seq in &told.notices {
                         if let Some(notice) = book.open.remove(seq) {
+                            if notice.manner.usual() {
+                                book.spoke_up = Some(at);
+                            }
                             book.told.insert(*seq, (notice.title, at));
                         }
                     }
@@ -529,11 +534,11 @@ impl Notices {
             return Ok(());
         }
         let moment = self.talk.moment()?;
-        // The message right after news may be about it whatever its words are.
+        // The message right after news may be about it whatever its words are. After a result
+        // that they asked for, the talk simply goes on.
         let replies = book
-            .last_told
-            .as_ref()
-            .is_some_and(|(_, at)| self.log.host.now().0.saturating_sub(at.0) < AGAIN);
+            .spoke_up
+            .is_some_and(|at| self.log.host.now().0.saturating_sub(at.0) < AGAIN);
         let plain = words::plain(words);
         if plain.is_none() && !replies && !words::about_news(words) {
             return Ok(());

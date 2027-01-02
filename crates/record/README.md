@@ -183,10 +183,11 @@ raw sequence minus one as its index, so gaps do not shift later values.
 
 `Past` and `history` collect withdrawals from the owner's readable journals.
 `Past` skips damaged files individually. Check `list` for those files.
-`Past` keeps the structure of each journal in memory without its words, and
-reads a file again once its length, times or identity change, or if it was
-written within the last two seconds. Clones of one `Sessions` share this, so
-keep a handle rather than making a new one for every read.
+These, `entries`, `delivered_notes` and the lists of exchanges keep the structure
+of each journal in memory without its words, and read a file again once its
+length, times or identity change, or if it was written within the last two
+seconds. Clones of one `Sessions` share this, so keep a handle rather than making
+a new one for every read.
 `Past` offers a copied line only while it can read the original session
 through that line. In a nested fork, each segment has its own origin.
 If an origin is missing or damaged, words added after that fork and

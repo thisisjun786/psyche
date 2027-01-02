@@ -166,6 +166,42 @@ async fn runs_that_end_in_the_same_millisecond_keep_their_order() {
     assert_eq!(runs, (1..=11).collect::<Vec<_>>());
 }
 
+#[test]
+fn runs_are_ordered_by_end_then_session_then_number() {
+    let run = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    crate::cases::check(15, |from| {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Sessions::at(dir.path());
+        // Few times and many runs, so that most of them share one.
+        let mut expected = vec![];
+        for name in ["a", "b"] {
+            run.block_on(async {
+                let mut s = session(&db, name, "one").await;
+                expected.push((1, name, 1));
+                let mut at = 1;
+                for n in 2..3 + from.pick(20) as u64 {
+                    at += from.pick(4) as u64 / 3;
+                    s.run = RunId(n);
+                    let why = "done".into();
+                    let ended = Entry::Ended { why, answer: None };
+                    s.record_batch_at(At(at), vec![ended]).await.unwrap();
+                    expected.push((at, name, n));
+                }
+            });
+        }
+        expected.sort_unstable();
+        let ended = run.block_on(db.ended(&key("a").owner)).unwrap();
+        let expected: Vec<_> = expected
+            .into_iter()
+            .map(|(at, name, run)| (format!("run/{}/{run}", crate::identity(&key(name))), At(at)))
+            .collect();
+        let found: Vec<_> = ended.into_iter().map(|(s, at)| (s.id, at)).collect();
+        assert_eq!(found, expected);
+    });
+}
+
 #[tokio::test]
 async fn a_recent_write_is_read_again_and_a_removed_file_is_forgotten() {
     let (_folder, db) = Folder::new("recent");

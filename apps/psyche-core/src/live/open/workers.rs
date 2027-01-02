@@ -3,6 +3,7 @@
 use super::{clotho::World, lachesis::Behavior, memory::Memory, storage::Storage, *};
 use crate::{
     corpus::{Streams, stream},
+    declared::standing::Gate,
     pieria::persona::Behaving,
 };
 use psys_cognition::mind::external::{
@@ -186,7 +187,7 @@ fn spaces(
     attached: crate::declared::spaces::Attached,
     told: &Arc<Notify>,
     background: &mut Background,
-) -> Result<Vec<(String, Arc<Minutes>)>, Failure> {
+) -> Result<Vec<(String, Gate, Arc<Minutes>)>, Failure> {
     let Storage { key, seat, .. } = &base.storage;
     let (tiers, news) = (&base.models.tiers, &behavior.news);
     let later = match attached.watching.is_empty() {
@@ -205,7 +206,7 @@ fn spaces(
         let field = crate::clotho::field::Field {
             space: space.id().into(),
             reality: space.reality(),
-            gate: crate::declared::standing::Gate::new(seat.clone(), owner.clone()),
+            gate: Gate::new(seat.clone(), owner.clone()),
             board: Reader::new(space, owner, seat.clone()),
             seat: seat.clone(),
             memory: (memory.originals.clone().filter(|_| memory.mind.is_some()))
@@ -225,14 +226,15 @@ fn spaces(
     }
     for (space, owner, minutes, ended) in attached.meeting {
         let id = space.id().to_owned();
-        rooms.push((id.clone(), minutes.clone()));
+        let gate = || Gate::new(seat.clone(), owner.clone());
+        rooms.push((id.clone(), gate(), minutes.clone()));
         let Some(notices) = news.clone() else {
             continue;
         };
         let rounds = crate::clotho::minutes::Rounds {
             space: id,
             minutes,
-            gate: crate::declared::standing::Gate::new(seat.clone(), owner),
+            gate: gate(),
             notices,
             ended,
             told: told.clone(),

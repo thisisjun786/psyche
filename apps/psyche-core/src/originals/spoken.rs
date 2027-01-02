@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the agents of this installation wrote themselves, from their conversations. A file, a
 //! screen or a message that repeats it word for word is no outside source for it.
-use super::written::{Into, file, shell};
+use super::written::{Into, Place, file, shell};
 use psys_cognition::mind::external::{OwnWords, SourceKind, Version};
 use psys_outlets::{At, BoxFuture, Owner, commit::Unsure};
 use psys_session_journal::Sessions;
@@ -27,6 +27,8 @@ enum Way {
 struct Own {
     at: At,
     how: Way,
+    /// Where the conversation worked.
+    folder: Arc<str>,
     into: Into,
     words: String,
 }
@@ -88,6 +90,11 @@ fn own(items: &[Item]) -> Vec<Own> {
         _ => None,
     });
     let ended: HashMap<_, _> = ended.collect();
+    let opened = items.iter().find_map(|item| match &item.event {
+        Entry::Opened(opening) => Some(opening.grant.folder.as_str()),
+        _ => None,
+    });
+    let folder: Arc<str> = opened.unwrap_or_default().into();
     let mut all = vec![];
     for item in items {
         let Entry::Answer { answer, .. } = &item.event else {
@@ -98,6 +105,7 @@ fn own(items: &[Item]) -> Vec<Own> {
                 Block::Text(text) => all.push(Own {
                     at: item.at,
                     how: Way::Said,
+                    folder: folder.clone(),
                     into: Into::default(),
                     words: plain(text),
                 }),
@@ -111,6 +119,7 @@ fn own(items: &[Item]) -> Vec<Own> {
                     all.extend(put(tool, &args.0).map(|(into, words)| Own {
                         at: item.at,
                         how: Way::Did,
+                        folder: folder.clone(),
                         into,
                         words,
                     }));
@@ -124,12 +133,16 @@ fn own(items: &[Item]) -> Vec<Own> {
 
 /// The quotes of this version that stand in `own` from before it.
 fn among(own: &[Own], version: &Version) -> HashSet<String> {
+    let place = Place {
+        address: &version.address,
+        project: &version.workspace,
+    };
     let counts = |one: &&Own| {
         one.at <= version.at
             && match version.from.kind {
                 // A person who writes down what the agent said makes it theirs. Only what the
                 // agent wrote into this very file stays the agent's.
-                SourceKind::Document => one.how == Way::Did && one.into.holds(&version.address),
+                SourceKind::Document => one.how == Way::Did && one.into.holds(&one.folder, &place),
                 _ => true,
             }
     };
@@ -232,6 +245,7 @@ mod tests {
         put.map(|(into, words)| Own {
             at: At(5),
             how: Way::Did,
+            folder: "/gone/harbor".into(),
             into,
             words,
         })
@@ -255,12 +269,12 @@ mod tests {
             ),
             (
                 "edit",
-                json!({"path":"plan.md","edits":[{"oldText":"Soon.","newText":MAY}]}),
+                json!({"path":"notes/plan.md","edits":[{"oldText":"Soon.","newText":MAY}]}),
                 true,
             ),
             (
                 "edit",
-                json!({"path":"plan.md","edits":[{"oldText":MAY,"newText":"Soon."}]}),
+                json!({"path":"notes/plan.md","edits":[{"oldText":MAY,"newText":"Soon."}]}),
                 false,
             ),
             (
@@ -361,6 +375,7 @@ mod tests {
         let said = [Own {
             at: At(5),
             how: Way::Said,
+            folder: "".into(),
             into: Into::default(),
             words: plain("I think so. The launch is in May."),
         }];

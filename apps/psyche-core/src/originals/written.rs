@@ -11,24 +11,45 @@ const SCRIPTS: [&str; 6] = ["python", "node", "ruby", "perl", "deno", "bun"];
 #[derive(Debug, Default)]
 pub(super) struct Into {
     files: Vec<String>,
+    /// The command went to another folder, so nobody knows where its short paths begin.
+    moved: bool,
     /// What only names its files somewhere in it, such as a script.
     text: String,
 }
 
-/// A path without the steps that change nothing.
-fn steps(path: &str) -> PathBuf {
-    let steps = Path::new(path).components();
-    steps.filter(|one| *one != Component::CurDir).collect()
+/// A document that somebody watches: its path below a folder, and the project of that folder.
+pub(super) struct Place<'a> {
+    pub address: &'a str,
+    pub project: &'a str,
 }
 
-/// Whether both can be the same file. A path may begin in any folder above it.
-fn same(written: &str, address: &str) -> bool {
-    let (one, other) = (steps(written), steps(address));
-    // Where these lead is not known here.
-    let open = written.contains(['$', '~']) || one.components().any(|s| s == Component::ParentDir);
-    match open {
-        true => one.file_name() == other.file_name(),
-        false => one.ends_with(&other) || other.ends_with(&one),
+/// A path without the steps that change nothing.
+fn steps(path: &Path) -> PathBuf {
+    let mut all = PathBuf::new();
+    for step in path.components() {
+        match step {
+            Component::CurDir => {}
+            Component::ParentDir => drop(all.pop()),
+            step => all.push(step),
+        }
+    }
+    all
+}
+
+/// Whether the folder is in that project. One that is gone may have been.
+fn belongs(folder: &Path, project: &str) -> bool {
+    !folder.exists() || psys_kit::project::id(&folder.to_string_lossy()) == project
+}
+
+impl Place<'_> {
+    fn is(&self, path: &Path) -> bool {
+        let address = steps(Path::new(self.address));
+        let above = address.components().count();
+        path.ends_with(&address)
+            && path
+                .ancestors()
+                .nth(above)
+                .is_some_and(|folder| belongs(folder, self.project))
     }
 }
 
@@ -50,21 +71,37 @@ fn names(text: &str, name: &str) -> bool {
 
 impl Into {
     pub fn text(text: String) -> Self {
-        let files = vec![];
-        Self { files, text }
+        Self {
+            text,
+            ..Self::default()
+        }
     }
 
-    pub fn holds(&self, address: &str) -> bool {
-        let name = steps(address);
-        let name = name.file_name().unwrap_or_default().to_string_lossy();
-        self.files.iter().any(|file| same(file, address)) || names(&self.text, &name)
+    /// Whether this went into that document. `folder` is where the conversation worked.
+    pub fn holds(&self, folder: &str, place: &Place) -> bool {
+        let folder = Path::new(folder);
+        let name = Path::new(place.address).file_name().unwrap_or_default();
+        // Where such a path leads is not known here, so the name has to do.
+        let open = |file: &str| {
+            file.contains('$')
+                || file.starts_with('~')
+                || self.moved && !Path::new(file).is_absolute()
+        };
+        let loose = self.files.iter().filter(|file| open(file));
+        let mut exact = self.files.iter().filter(|file| !open(file));
+        exact.any(|file| place.is(&steps(&folder.join(file))))
+            || (loose
+                .into_iter()
+                .any(|file| Path::new(file).file_name() == Some(name))
+                || names(&self.text, &name.to_string_lossy()))
+                && belongs(folder, place.project)
     }
 }
 
 pub(super) fn file(path: &str) -> Into {
     Into {
         files: vec![path.into()],
-        text: String::new(),
+        ..Into::default()
     }
 }
 
@@ -154,6 +191,7 @@ pub(super) fn shell(command: &str) -> Option<Into> {
         };
         let plain = args.iter().filter(|arg| !arg.starts_with('-')).cloned();
         match name {
+            "cd" | "pushd" => into.moved = true,
             "tee" => into.files.extend(plain),
             "sed" | "perl" | "ruby" if args.iter().any(|arg| in_place(arg)) => {
                 into.files.extend(plain)
@@ -167,6 +205,7 @@ pub(super) fn shell(command: &str) -> Option<Into> {
                 let at = args.iter().position(script);
                 if let Some(inner) = at.and_then(|at| shell(args.get(at + 1)?)) {
                     into.files.extend(inner.files);
+                    into.moved |= inner.moved;
                     into.text.push_str(&inner.text);
                     sent = true;
                 }
@@ -187,18 +226,54 @@ pub(super) fn shell(command: &str) -> Option<Into> {
 mod tests {
     use super::*;
 
+    /// Whether it went into `notes/plan.md` of a folder that is no repository.
+    fn holds(into: &Into, folder: &Path) -> bool {
+        let folder = folder.to_str().unwrap();
+        let project = psys_kit::project::id(folder);
+        let place = Place {
+            address: "notes/plan.md",
+            project: &project,
+        };
+        into.holds(folder, &place)
+    }
+
+    #[test]
+    fn only_the_same_path_in_the_same_project_is_the_same_document() {
+        let (here, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (here, other) = (here.path(), other.path());
+        std::fs::create_dir(here.join("sub")).unwrap();
+        let at = |path: &Path| file(path.to_str().unwrap());
+        assert!(holds(&file("notes/plan.md"), here));
+        assert!(holds(&file("sub/../notes/plan.md"), here));
+        assert!(holds(&at(&here.join("notes/plan.md")), here));
+        assert!(!holds(&at(&other.join("notes/plan.md")), here));
+        assert!(!holds(&file("plan.md"), here));
+        assert!(!holds(&file("sub/notes/plan.md"), here));
+        // Another conversation worked elsewhere on a document of the same name.
+        let project = psys_kit::project::id(here.to_str().unwrap());
+        let place = Place {
+            address: "notes/plan.md",
+            project: &project,
+        };
+        let elsewhere = other.to_str().unwrap();
+        assert!(!file("notes/plan.md").holds(elsewhere, &place));
+        assert!(!Into::text("notes/plan.md".into()).holds(elsewhere, &place));
+        assert!(at(&here.join("notes/plan.md")).holds(elsewhere, &place));
+    }
+
     #[test]
     fn a_command_writes_only_into_the_files_it_puts_something_in() {
+        let folder = tempfile::tempdir().unwrap();
         for (command, writes) in [
             ("echo x >> notes/plan.md", true),
-            ("echo x>plan.md", true),
+            ("echo x>notes/plan.md", true),
             ("cd notes && echo x | tee -a plan.md", true),
             ("sed -i 's/a/b/' ./notes/plan.md", true),
-            ("perl -pi -e 's/a/b/' plan.md", true),
+            ("perl -pi -e 's/a/b/' notes/plan.md", true),
             ("echo x > \"$HOME/notes/plan.md\"", true),
-            ("bash -lc 'echo x > /home/a/notes/plan.md'", true),
-            ("cat <<EOF > plan.md\nx\nEOF", true),
-            ("tee plan.md <<< x", true),
+            ("bash -lc 'cd notes; echo x > plan.md'", true),
+            ("cat <<EOF > notes/plan.md\nx\nEOF", true),
+            ("tee notes/plan.md <<< x", true),
             (
                 "python3 - <<'EOF'\nopen('notes/plan.md','w').write('x')\nEOF",
                 true,
@@ -220,8 +295,8 @@ mod tests {
             ("git commit -m 'plan.md says x'", false),
         ] {
             let into = shell(command);
-            let holds = into.is_some_and(|into| into.holds("notes/plan.md"));
-            assert_eq!(holds, writes, "{command}");
+            let found = into.is_some_and(|into| holds(&into, folder.path()));
+            assert_eq!(found, writes, "{command}");
         }
         // What it says in a commit is still its own.
         assert!(shell("git -C a commit -m x").is_some());
@@ -238,7 +313,7 @@ mod tests {
             ("plan.md.bak", false),
             ("plan.md~", false),
         ] {
-            assert_eq!(Into::text(text.into()).holds("plan.md"), found, "{text}");
+            assert_eq!(names(text, "plan.md"), found, "{text}");
         }
     }
 }

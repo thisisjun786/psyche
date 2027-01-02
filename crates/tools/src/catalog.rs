@@ -111,7 +111,7 @@ pub fn catalog_for(access: Access) -> Vec<Value> {
         ),
         tool(
             "find",
-            "Recursively list sorted relative file paths containing a literal substring. If you know no part of the name, describe the file in about instead, and the likeliest paths come first.",
+            "Recursively list sorted relative file paths containing a literal substring. If you know no part of the name, describe the file in about instead, and the likeliest paths come first. Folders named .git, .venv, __pycache__, node_modules, target or venv are left out unless path names one or leads into it.",
             json!({
                 "path": root,
                 "pattern": {
@@ -124,7 +124,7 @@ pub fn catalog_for(access: Access) -> Vec<Value> {
         ),
         tool(
             "grep",
-            "Recursively search UTF-8 lines with a regular expression such as `fn (read|write)_\\w+`. An invalid expression is searched as literal text. Return path, line number and text in path and line order.",
+            "Recursively search UTF-8 lines with a regular expression such as `fn (read|write)_\\w+`. An invalid expression is searched as literal text. Return path, line number and text in path and line order. Folders named .git, .venv, __pycache__, node_modules, target or venv are left out unless path names one or leads into it.",
             json!({
                 "path": root,
                 "pattern": {"type": "string", "minLength": 1},

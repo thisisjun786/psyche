@@ -17,6 +17,7 @@ use std::{env, fs, path::Path};
 
 pub(crate) mod contacts;
 pub(crate) mod evidence;
+pub(crate) mod floor;
 pub(crate) mod host;
 pub(crate) mod notices;
 pub(crate) mod people;

@@ -59,6 +59,7 @@ fn talk(dice: &mut Dice) -> Vec<Item> {
             text: dice.words(),
             delivery: Delivery::Immediate,
             files: vec![],
+            speaker: None,
         }));
         events.push(Entry::Placed(id));
         if dice.roll(3) == 0 {
@@ -183,6 +184,7 @@ fn an_answer_names_everything_its_turn_has_read() {
             text: words.into(),
             delivery: Delivery::Immediate,
             files: vec![],
+            speaker: None,
         })
     };
     let items = journal(vec![
@@ -227,6 +229,7 @@ fn meaning_counts_more_than_age() {
                 text,
                 delivery,
                 files: vec![],
+                speaker: None,
             }),
             Entry::Placed(id),
         ]
@@ -320,6 +323,7 @@ async fn withdraw_quoted(reply: Answer, lines: &[String], lost: &str) {
             text: words.clone(),
             delivery: Delivery::Immediate,
             files: vec![],
+            speaker: None,
         }),
         Entry::Placed(id),
         Entry::Answer {
@@ -449,6 +453,39 @@ proptest! {
     }
 }
 
+#[test]
+fn a_quotation_from_a_shared_chat_names_who_wrote_it() {
+    let wrote = |id: u64, name: &str| {
+        Entry::Words(Message {
+            id: MessageId(id),
+            text: "Never touch the release branch without asking me first. ".repeat(4),
+            delivery: Delivery::Immediate,
+            files: vec![],
+            speaker: Some(psys_types::Speaker {
+                name: name.into(),
+                id: id.to_string(),
+                owner: false,
+            }),
+        })
+    };
+    let items = journal(vec![
+        wrote(1, "Mina"),
+        Entry::Placed(MessageId(1)),
+        wrote(3, "Jo"),
+        Entry::Placed(MessageId(3)),
+    ]);
+    let found: Vec<_> = (turns(&items, 4, &source, None).iter())
+        .map(|turn| quotation(turn).text.lines().next().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "Mina (1) wrote earlier, word for word:",
+            "Jo (3) wrote earlier, word for word:"
+        ]
+    );
+}
+
 /// Quotes what a tool says about a failure, as the host's own outline does.
 struct Failures;
 impl Outline for Failures {
@@ -500,6 +537,7 @@ fn heard(id: u64, text: &str) -> [Entry; 2] {
         text: text.into(),
         delivery: Delivery::Immediate,
         files: vec![],
+        speaker: None,
     };
     [Entry::Words(words), Entry::Placed(id)]
 }

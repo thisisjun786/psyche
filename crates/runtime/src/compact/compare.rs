@@ -280,6 +280,7 @@ fn a_probe_is_answered_only_after_it_was_placed() {
             text: text.into(),
             delivery: Delivery::Immediate,
             files: vec![],
+            speaker: None,
         })
     };
     let answer = |text: &str| Entry::Answer {

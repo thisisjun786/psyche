@@ -13,7 +13,8 @@ pub type Seq = u64;
 /// `<step key>#<n>`. Known before the commit, so it survives a restart.
 pub type PlanId = String;
 pub type MatterId = String;
-/// `meet/<ms>/<a>+<b>`, the prefix of every step key of one meeting.
+/// `meet/<ms>/<a>+<b>`, the prefix of every step key of one meeting. Nobody is in two
+/// encounters of one instant, so the two it began with name a group as well.
 pub type MeetingId = String;
 
 /// Version of every recorded body. A reader stops at one it does not know.
@@ -387,6 +388,27 @@ pub struct Encounter {
     pub why: Meaning,
     /// Who came there to see the other, whatever `why` says. The first id if both did.
     pub sought_by: Option<AgentId>,
+    /// Others who came to see someone in this talk and take part in it. Only a talk that is
+    /// spoken turn by turn has any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joined: Vec<AgentId>,
+}
+
+impl Encounter {
+    /// Everyone in it.
+    pub fn people(&self) -> impl Iterator<Item = &AgentId> + Clone {
+        self.agents.iter().chain(&self.joined)
+    }
+
+    /// Everyone in it but one.
+    pub fn others<'a>(&'a self, agent: &'a str) -> impl Iterator<Item = &'a AgentId> + Clone {
+        self.people().filter(move |id| *id != agent)
+    }
+
+    /// Whether three or more take part.
+    pub fn group(&self) -> bool {
+        !self.joined.is_empty()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -441,7 +463,7 @@ pub struct Words {
     pub answer: Option<Answer>,
     /// Records the speaker knows and is telling about.
     pub mentions: Vec<Seq>,
-    /// The other still gets one last turn.
+    /// Everyone else still gets one last turn.
     pub leaves: bool,
 }
 
@@ -494,6 +516,9 @@ pub struct Close {
     /// What one of them put forward in a talk with a guest and the other has not accepted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proposed: Vec<Offer>,
+    /// Who took part beside the two in the meeting's id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joined: Vec<AgentId>,
     pub sides: Vec<Side>,
 }
 
@@ -504,7 +529,7 @@ pub enum Ending {
     Left,
     /// `rules.turns` was reached.
     Limit,
-    /// Two turns in a row brought no usable answer.
+    /// As many turns in a row as there are people brought no usable answer.
     Silent,
 }
 
@@ -673,7 +698,7 @@ pub struct Running {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Finished {
     pub meeting: MeetingId,
-    pub agents: [AgentId; 2],
+    pub agents: Vec<AgentId>,
     pub record: Seq,
     pub what: Option<String>,
     /// Who spoke how to the other.

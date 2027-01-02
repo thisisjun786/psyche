@@ -147,6 +147,7 @@ mod tests {
                 delivery: Delivery::Boundary,
                 text: r#"{"source":"capture:unrelated"}"#.into(),
                 files: vec![],
+                speaker: None,
             })
         };
         let mut entries = Entries {

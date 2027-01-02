@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! An exchange between two characters, spoken turn by turn or told in one step.
 mod answers;
+mod order;
 mod requests;
 mod schema;
 #[cfg(test)]
@@ -48,7 +49,7 @@ pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>) {
             life.waiting.remove(0);
             life.ended = Some(Finished {
                 meeting: c.meeting.clone(),
-                agents: c.encounter.agents.clone(),
+                agents: c.encounter.people().cloned().collect(),
                 record: entry.seq,
                 what: c.what.clone(),
                 spoke: vec![],
@@ -61,7 +62,9 @@ pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>) {
                 && meeting == t.meeting
                 && let Some(r) = &mut life.meeting
                 && (n == t.n && agent == t.agent
-                    || n < t.n && r.open.encounter.agents.contains(&t.agent))
+                    // Once a line is taken back, the order of a group could come out another way.
+                    || (n < t.n || n == t.n && r.open.encounter.group())
+                        && r.open.encounter.people().any(|id| *id == t.agent))
             {
                 r.turns.push(t.clone());
                 r.records.push(entry.seq);
@@ -76,7 +79,7 @@ pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>) {
                 let took = |side: &Side| Some((side.agent.clone(), side.took.clone()?));
                 life.ended = Some(Finished {
                     meeting: c.meeting.clone(),
-                    agents: running.open.encounter.agents,
+                    agents: running.open.encounter.people().cloned().collect(),
                     record: entry.seq,
                     what: c.what.clone(),
                     spoke: c.sides.iter().filter_map(spoke).collect(),
@@ -97,9 +100,18 @@ pub(super) fn apply(life: &mut Life, setting: &Setting, entry: &Entry<'_>) {
 }
 
 fn pending(life: &Life, at: Ms, encounter: &Encounter, meeting: &str) -> bool {
+    // Someone who was to join can be talking elsewhere by the time it opens.
+    let same = |e: &Encounter| {
+        let joined = e.joined.iter().filter(|id| encounter.joined.contains(id));
+        let joined = joined.cloned().collect();
+        Encounter {
+            joined,
+            ..e.clone()
+        } == *encounter
+    };
     life.waiting
         .first()
-        .is_some_and(|(time, e)| *time == at && e == encounter)
+        .is_some_and(|(time, e)| *time == at && same(e))
         && meeting_id(at, encounter) == meeting
 }
 
@@ -110,10 +122,12 @@ pub(super) fn open(
     encounter: &Encounter,
     talking: &[AgentId],
 ) -> Open {
+    let mut here = encounter.clone();
+    here.joined.retain(|id| !talking.contains(id));
     Open {
         meeting: meeting_id(at, encounter),
         at,
-        encounter: encounter.clone(),
+        encounter: here,
         held: life.meeting.is_none() && !encounter.agents.iter().any(|a| talking.contains(a)),
     }
 }
@@ -141,6 +155,9 @@ fn last(r: &Running) -> u32 {
 }
 
 fn ending(setting: &Setting, r: &Running) -> Option<Ending> {
+    if r.open.encounter.group() {
+        return order::ending(setting, r);
+    }
     match r.turns.as_slice() {
         [.., a, b] if a.words.is_none() && b.words.is_none() && b.n == a.n + 1 => {
             Some(Ending::Silent)
@@ -158,6 +175,13 @@ pub(super) fn due(setting: &Setting, life: &Life) -> Option<Due> {
             return Some(Due::Close { meeting });
         }
         let pair = &r.open.encounter.agents;
+        if r.open.encounter.group() && !r.turns.is_empty() {
+            return Some(Due::Turn {
+                n: last(r).checked_add(1)?,
+                agent: order::next(setting, r)?,
+                meeting,
+            });
+        }
         let i = r
             .turns
             .last()
@@ -319,6 +343,7 @@ fn close(setting: &Setting, life: &Life, r: &Running) -> Close {
         what: None,
         agreed: agreed(setting, life, r, until),
         proposed: vec![],
+        joined: r.open.encounter.joined.clone(),
         sides: vec![],
     }
 }
@@ -353,6 +378,7 @@ pub(super) fn give_up(setting: &Setting, life: &Life, step: &Due) -> Body {
                         what: None,
                         agreed: vec![],
                         proposed: vec![],
+                        joined: vec![],
                         sides: vec![],
                     })
                 },
@@ -384,8 +410,7 @@ pub(super) fn read(
         (Body::Close(_), [], Some(r)) if !spoken(r) => {}
         (Body::Close(c), [witness, sides @ ..], Some(r)) if spoken(r) => {
             let own = |id: &AgentId| setting.person(id).is_some_and(|p| !p.outside);
-            let pair = r.open.encounter.agents.iter().enumerate();
-            let minds: Vec<_> = pair.filter(|(_, id)| own(id)).collect();
+            let minds: Vec<_> = r.open.encounter.people().filter(|id| own(id)).collect();
             if minds.len() != sides.len() {
                 return Err(WorkerError("wrong answers for meeting".into()));
             }
@@ -398,7 +423,7 @@ pub(super) fn read(
             c.sides = minds
                 .into_iter()
                 .zip(sides)
-                .map(|((i, _), side)| answers::side(setting, life, r, i, side))
+                .map(|(id, side)| answers::side(setting, life, r, id, side))
                 .collect::<Result<_, _>>()?;
         }
         _ => return Err(WorkerError("wrong answers for meeting".into())),

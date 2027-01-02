@@ -249,6 +249,8 @@ mod tests {
 
     fn heard(value: Value) -> Option<String> {
         let bot = User {
+            first_name: String::new(),
+            last_name: String::new(),
             id: 9,
             username: "Plum_bot".into(),
         };

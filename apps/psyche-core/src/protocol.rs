@@ -42,6 +42,9 @@ pub enum Request {
         /// Core has read them once it answers.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         files: Vec<std::path::PathBuf>,
+        /// Who wrote it, in a chat that several people share.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        speaker: Option<Box<Speaker>>,
     },
     Words {
         id: u64,
@@ -50,6 +53,9 @@ pub enum Request {
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         files: Vec<std::path::PathBuf>,
+        /// Who wrote it, in a chat that several people share.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        speaker: Option<Box<Speaker>>,
     },
     TakeBack {
         id: u64,
@@ -126,6 +132,9 @@ pub enum Request {
         /// The message to send once the model has the skill.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
+        /// Who wrote that message.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        speaker: Option<Box<Speaker>>,
     },
     /// Read the folder's design map, or record a decision in it.
     Map {
@@ -218,6 +227,22 @@ pub enum Request {
     Due {
         due: crate::pieria::turns::Due,
     },
+}
+
+/// Who wrote a message in a chat that several people share.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Speaker {
+    pub name: String,
+    pub id: String,
+    /// This is the person the agent belongs to.
+    #[serde(default)]
+    pub owner: bool,
+}
+
+impl From<Speaker> for psys_types::Speaker {
+    fn from(Speaker { name, id, owner }: Speaker) -> Self {
+        Self { name, id, owner }
+    }
 }
 
 /// Where a promised report will come.
@@ -479,6 +504,22 @@ impl Request {
             | Self::ChangeModel { id, .. } => *id,
             Self::Due { .. } => 0,
         }
+    }
+
+    /// Name who wrote the words of this request, if it has any.
+    #[must_use]
+    pub fn from_speaker(mut self, by: Option<Speaker>) -> Self {
+        if let Self::Prompt { speaker, .. }
+        | Self::Words { speaker, .. }
+        | Self::UseSkill {
+            text: Some(_),
+            speaker,
+            ..
+        } = &mut self
+        {
+            *speaker = by.map(Box::new);
+        }
+        self
     }
 
     /// Include both the JSON envelope and the final newline in the limit.
@@ -799,6 +840,9 @@ pub struct MoiraiView {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PieriaView {
+    /// The model that judges, or the background model where no judge is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// Rules that apply to the current case.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<u64>,

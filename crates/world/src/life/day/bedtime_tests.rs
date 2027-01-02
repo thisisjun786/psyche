@@ -32,6 +32,7 @@ fn close(hour: u64, told: &[&str]) -> Body {
         agreed: vec![],
         sides: vec![side("kite", &["Hidden story."]), side("reed", told)],
         proposed: vec![],
+        joined: vec![],
     })
 }
 
@@ -82,6 +83,7 @@ fn events(s: &Setting) -> Life {
             agents: ["fern".into(), "reed".into()],
             why: Meaning::Everyday,
             sought_by: None,
+            joined: vec![],
         },
         what: Some("Discussed the fog.".into()),
     });

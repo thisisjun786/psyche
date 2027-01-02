@@ -62,7 +62,8 @@ Starts a new conversation, or opens the one with this ID.
 Keep psyche and psyche-worker next to this executable.
 Enter sends a message, or redirects the work that is going on. /follow TEXT
 queues one for afterwards. Ctrl+J inserts a line.
-Ctrl+C stops work, or closes an idle session. Ctrl+O shows its steps.
+Ctrl+C stops work, or closes an idle session. Unsent text needs it twice.
+Ctrl+O shows the steps of the work.
 The mouse wheel scrolls what is under the pointer. Shift+drag selects text.
 Drag the line beside the board to change its width.
 Type / to choose a command, or /help to list every command and key.

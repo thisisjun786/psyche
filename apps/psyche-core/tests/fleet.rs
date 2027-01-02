@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `psyche fleet` and `psyche worker` as separate programs, each with a home of
 //! its own as on separate computers.
+#[path = "support/database.rs"]
+mod database;
 #[path = "stop_work/rpc.rs"]
 #[expect(dead_code)]
 mod rpc;
@@ -326,6 +328,83 @@ fn one_computer_needs_no_setup() {
     let second = psyche(&home).args(["fleet", "serve"]).output().unwrap();
     assert!(!second.status.success());
     hub.end();
+}
+
+/// The same hub before and after `PSYCHE_SEAT_POSTGRES` names a server.
+#[tokio::test]
+#[ignore = "requires PSYCHE_RECOVERY_TEST_URL for disposable local PostgreSQL 18"]
+async fn a_hub_keeps_its_jobs_in_postgresql_and_takes_those_of_its_file_along() {
+    database::database("fleet", |url| async move {
+        let site = Site {
+            root: tempfile::tempdir().unwrap(),
+        };
+        let home = site.root.path().join("hub");
+        let fleet = |args: &[&str]| {
+            let mut command = psyche(&home);
+            command.env("PSYCHE_SEAT_POSTGRES", &url);
+            command.arg("fleet").args(args);
+            command
+        };
+        site.hub(&["assign", "--id", "early", "--", "echo", "moved"]);
+        let film = site.root.path().join("film");
+        fs::write(&film, "ebb").unwrap();
+        let film = film.to_str().unwrap();
+        let show = ["--", "sh", "-c", "cat \"$PSYCHE_INPUTS/film\""];
+        let assign = ["assign", "--id", "late", "--file", film];
+        done(&mut fleet(&[&assign[..], &show].concat()));
+
+        // What a crash right before the job was written leaves behind, and a hold
+        // that went although the job still waits.
+        let db = database::connect(&url).await;
+        let assign = ["assign", "--id", "lone", "--file", film];
+        done(&mut fleet(&[&assign[..], &show].concat()));
+        db.batch_execute(
+            "DELETE FROM psyche_fleet.records WHERE id='lone';
+             UPDATE psyche_files.objects SET released=now() WHERE holder=(
+                SELECT body::jsonb#>>'{payload,files,holder}'
+                FROM psyche_fleet.records WHERE id='late')",
+        )
+        .await
+        .unwrap();
+        let held = "SELECT count(*) FROM psyche_files.objects WHERE released IS NULL";
+        assert_eq!(database::number(&db, held).await, 1);
+
+        let hub = Running::start(&mut fleet(&["serve", "--listen", "127.0.0.1:0"]));
+        let holds = "SELECT count(*) FROM psyche_files.objects o JOIN psyche_fleet.records r
+            ON o.holder=r.body::jsonb#>>'{payload,files,holder}'
+            WHERE r.id='late' AND o.released IS NULL";
+        assert_eq!(database::number(&db, held).await, 1);
+        assert_eq!(database::number(&db, holds).await, 1);
+        for (id, said) in [("early", "moved\n"), ("late", "ebb")] {
+            let start = Instant::now();
+            loop {
+                let job: Value = serde_json::from_str(&done(&mut fleet(&["job", id]))).unwrap();
+                if job["state"] == "succeeded" {
+                    assert_eq!(job["result"]["stdout"], said);
+                    break;
+                }
+                assert!(start.elapsed() < Duration::from_secs(30), "{job}");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+        done(&mut fleet(&["forget", "late"]));
+        assert_eq!(database::number(&db, held).await, 0);
+        hub.end();
+
+        // Without the setting it says where the jobs are instead of losing them, also
+        // if a crash left the file where it was.
+        let (file, moved) = (home.join("fleet/hub.db"), home.join("fleet/hub.db.moved"));
+        for left in [false, true] {
+            if left {
+                fs::copy(&moved, &file).unwrap();
+            }
+            let lost = psyche(&home).args(["fleet", "jobs"]).output().unwrap();
+            assert_eq!(lost.status.code(), Some(3));
+            let said = String::from_utf8(lost.stderr).unwrap();
+            assert!(said.contains("PSYCHE_SEAT_POSTGRES"), "{said}");
+        }
+    })
+    .await;
 }
 
 #[test]

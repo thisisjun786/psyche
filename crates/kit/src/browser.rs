@@ -22,11 +22,34 @@ pub fn kind(args: &str) -> Kind {
     }
 }
 
+fn text(about: &str) -> Value {
+    json!({"type":"string","description":about})
+}
+
+/// How the model writes one act on a screen.
+pub(crate) fn act(names: &[&str]) -> Value {
+    let element = text("The id of an element from the last look.");
+    json!({"description":"For act.","type":"object","required":["act"],"properties":{
+        "act":{"type":"string","enum":names},
+        "address":text("For navigate."),
+        "at":{"type":"object","description":"For click and scroll: {\"element\":ID} or {\"point\":{\"x\":1,\"y\":2}}.","properties":{
+            "element":element,
+            "point":{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"}}}}},
+        "count":{"type":"integer","description":"For click: 2 is a double click."},
+        "text":text("For type, and for an answer to a prompt."),
+        "into":element,
+        "replace":{"type":"boolean","description":"For type: put the text in place of what is there."},
+        "key":text("For press, such as Enter or ArrowDown."),
+        "with":{"type":"array","items":{"type":"string","enum":["alt","control","meta","shift"]}},
+        "down":{"type":"number"},"right":{"type":"number"},
+        "from":element,
+        "option":text("For choose: the label or value."),
+        "accept":{"type":"boolean","description":"For answer."}}})
+}
+
 #[must_use]
 pub fn tool() -> Tool {
-    let text = |about: &str| json!({"type":"string","description":about});
     let names: Vec<_> = LOOKS.into_iter().chain(ACTS).collect();
-    let element = text("The id of an element from the last look.");
     Tool {
         name: TOOL.into(),
         about: "Use a real browser. open shows an address in a new tab, look returns the text \
@@ -44,25 +67,10 @@ pub fn tool() -> Tool {
                 "text":{"type":"integer","minimum":0,"description":"For look: the most characters of text."},
                 "picture":{"type":"string","enum":["view","whole"],"description":"For look: also a picture."},
                 "seek":text("For look: the one element you want, such as the button that saves the form. The answer may then name it as likely, or as likely_point in a picture of the view. It is a guess, so compare it with the page. The names on the page and that picture may go to the service that judges."),
-                "act":{"description":"For act.","type":"object","required":["act"],"properties":{
-                    "act":{"type":"string","enum":["navigate","back","forward","reload","click","type","press","scroll","choose","answer"]},
-                    "address":text("For navigate."),
-                    "at":{"type":"object","description":"For click and scroll: {\"element\":ID} or {\"point\":{\"x\":1,\"y\":2}}.","properties":{
-                        "element":element,
-                        "point":{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"}}}}},
-                    "count":{"type":"integer","description":"For click: 2 is a double click."},
-                    "text":text("For type, and for an answer to a prompt."),
-                    "into":element,
-                    "replace":{"type":"boolean","description":"For type: put the text in place of what is there."},
-                    "key":text("For press, such as Enter or ArrowDown."),
-                    "with":{"type":"array","items":{"type":"string","enum":["alt","control","meta","shift"]}},
-                    "down":{"type":"number"},"right":{"type":"number"},
-                    "from":element,
-                    "option":text("For choose: the label or value."),
-                    "accept":{"type":"boolean","description":"For answer."}}},
+                "act":act(&["navigate","back","forward","reload","click","type","press","scroll","choose","answer"]),
                 "until":{"description":"For wait: \"loaded\", {\"text\":T}, {\"no_text\":T} or {\"address\":PART}.",
                     "anyOf":[{"type":"string","enum":["loaded"]},{"type":"object"}]},
-                "seconds":{"type":"integer","minimum":1,"maximum":120}
+                "seconds":{"type":"integer","minimum":1,"description":"For wait: how long at most, 30 if left out."}
             }})
             .to_string(),
         ),

@@ -88,6 +88,8 @@ pub struct Screen {
     pub job: Option<Job>,
     /// A line that looked like a mistyped command. Enter again sends it.
     pub unsure: Option<String>,
+    /// The unsent text that held back a request to leave. The next one leaves.
+    pub leaving: Option<String>,
     /// A `/resume` line that waits for a fresh list, because another window may
     /// have started the conversation since.
     pub lookup: Option<String>,
@@ -262,6 +264,8 @@ impl Screen {
             Line::new(Ink::Waiting, "Waiting...")
         } else if s.run.is_some() {
             keys(&[("ctrl+c", "stop")], usize::MAX)
+        } else if self.leaving.as_deref() == Some(self.editor.text()) {
+            Line::new(Ink::Waiting, "Unsent text. Ctrl+C again leaves.")
         } else {
             keys(&[("/", "commands")], usize::MAX)
         };
@@ -533,6 +537,18 @@ impl Screen {
     pub fn interrupt(&mut self) -> Option<Request> {
         if self.picker.is_some() && self.session.run.is_none() {
             self.picker = None;
+            return None;
+        }
+        self.stop_or_leave()
+    }
+
+    /// Leaving would lose what stands in the composer, so that takes a second key.
+    fn stop_or_leave(&mut self) -> Option<Request> {
+        let asked = self.leaving.take();
+        let text = self.editor.text();
+        let idle = self.session.run.is_none() && !self.session.waiting();
+        if idle && !text.trim().is_empty() && asked.as_deref() != Some(text) {
+            self.leaving = Some(text.into());
             return None;
         }
         self.session.stop_or_close()
@@ -1141,6 +1157,7 @@ impl Screen {
     }
 
     pub fn paste(&mut self, text: &str) {
+        self.leaving = None;
         if self.session.question().is_none() && self.picker.is_some() {
             self.with_picker(|picker, _| picker.paste(text));
             return;
@@ -1172,8 +1189,9 @@ impl Screen {
             return self.decided(act);
         }
         if ctrl && key.code == Char('d') && self.session.run.is_none() {
-            return self.session.stop_or_close();
+            return self.stop_or_leave();
         }
+        self.leaving = None;
         if !self.in_files
             && let Some(request) = self.choose(key)
         {
@@ -2701,6 +2719,41 @@ mod tests {
             press(&mut screen, KeyCode::Enter),
             Some(Request::Prompt { .. })
         ));
+    }
+
+    #[test]
+    fn leaving_with_unsent_text_takes_a_second_key() {
+        let close = |request| matches!(request, Some(Request::Close { .. }));
+        let ctrl_d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
+        let warned = |screen: &mut Screen| {
+            [60, 160].map(|cols| shown(screen, cols, 28).contains("Unsent text. Ctrl+C again"))
+        };
+        assert!(close(ready().interrupt()));
+        let mut blank = ready();
+        typed(&mut blank, "  ");
+        assert!(close(blank.interrupt()));
+
+        let mut screen = ready();
+        typed(&mut screen, "Dear Mara");
+        assert_eq!(warned(&mut screen), [false; 2]);
+        assert!(screen.interrupt().is_none());
+        assert_eq!(screen.editor.text(), "Dear Mara");
+        assert_eq!(warned(&mut screen), [true; 2]);
+        // Writing on takes the question back, even if the text ends up the same.
+        typed(&mut screen, "!");
+        press(&mut screen, KeyCode::Backspace);
+        assert_eq!(warned(&mut screen), [false; 2]);
+        assert!(screen.key(ctrl_d, 100, 30).is_none());
+        assert_eq!(screen.editor.text(), "Dear Mara");
+        assert!(close(screen.interrupt()));
+    }
+
+    #[test]
+    fn stopping_work_never_waits_for_unsent_text() {
+        let mut screen = busy();
+        typed(&mut screen, "and then");
+        assert!(matches!(screen.interrupt(), Some(Request::Stop { .. })));
+        assert_eq!(screen.editor.text(), "and then");
     }
 
     #[test]

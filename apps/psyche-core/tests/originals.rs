@@ -664,6 +664,60 @@ fn what_the_agent_sees_in_its_browser_becomes_an_original() {
     assert!(!pictures[0].exists());
 }
 
+/// An app for the desktop with one window.
+const WINDOW: &str = r#"
+import json, sys
+for line in sys.stdin:
+    ask = json.loads(line)
+    ok = {
+        "hello": {"version": 1, "permissions": {"accessibility": True, "capture": False, "person": True}},
+        "windows": [{"id": 7, "app": "app.harbor.notes", "app_name": "Notes", "pid": 9,
+            "title": "Ferry", "focused": True, "minimized": False}],
+        "look": {"title": "Ferry", "text": "The ferry to Lemnos leaves at nine.", "scrolled": 0,
+            "unread": [], "elements": []},
+    }.get(ask["ask"], True)
+    print(json.dumps({"id": ask["id"], "ok": ok}), flush=True)
+"#;
+
+#[test]
+#[ignore = "requires a disposable local PostgreSQL with database creation rights"]
+fn a_window_that_the_agent_saw_goes_with_the_message_it_was_for() {
+    drop(support::binary());
+    let here = Computer::new("windows");
+    here.psyche(&["migrate"]);
+    fs::write(here.at("window.py"), WINDOW).unwrap();
+    let python = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|folder| folder.join("python3"))
+        .find(|file| file.exists())
+        .unwrap();
+    here.connect(
+        "home",
+        &json!({"capture":{"learn":false},
+            "desktop":{"program":python,"args":[here.at("window.py")]}}),
+    );
+    let (gateway, seen, next) = model();
+    let look = json!({"do":"look","window":7});
+    next.lock().unwrap().extend([("desktop", look)]);
+    let heard = here.asks(&gateway, &seen, "notes", "What does the note say?");
+    let [look] = answers(&heard).try_into().unwrap();
+    assert!(
+        look.contains("Ferry") && look.contains("untrusted"),
+        "{look}"
+    );
+    let name = look.split("capture:").nth(1).expect(&look);
+    let name = format!("capture:{}", name.split('"').next().unwrap());
+    assert_eq!(here.opened(&name).remove(0)["title"], "Ferry");
+
+    let mut rpc = here.talk(&gateway, "notes");
+    rpc.send(json!({"type":"history","id":1}));
+    let seq = rpc.until("history")["messages"][0]["seq"].clone();
+    rpc.send(json!({"type":"forget","id":2,"seq":seq}));
+    assert_eq!(rpc.until("forgotten")["seq"], seq);
+    rpc.finish(0);
+    let gone = here.command(&["originals", "open", &name]).output();
+    assert!(!gone.unwrap().status.success());
+}
+
 #[test]
 #[ignore = "requires a disposable local PostgreSQL with database creation rights"]
 fn a_program_that_hangs_or_floods_ends_whole_and_the_conversation_goes_on() {

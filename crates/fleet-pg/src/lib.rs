@@ -14,7 +14,8 @@
 //! 3. The product keeps its journal in another database. It takes receipts
 //!    from [`psys_fleet::hub::Hub::deliver`] and remembers their IDs.
 use psys_fleet::{
-    Applied, BoxFuture, Change, Error, Ledger, Rows, apply, ledger::Kind, records::Receipt,
+    Applied, BoxFuture, Change, Contents, Error, Ledger, Rows, apply, ledger::Kind,
+    records::Receipt,
 };
 use psys_storage::{
     pg::{Session, Unavailable, begin, connect},
@@ -69,6 +70,11 @@ pub async fn install(tx: &Transaction<'_>) -> Result<(), Error> {
 /// # Errors
 /// After any error, roll the transaction back.
 pub async fn apply_in(tx: &Transaction<'_>, hub: &str, change: &Change) -> Result<Applied, Error> {
+    lock(tx, hub).await?;
+    apply(&mut PostgresRows { tx, hub }, change).await
+}
+
+async fn lock(tx: &Transaction<'_>, hub: &str) -> Result<(), Error> {
     let lock = "SELECT FROM psyche_fleet.hubs WHERE name=$1 FOR UPDATE";
     if tx.query_opt(lock, &[&hub]).await.map_err(failed)?.is_none() {
         tx.execute(
@@ -79,7 +85,7 @@ pub async fn apply_in(tx: &Transaction<'_>, hub: &str, change: &Change) -> Resul
         .map_err(failed)?;
         tx.query_one(lock, &[&hub]).await.map_err(failed)?;
     }
-    apply(&mut PostgresRows { tx, hub }, change).await
+    Ok(())
 }
 
 /// The ledger of one hub, with a connection of its own.
@@ -112,6 +118,35 @@ impl FleetLedger {
     pub fn with_journal(mut self, journal: Arc<dyn Journal>) -> Self {
         self.journal = Some(journal);
         self
+    }
+
+    /// Take over what another ledger of this hub holds. Nobody may write there any
+    /// more. The same contents again change nothing.
+    ///
+    /// # Errors
+    /// Fails if this ledger holds something else already. Nothing changed then.
+    pub async fn adopt(&self, contents: &Contents) -> Result<(), Error> {
+        let mut session = connect(&self.config).await.map_err(store)?;
+        let tx = begin(&mut session.client).await.map_err(store)?;
+        lock(&tx, &self.hub).await?;
+        let mut rows = PostgresRows {
+            tx: &tx,
+            hub: &self.hub,
+        };
+        let known = rows.contents().await?;
+        if known == *contents {
+            return Ok(());
+        }
+        if !known.is_empty() {
+            return Err(Error::Store("it holds other records of this hub".into()));
+        }
+        for (kind, id, open, body) in &contents.records {
+            rows.put(*kind, id, *open, body).await?;
+        }
+        for (id, body) in &contents.receipts {
+            rows.note(id, body).await?;
+        }
+        tx.commit().await.map_err(failed)
     }
 
     async fn run(&self, session: &mut Session, change: &Change) -> Result<Applied, Error> {
@@ -159,6 +194,24 @@ struct PostgresRows<'a> {
 }
 
 impl PostgresRows<'_> {
+    async fn contents(&self) -> Result<Contents, Error> {
+        let mut contents = Contents::default();
+        let sql = "SELECT id, open, body FROM psyche_fleet.records
+                   WHERE hub=$1 AND kind=$2 ORDER BY seq";
+        for kind in Kind::ALL {
+            let rows = self.tx.query(sql, &[&self.hub, &kind.name()]).await;
+            let rows = rows.map_err(failed)?;
+            let record = rows
+                .iter()
+                .map(|row| (kind, row.get(0), row.get(1), row.get(2)));
+            contents.records.extend(record);
+        }
+        let sql = "SELECT id, body FROM psyche_fleet.receipts WHERE hub=$1 ORDER BY seq";
+        let rows = self.tx.query(sql, &[&self.hub]).await.map_err(failed)?;
+        contents.receipts = rows.iter().map(|row| (row.get(0), row.get(1))).collect();
+        Ok(contents)
+    }
+
     async fn change(
         &self,
         sql: &str,

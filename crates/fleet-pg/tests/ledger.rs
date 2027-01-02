@@ -6,6 +6,7 @@ use psys_fleet::{
     BoxFuture, Change, Error, Ledger, Refusal,
     key::{Digest, Secret},
     records::*,
+    sqlite::SqliteLedger,
 };
 use psys_fleet_pg::{FleetLedger, Journal, apply_in, install};
 use serde_json::json;
@@ -225,6 +226,48 @@ async fn a_product_assigns_inside_its_own_transaction() {
         let jobs = lab.count("psyche_fleet.records WHERE kind='job'").await;
         assert_eq!(jobs, i64::from(keep));
     }
+    lab.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL test database"]
+async fn a_hub_moves_here_from_its_file_once() {
+    let lab = Lab::new().await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = SqliteLedger::open(&dir.path().join("hub.db")).unwrap();
+    for id in ["gone", "build"] {
+        let assign = Command::Assign(job(id));
+        file.commit(change(1, assign)).await.unwrap();
+    }
+    let stop = Command::Stop { job: "gone".into() };
+    file.commit(change(2, stop)).await.unwrap();
+    let forget = Command::Forget { job: "gone".into() };
+    file.commit(change(3, forget)).await.unwrap();
+
+    let here = FleetLedger::open(lab.config.clone(), "main").await.unwrap();
+    let other = FleetLedger::open(lab.config.clone(), "other").await;
+    let assign = Command::Assign(job("else"));
+    other.unwrap().commit(change(1, assign)).await.unwrap();
+    // A crash can repeat the move.
+    for _ in 0..2 {
+        here.adopt(&file.contents().unwrap()).await.unwrap();
+    }
+    let reads = [
+        Command::Jobs { all: true },
+        Command::Receipts { limit: 9 },
+        // A forgotten ID is still not given out again.
+        Command::Assign(job("gone")),
+    ];
+    for read in reads {
+        let there = file.commit(change(4, read.clone())).await;
+        assert_eq!(here.commit(change(4, read)).await, there);
+    }
+    let assign = Command::Assign(job("next"));
+    here.commit(change(5, assign)).await.unwrap();
+    let refused = here.adopt(&file.contents().unwrap()).await;
+    assert!(matches!(refused, Err(Error::Store(_))));
+    let jobs = lab.count("psyche_fleet.records WHERE hub='main' AND kind='job'");
+    assert_eq!(jobs.await, 2);
     lab.close().await;
 }
 

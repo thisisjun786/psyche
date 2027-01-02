@@ -837,6 +837,8 @@ fn known_tools(
             psys_kit::forge::TOOL,
             psys_kit::originals::TOOL,
             psys_kit::browser::TOOL,
+            psys_kit::desktop::TOOL,
+            psys_kit::scenario::TOOL,
             psys_kit::persona::PERSONA,
             psys_kit::contexts::OPEN,
             psys_runtime::CODE_TOOL,
@@ -1169,6 +1171,7 @@ impl Backend for App {
                 .map_err(|cause| Failure::new(Exit::Config, cause))
         };
         let external = connect(&folder.path)?;
+        let scenarios = !bridged && std::env::var_os(crate::scenarios::INSIDE).is_none();
         let prepare = |items: &[Item], addition_bytes, via: Option<&str>| {
             let model = match recorded(items) {
                 Some(saved) => saved.model,
@@ -1194,6 +1197,12 @@ impl Backend for App {
             }
             if connected.browser.is_some() {
                 tools.push(psys_kit::browser::tool());
+            }
+            if connected.desktop.is_some() {
+                tools.push(psys_kit::desktop::tool());
+            }
+            if scenarios {
+                tools.push(psys_kit::scenario::tool());
             }
             if own_side {
                 tools.push(crate::pieria::persona::tool());
@@ -1645,24 +1654,32 @@ impl Backend for App {
         let hands =
             crate::originals::agent::wrap(hands, stores.clone(), seat.clone(), key.owner.clone());
         let seen = stores.as_ref().and_then(|stores| stores.capture.clone());
-        let keeps = connected
-            .capture
-            .as_ref()
-            .is_some_and(|capture| capture.browser);
-        let browser = Arc::new(crate::browsing::Desk::new(
-            connected.browser.clone(),
-            product.agent.id.clone(),
-            seen.filter(|_| keeps)
-                .zip(journal_place)
-                .map(|(store, place)| crate::browsing::Capture {
-                    store,
-                    db: db.clone(),
-                    key: key.clone(),
-                    journal: place.seat,
-                }),
-            adviser.clone(),
-        ));
-        let hands = psys_kit::browser::wrap(hands, db.clone(), key.clone(), browser.clone());
+        let seen = seen.zip(journal_place).map(|(store, place)| {
+            Arc::new(crate::screens::Seen {
+                store,
+                db: db.clone(),
+                key: key.clone(),
+                journal: place.seat,
+            })
+        });
+        let screens =
+            crate::screens::Screens::new(&connected, seen, &product.agent.id, adviser.clone());
+        let hands = screens.wrap(hands, &db, &key);
+        let scenarios = crate::scenarios::Scenarios::open(&crate::scenarios::Here {
+            product,
+            connected: &connected,
+            approvals,
+            sessions: dir,
+            folder: opening.grant.folder.clone().into(),
+            model: (opening.model.clone(), opening.effort.clone()),
+        })?;
+        let scenarios = Arc::new(scenarios);
+        let hands = psys_kit::scenario::wrap(
+            hands,
+            db.clone(),
+            key.clone(),
+            Arc::new(crate::scenarios::Desk(scenarios.clone())),
+        );
         // A saved session's programs start in the folder it recorded.
         let external = if opening.grant.folder == folder.path {
             external
@@ -2063,14 +2080,17 @@ impl Backend for App {
                 if let Some(route) = &judgments {
                     engine = judgments::attach(route, engine);
                 }
-                if let Some(raw) = std::env::var_os("PSYCHE_PEER_POLICY") {
-                    let policy: PeerPolicy = serde_json::from_slice(raw.as_encoded_bytes())
-                        .map_err(|_| {
-                            Failure::new(Exit::Config, "invalid peer observation policy")
-                        })?;
-                    let policy = rt.block_on(policy.bind(&db, &key, seat.as_ref()))?;
-                    engine = engine.with_dreamer(policy);
-                }
+                let observed = match std::env::var_os("PSYCHE_PEER_POLICY") {
+                    Some(raw) => {
+                        let policy: PeerPolicy = serde_json::from_slice(raw.as_encoded_bytes())
+                            .map_err(|_| {
+                                Failure::new(Exit::Config, "invalid peer observation policy")
+                            })?;
+                        rt.block_on(policy.bind(&db, &key, seat.as_ref()))?
+                    }
+                    None => Dreamer::every(key.owner.clone()),
+                };
+                engine = engine.with_dreamer(observed);
                 // Build the index, or add what a durable one lacks, before the
                 // first lookup, whose time limit is for finding things. That
                 // lookup reports a journal this step could not read.
@@ -2354,7 +2374,10 @@ impl Backend for App {
                 }),
             )
             .map_err(|e| runtime_failure(e, &hidden))?;
-        if let Some(ending) = browser.end(&background.wake, background.cancel.clone()) {
+        if let Some(ending) = screens
+            .browser
+            .end(&background.wake, background.cancel.clone())
+        {
             background.beside(rt.spawn(ending));
         }
         // One question does not wait for a mailbox. A conversation reads along.
@@ -2364,6 +2387,10 @@ impl Backend for App {
         };
         if let Some(collector) = collector {
             let run = collector.run(&background.wake, background.cancel.clone());
+            background.beside(rt.spawn(run));
+        }
+        if !bridged && outlive_outage {
+            let run = scenarios.watch(postman.events.clone(), background.cancel.clone());
             background.beside(rt.spawn(run));
         }
         let erasing = seat.clone();
@@ -2652,6 +2679,7 @@ impl Backend for App {
                 questions,
                 off,
                 workflow,
+                screens,
                 windows,
                 switch: connections,
                 via,

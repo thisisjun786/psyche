@@ -52,6 +52,7 @@ psys-method.workspace = true
 psys-pack-coding.workspace = true
 psys-pack-general.workspace = true
 psys-fleet = { workspace = true, features = ["full"] }
+psys-fleet-pg.workspace = true
 psys-backend = { workspace = true, features = ["channel"] }
 psys-git-sync.workspace = true
 psys-channel-telegram.workspace = true
@@ -64,6 +65,7 @@ psys-capture.workspace = true
 psys-capture-pg.workspace = true
 psys-surface.workspace = true
 psys-surface-browser.workspace = true
+psys-surface-desktop.workspace = true
 futures-util = { version = "0.3.31", default-features = false, features = ["alloc"] }
 psys-harness.workspace = true
 psys-model.workspace = true

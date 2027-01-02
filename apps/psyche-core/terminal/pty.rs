@@ -464,10 +464,36 @@ fn signing_in_and_out_keeps_the_screen_and_sends_nothing_to_the_model() {
     master.write_all(b"/login sk-private-marker\r").unwrap();
     until("For an API key, run psyche key set NAME");
     assert!(gateway.requests().is_empty());
+    // The refused line is still in the composer.
+    master.write_all(b"\x03").unwrap();
+    until("Unsent text. Ctrl+C again leaves.");
     master.write_all(b"\x03").unwrap();
     until("\x1b[?1049l");
     assert!(ended("terminal", &mut child, &master).success());
     assert_eq!(tcgetattr(&slave).unwrap().local_modes, before);
+}
+
+#[test]
+fn the_first_interrupt_keeps_unsent_text_and_the_second_leaves() {
+    let root = tempfile::tempdir().unwrap();
+    let gateway = support::Gateway::new(vec![answer("It arrived")]);
+    let (mut master, _slave, _, mut child) = launch(root.path(), &gateway);
+    let mut until = reader(master.try_clone().unwrap());
+    until(IDLE);
+    master.write_all(b"Dear Mara\x03").unwrap();
+    until("Unsent text. Ctrl+C again leaves.");
+    assert!(child.try_wait().unwrap().is_none());
+    // The text is still there and can be sent.
+    master.write_all(b"\r").unwrap();
+    until("It arrived");
+    until(IDLE);
+    assert!(inputs(&gateway)[0].contains("Dear Mara"));
+    master.write_all(b"Never sent\x03").unwrap();
+    until("Unsent text. Ctrl+C again leaves.");
+    master.write_all(b"\x03").unwrap();
+    until("\x1b[?1049l");
+    assert!(child.wait().unwrap().success());
+    assert_eq!(gateway.requests().len(), 1);
 }
 
 /// `psyche` in `folder` with only the settings of the scripted gateway.

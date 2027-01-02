@@ -245,6 +245,10 @@ with that evidence. Unknown origins, visit counters and copies cannot
 establish independent experiences. Keep IDs opaque and stable. Omit the
 policy to disable both reasoning and cards.
 
+`peer::Dreamer::every(owner)` needs no list. Every direct line of the person,
+in any session, is then one experience and its own reason. Two statements from
+one line count once, and so do lines that repeat each other.
+
 After extraction, drive the same worker and past writer. Allow the
 `mind_deduction` and `mind_peer` record kinds in the host. One private
 request draws an observation from one verified passage. A second infers
@@ -253,6 +257,10 @@ topic and facet. Each step has its own receipt. An invalid answer
 leaves the previous stage intact. Raise `retry` on a later pass after
 the driver exhausts its attempts. A successful empty answer settles
 that input. Fresh evidence changes the induction key.
+
+An opening, and the note after a shortened conversation, begins with the card
+in at most 1,500 characters. Tastes and traits that rest on an event marked
+fiction stay out. A later message does not repeat it.
 
 Call `peer_cards` with the authenticated owner, host-selected audience and
 knowledge cutoff. Only the answer audience receives a card. Keep these
@@ -279,7 +287,11 @@ corrected source ranges during recall. A correction also retires claims
 that cite any part of the corrected range and interpretations based on
 those claims.
 
-The trusted launcher can additionally supply `PSYCHE_PEER_POLICY` as JSON.
+Core builds the card by itself, with `Dreamer::every`. This adds up to one
+background call for each thing remembered about the person, and one more when a
+topic has new evidence. The trusted launcher can supply `PSYCHE_PEER_POLICY` as
+JSON to replace that with its own list. Empty `sessions` and `experiences` turn
+the card off.
 This example authorizes one observation. A pattern needs at least one
 more independent experience.
 

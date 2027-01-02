@@ -10,7 +10,7 @@ mod files;
 mod outbox;
 mod promises;
 
-use crate::{cli::Exit, config, program::Failure, protocol::Speaker, signals, voice::Voice};
+use crate::{cli::Exit, config, program::Failure, protocol::Speaker, signals::Stops, voice::Voice};
 use api::{Backoff, Bot, Error, Update, User};
 use chat::{Inbound, Sent};
 use promises::Courier;
@@ -29,7 +29,6 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    signal::unix::{Signal, SignalKind, signal},
     sync::{
         Notify,
         mpsc::{UnboundedSender, unbounded_channel},
@@ -220,33 +219,12 @@ fn promising() -> Result<Option<Owner>, Failure> {
     Ok(on.then_some(product.owner))
 }
 
-struct Signals([Signal; 2], Option<Signal>);
-
-impl Signals {
-    fn new() -> io::Result<Self> {
-        let stops = [
-            signal(SignalKind::interrupt())?,
-            signal(SignalKind::terminate())?,
-        ];
-        Ok(Self(stops, signals::hangup()?))
-    }
-
-    async fn next(&mut self) -> Exit {
-        let Self([interrupt, terminate], hangup) = self;
-        tokio::select! {
-            _ = interrupt.recv() => Exit::Stopped,
-            _ = terminate.recv() => Exit::Terminated,
-            _ = signals::heard(hangup) => Exit::Terminated,
-        }
-    }
-}
-
 async fn serve(
     gateway: Arc<Gateway>,
     allowed: &BTreeSet<i64>,
     owner: Option<Owner>,
 ) -> Result<Exit, Failure> {
-    let mut signals = Signals::new()?;
+    let mut signals = Stops::new()?;
     let chats = Arc::new(Mutex::new(Chats {
         gateway: gateway.clone(),
         allowed: allowed.clone(),

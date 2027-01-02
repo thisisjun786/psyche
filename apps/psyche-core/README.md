@@ -82,9 +82,10 @@ receipts against the local mock gateway, run
 
 Launch `psyche t3 acp` as a text agent or `psyche t3 mcp` as a tool server
 in the approved project folder. See the [stdio handshake, permissions and
-recovery examples](PROTOCOL.md#t3-code). For the other direction, use the
-[Linux worker API](T3-WORKER.md) to request a checked review or patch from
-a compatible T3 Code process. The two interfaces run independently.
+recovery examples](PROTOCOL.md#t3-code). For the other direction, `psyche t3 review TASK`
+and `psyche t3 patch TASK` let the T3 Code of a Linux computer
+[work on a copy of the folder](T3-WORKER.md) and print its checked report or patch.
+The two interfaces run independently.
 
 ## Work from Telegram
 
@@ -302,6 +303,12 @@ waits until you decide with `retry`, `abandon` or `ended`. `psyche fleet stop` s
 `stopping` until every process of the job is confirmed to be gone. `psyche fleet --help` lists
 the other commands, including `rotate` and `revoke`.
 
+The hub keeps its computers and jobs in a file, `hub.db` in the `fleet` folder of the Psyche home. If `PSYCHE_SEAT_POSTGRES` is
+[set](#engine-storage), it keeps them in that database instead, also for several hubs at once. The first command with the setting
+takes the records of the file along and renames it to `hub.db.moved`. Use the same setting for every `psyche fleet` command.
+One without it then stops and says where the records are. Database backups leave them out, so after a restore the hub starts empty
+and its computers join again.
+
 A job that waits for a computer you revoked shows `needs_node`. Give it to another one with
 `psyche fleet reassign ID --node NODE`, or to any fitting one without `--node`. A job shows
 `needs_check` if its computer cannot tell whether the program ended, for example after a crash on a
@@ -367,7 +374,8 @@ The job gets the files as they were when you assigned it, to read, in the folder
 With an S3-compatible bucket the worker fetches from there, so it has to reach that address. A computer fetches a
 file once. Later jobs with the same content find it in place, until the 20 GiB for such files are full. Choose
 another size with `--cache GIB` at `psyche worker run` or `psyche fleet serve`. `psyche fleet forget` lets go of the
-files of a job.
+files of a job. If a crash fell between storing files and writing down their job, the next `psyche fleet serve` lets go of files that
+no job names, holds again what an open job needs, and names a file that is lost.
 
 ## Repositories on this computer
 
@@ -1270,7 +1278,7 @@ other words can remain, and so can an old backup.
 "Forget message N" and the exact requests under
 [What withdrawal covers](#what-withdrawal-covers) still work, and go further.
 
-### Accounts, screens and a browser
+### Accounts, screens, a browser and the desktop
 
 `connections.json` in `PSYCHE_HOME`, or the file that `PSYCHE_CONNECTIONS` names, connects what
 stands beside the conversations. Each part is optional. Without the file no store opens, no program
@@ -1289,7 +1297,8 @@ runs and no tool is offered. `ingest` and `capture` need the
     "from": "ann@harbor.example",
     "smtp": {"host": "smtp.harbor.example", "port": 465, "user": "ann", "password_env": "MAIL_PASSWORD"}
   },
-  "browser": {}
+  "browser": {},
+  "desktop": {"program": "/Applications/Mine.app/Contents/MacOS/Mine"}
 }
 ```
 
@@ -1299,7 +1308,7 @@ runs and no tool is offered. `ingest` and `capture` need the
   variables in `pass_env`. `leave_out` lists the rooms of which nothing is kept, as
   `psyche originals status` names them.
 - **`capture`** keeps what a [recorder](../../crates/capture/README.md#a-recorder) saw or heard, and the
-  pages that the agent looked at in its browser unless `browser` is `false` there.
+  pages and windows that the agent looked at unless `browser` or `desktop` is `false` there.
 - **`learn`: `false`** in either keeps the originals and leaves the memory alone.
 - **`mail`** is for sending. `security` is `tls`, `start_tls` or `plain`. `password_key` names an entry of
   the system keychain instead of `password_env`. `sent` names the IMAP server of the Sent folder, where
@@ -1309,6 +1318,13 @@ runs and no tool is offered. `ingest` and `capture` need the
   A look can say which element it seeks. With a model that judges, the answer then names the likely
   element and, in a picture of the view, its place. The judge gets the names of at most 60 elements
   and that picture, never what stands in a field. It clicks nothing, and every act asks as before.
+- **`desktop`** gives the agent the windows of this Mac. macOS lets only a signed app see and operate
+  them, and Psyche ships none, so name one built with
+  [`PsycheSurface`](../../crates/surface-desktop/README.md#in-your-app). `program` starts it for the
+  conversation, with `args` if it needs any. `socket` uses one that was opened on its own, with the
+  permissions that you gave it. The agent lets go as soon as you type or move the pointer.
+  A client that shows a page or window itself reports you with
+  [`person_input`](PROTOCOL.md).
 
 Accounts and the device are read while a conversation is open, every 300 and 60 seconds unless
 `every_seconds` says otherwise. Of several open conversations one reads, and `psyche originals
@@ -1327,6 +1343,41 @@ echo "See you." | psyche mail send bo@x.example "Trip" --id trip
 The agent has the same through its `originals` tool, and also deletes originals with it when asked.
 What was learned from them stays. A mail goes through the delivery ledger: the same `--id` never goes
 out twice, also after a restore.
+
+### Work that repeats without you
+
+Ask for something you want again and again, such as "send me the open orders every Friday at five". The
+agent makes a *scenario* of it with the tool `scenario`: steps in the order they need, a schedule in your
+time zone if it has one, and what shows that a run is finished. Themis keeps it, and nobody has to write
+code.
+
+1. **Try.** Steps that read or think run, and they cannot change anything. Steps that would write, send
+   or act are only shown, with what they would have sent and to whom.
+2. **Turn on.** Only the version that was tried can be turned on. A later change waits until it is tried
+   and turned on itself, and the earlier version goes on.
+3. **Agree.** A mail waits until you agree to who gets what. The question shows the exact recipients and
+   content, and only your own answer counts, also with `--allow all`. It covers every later run until the
+   schedule, the step or a step before it changes. You can also let one waiting run go ahead once, or
+   take an agreement back.
+
+Each step is a conversation of its own that sees its task and the results of the steps it needs. It uses
+the model of the conversation that runs it. With `PSYCHE_APPROVALS=every` a step that writes or runs a
+command waits for your answer in each run. Limits on rounds, minutes or tokens apply only if you set
+them.
+
+While a conversation is open, it runs what is due and tells you how it ended. Slots that passed while
+nothing was open are made up for once. On a computer without an open conversation, use the command:
+
+```sh
+psyche scenario                        # every scenario and when it runs next
+psyche scenario start weekly           # run one now
+psyche scenario start --run RUN        # go on with a run that waits or failed
+psyche scenario watch                  # run what is due until you stop it
+```
+
+A run is written down before each step. After a crash, steps that only read run again. A step that may
+have changed files waits until someone looked and starts the run again. A mail with an unknown end is
+looked up in the Sent folder, and an act outside without a receipt is repeated only if you say so.
 
 ### Who is who
 
@@ -2088,7 +2139,7 @@ retained SHA-256 head) with `PSYCHE_SEAT_POSTGRES`. See the
 | Replies, tool arguments and tool results | Icarus removes verbatim copies and matching quoted sentences. They also lose a number of four or more digits (five in tool results) or a password-like word from the message, but not a date, a time or a year outside a statement such as “my PIN is 1984”, unless you stated it in another message of that conversation. Conversations that never referred to the message keep their own numbers. Other wordings can remain. | [`erase.rs`](../../crates/record/src/erase.rs) | `erasure_preserves_identity_approval_and_the_live_writer_across_replacement`, `a_reply_that_repeated_only_the_code_loses_it_with_the_message`, `a_short_code_leaves_tool_calls_but_not_an_unrelated_conversation` |
 | Running turn | The next request of the turn, also after a restart, omits the message. Other messages added to the turn still arrive. | [`forget.rs`](../../crates/runtime/src/live/forget.rs) | `forgetting_mid_turn_then_restarting_leaves_no_trace`, `forgetting_unread_words_keeps_the_next_boundary_message` |
 | Child session | A child whose task came from the message sends no further request with it. Other children keep their task. | [`forget.rs`](../../crates/runtime/src/live/forget.rs) | `a_running_child_loses_its_task_only_with_the_source_of_that_task` |
-| Browser originals | Core removes captures linked to the message and releases screenshots once no other record uses them. Older captures without a link stay. | [Browser store](../../crates/capture-pg/README.md) | `what_the_agent_sees_in_its_browser_becomes_an_original` |
+| Browser and desktop originals | Core removes captures linked to the message and releases screenshots once no other record uses them. Older captures without a link stay. | [Browser store](../../crates/capture-pg/README.md) | `what_the_agent_sees_in_its_browser_becomes_an_original`, `a_window_that_the_agent_saw_goes_with_the_message_it_was_for` |
 | Engine records | The commit seat clears dependent bodies. A later independent correction survives. | [`withdraw.sql`](../../crates/storage/migrations/withdraw.sql), [file seat](../../crates/runtime/src/drive/seat/mod.rs) | `withdrawal_erases_only_the_root_and_descendants`, `immediate_correction_outlives_its_withdrawn_line` |
 | Search and vectors | Atropos fences stale views and erases their copies on synchronization. A rebuilt view does not bring them back. Mnemosyne deletes registered product projections in the withdrawal transaction. | [view](../../crates/recall-pg/src/write.rs), [`copies.rs`](../../crates/storage/src/recovery/copies.rs) | `stale_recall_is_blocked_then_every_copy_is_erased`, `replay_restores_history_and_withdrawals_without_crossing_owners`, `forgetting_mid_turn_then_restarting_leaves_no_trace` |
 | Permissions | Icarus keeps the decision as given. | [`erase.rs`](../../crates/record/src/erase.rs) | `old_snapshot_cannot_revive_a_withdrawn_message` |
@@ -2390,82 +2441,21 @@ alone leaves work incomplete. After completion, `correct` records a reason
 and returns the IDs it reissued. See the [executable cases](tests/completion.rs)
 for reopening, stale receipts and preserved history.
 
-## Run independent reviews on one computer
+## Who should do each step
 
-Use [`Records::orchestrate`](src/completion/orchestration.rs) for local
-file tasks with exact, host-supplied acceptance criteria. A print shop
-can check two proofs at once and bind them in a fixed order. The same
-plan works for a lab assembling checked measurements into a report.
+`/goal begin` asks for advice on the open steps of a goal and tells the agent the
+result ([placing.rs](src/live/placing.rs)). Another host can describe the work as a
+`Goal` and call [Goal::advise](src/completion/advice.rs) itself before handing it out.
+To carry out a goal over days, with its steps and evidence, use `psyche goal`.
 
-```rust
-use psys::{completion::{Goal, Outcome, Step}, live::App};
-use psys_types::Cancel;
-# let tmp = tempfile::tempdir().unwrap();
-# let sessions = tmp.path().join("sessions");
-# let output = tmp.path();
-# std::fs::write(output.join("front"), "Front\n").unwrap();
-# std::fs::write(output.join("back"), "Back\n").unwrap();
-# tokio::runtime::Runtime::new().unwrap().block_on(async {
-let records = App::default().work_records(&sessions).await.unwrap();
-let goal = Goal::report("book", vec![
-    Step::value("front", "Front\n"), Step::value("back", "Back\n"),
-]);
-let stop = Cancel::default();
-let progress = records.orchestrate("proofs", output, goal, stop.clone(), move |task| {
-    let source = output.join(&task.id);
-    async move {
-        if task.cancel.is_cancelled() {
-            return Outcome::Stopped;
-        }
-        let result = match task.id.as_str() {
-            "book" => std::fs::write(task.output, [
-                task.inputs["front"].as_slice(), task.inputs["back"].as_slice(),
-            ].concat()),
-            _ => std::fs::copy(source, task.output).map(|_| ()),
-        };
-        if result.is_ok() { Outcome::Done } else { Outcome::Failed }
-    }
-}, |_| None).await.unwrap();
-assert!(progress.complete());
-assert_eq!(std::fs::read(progress.path("book").unwrap()).unwrap(), b"Front\nBack\n");
-# });
-```
-
-For a custom goal, give each step a unique ID. List each input once in
-`requires` and include it in the recipe with `Part::Use`. The core checks
-the graph before starting work. It compares each staged file with the
-recipe and records a private copy. It rechecks the full chain of required
-files before starting a task and before publishing its result. Each
-worker receives only its direct inputs.
-
-The [shared step machine](../../crates/harness/README.md) decides which step
-runs next and what its ending is worth.
-
-Keep the output directory private. Workers must only prepare local files
-and honor the stop signal. Call `stop.cancel()` and await the run for
-confirmation. Resume with the same owner, work ID, goal and directory
-and a fresh stop signal. The core rechecks saved files and runs only
-missing or invalid local work and its unfinished consumers.
-
-For `send_to`, use the same trusted lookup as for ordered work. The core
-records the file before exposing its dispatch. It only queries delivery
-records on resume. A pending dispatch never authorizes a send. A damaged
-file associated with a delivery must be restored before work can continue.
-
-### Reviewing a work plan
-
-`/goal begin` asks for this advice on the open steps of a goal and tells the agent the
-result ([placing.rs](src/live/placing.rs)). Another host can call it itself.
-
-Call [Goal::advise](src/completion/advice.rs) before `Records::orchestrate`.
 Authorize descriptive step IDs, dependency edges and worker metadata for
 the judgment scope. Recipe text, file contents and destinations stay local.
 Each registered route fixes a worker, role,
 model, tier and upper cost per step. Supply one visibility scope for the goal
 and the full budget across all steps. The recommendation covers target,
 reasoning effort and execution shape together. Check the suggestion for each
-task with `Advice::for_task` in the worker callback. Only the host chooses
-a route. The scheduler still waits for every prerequisite and verifies the files.
+step with `Advice::for_task` when it starts. It gives none before every
+prerequisite is there. Only the host chooses a route.
 
 A missing, late or uncertain estimate falls back to a sequential plan using
 a permitted standard route and medium effort if it fits. A hold gives no

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the person connected beside the conversations: accounts to read, a device to record, a
-//! mail account to send from and a browser. All of it stands in one optional file. Without the
+//! mail account to send from, a browser and the desktop. All of it stands in one optional file. Without the
 //! file nothing here opens, runs or connects.
 use crate::{cli::Exit, program::Failure};
 use psys_channel_mail as mail;
@@ -24,6 +24,7 @@ pub(crate) struct Connections {
     pub capture: Option<Capture>,
     pub mail: Option<Mail>,
     pub browser: Option<Browser>,
+    pub desktop: Option<Desktop>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -64,6 +65,9 @@ pub(crate) struct Capture {
     /// Whether what the agent saw in its browser is kept as well.
     #[serde(default = "yes")]
     pub browser: bool,
+    /// Whether what the agent saw of the windows of this computer is kept as well.
+    #[serde(default = "yes")]
+    pub desktop: bool,
     /// Whether the memory also learns from it.
     #[serde(default = "yes")]
     pub learn: bool,
@@ -134,6 +138,17 @@ pub(crate) struct Browser {
     pub connect: Option<String>,
 }
 
+/// The app that may see and operate the windows of this computer. Psyche ships none.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Desktop {
+    /// Started for the conversation. It speaks on its standard input and output.
+    pub program: Option<PathBuf>,
+    pub args: Vec<String>,
+    /// Or where one that already runs listens, with permissions of its own.
+    pub socket: Option<PathBuf>,
+}
+
 const fn yes() -> bool {
     true
 }
@@ -180,6 +195,10 @@ impl Connections {
         for source in all.ingest.iter().flat_map(|ingest| &ingest.accounts) {
             source.check().map_err(|cause| wrong(cause.into()))?;
         }
+        let desktop = all.desktop.as_ref();
+        desktop.map_or(Ok(()), |one| {
+            one.check().map_err(|cause| wrong(cause.into()))
+        })?;
         let recorder = all.capture.as_ref().and_then(|one| one.program.as_ref());
         recorder.map(Program::connector).transpose()?;
         Ok(all)
@@ -188,6 +207,40 @@ impl Connections {
     /// Whether a store of originals is asked for.
     pub const fn keeps(&self) -> bool {
         self.ingest.is_some() || self.capture.is_some()
+    }
+}
+
+impl Desktop {
+    fn check(&self) -> Result<(), &'static str> {
+        match (&self.program, &self.socket) {
+            (Some(path), None) | (None, Some(path)) if path.is_absolute() => Ok(()),
+            (Some(_), None) | (None, Some(_)) => Err("name the desktop app by its full path"),
+            _ => Err("desktop needs either a program or a socket"),
+        }
+    }
+
+    /// # Errors
+    /// The app does not start, nobody listens, or it speaks another version.
+    pub async fn open(&self) -> Result<psys_surface_desktop::Desktop, psys_surface::Error> {
+        use psys_surface_desktop::Desktop;
+        match (&self.program, &self.socket) {
+            (Some(program), _) => {
+                let mut command = tokio::process::Command::new(program);
+                command.args(&self.args);
+                Desktop::launch(command).await
+            }
+            (None, Some(socket)) => {
+                let stream = tokio::net::UnixStream::connect(socket).await;
+                let stream = stream.map_err(|error| {
+                    psys_surface::Error::Refused(format!(
+                        "the desktop app does not answer: {error}"
+                    ))
+                })?;
+                let (from, to) = stream.into_split();
+                Desktop::over(from, to).await
+            }
+            (None, None) => Err(psys_surface::Error::Closed),
+        }
     }
 }
 

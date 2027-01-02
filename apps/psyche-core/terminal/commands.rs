@@ -157,7 +157,7 @@ const KEYS: &[(&str, &str)] = &[
     ("Ctrl+J", "New line"),
     (
         "Ctrl+C",
-        "Stop the work, or close Psyche when nothing is running",
+        "Stop the work, or close Psyche. Twice if text is unsent",
     ),
     ("Ctrl+D", "Close Psyche when nothing is running"),
     ("Ctrl+O", "Show or hide the steps of the work"),

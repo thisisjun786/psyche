@@ -7,11 +7,11 @@ use std::path::Path;
 
 /// The placed inputs behind the current tool batch. A queued message has no
 /// part in the answer. A fork still names the arrival in the original journal.
-pub(crate) fn browser_sources(
+pub(crate) fn screen_sources(
     key: &SessionKey,
     entries: &psys_session_journal::Entries,
 ) -> Result<Vec<SourceRef>, &'static str> {
-    let unavailable = "cannot identify the browser request";
+    let unavailable = "cannot identify the request";
     let at = entries
         .items
         .iter()
@@ -58,7 +58,7 @@ pub(crate) fn receipt(
             id,
             seq,
             scope: format!(
-                "Withdrawn from this journal, linked browser captures and linked memories. {}{}",
+                "Withdrawn from this journal, linked browser and desktop captures and linked memories. {}{}",
                 if connected {
                     "The connected PostgreSQL store confirmed it. "
                 } else {
@@ -179,15 +179,15 @@ mod tests {
         };
         let expected = psys_kit::evidence::source(&parent, &entries.items[2], &[]);
         assert_eq!(
-            browser_sources(&key, &entries).unwrap(),
+            screen_sources(&key, &entries).unwrap(),
             std::slice::from_ref(&expected)
         );
         let mut follow = entries.items[5].clone();
         follow.seq = 8;
         entries.items.push(follow);
         let later = psys_kit::evidence::source(&key, &entries.items[4], &[]);
-        assert_eq!(browser_sources(&key, &entries).unwrap(), [expected, later]);
+        assert_eq!(screen_sources(&key, &entries).unwrap(), [expected, later]);
         entries.withdrawn.insert(3);
-        assert!(browser_sources(&key, &entries).is_err());
+        assert!(screen_sources(&key, &entries).is_err());
     }
 }

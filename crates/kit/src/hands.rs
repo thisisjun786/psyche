@@ -59,17 +59,26 @@ pub fn classify(name: &str) -> Kind {
     }
 }
 
-/// The kind of one call. [`provider_auth`](crate::provider_auth),
-/// [`forge`](crate::forge) and [`browser`](crate::browser) read and act, so their arguments decide. By name
-/// alone they act.
+/// The kind of one call. [`provider_auth`](crate::provider_auth), [`forge`](crate::forge),
+/// [`browser`](crate::browser), [`desktop`](crate::desktop) and [`scenario`](crate::scenario) read
+/// and act, so their arguments decide. By name alone they act.
 #[must_use]
 pub fn classify_call(name: &str, args: &str) -> Kind {
     match name {
         crate::provider_auth::TOOL => crate::provider_auth::kind(args),
         crate::forge::TOOL => crate::forge::kind(args),
         crate::browser::TOOL => crate::browser::kind(args),
+        crate::desktop::TOOL => crate::desktop::kind(args),
+        crate::scenario::TOOL => crate::scenario::kind(args),
         _ => classify(name),
     }
+}
+
+/// Whether this call agrees to a delivery in the person's name. Only their own answer to exactly
+/// this call allows it, whatever the launcher or the session allows.
+#[must_use]
+pub fn agreement(name: &str, args: &str) -> bool {
+    name == crate::scenario::TOOL && crate::scenario::agrees(args)
 }
 
 /// Whether swapping each pair of this `edit` gives an inverse the worker could
@@ -254,8 +263,9 @@ impl Rules for Policy {
                 .is_none_or(|tools| tools.contains(&call.tool))
             && self.parent.as_ref().is_some_and(|parent| {
                 key.owner == parent.owner
-                    // An answer to a change of a sign-in serves that call only.
+                    // An answer to a change of a sign-in or to an agreement serves that call only.
                     && call.tool != crate::provider_auth::TOOL
+                    && !agreement(&call.tool, &call.args)
                     && (key == parent || worker_tool(&call.tool))
                     && classify(&call.tool) == Kind::Outward
                     && call.act.kind == Kind::Outward

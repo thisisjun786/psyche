@@ -5,13 +5,13 @@ use psys_surface::{Error, Hands, Lost};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
-    sync::{mpsc, oneshot},
+    sync::{mpsc, oneshot, watch},
     time::{Instant, timeout},
 };
 
@@ -20,6 +20,9 @@ pub const VERSION: u64 = 1;
 
 /// Longest wait for a look or an act.
 pub const PATIENCE: Duration = Duration::from_secs(30);
+
+/// Longest wait for the end of input that was told to stop.
+pub const STOPPING: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -111,10 +114,24 @@ type Answer = Result<Value, Fail>;
 struct State {
     last: u64,
     closed: bool,
-    pending: HashMap<u64, oneshot::Sender<Answer>>,
+    pending: HashMap<u64, Pending>,
+    /// Acts that nobody waits for and that the app has not ended yet.
+    left: watch::Sender<Left>,
     /// The last news of the person. It goes along with every input, so that the
     /// app can tell whether this side has heard it.
     person: u64,
+}
+
+struct Pending {
+    act: bool,
+    answer: oneshot::Sender<Answer>,
+}
+
+#[derive(Default)]
+struct Left {
+    acts: HashSet<u64>,
+    /// The app answers nothing more.
+    closed: bool,
 }
 
 type Shared = Arc<Mutex<State>>;
@@ -128,8 +145,8 @@ pub struct Link {
     state: Shared,
 }
 
-/// A request that left. Dropped without an answer, it is forgotten here, and
-/// an act stops in the app as well.
+/// A request that left. Dropped without an answer, it is forgotten here. An act
+/// stops in the app as well, and [`Link::still`] waits for its end.
 struct Waiting {
     id: u64,
     act: bool,
@@ -151,10 +168,18 @@ impl Waiting {
 
 impl Drop for Waiting {
     fn drop(&mut self) {
-        let unanswered = lock(&self.state).pending.remove(&self.id).is_some();
-        if unanswered && self.act {
-            self.stop();
+        {
+            let mut state = lock(&self.state);
+            if !self.act {
+                state.pending.remove(&self.id);
+                return;
+            }
+            if !state.pending.contains_key(&self.id) {
+                return;
+            }
+            state.left.send_modify(|left| _ = left.acts.insert(self.id));
         }
+        self.stop();
     }
 }
 
@@ -192,6 +217,10 @@ impl Link {
 
     fn send(&self, ask: &str, params: Value, act: bool) -> Result<Waiting, Fail> {
         let (sender, answer) = oneshot::channel();
+        let pending = Pending {
+            act,
+            answer: sender,
+        };
         let mut state = lock(&self.state);
         if state.closed {
             return Err(Fail::Closed);
@@ -206,7 +235,7 @@ impl Link {
         request.insert("ask".into(), ask.into());
         let line = format!("{}\n", Value::Object(request));
         self.out.send(line).map_err(|_| Fail::Closed)?;
-        state.pending.insert(id, sender);
+        state.pending.insert(id, pending);
         Ok(Waiting {
             id,
             act,
@@ -254,6 +283,19 @@ impl Link {
         }
     }
 
+    /// Wait until the app has ended all input that nobody waits for any longer.
+    /// `false` if it does not say so in time, or went away without saying it.
+    pub async fn still(&self) -> bool {
+        let mut left = lock(&self.state).left.subscribe();
+        let over = left.wait_for(|left| left.closed || left.acts.is_empty());
+        let over = timeout(STOPPING, over).await;
+        over.is_ok_and(|left| left.is_ok_and(|left| left.acts.is_empty()))
+    }
+
+    pub fn closed(&self) -> bool {
+        lock(&self.state).closed
+    }
+
     /// The first question. Everything else depends on its answer.
     pub async fn greet(&self) -> Result<(), Error> {
         let hello: Value = self
@@ -298,14 +340,22 @@ async fn listen(from: impl AsyncRead + Unpin, state: Shared, hands: Hands) {
             }
             Err(_) => continue,
         };
-        if let Some(pending) = lock(&state).pending.remove(&id) {
+        let mut state = lock(&state);
+        state.left.send_if_modified(|left| left.acts.remove(&id));
+        if let Some(pending) = state.pending.remove(&id) {
             // Nobody waits any longer when the caller has given up.
-            pending.send(answer).ok();
+            pending.answer.send(answer).ok();
         }
     }
     let mut state = lock(&state);
     state.closed = true;
-    state.pending.clear();
+    let lost = std::mem::take(&mut state.pending);
+    // What it was doing may go on, also if someone still waited for it.
+    state.left.send_modify(|left| {
+        let acts = lost.iter().filter(|(_, pending)| pending.act);
+        left.acts.extend(acts.map(|(id, _)| id));
+        left.closed = true;
+    });
 }
 
 #[cfg(test)]
@@ -328,5 +378,38 @@ mod tests {
         let act = next().await;
         let stop = next().await;
         assert_eq!((&stop["ask"], &stop["of"]), (&json!("stop"), &act["id"]));
+    }
+
+    #[tokio::test]
+    async fn input_is_over_when_the_app_says_so_and_not_when_it_goes_away() {
+        for answers in [true, false] {
+            let (ours, app) = tokio::io::duplex(1 << 12);
+            let (from, to) = tokio::io::split(ours);
+            let link = Link::new(from, to, Hands::default());
+            let limit = Duration::from_millis(30);
+            let late = link.act::<Value>("act", json!({}), limit, || false).await;
+            assert!(matches!(late, Err(Fail::Late)));
+            let (_from, mut to) = tokio::io::split(app);
+            if answers {
+                to.write_all(b"{\"id\":1,\"ok\":null}\n").await.unwrap();
+            } else {
+                drop((_from, to));
+            }
+            assert_eq!(link.still().await, answers);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_act_that_is_lost_with_the_app_may_go_on() {
+        let (ours, app) = tokio::io::duplex(1 << 12);
+        let (from, to) = tokio::io::split(ours);
+        let link = Link::new(from, to, Hands::default());
+        let act = link.act::<Value>("act", json!({}), PATIENCE, || false);
+        let (lost, ()) = tokio::join!(act, async {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            drop(app);
+        });
+        assert!(matches!(lost, Err(Fail::Lost)));
+        assert!(!link.still().await);
     }
 }

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Which tool calls of an open session need the person first. A call runs at
 //! once unless it would wipe the whole computer or a whole home folder, or the
-//! product named its tool for approval. A product that wants a question before
+//! product named its tool for approval, or it agrees to a delivery of a
+//! [`scenario`](crate::scenario) in the person's name. A product that wants a question before
 //! every write or command passes no [`Workspace`] to
 //! [`live_gate`](crate::hands::live_gate).
 //!
 //! The check reads a call. It cannot see what a program does once it runs. Use
 //! a sandbox where that matters.
-use crate::hands::worker_tool;
+use crate::hands::{agreement, worker_tool};
 use psys_outlets::catalog::{self, Action};
 use psys_types::{Call, Kind};
 use std::io;
@@ -20,7 +21,8 @@ mod shell;
 pub enum Crossing {
     /// It wipes the whole computer, a whole home folder or a raw disk.
     Wipe,
-    /// The product asks before every outward call of this tool.
+    /// The product asks before every outward call of this tool, or the call agrees to something
+    /// in the person's name.
     Named,
 }
 
@@ -73,7 +75,8 @@ impl Workspace {
             return Some(Crossing::Named);
         }
         if !worker_tool(&call.tool) {
-            return None;
+            // An agreement in the person's name is theirs to give.
+            return agreement(&call.tool, &call.args).then_some(Crossing::Named);
         }
         // The worker refuses arguments it cannot parse before it does anything.
         match catalog::parse(&call.tool, &call.args) {

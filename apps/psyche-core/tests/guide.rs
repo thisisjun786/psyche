@@ -71,6 +71,7 @@ fn owner(command: &str) -> &str {
         "login" | "logout" | "accounts" => "subscription",
         "backup" | "restore" => "maintenance",
         "feedback" => "corpus",
+        "scenario" => "scenarios",
         "t3" | "chat" | "run" | "rpc" | "sessions" | "resume" | "fork" | "cache" => "cli",
         "start" | "stop" | "status" | "migrate" => "service",
         "verify" | "rollback" => "maintenance",

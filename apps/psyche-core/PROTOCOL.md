@@ -84,6 +84,7 @@ each request. The runtime supplies `run`, `message` and `permission` identifiers
 {"type":"decide","id":24,"decision":"5b1e09c4","choice":"keep_deferred"}
 {"type":"check_in","id":25,"text":"Want a hand with that build error?","activity":"Ran the same failing build five times."}
 {"type":"set_mode","id":24,"mode":"plan"}
+{"type":"person_input","id":41}
 {"type":"skills","id":25}
 {"type":"use_skill","id":26,"skill":"tdd"}
 {"type":"use_skill","id":27,"skill":"dw","text":"Why is startup slow?"}
@@ -428,6 +429,7 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"compact_planned","id":33}
 {"type":"closed","id":10}
 {"type":"mode","id":24,"mode":"plan"}
+{"type":"person_input","id":41}
 {"type":"skills","id":25,"skills":[{"name":"tdd","about":"Drive a change with a failing test.","project":false}],"skipped":0}
 {"type":"skill_added","id":26,"skill":"tdd"}
 {"type":"skill_added","id":26,"skill":"deploy","project":true}
@@ -487,6 +489,12 @@ as for a `prompt`. `dw`, `du` and `dc` also turn on plan mode and the bundled
 `dg` ends it. Their old names `fw`, `fu`, `fc` and `fg` do the same. Each can end with `sw` or `vs`, such as `dwsw`, which
 also loads `swarm` or `arena`. `skill_added` then repeats that name, and
 `project` is true if either page came from the working folder. A `mode` event with the same `id` follows when it changed.
+
+Send `person_input` when your client shows a page or a window of the agent and the
+person types, clicks or moves the pointer there. An act that is under way ends at once,
+also in the middle of a run, and for two seconds the agent gets no keyboard. The answer
+repeats the `id`. The app for the [desktop](README.md#accounts-screens-a-browser-and-the-desktop)
+notices the person by itself.
 
 `map` works on `.design-map/` in the working folder. `status` and `check` can
 run at any time. `brief` and `record` add to the conversation, so they need an

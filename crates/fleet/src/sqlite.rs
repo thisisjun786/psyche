@@ -3,7 +3,7 @@
 //!
 //! Several processes may open the same file. A command such as an invitation
 //! goes to the file directly, and the serving hub finds it there.
-use crate::ledger::{Applied, BoxFuture, Change, Error, Kind, Ledger, Rows, apply};
+use crate::ledger::{Applied, BoxFuture, Change, Contents, Error, Kind, Ledger, Rows, apply};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     fs::File,
@@ -62,6 +62,30 @@ impl SqliteLedger {
         Ok(Self {
             db: Arc::new(Mutex::new(open(path, TABLES)?)),
         })
+    }
+
+    /// Everything in the file. Keep other writers away until the copy is in use.
+    ///
+    /// # Errors
+    /// Fails if the file cannot be read.
+    pub fn contents(&self) -> Result<Contents, Error> {
+        let db = self.db.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut contents = Contents::default();
+        let sql = "SELECT id, open, body FROM records WHERE kind=?1 ORDER BY seq";
+        let mut query = db.prepare(sql).map_err(failed)?;
+        for kind in Kind::ALL {
+            let row = |row: &rusqlite::Row<'_>| Ok((kind, row.get(0)?, row.get(1)?, row.get(2)?));
+            let rows = query.query_map([kind.name()], row).map_err(failed)?;
+            for row in rows {
+                contents.records.push(row.map_err(failed)?);
+            }
+        }
+        let sql = "SELECT id, body FROM receipts ORDER BY seq";
+        let mut query = db.prepare(sql).map_err(failed)?;
+        let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)));
+        let rows: Result<_, _> = rows.map_err(failed)?.collect();
+        contents.receipts = rows.map_err(failed)?;
+        Ok(contents)
     }
 }
 

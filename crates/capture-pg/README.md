@@ -28,7 +28,7 @@ and one person, and every agent of that person reads the same originals.
   Later backups leave unreferenced files out, and ordinary cleanup removes them from the
   large-file store [after a week](../storage/README.md#large-files).
 
-When the owner enables browser capture, Core uses `put_browser` to record the
+When the owner enables capture of the browser or the desktop tool, Core uses `put_browser` to record the
 journal and the messages behind each look in `psyche_browser.links`. An explicit
 message withdrawal removes these originals and releases their screenshot references
 in the same transaction. Each capture has its own holder in the file catalog.

@@ -205,6 +205,7 @@ fn spaces(
         let field = crate::clotho::field::Field {
             space: space.id().into(),
             reality: space.reality(),
+            gate: crate::declared::standing::Gate::new(seat.clone(), owner.clone()),
             board: Reader::new(space, owner, seat.clone()),
             seat: seat.clone(),
             memory: (memory.originals.clone().filter(|_| memory.mind.is_some()))
@@ -222,7 +223,7 @@ fn spaces(
         let taken_back = crate::clotho::minutes::retract(notices, attached.ended);
         background.beside(ask.rt.spawn(taken_back));
     }
-    for (space, minutes, ended) in attached.meeting {
+    for (space, owner, minutes, ended) in attached.meeting {
         let id = space.id().to_owned();
         rooms.push((id.clone(), minutes.clone()));
         let Some(notices) = news.clone() else {
@@ -231,6 +232,7 @@ fn spaces(
         let rounds = crate::clotho::minutes::Rounds {
             space: id,
             minutes,
+            gate: crate::declared::standing::Gate::new(seat.clone(), owner),
             notices,
             ended,
             told: told.clone(),

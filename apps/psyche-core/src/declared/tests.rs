@@ -335,3 +335,212 @@ async fn a_stopped_space_looks_again_because_another_process_may_start_it() {
     end(Ending::Forgotten).await;
     assert_eq!(wake().await, None);
 }
+
+/// A conversation in which nobody says or judges anything.
+struct Quiet;
+
+impl psys_behavior::host::Host for Quiet {
+    fn now(&self) -> At {
+        At(1)
+    }
+    fn utc_offset_min(&self, _: At) -> Option<i32> {
+        None
+    }
+    fn sleep(&self, _: u64) -> psys_outlets::BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+}
+
+impl psys_behavior::host::Conversation for Quiet {
+    fn parent(&self) -> Option<String> {
+        None
+    }
+    fn latest(&self) -> Result<Option<psys_outlets::outlets::SourceRef>, String> {
+        Ok(None)
+    }
+    fn notes(&self) -> Result<Vec<(String, psys_outlets::outlets::Note)>, String> {
+        Ok(vec![])
+    }
+    fn moment(&self) -> Result<psys_behavior::host::Moment, &'static str> {
+        Ok(Default::default())
+    }
+}
+
+impl psys_behavior::host::Judges for Quiet {
+    fn snapshot(
+        &self,
+        _: String,
+        _: Vec<psys_outlets::outlets::SourceRef>,
+    ) -> (
+        psys_outlets::judgment::JudgmentScope,
+        Box<dyn psys_outlets::judgment::JudgmentOutlet>,
+    ) {
+        unreachable!("nobody asks")
+    }
+    fn min_confidence(&self) -> f32 {
+        1.0
+    }
+}
+
+/// Hands on one cause each time.
+struct Steady;
+
+impl psys_world::space::Upstream for Steady {
+    fn causes(
+        &self,
+        now: At,
+    ) -> psys_outlets::BoxFuture<
+        '_,
+        Result<Vec<psys_world::space::Cause>, psys_outlets::run::WorkerError>,
+    > {
+        let cause = psys_world::space::Cause {
+            passed: psys_world::space::Passed {
+                id: "desk/move".into(),
+                through: vec!["desk".into()],
+            },
+            at: now,
+            about: "Do we leave?".into(),
+            source: None,
+            evidence: vec![],
+        };
+        Box::pin(async { Ok(vec![cause]) })
+    }
+}
+
+#[tokio::test]
+async fn a_space_that_ends_while_a_conversation_is_open_hands_on_nothing_and_is_no_news() {
+    use crate::clotho::field::Field;
+    use canon::{Ending, Event, SpaceEnded};
+    use psys_behavior::{
+        contacts::{Policy, Room},
+        host::Store,
+        notices::{News, Notices},
+    };
+    use psys_world::space::{Upstream as _, board::Reader};
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let seat = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
+    let home = crate::index::owner();
+    let desk = full().spaces.remove(1);
+    let stream = owner("desk", &home).unwrap();
+    open(seat.as_ref(), &desk, &stream, At(1)).await.unwrap();
+
+    let (store, key) = (
+        Store::new(seat.clone()),
+        psys_outlets::store::SessionKey {
+            owner: home.clone(),
+            name: "talk".into(),
+        },
+    );
+    let (host, talk, judges) = (Arc::new(Quiet), Arc::new(Quiet), Arc::new(Quiet));
+    let room = Room::new(
+        store.clone(),
+        host.clone(),
+        talk.clone(),
+        judges.clone(),
+        key.clone(),
+        Policy::parse(
+            r#"{"cap":20,"window_ms":86400000,"first_gap_ms":1,"quiet":["22:00","08:00"]}"#,
+        )
+        .unwrap(),
+    );
+    room.open().await.unwrap();
+    let notices = Notices::new(store, host, talk, judges, key, home.clone(), Arc::new(room));
+    notices.open().await.unwrap();
+    let notices = Arc::new(notices);
+    let about = "desk/external/plan";
+    let offer = async || {
+        let news = News {
+            key: format!("{about}/gist/1"),
+            about: about.into(),
+            version: 1,
+            title: "plan".into(),
+            text: "The fee went up.".into(),
+            address: "notes/plan.md".into(),
+            reality: canon::Reality::Real,
+            sources: vec![],
+        };
+        notices.offer(&news).await.unwrap()
+    };
+    let gate = || standing::Gate::new(seat.clone(), stream.clone());
+    let field = Field {
+        space: "desk".into(),
+        board: Reader::new(
+            space(&desk, 1).unwrap(),
+            stream.clone(),
+            seat.clone() as Arc<dyn Commit>,
+        ),
+        gate: gate(),
+        reality: canon::Reality::Real,
+        seat: seat.clone(),
+        memory: None,
+        notices: Some(notices.clone()),
+        landed: Default::default(),
+        told: Default::default(),
+        research: None,
+        done: Default::default(),
+    };
+    let link = standing::Handing {
+        upstream: Steady,
+        gate: gate(),
+    };
+    let stands = async || {
+        field.pass().await.unwrap();
+        let waiting = notices.waiting().await.unwrap().len();
+        (waiting, link.causes(At(9)).await.unwrap().len())
+    };
+    assert!(offer().await);
+    assert_eq!(stands().await, (1, 1));
+
+    let event = Event::SpaceEnded(SpaceEnded {
+        how: Ending::Stopped,
+        matter: None,
+    });
+    let stopped = |known: &Standing| known.ended.is_some();
+    put(seat.as_ref(), &stream, At(2), "ended", &event, stopped)
+        .await
+        .unwrap();
+    assert_eq!(stands().await, (0, 0));
+
+    // It is started again, and what nobody was told is news once more.
+    open(seat.as_ref(), &desk, &stream, At(3)).await.unwrap();
+    assert!(offer().await);
+    assert_eq!(stands().await, (1, 1));
+}
+
+#[test]
+fn a_life_belongs_only_to_a_story_told_in_turns() {
+    let lives = |reality: &str, protocol: &str| {
+        let declared = core(
+            json!({"engines":{"required":["clotho"]},"spaces":[{"id":"lab",
+            "reality":reality,"protocol":protocol,"missed_time":"each"}]}),
+        );
+        spaces::lives(&space(&declared.spaces[0], 1).unwrap())
+    };
+    assert!(lives("fiction", "turns"));
+    assert!(!lives("fiction", "blind_round"));
+    assert!(!lives("real", "turns") && !lives("hypothetical", "turns"));
+}
+
+#[tokio::test]
+async fn a_picture_that_is_missing_holds_back_only_its_own_question() {
+    use psys_world::space::Agenda as _;
+    let dir = tempfile::tempdir().unwrap();
+    let asks = |id: &str, files: &[&str]| {
+        json!({"id":id,"question":"Do we move?","evidence":[
+            {"id":"plan","text":"The plan.","files":files},{"id":"fee","text":"The fee."}]})
+    };
+    std::fs::create_dir(dir.path().join("spaces")).unwrap();
+    let file = json!([asks("drawn", &["plan.png"]), asks("plain", &[])]);
+    std::fs::write(dir.path().join("spaces/desk.json"), file.to_string()).unwrap();
+    let questions = question::Questions::new(dir.path(), "desk", crate::index::owner(), pair());
+    let asked = async || {
+        let matters = questions.matters(At(1)).await.unwrap();
+        let ids = matters.iter().map(|one| one.id.split('-').next().unwrap());
+        ids.map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(asked().await, ["plain"]);
+    std::fs::write(dir.path().join("spaces/plan.png"), b"berth").unwrap();
+    assert_eq!(asked().await, ["drawn", "plain"]);
+}

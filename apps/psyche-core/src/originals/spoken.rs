@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the agents of this installation wrote themselves, from their conversations. A file, a
 //! screen or a message that repeats it word for word is no outside source for it.
+use super::written::{Into, file, shell};
 use psys_cognition::mind::external::{OwnWords, SourceKind, Version};
 use psys_outlets::{At, BoxFuture, Owner, commit::Unsure};
 use psys_session_journal::Sessions;
@@ -8,15 +9,12 @@ use psys_types::{Block, Entry, How, Item};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
-    path::Path,
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
 /// Many versions come at once. They are checked against one reading of the conversations.
 const FRESH: Duration = Duration::from_secs(30);
-/// What a shell command has in it when it writes its own words somewhere.
-const WRITES: [&str; 5] = [">", "tee ", "-i", "write", "git commit"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Way {
@@ -29,8 +27,7 @@ enum Way {
 struct Own {
     at: At,
     how: Way,
-    /// All the call names, such as the path of a file.
-    names: String,
+    into: Into,
     words: String,
 }
 
@@ -52,22 +49,23 @@ fn strings(value: &Value, all: &mut String) {
 }
 
 /// What a call puts somewhere, without what it only looks for or takes away.
-fn put(tool: &str, args: &str) -> Option<(String, String)> {
+fn put(tool: &str, args: &str) -> Option<(Into, String)> {
     if psys_tools::catalog::is_read(tool) {
         return None;
     }
     let mut args: Value = serde_json::from_str(args).ok()?;
-    let mut names = String::new();
-    strings(&args, &mut names);
-    if tool == "shell" && !WRITES.iter().any(|sign| names.contains(sign)) {
-        return None;
-    }
+    let mut all = String::new();
+    strings(&args, &mut all);
+    let into = match tool {
+        "shell" => shell(args["command"].as_str().unwrap_or(&all))?,
+        _ => args["path"].as_str().map_or(Into::text(all), file),
+    };
     if tool == "edit" {
         without_old(&mut args);
     }
     let mut words = String::new();
     strings(&args, &mut words);
-    Some((names, plain(&words)))
+    Some((into, plain(&words)))
 }
 
 /// The text that an edit takes away was there before the agent came.
@@ -100,7 +98,7 @@ fn own(items: &[Item]) -> Vec<Own> {
                 Block::Text(text) => all.push(Own {
                     at: item.at,
                     how: Way::Said,
-                    names: String::new(),
+                    into: Into::default(),
                     words: plain(text),
                 }),
                 // What failed or was not allowed put nothing anywhere.
@@ -110,10 +108,10 @@ fn own(items: &[Item]) -> Vec<Own> {
                         Some(How::Failed | How::Blocked)
                     ) =>
                 {
-                    all.extend(put(tool, &args.0).map(|(names, words)| Own {
+                    all.extend(put(tool, &args.0).map(|(into, words)| Own {
                         at: item.at,
                         how: Way::Did,
-                        names,
+                        into,
                         words,
                     }));
                 }
@@ -126,14 +124,12 @@ fn own(items: &[Item]) -> Vec<Own> {
 
 /// The quotes of this version that stand in `own` from before it.
 fn among(own: &[Own], version: &Version) -> HashSet<String> {
-    let name = Path::new(&version.address).file_name();
-    let name = name.map_or_else(|| version.address.clone(), |n| n.to_string_lossy().into());
     let counts = |one: &&Own| {
         one.at <= version.at
             && match version.from.kind {
                 // A person who writes down what the agent said makes it theirs. Only what the
                 // agent wrote into this very file stays the agent's.
-                SourceKind::Document => one.how == Way::Did && one.names.contains(&name),
+                SourceKind::Document => one.how == Way::Did && one.into.holds(&version.address),
                 _ => true,
             }
     };
@@ -233,10 +229,10 @@ mod tests {
 
     fn did(tool: &str, args: Value) -> Vec<Own> {
         let put = put(tool, &args.to_string()).into_iter();
-        put.map(|(names, words)| Own {
+        put.map(|(into, words)| Own {
             at: At(5),
             how: Way::Did,
-            names,
+            into,
             words,
         })
         .collect()
@@ -278,6 +274,24 @@ mod tests {
                 false,
             ),
             ("read", json!({"path":"plan.md","pattern":MAY}), false),
+            ("write", json!({"path":"myplan.md","content":text}), false),
+            ("write", json!({"path":"plan.md.bak","content":text}), false),
+            ("write", json!({"path":"old/plan.md","content":text}), false),
+            (
+                "write",
+                json!({"path":"log.md","content":format!("plan.md says: {MAY}")}),
+                false,
+            ),
+            (
+                "shell",
+                json!({"command":format!("grep -i '{MAY}' notes/plan.md")}),
+                false,
+            ),
+            (
+                "shell",
+                json!({"command":format!("cat > notes/plan.md <<'EOF'\n# Plan\n{MAY}\nEOF")}),
+                true,
+            ),
         ] {
             let all = did(tool, args.clone());
             assert_eq!(wrote(&all, 9), own, "{tool} {args}");
@@ -347,7 +361,7 @@ mod tests {
         let said = [Own {
             at: At(5),
             how: Way::Said,
-            names: String::new(),
+            into: Into::default(),
             words: plain("I think so. The launch is in May."),
         }];
         let own = |kind, at| !among(&said, &version(kind, at)).is_empty();

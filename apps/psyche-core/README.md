@@ -627,7 +627,7 @@ The other protocols take questions from
 `$PSYCHE_HOME/spaces/<id>.json`, a list in the format of
 [the advisory room](#asking-the-advisory-room) with an optional `at` in Unix milliseconds.
 Evidence can name pictures and other files that lie in the same folder, as in `"files": ["plan.png"]`.
-A model that cannot see them is told so.
+A model that cannot see them is told so, and a file that is missing holds back only its own question.
 A fictional space with the protocol `turns` runs daily life instead if that file holds an object in the
 format of `cradle.json`. So several lives can go on beside each other.
 The product's agents are the members, so it needs two or more, and they speak with their voice

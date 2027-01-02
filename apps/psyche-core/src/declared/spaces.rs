@@ -9,7 +9,7 @@ use super::{
     open, owner,
     question::Questions,
     space,
-    standing::{Gated, Standing},
+    standing::{Gate, Gated, Handing, Nothing, Standing},
 };
 use crate::{live::tiers::Members, pieria::people::Cast, program::Failure};
 use psys_contract::core::{Link, Space};
@@ -45,7 +45,7 @@ pub(crate) struct Attached {
     pub watching: Vec<(world::Space, Owner, Arc<Notify>)>,
     /// The rooms on real work, or on a supposition about it. What they come to is news for the
     /// person. The bell rings when a matter is over.
-    pub meeting: Vec<(world::Space, Arc<Minutes>, Arc<Notify>)>,
+    pub meeting: Vec<(world::Space, Owner, Arc<Minutes>, Arc<Notify>)>,
     /// Those that somebody stopped or forgot. Nothing of them is news any more.
     pub ended: Vec<String>,
 }
@@ -143,10 +143,11 @@ impl Ground<'_> {
                         );
                         board = board.with_peer(peer);
                     }
+                    let gate = Gate::new(seat.clone(), stream.clone());
                     let upstream = Reader::new(space.clone(), stream.clone(), seat);
                     let source = Source {
                         space: space.clone(),
-                        upstream: Arc::new(upstream),
+                        upstream: Arc::new(Handing { upstream, gate }),
                     };
                     sources.insert(id, source);
                     boards.push((space.clone(), stream.clone()));
@@ -157,7 +158,7 @@ impl Ground<'_> {
                 self.attach_one(kernel, space, owner, living)
             } else {
                 let members = self.members.clone();
-                let agenda = self.agenda(id, &sources);
+                let agenda = self.agenda(id, &sources, &all.ended);
                 let profile = self.profile.clone();
                 let seat = seat.clone();
                 let room = Room::new(
@@ -179,12 +180,15 @@ impl Ground<'_> {
                 if space.reality() != Reality::Fiction {
                     let minutes = || Minutes::new(space.clone(), stream.clone(), seat.clone());
                     let told = Arc::new(minutes().with_agenda(agenda.clone()));
+                    let gate = Gate::new(seat.clone(), stream.clone());
+                    let upstream = Concluded::new(id, minutes(), agenda);
                     let source = Source {
                         space: space.clone(),
-                        upstream: Arc::new(Concluded::new(id, minutes(), agenda)),
+                        upstream: Arc::new(Handing { upstream, gate }),
                     };
                     sources.insert(id, source);
-                    all.meeting.push((space.clone(), told, bell));
+                    all.meeting
+                        .push((space.clone(), stream.clone(), told, bell));
                     room = room.on_ended(ring);
                 }
                 self.attach_one(kernel, space, owner, room)
@@ -226,12 +230,20 @@ impl Ground<'_> {
     }
 
     /// What a room is asked: the questions in its file, and whatever a link brings.
-    fn agenda(&self, id: &str, sources: &BTreeMap<&str, Source>) -> Arc<dyn Agenda> {
+    fn agenda(
+        &self,
+        id: &str,
+        sources: &BTreeMap<&str, Source>,
+        ended: &[String],
+    ) -> Arc<dyn Agenda> {
         let members = self.members.clone();
         let own = Questions::new(&self.files, id, self.home.clone(), members);
         let mut linked = Linked::new(id, Arc::new(own));
         for link in self.links.iter().filter(|link| link.to == *id) {
-            // One that is off or has ended hands on nothing.
+            // What one that has ended handed on stands no more. One that is off only rests.
+            if ended.contains(&link.from) {
+                linked = linked.from(&link.from, &link.asks, Arc::new(Nothing));
+            }
             if let Some(source) = sources.get(link.from.as_str()) {
                 linked = linked.from(source.space.id(), &link.asks, source.upstream.clone());
             }
@@ -245,12 +257,20 @@ impl Ground<'_> {
         space: &world::Space,
         stream: &Owner,
     ) -> Result<Option<psys_world::life::Living>, Failure> {
+        if !lives(space) {
+            return Ok(None);
+        }
         let seat = self.seat.clone();
         let living =
             crate::clotho::life(&self.files, space, stream, seat, &self.profile, self.cast);
         let living = living.map_err(|why| config(format!("the space {}: {why}", space.id())))?;
         Ok(living.map(|living| living.with_meetings(self.meetings.clone())))
     }
+}
+
+/// Only a story told in turns has a life. Any other room takes questions from its file.
+pub(crate) fn lives(space: &world::Space) -> bool {
+    space.reality() == Reality::Fiction && matches!(space.protocol(), Protocol::Turns { .. })
 }
 
 /// What can be told to be wrong before anything starts.

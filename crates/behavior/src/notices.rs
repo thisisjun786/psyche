@@ -221,7 +221,8 @@ struct Feedback {
 #[derive(Default)]
 struct Book {
     latest: u64,
-    keys: BTreeSet<String>,
+    /// What came in, by the number of its news. What was taken back before it was told may come again.
+    keys: BTreeMap<String, u64>,
     /// The newest version of each thing that there was news about, told or not, and its last news.
     versions: BTreeMap<String, (u64, u64)>,
     /// Not told yet, the oldest first.
@@ -308,7 +309,7 @@ impl Notices {
             match row.proposal.kind.as_str() {
                 NOTICE => {
                     let news: SavedNews = read(text)?;
-                    book.keys.insert(news.key);
+                    book.keys.insert(news.key, row.seq);
                     let (newest, last) = book.versions.entry(news.about.clone()).or_default();
                     *newest = news.version.max(*newest);
                     // What it said before is no news any more.
@@ -333,7 +334,9 @@ impl Notices {
                 }
                 RETRACTED => {
                     let gone: Retracted = read(text)?;
-                    book.open.retain(|_, notice| notice.about != gone.about);
+                    let Book { open, keys, .. } = &mut book;
+                    keys.retain(|_, seq| open.get(seq).is_none_or(|one| one.about != gone.about));
+                    open.retain(|_, notice| notice.about != gone.about);
                 }
                 WEIGHED => {
                     let weighed: Weighed = read(text)?;
@@ -423,13 +426,13 @@ impl Notices {
             let row = news.sources.iter().cloned().fold(row, Row::from);
             let newest = book.versions.get(&news.about);
             let late = newest.is_some_and(|(newest, _)| *newest > news.version);
-            (!late && !book.keys.contains(&news.key)).then_some(row)
+            (!late && !book.keys.contains_key(&news.key)).then_some(row)
         })
         .await
     }
 
     /// Drops what was not told yet about this, because its branch was stopped or overtaken. The
-    /// record of it stays.
+    /// record of it stays, and the same may be offered again once the branch goes on.
     ///
     /// # Errors
     /// The engine's storage could not be used.

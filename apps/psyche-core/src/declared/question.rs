@@ -180,19 +180,23 @@ impl Questions {
         }
     }
 
-    fn read(&self, now: At) -> Result<Vec<Matter>, String> {
+    /// The questions, and why one of them has to wait.
+    fn read(&self, now: At) -> Result<(Vec<Matter>, Option<String>), String> {
         let bytes = match std::fs::read(&self.path) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(vec![]),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok((vec![], None)),
             Err(error) => return Err(error.to_string()),
         };
         let mut asked: Vec<Question> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-        for item in asked.iter_mut().flat_map(|one| &mut one.evidence) {
-            for name in &item.files {
-                let file = self.pictures.named(name);
-                item.shown.push(file.map_err(|e| format!("{name}: {e}"))?);
+        // A picture that is not there holds back only the question that shows it.
+        let mut waits = None;
+        asked.retain_mut(|one| match self.show(one) {
+            Ok(()) => true,
+            Err(why) => {
+                waits.get_or_insert(format!("{} waits, {why}", one.id));
+                false
             }
-        }
+        });
         // The product says who is in its spaces, whatever the file names.
         let members = self.members.iter().map(|id| Member {
             id: id.clone(),
@@ -214,7 +218,17 @@ impl Questions {
         });
         let matters: Vec<_> = matters.collect();
         check(&matters, &self.members).map_err(|error| error.0)?;
-        Ok(matters)
+        Ok((matters, waits))
+    }
+
+    fn show(&self, question: &mut Question) -> Result<(), String> {
+        for item in &mut question.evidence {
+            for name in &item.files {
+                let file = self.pictures.named(name);
+                item.shown.push(file.map_err(|e| format!("{name}: {e}"))?);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -222,17 +236,19 @@ impl Agenda for Questions {
     /// A mistake in the file is the person's to correct. It must not end their conversation.
     fn matters(&self, now: At) -> BoxFuture<'_, Result<Vec<Matter>, WorkerError>> {
         Box::pin(async move {
-            let read = self.read(now);
-            let wrong = read.as_ref().err().cloned();
+            let (matters, wrong) = match self.read(now) {
+                Ok((matters, waits)) => (matters, waits),
+                Err(why) => (vec![], Some(format!("no question is taken, {why}"))),
+            };
             let mut last = self.wrong.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(why) = &wrong
                 && *last != wrong
             {
                 let file = self.path.display();
-                crate::report()(&format!("no question is taken from {file} ({why})"));
+                crate::report()(&format!("{file}: {why}"));
             }
             *last = wrong;
-            Ok(read.unwrap_or_default())
+            Ok(matters)
         })
     }
 }

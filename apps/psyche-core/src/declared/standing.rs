@@ -8,6 +8,7 @@ use psys_outlets::{
     run::{Asked, Looks, Private, Todo, Worker, WorkerError},
     stream::EngineId,
 };
+use psys_world::space::{Cause, Upstream};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
@@ -74,30 +75,67 @@ impl Standing {
     }
 }
 
-/// A worker of a space that rests once the space has ended, and goes on once it opens again.
-pub(crate) struct Gated<W> {
-    worker: W,
+/// Follows how one space stands while it may be stopped and started elsewhere.
+pub(crate) struct Gate {
     seat: Arc<dyn Commit>,
     owner: Owner,
     known: Mutex<Standing>,
 }
 
-impl<W> Gated<W> {
-    pub fn new(worker: W, seat: Arc<dyn Commit>, owner: Owner) -> Self {
+impl Gate {
+    pub fn new(seat: Arc<dyn Commit>, owner: Owner) -> Self {
         let known = Mutex::default();
-        Self {
-            worker,
-            seat,
-            owner,
-            known,
-        }
+        Self { seat, owner, known }
     }
 
-    async fn ended(&self) -> Result<Option<Ending>, WorkerError> {
+    pub async fn now(&self) -> Result<Standing, WorkerError> {
         let mut known = self.known.lock().await;
         let followed = known.follow(self.seat.as_ref(), &self.owner).await;
         followed.map_err(|cause| WorkerError(cause.0))?;
-        Ok(known.ended.map(|(_, how)| how))
+        Ok(known.clone())
+    }
+
+    async fn ended(&self) -> Result<Option<Ending>, WorkerError> {
+        Ok(self.now().await?.ended.map(|(_, how)| how))
+    }
+}
+
+/// What a space that had ended before the conversation began hands on.
+pub(crate) struct Nothing;
+
+impl Upstream for Nothing {
+    fn causes(&self, _: At) -> BoxFuture<'_, Result<Vec<Cause>, WorkerError>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+}
+
+/// What a space hands on, which is nothing while it has ended.
+pub(crate) struct Handing<U> {
+    pub upstream: U,
+    pub gate: Gate,
+}
+
+impl<U: Upstream> Upstream for Handing<U> {
+    fn causes(&self, now: At) -> BoxFuture<'_, Result<Vec<Cause>, WorkerError>> {
+        Box::pin(async move {
+            match self.gate.ended().await? {
+                Some(_) => Ok(vec![]),
+                None => self.upstream.causes(now).await,
+            }
+        })
+    }
+}
+
+/// A worker of a space that rests once the space has ended, and goes on once it opens again.
+pub(crate) struct Gated<W> {
+    worker: W,
+    gate: Gate,
+}
+
+impl<W> Gated<W> {
+    pub fn new(worker: W, seat: Arc<dyn Commit>, owner: Owner) -> Self {
+        let gate = Gate::new(seat, owner);
+        Self { worker, gate }
     }
 }
 
@@ -111,7 +149,7 @@ impl<W: Worker> Worker for Gated<W> {
         now: At,
     ) -> BoxFuture<'a, Result<Option<Todo>, WorkerError>> {
         Box::pin(async move {
-            match self.ended().await? {
+            match self.gate.ended().await? {
                 Some(_) => Ok(None),
                 None => self.worker.next(owner, now).await,
             }
@@ -123,7 +161,7 @@ impl<W: Worker> Worker for Gated<W> {
         now: At,
     ) -> BoxFuture<'a, Result<Option<At>, WorkerError>> {
         Box::pin(async move {
-            match self.ended().await? {
+            match self.gate.ended().await? {
                 Some(Ending::Forgotten) => Ok(None),
                 // Another process can start it again, and only the ledger tells.
                 Some(Ending::Stopped) => Ok(Some(At(now.0.saturating_add(RECHECK_MS)))),

@@ -429,6 +429,10 @@ fn a_supposition_says_so_and_what_was_stopped_is_no_news() {
         let waiting = world.notices.waiting().await.unwrap();
         assert_eq!(waiting.len(), 1);
         assert_eq!(waiting[0].about, "move");
+        // It goes on. Nobody was told, so the same is news once more, and only once.
+        assert!(world.notices.offer(&news("cut", 1)).await.unwrap());
+        assert!(!world.notices.offer(&news("cut", 1)).await.unwrap());
+        assert_eq!(world.notices.waiting().await.unwrap().len(), 2);
     });
 }
 

@@ -19,7 +19,11 @@ use std::{
 };
 use support::{App, owner};
 
-const ORIGINAL: &str = "I stored two amber telescopes.";
+/// Long enough that recall prefers the statement drawn from it. A note shows only
+/// one of them, and a short original would stand for its own paraphrase.
+const ORIGINAL: &str = "I stored two amber telescopes. Each one sits in its own padded case on \
+    the upper shelf, with the tripod legs folded underneath, the lens caps taped shut, and a \
+    handwritten label that gives the date of the last cleaning and the name of whoever did it.";
 const PARAPHRASE: &str = "I stored 2 amber telescopes.";
 const OTHER: &str = "The vault contains a violet compass.";
 
@@ -111,7 +115,8 @@ async fn after(root: &Path) {
         .iter()
         .all(|i| !matches!(i.event, Entry::Note(..)))
     );
-    assert!(text.contains(PARAPHRASE));
+    assert!(text.contains(PARAPHRASE), "{text}");
+    assert!(!text.contains(ORIGINAL), "{text}");
     assert!(from.contains(&line.source));
     assert!(
         from.iter()

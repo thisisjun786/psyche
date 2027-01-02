@@ -98,7 +98,7 @@ An agent does not step out of a village to go to work. It lives in one field wit
 
 Between them stand rooms for a supposition, such as "what if we drop this table?". They are `Hypothetical`: what happens there is neither real nor part of anyone's life.
 
-Clotho is a thin kernel under all of these, and **it runs no space of its own**. It is an empty studio. The Core alone decides which spaces exist, how many, and how they are linked.
+Clotho is a thin kernel under all of these, and **it runs no space of its own**. It is an empty studio. The Core alone decides which spaces exist, how many, and how they are linked. Psyche Core is one Core among others: the spaces it opens are its own choice, kept in the [design map](../../.design-map/map.json), and no other product inherits them.
 
 - **Each space has its own settings:** its reality, one of `Real`, `Hypothetical` and `Fiction`, fixed when it is created, a protocol, its own switch, a setting for what follows a deletion and a policy for missed time. Turning daily life off leaves the domain zone running.
 - **The Core says what runs in the background.** For each space it declares whether the space keeps running with no conversation open or only beside one. A limit on tokens, calls or cost is also the Core's to set. Clotho brings none ([0010](0010-protect-the-act-not-the-tool.md#no-built-in-limits-on-spending-options-or-time)).
@@ -166,14 +166,6 @@ One order holds for every model call, across all spaces:
 | P4 | Daily life in fiction |
 
 The Core gives each piece of work its rank. Icarus keeps the one queue: when P0 arrives, background calls in its way stop at once and resume from their last committed step. Work that somebody waits for takes over the rank of whoever waits. Work that never left the queue has not been tried, so waiting uses up no attempt. A batch that a provider has already accepted is followed up, not assumed cancelled ([0004](0004-check-before-retry.md)).
-
-### What Psyche Core declares
-
-Psyche Core is one Core among others, and these are its own choices:
-
-- **One quiet space that watches the work folder.** It runs only beside an open conversation and catches up once on return. The agent mentions what changed in one line, on return or when asked. The noise filter is measured again before that line is switched on.
-- **Everything else opens by talking.** A space that the person asked to keep going, and an experiment under way, continue after the window is closed.
-- **No village by hand.** Psyche Core no longer tells people to write `cradle.json`. The file can still be imported. A product such as LINA declares its daily life, and for instance watching mail, as spaces that always run.
 
 ## One ledger, three views
 

@@ -3,10 +3,15 @@
 //! rules that hold for every ledger. A failure names its seed.
 use psys_outlets::{
     At, BoxFuture, Owner,
-    canon::{Band, Closeness, Decay, Event, Feeling, Mood, Shade, admit},
-    commit::{Record, RecordReader, Refusal, Step, StepKey, Unsure},
+    canon::{
+        Band, Closeness, Decay, Ending, Event, Feeling, Mood, Reality, Shade, SpaceEnded,
+        SpaceOpened, Withdrawal, admit,
+    },
+    commit::{Proposal, Record, RecordReader, Refusal, Step, StepKey, Unsure},
     outlets::SourceRef,
-    projection::{Batch, Mark, MemoryProjection, ProjectionStore, Section, rules, sync},
+    projection::{
+        Batch, Mark, MemoryProjection, ProjectionStore, Section, events, rules, space, sync,
+    },
     projection_test::{
         oracle::{Naive, Random, foreign, record},
         stream,
@@ -624,5 +629,83 @@ fn how_long_a_memory_view_takes() {
                 println!("{name} {count} {what}: median {:?}, n=11", median(times));
             }
         }
+    }
+}
+
+/// A stopped matter and a supposition that failed are history: the records stay, and the view
+/// shows nothing of them, whatever came late.
+#[test]
+fn a_view_shows_nothing_of_a_matter_that_was_stopped() {
+    let owner = stream(Scope::Space { space: "plan" });
+    let say = |seq, kind: &str, matter: &str, reality: &str| {
+        let body = serde_json::json!({"v":1,"space":"plan","reality":reality,"matter":matter,
+            "say":format!("{matter} {seq}"),"answer":format!("{matter} {seq}")});
+        Record {
+            seq,
+            engine: "space/plan".into(),
+            owner: owner.clone(),
+            key: StepKey(format!("{matter}/{seq}")),
+            proposal: Proposal {
+                kind: kind.into(),
+                at: At(seq),
+                body: psys_outlets::Json(body.to_string()),
+                made_from: vec![],
+            },
+        }
+    };
+    for (reality, left) in [
+        ("hypothetical", vec!["stands 2"]),
+        // What a room on real work could not finish still happened.
+        ("real", vec!["stands 2", "failed 3"]),
+    ] {
+        let desk = Desk::default();
+        desk.records.lock().unwrap().extend([
+            say(1, "space_turn", "stopped", reality),
+            say(2, "space_turn", "stands", reality),
+            say(3, "space_turn", "failed", reality),
+            say(4, "space_stopped", "stopped", reality),
+            say(5, "space_gave_up", "failed", reality),
+            say(6, "space_advice", "stopped", reality),
+        ]);
+        let view = MemoryProjection::new(EngineId::Clotho);
+        block(sync(&desk, &view, &owner)).unwrap();
+        let shown = block(events(&view, &owner)).unwrap();
+        let shown: Vec<_> = shown.into_iter().map(|row| row.text).collect();
+        assert_eq!(shown, left);
+        assert_eq!(desk.standing().len(), 6);
+    }
+}
+
+#[test]
+fn a_space_rests_until_it_is_opened_again_and_a_forgotten_one_never_returns() {
+    let owner = stream(Scope::Space { space: "plan" });
+    let opened = Event::SpaceOpened(SpaceOpened {
+        reality: Reality::Hypothetical,
+        withdrawal: Withdrawal::RemoveDerived,
+    });
+    let ended = |how| Event::SpaceEnded(SpaceEnded { how, matter: None });
+    let (stopped, forgotten) = (ended(Ending::Stopped), ended(Ending::Forgotten));
+    let desk = Desk::default();
+    let view = MemoryProjection::new(EngineId::Clotho);
+    let steps = [
+        (&opened, None),
+        (&stopped, Some(Ending::Stopped)),
+        (&opened, None),
+        (&forgotten, Some(Ending::Forgotten)),
+        (&opened, Some(Ending::Forgotten)),
+        (&stopped, Some(Ending::Forgotten)),
+    ];
+    for (seq, (event, expected)) in (1..).zip(steps) {
+        let row = Record {
+            seq,
+            engine: "clotho".into(),
+            owner: owner.clone(),
+            key: StepKey(seq.to_string()),
+            proposal: event.proposal(At(seq)),
+        };
+        desk.records.lock().unwrap().push(row);
+        block(sync(&desk, &view, &owner)).unwrap();
+        let row = block(space(&view, &owner)).unwrap().unwrap();
+        assert_eq!((row.ended, row.reality), (expected, Reality::Hypothetical));
     }
 }

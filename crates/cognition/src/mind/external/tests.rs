@@ -84,6 +84,7 @@ impl Drop for Fixture {
 
 fn version(number: u64, day: u64, facts: &[(&str, Option<&str>)], ended: &[&str]) -> Version {
     Version {
+        from: Provenance::person(SourceKind::Document),
         root: source("external/ferry"),
         source: source(&format!("external/ferry/{number}")),
         address: "docs/ferry.md".into(),
@@ -396,4 +397,109 @@ fn a_title_as_long_as_an_address_names_a_memory_by_its_start() {
         assert_eq!(kept.claim.about, [start.as_str()]);
         assert!(kept.claim.text.chars().count() < 256);
     }
+}
+
+/// The sentences that an agent put down before.
+struct Own(&'static [&'static str]);
+
+impl OwnWords for Own {
+    fn among<'a>(
+        &'a self,
+        _: &'a Owner,
+        version: &'a Version,
+    ) -> BoxFuture<'a, Result<HashSet<String>, Unsure>> {
+        let quotes = version.facts.iter().map(|fact| fact.quote.clone());
+        let own = quotes.filter(|quote| self.0.contains(&quote.as_str()));
+        let own = own.collect();
+        Box::pin(async { Ok(own) })
+    }
+}
+
+#[test]
+fn an_address_makes_no_source_of_what_an_agent_guessed_and_people_are_quoted_as_before() {
+    let f = Fixture::new();
+    let originals = Originals::new(f.seat.clone()).with_own_words(Arc::new(Own(&[BERTH])));
+    let promote = |version: &Version| {
+        let owner = owner();
+        let done = originals.promote(&owner, version, At(9 * DAY));
+        block(done).unwrap()
+    };
+    let facts = [(MONDAY, None), (BERTH, None)];
+    // The whole document is an agent's, it belongs to a space that only supposes, or it is a
+    // record that an engine made. None of that is an outside source.
+    let whole = version(1, 1, &facts, &[]);
+    let agent = Author::Agent("mara".into());
+    for from in [
+        Provenance {
+            author: agent.clone(),
+            ..whole.from.clone()
+        },
+        Provenance {
+            real: false,
+            ..whole.from.clone()
+        },
+        Provenance {
+            real: false,
+            ..Provenance::person(SourceKind::Published)
+        },
+    ] {
+        let refused = Version {
+            from,
+            ..whole.clone()
+        };
+        assert!(!promote(&refused));
+    }
+    for made in [
+        Version {
+            root: source("record:7"),
+            ..whole.clone()
+        },
+        Version {
+            source: source("record:7"),
+            ..whole.clone()
+        },
+    ] {
+        assert!(!promote(&made));
+    }
+    assert!(f.rows().is_empty());
+    // A person wrote the document and an agent added one sentence to it.
+    assert!(promote(&whole));
+    assert_eq!(f.current(), [MONDAY]);
+    // What the agent wrote over is gone, and its own words do not take the place.
+    let over = version(2, 3, &[(BERTH, Some(MONDAY))], &[]);
+    assert!(promote(&over));
+    let current = f.current();
+    assert!(!current.iter().any(|text| text == BERTH), "{current:?}");
+    assert!(!current.iter().any(|text| text == MONDAY), "{current:?}");
+}
+
+#[test]
+fn what_an_agent_published_says_whose_words_it_has() {
+    let f = Fixture::new();
+    let report = Version {
+        from: Provenance {
+            author: Author::Agent("mara".into()),
+            ..Provenance::person(SourceKind::Published)
+        },
+        ..version(1, 1, &[(MONDAY, None)], &[])
+    };
+    assert!(f.promote(&report));
+    let (_, view) = f.engine();
+    let edits = crate::mind::edit::Edits(f.seat.clone());
+    let listing = block(edits.list(&owner(), &*view, 0)).unwrap().claims;
+    assert_eq!(listing[0].claim.kind, Kind::Hearsay);
+    assert_eq!(
+        listing[0].claim.about,
+        ["ferry.md (written by the agent mara)"]
+    );
+    // Also if the title is too long to name a memory.
+    let f = Fixture::new();
+    let title = "배".repeat(3_000);
+    assert!(f.promote(&Version { title, ..report }));
+    let (_, view) = f.engine();
+    let edits = crate::mind::edit::Edits(f.seat.clone());
+    let listing = block(edits.list(&owner(), &*view, 0)).unwrap().claims;
+    let about = &listing[0].claim.about[0];
+    assert!(about.ends_with(" (written by the agent mara)"), "{about}");
+    assert_eq!(about.chars().count(), 128);
 }

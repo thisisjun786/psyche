@@ -33,7 +33,7 @@ pub(super) fn read(product: &Product, options: &Options) -> Result<Settings, Fai
         None => vec![],
     };
     let field_on = product.field(named)?;
-    crate::declared::spaces::check(&spaces, product.people.len())?;
+    crate::declared::spaces::check(&spaces, &product.members())?;
     // A village that is off leaves no word in anything the model or the person is shown.
     let village_on = product.village(named)?;
     let mut watched: Vec<_> = spaces.iter().map(|space| space.id.clone()).collect();

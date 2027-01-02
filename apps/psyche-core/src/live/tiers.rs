@@ -3,18 +3,19 @@
 use super::{routes::Routes, spare::Backed, *};
 use crate::calls::{self, Endpoint, Plan, Route};
 use crate::windows::Windows;
+use psys_contract::core::{MemberModel, Space};
 use psys_model::{judgment::ModelJudge, meter::Meter};
-use psys_outlets::{budget::Task, usage::MeasuredModel};
+use psys_outlets::{budget::Task, store::Files, usage::MeasuredModel};
 use psys_runtime::{
-    SummaryModel,
+    SummaryModel, WorkerModel,
     drive::receipts::{FileReceipts, Recorded, Source},
     host::{
         line::{Line, Rank},
         private::PrivateHost,
     },
 };
-use psys_types::{CallProfile, Owner};
-use std::{ffi::OsString, sync::atomic::AtomicBool};
+use psys_types::{CallProfile, ChildRoute, Owner};
+use std::{collections::BTreeMap, ffi::OsString, sync::atomic::AtomicBool};
 
 /// Kinds served by the memory engines' shared host.
 pub(super) const MEMORY: [CallKind; 4] = [
@@ -35,6 +36,21 @@ pub(super) struct Tiers {
     routes: Arc<Routes>,
     /// Whether the owner heard that a service is away.
     told: Arc<AtomicBool>,
+}
+
+/// The models that single members of the spaces speak with.
+#[derive(Default)]
+pub(crate) struct Members {
+    /// By the ID of the space, then by that of the member.
+    profiles: BTreeMap<String, BTreeMap<String, CallProfile>>,
+    /// The name in those profiles, the one it has on its connection, and that connection.
+    sources: Vec<(String, String, Arc<dyn MeasuredModel>)>,
+}
+
+impl Members {
+    pub fn of(&self, space: &str) -> BTreeMap<String, CallProfile> {
+        self.profiles.get(space).cloned().unwrap_or_default()
+    }
 }
 
 /// One gateway for each distinct connection. Calls to it share its sockets.
@@ -159,7 +175,7 @@ impl Tiers {
     /// with the context size of its model there.
     pub fn worker_connection(
         &self,
-        route: &psys_types::ChildRoute,
+        route: &ChildRoute,
         windows: &Windows,
     ) -> Result<(Arc<Gateway>, Option<u64>), &'static str> {
         let (endpoint, gateway) = self.routes.connect(&self.plan, &self.connections, route)?;
@@ -317,8 +333,80 @@ impl Tiers {
     }
 
     /// For one space that lives beside a conversation. It waits in the line with all others.
-    pub fn space(&self, rank: Rank, id: &str) -> Arc<PrivateHost> {
-        Arc::new(self.worlds().in_line(self.line.clone(), rank, id))
+    /// `files` are what its questions show.
+    pub fn space(
+        &self,
+        rank: Rank,
+        id: &str,
+        files: Arc<dyn Files>,
+        members: &Members,
+    ) -> Arc<PrivateHost> {
+        let sources = members.sources.iter();
+        let host = sources.fold(self.worlds(), |host, (name, known, source)| {
+            host.with_model(name, known, source.clone())
+        });
+        let host = host.with_files(files);
+        Arc::new(host.in_line(self.line.clone(), rank, id))
+    }
+
+    /// Finds the connection of every model that a member has of its own. One that nobody can
+    /// use here is reported, and the member speaks with the model of the space.
+    pub fn members(&self, spaces: &[Space]) -> Members {
+        let mut all = Members::default();
+        for space in spaces {
+            let usual = self.profile(CallKind::World);
+            for (id, one) in &space.models {
+                let found = self.member(one, &usual.effort);
+                let (route, source) = match found {
+                    Ok(found) => found,
+                    Err(why) => {
+                        let (space, model) = (&space.id, &one.model);
+                        crate::report()(&format!(
+                            "{id} cannot speak with {model} in the space {space} ({why}), \
+                             so the model of the space answers"
+                        ));
+                        continue;
+                    }
+                };
+                let profile = CallProfile {
+                    model: one.model.clone(),
+                    effort: route.effort,
+                    thinking: route.thinking,
+                    ..usual.clone()
+                };
+                let here = all.profiles.entry(space.id.clone()).or_default();
+                here.insert(id.clone(), profile);
+                if all.sources.iter().all(|(name, ..)| *name != one.model) {
+                    all.sources.push((one.model.clone(), route.model, source));
+                }
+            }
+        }
+        all
+    }
+
+    fn member(
+        &self,
+        one: &MemberModel,
+        usual: &str,
+    ) -> Result<(WorkerModel, Arc<dyn MeasuredModel>), &'static str> {
+        let found = self.routes.member(&self.plan, one, usual)?;
+        let gateway = match &found.connection {
+            None => self.connections.get(&self.plan.chat).clone(),
+            Some(name) => {
+                let route = ChildRoute {
+                    format: found.format,
+                    model: found.model.clone(),
+                    effort: found.effort.clone(),
+                    thinking: found.thinking.clone(),
+                    connection: Some(name.clone()),
+                    fallback: None,
+                };
+                let connected = self.routes.connect(&self.plan, &self.connections, &route);
+                connected?.1
+            }
+        };
+        let gateway = gateway.metered(self.meter.clone(), Task::World, &found.model);
+        Ok((found, Arc::new(gateway)))
     }
 
     fn worlds(&self) -> PrivateHost {

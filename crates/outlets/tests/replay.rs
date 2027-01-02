@@ -1087,6 +1087,7 @@ fn private_run(effort: &str) -> Private {
         thinking: None,
         max_output: None,
         looks: vec![],
+        files: vec![],
         owner: key("parent").owner,
         label: "job".into(),
         lane: Lane("summaries".into()),

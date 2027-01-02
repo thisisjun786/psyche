@@ -36,6 +36,9 @@ fn space(id: &str, reality: Reality) -> Space {
         on: true,
         withdrawal: None,
         missed_time: MissedTime::Skip,
+        run: None,
+        limit: None,
+        models: Default::default(),
     }
 }
 
@@ -76,6 +79,7 @@ fn every_declaration_starts_whole_or_not_at_all() {
                         })),
                     },
                     spaces: spaces.iter().map(|(id, real)| space(id, *real)).collect(),
+                    links: vec![],
                 };
                 for off in 0..1_usize << spaces.len() {
                     let ids: Vec<_> = spaces.iter().map(|(id, _)| *id).collect();

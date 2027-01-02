@@ -65,6 +65,7 @@ pub(crate) fn ask(
 ) -> Private {
     Private {
         looks: vec![],
+        files: vec![],
         owner: owner.clone(),
         label: engine.into(),
         lane: Lane(engine.into()),

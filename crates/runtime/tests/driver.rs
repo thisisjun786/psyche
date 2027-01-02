@@ -149,6 +149,7 @@ impl Worker for Scene {
                 instructions: String::new(),
                 input: text.into(),
                 looks: vec![],
+                files: vec![],
                 shape: Shape {
                     name: "check".into(),
                     schema: Json("{}".into()),

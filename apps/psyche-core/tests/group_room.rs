@@ -49,7 +49,7 @@ fn gateway() -> (MockGateway, Seen) {
         let name = body["text"]["format"]["name"].as_str().unwrap_or("chat");
         let reply = match name {
             "chat" => "DONE".to_owned(),
-            "space_turn" => json!({"say":"I would wait.","evidence":[],"done":false}).to_string(),
+            "space_turn" => json!({"say":"I would wait.","evidence":[],"done":false,"settles":[],"opens":[],"closes":[]}).to_string(),
             "space_advice" => json!({"answer":"Leave on the 15th.","points":[],"conditions":[],
                 "disputes":[],"unknowns":["The new price"]})
             .to_string(),

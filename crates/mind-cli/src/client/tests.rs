@@ -96,6 +96,7 @@ async fn only_the_active_send_can_exceed_the_limit() {
         lane: Lane("test".into()),
         effort: String::new(),
         looks: vec![],
+        files: vec![],
         instructions: "Return JSON.".into(),
         input: "test".into(),
         shape: Shape {

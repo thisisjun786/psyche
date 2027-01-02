@@ -192,7 +192,29 @@ pub struct LifeSetting {
 #[serde(rename_all = "snake_case")]
 pub enum Reality {
     Real,
+    /// A supposition about real work, such as a plan that is played through. What it comes to is
+    /// a labelled proposal or question and never a fact.
+    Hypothetical,
     Fiction,
+}
+
+impl Reality {
+    /// What a withdrawn source does to what a space of this reality made from it, unless the
+    /// space says otherwise. Only fiction keeps its events.
+    #[must_use]
+    pub const fn usual(self) -> Withdrawal {
+        match self {
+            Self::Real | Self::Hypothetical => Withdrawal::RemoveDerived,
+            Self::Fiction => Withdrawal::Keep,
+        }
+    }
+
+    /// Whether a space of this reality can have this policy. Work never keeps what was made from
+    /// a forgotten original, and neither does a supposition about it.
+    #[must_use]
+    pub fn allows(self, withdrawal: Withdrawal) -> bool {
+        self == Self::Fiction || withdrawal == Withdrawal::RemoveDerived
+    }
 }
 
 /// What a withdrawn source does to what a space made from it.
@@ -220,8 +242,32 @@ pub struct SpaceEvent {
     pub reality: Reality,
     pub withdrawal: Withdrawal,
     pub text: String,
+    /// The matter it belongs to. Once that is stopped, the event is history and no view
+    /// shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matter: Option<String>,
     #[serde(default)]
     pub basis: Vec<Basis>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ending {
+    /// It rests. Opening the space again takes it up where it was.
+    Stopped,
+    /// It is over for good, and its ID stays taken.
+    Forgotten,
+}
+
+/// A whole space or one matter in it is over. Its records and receipts stay for whoever looks
+/// them up, and nothing current reads them any more.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpaceEnded {
+    pub how: Ending,
+    /// Only this matter. The space goes on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matter: Option<String>,
 }
 
 macro_rules! events {
@@ -268,6 +314,7 @@ events! {
     LifeSetting = "clotho_life_setting" by Clotho,
     SpaceOpened = "clotho_space_opened" by Clotho,
     SpaceEvent = "clotho_space_event" by Clotho,
+    SpaceEnded = "clotho_space_ended" by Clotho,
 }
 
 /// What a record says to a view, and toward whom if an older kind names
@@ -326,7 +373,10 @@ impl Event {
             Self::Address(_) => stream == Relation,
             Self::Contact(_) => stream == Contact,
             Self::Growth(_) => stream == Conversation,
-            Self::LifeSetting(_) | Self::SpaceOpened(_) | Self::SpaceEvent(_) => stream == Space,
+            Self::LifeSetting(_)
+            | Self::SpaceOpened(_)
+            | Self::SpaceEvent(_)
+            | Self::SpaceEnded(_) => stream == Space,
         }
     }
 
@@ -357,15 +407,20 @@ impl Event {
                         || growth.aspect == Aspect::Preference && named(&growth.topic))
             }
             Self::LifeSetting(life) => life.setting.is_object(),
-            // Work never keeps what was made from a forgotten original.
             Self::SpaceOpened(SpaceOpened {
                 reality,
                 withdrawal,
-            }) => (*reality, *withdrawal) != (Reality::Real, Withdrawal::Keep),
+            }) => reality.allows(*withdrawal),
             Self::SpaceEvent(event) => {
                 filled(&event.text)
-                    && (event.reality, event.withdrawal) != (Reality::Real, Withdrawal::Keep)
+                    && event.matter.as_deref().is_none_or(named)
+                    && event.reality.allows(event.withdrawal)
             }
+            // One matter that should be forgotten is withdrawn by its question.
+            Self::SpaceEnded(SpaceEnded { how, matter }) => match matter {
+                Some(matter) => named(matter) && *how == Ending::Stopped,
+                None => true,
+            },
         }
     }
 
@@ -376,7 +431,8 @@ impl Event {
             | Self::RuleEnded(_)
             | Self::Contact(_)
             | Self::LifeSetting(_)
-            | Self::SpaceOpened(_) => true,
+            | Self::SpaceOpened(_)
+            | Self::SpaceEnded(_) => true,
             Self::SpaceEvent(event) => event.withdrawal == Withdrawal::Keep,
             Self::Shift(_) | Self::Address(_) | Self::Growth(_) => false,
         }
@@ -435,7 +491,9 @@ pub fn admit(
                     return Err(Refusal::NotAllowed);
                 }
                 (Event::SpaceOpened(new), _) => space = Some(*new),
-                (Event::SpaceEvent(_), None) => return Err(Refusal::Invalid),
+                (Event::SpaceEvent(_) | Event::SpaceEnded(_), None) => {
+                    return Err(Refusal::Invalid);
+                }
                 (Event::SpaceEvent(event), Some(space))
                     if (event.reality, event.withdrawal) != (space.reality, space.withdrawal) =>
                 {

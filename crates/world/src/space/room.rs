@@ -5,11 +5,14 @@ mod answers;
 mod evidence;
 mod minutes;
 mod order;
+mod state;
+mod stop;
 
-pub use answers::{Advice, Dispute, Point};
-pub use evidence::{Evidence, Matter, check};
+pub use answers::{Advice, Dispute, Point, Supposition};
+pub use evidence::{Evidence, Matter, Passed, check};
 pub use minutes::{End, Minute, Minutes};
 pub use order::{Floor, Opening};
+pub use stop::Stop;
 
 use super::{Missed, Protocol, Reality, Space, Withdrawal, ask};
 use crate::{
@@ -36,6 +39,15 @@ use std::{
 /// may stay in the list.
 pub trait Agenda: Send + Sync {
     fn matters(&self, now: At) -> BoxFuture<'_, Result<Vec<Matter>, WorkerError>>;
+    /// Which of these it brought are no longer about how things are. Once the original behind a
+    /// matter has another version, what a room came to is history and no news.
+    fn overtaken<'a>(
+        &'a self,
+        matters: &'a [String],
+    ) -> BoxFuture<'a, Result<BTreeSet<String>, WorkerError>> {
+        let _ = matters;
+        Box::pin(async { Ok(BTreeSet::new()) })
+    }
 }
 
 impl Agenda for Vec<Matter> {
@@ -78,14 +90,24 @@ impl Stage {
 }
 
 /// A matter with one of these is over.
-const OVER: [&str; 5] = [
+const OVER: [&str; 6] = [
     "space_advice",
     "space_revisions",
     "space_missed",
     // Earlier releases declined a matter on which every member had the same evidence.
     "space_declined",
     "space_gave_up",
+    STOPPED,
 ];
+
+/// Somebody ended the matter. Nothing of it is current from then on, whatever comes late.
+const STOPPED: &str = "space_stopped";
+
+/// Whether this record leaves nothing of its matter to tell. What a room could not finish on
+/// real work is told. A supposition that failed says nothing about anything.
+fn void(space: &Space, kind: &str) -> bool {
+    kind == STOPPED || kind == "space_gave_up" && space.reality() == Reality::Hypothetical
+}
 
 /// Of these, the ends of a scene that had begun.
 const ENDED: [&str; 3] = ["space_advice", "space_revisions", "space_gave_up"];
@@ -97,6 +119,8 @@ struct Chosen {
     matter: Matter,
     /// Whose turn it is, in a stage for one.
     speaker: Option<AgentId>,
+    /// The evidence behind the opinions that are compared.
+    behind: BTreeSet<String>,
     at: At,
 }
 
@@ -113,6 +137,8 @@ struct Progress {
     /// Emptied once it is over. Nobody reads them again.
     records: Vec<(Record, Value)>,
     over: bool,
+    /// It was stopped, or nothing of it counts.
+    void: bool,
 }
 
 impl Progress {
@@ -152,11 +178,17 @@ impl Fold for Log {
         let body = super::body(&self.space, &record)?;
         let id = record.key.0.split('/').next().unwrap_or_default();
         let kind = record.proposal.kind.as_str();
-        if ENDED.contains(&kind) {
+        let progress = self.matters.entry(id.into()).or_default();
+        if progress.void {
+            return Ok(());
+        }
+        if void(&self.space, kind) {
+            progress.void = true;
+            self.ended.take_if(|(ended, ..)| *ended == id);
+        } else if ENDED.contains(&kind) {
             let what = body["answer"].as_str().map(str::to_owned);
             self.ended = Some((id.into(), source(record.seq), what));
         }
-        let progress = self.matters.entry(id.into()).or_default();
         progress.over |= OVER.contains(&kind);
         if progress.over {
             progress.records = Vec::new();
@@ -175,6 +207,8 @@ pub struct Room {
     seat: Arc<dyn Commit>,
     stream: Stream<Log>,
     profile: CallProfile,
+    /// Who speaks through another model than the one of the room.
+    profiles: BTreeMap<AgentId, CallProfile>,
     agenda: Arc<dyn Agenda>,
     voices: Voicing,
     /// What people call the members, beside their IDs.
@@ -219,6 +253,7 @@ impl Room {
             members,
             seat,
             profile,
+            profiles: BTreeMap::new(),
             agenda,
             voices: Voicing::default(),
             names: BTreeMap::new(),
@@ -235,6 +270,22 @@ impl Room {
     pub fn with_voices(mut self, voices: Arc<dyn Voices>) -> Self {
         self.voices = Voicing::from(voices);
         self
+    }
+
+    /// The model of single members, by ID. Everyone else and the comparison use the one of the
+    /// room.
+    ///
+    /// # Errors
+    /// Refuses a model for someone who is not here.
+    pub fn with_profiles(
+        mut self,
+        profiles: BTreeMap<AgentId, CallProfile>,
+    ) -> Result<Self, WorkerError> {
+        if let Some(id) = profiles.keys().find(|id| !self.members.contains(id)) {
+            return Err(WorkerError(format!("a model for {id}, who is not here")));
+        }
+        self.profiles = profiles;
+        Ok(self)
     }
 
     /// What the members call each other, by ID. Who is called by name answers next.
@@ -493,7 +544,7 @@ impl Room {
 
     fn note(&self, seen: &Seen<Log>, matter: &Matter, what: &str, body: Value, now: At) -> Todo {
         let kind = format!("space_{what}");
-        let proposal = self.proposal(&kind, Some(&matter.id), body, now, vec![]);
+        let proposal = self.proposal(&kind, Some(matter), body, now, vec![]);
         let key = format!("{}/{what}", matter.id);
         Todo::Ready(self.step(seen, key, vec![]), vec![proposal])
     }
@@ -501,7 +552,7 @@ impl Room {
     fn proposal(
         &self,
         kind: &str,
-        matter: Option<&str>,
+        matter: Option<&Matter>,
         mut body: Value,
         at: At,
         basis: Vec<SourceRef>,
@@ -511,7 +562,10 @@ impl Room {
         body["reality"] = json!(self.space.reality());
         body["standing"] = json!("proposal");
         if let Some(matter) = matter {
-            body["matter"] = json!(matter);
+            body["matter"] = json!(matter.id);
+            if let Some(cause) = &matter.cause {
+                body["cause"] = json!(cause);
+            }
         }
         let made_from = match self.space.withdrawal() {
             Withdrawal::RemoveDerived => basis,
@@ -562,6 +616,10 @@ impl Room {
         *self.chosen.lock().unwrap_or_else(PoisonError::into_inner) = Some(Chosen {
             step: step.clone(),
             stage,
+            behind: match stage {
+                Stage::Advice => answers::behind(&matter, progress.of(Stage::Opinions.kind())),
+                _ => BTreeSet::new(),
+            },
             matter,
             speaker,
             at: now,
@@ -571,13 +629,9 @@ impl Room {
 
     fn send(&self, request: ask::Request<'_>) -> Private {
         let reality = self.space.reality();
-        ask::run(
-            &self.owner,
-            reality,
-            &self.profile,
-            CallKind::World,
-            request,
-        )
+        let own = request.agent.and_then(|id| self.profiles.get(id));
+        let profile = own.unwrap_or(&self.profile);
+        ask::run(&self.owner, reality, profile, CallKind::World, request)
     }
 
     fn requests<'a>(
@@ -588,7 +642,7 @@ impl Room {
         voice: &dyn Fn(&str) -> Option<&'a Voice>,
     ) -> Result<Runs, WorkerError> {
         // Each request is put together from what its reader may see, never cut from a whole.
-        let own = |name, id: &str, task, points, schema, more: Value| {
+        let own = |name: &str, id: &str, task: &str, points, schema, more: Value| {
             let mut input = matter.shown(Some(id));
             if let (Some(input), Value::Object(more)) = (input.as_object_mut(), more) {
                 input.extend(more);
@@ -599,8 +653,10 @@ impl Room {
                 voice: voice(id),
                 task,
                 points,
+                talk: name == "space_turn",
                 schema,
                 input,
+                files: matter.files(Some(id)),
             })
         };
         let drafts = || -> Vec<(&str, &str)> {
@@ -620,25 +676,34 @@ impl Room {
                 })
                 .collect(),
             Stage::Turn(n) => {
-                let turns: Vec<_> = progress
-                    .of(stage.kind())
-                    .map(|t| json!({"by":t["by"],"say":t["say"],"evidence":t["evidence"]}))
-                    .collect();
+                let turns: Vec<_> = progress.of(stage.kind()).collect();
+                let (so_far, turns) = state::shown(&turns);
                 let limit = match self.space.protocol() {
                     Protocol::Turns { limit } => limit,
                     _ => n,
                 };
-                let mut more = json!({"turns":turns,"turns_left":limit.saturating_sub(n) + 1});
+                // From what stays to what changes with every turn.
+                let mut more = json!({});
                 let id = speaker.ok_or_else(|| WorkerError("no speaker".into()))?;
-                let task = if self.group() {
+                let mut task = if self.group() {
                     let people = self.members.iter();
                     let people = people.map(|id| json!({"id":id,"name":self.names.get(id)}));
                     more["people"] = people.collect();
                     ask::GROUP_TURN
                 } else {
                     ask::TURN
-                };
-                vec![own("space_turn", id, task, false, ask::turn(), more)]
+                }
+                .to_owned();
+                if let Some(so_far) = so_far {
+                    more["so_far"] = so_far;
+                }
+                more["turns"] = json!(turns);
+                more["turns_left"] = json!(limit.saturating_sub(n) + 1);
+                let long = state::long(limit);
+                if long {
+                    task = format!("{task} {}", ask::MARKS);
+                }
+                vec![own("space_turn", id, &task, false, ask::turn(long), more)]
             }
             Stage::Drafts => self
                 .members
@@ -697,8 +762,10 @@ impl Room {
                     voice: None,
                     task: ask::COMPARE,
                     points: true,
+                    talk: false,
                     schema: ask::comparison(),
                     input,
+                    files: matter.files(None),
                 })]
             }
         };
@@ -720,6 +787,7 @@ impl Room {
             stage,
             matter,
             speaker,
+            behind,
             ..
         } = chosen;
         let expected = match stage {
@@ -761,7 +829,7 @@ impl Room {
             Stage::Revisions => {
                 json!({"drafts":self.each(asked, answers::revision)?})
             }
-            Stage::Advice => answers::advice(matter, &asked[0].answer.0)?,
+            Stage::Advice => answers::advice(matter, behind, &asked[0].answer.0)?,
         };
         if self.space.withdrawal() == Withdrawal::Keep {
             // The event outlives its influences, so it may not carry their words. A question
@@ -782,7 +850,7 @@ impl Room {
             }
         }
         let basis = step.basis.clone();
-        Ok(self.proposal(stage.kind(), Some(&matter.id), body, chosen.at, basis))
+        Ok(self.proposal(stage.kind(), Some(matter), body, chosen.at, basis))
     }
 
     fn each(
@@ -833,8 +901,8 @@ impl Worker for Room {
         let chosen = held.as_ref().filter(|chosen| chosen.step == *step);
         let proposal = |chosen: &Chosen| {
             let body = json!({"stage":chosen.stage.key()});
-            let id = Some(chosen.matter.id.as_str());
-            self.proposal("space_gave_up", id, body, chosen.at, vec![])
+            let matter = Some(&chosen.matter);
+            self.proposal("space_gave_up", matter, body, chosen.at, vec![])
         };
         chosen.map(proposal).into_iter().collect()
     }

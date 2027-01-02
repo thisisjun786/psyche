@@ -31,6 +31,7 @@ fn run() -> Private {
         instructions: "Find facts".into(),
         input: "First source".into(),
         looks: vec![],
+        files: vec![],
         shape: Shape {
             name: "count".into(),
             schema: Json(r#"{"type":"integer","minimum":1}"#.into()),
@@ -780,4 +781,104 @@ async fn two_kinds_on_one_host_send_their_own_settings_and_output_limits() {
         .map(|r| (r.max_output, r.thinking.clone()))
         .collect();
     assert_eq!(sent, [(200, thinking), (700, None), (321, None)]);
+}
+
+/// A model that sees pictures, and knows itself by another name than its callers.
+struct Sees(Arc<ModelLog>);
+
+impl Model for Sees {
+    fn wire(&self, request: &Request) -> Result<Wire, ModelError> {
+        self.0.wire(request)
+    }
+    fn reads(&self, model: &str) -> psys_outlets::media::Reads {
+        assert_eq!(model, "known");
+        psys_outlets::media::Reads::of(&["image/png"])
+    }
+    fn send<'a>(
+        &'a self,
+        wire: &'a Wire,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Result<Box<dyn Answering + 'a>, ModelError>> {
+        self.0.send(wire, cancel)
+    }
+}
+
+impl psys_outlets::usage::MeasuredModel for Sees {
+    fn observed(
+        &self,
+        _: Arc<dyn Fn(psys_outlets::usage::Measurement) + Send + Sync>,
+    ) -> Arc<dyn Model> {
+        Arc::new(Self(self.0.clone()))
+    }
+}
+
+/// Keeps one picture.
+#[derive(Debug)]
+struct Shelf;
+
+impl psys_outlets::store::Files for Shelf {
+    fn put(
+        &self,
+        _: Vec<psys_types::Attachment>,
+    ) -> BoxFuture<'_, Result<psys_outlets::store::Stored, psys_outlets::store::StoreError>> {
+        unreachable!()
+    }
+    fn add<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+        _: Box<dyn psys_outlets::store::Pieces>,
+    ) -> BoxFuture<'a, Result<psys_outlets::store::Stored, psys_outlets::store::StoreError>> {
+        unreachable!()
+    }
+    fn load<'a>(
+        &'a self,
+        file: &'a psys_types::FileRef,
+    ) -> BoxFuture<'a, Result<Option<Arc<str>>, psys_outlets::store::StoreError>> {
+        Box::pin(async { Ok((file.name == "berth.png").then(|| "cGljdHVyZQ==".into())) })
+    }
+    fn open<'a>(
+        &'a self,
+        _: &'a psys_types::FileRef,
+    ) -> BoxFuture<
+        'a,
+        Result<Option<Box<dyn psys_outlets::store::Pieces>>, psys_outlets::store::StoreError>,
+    > {
+        unreachable!()
+    }
+}
+
+#[tokio::test]
+async fn a_run_with_a_model_of_its_own_goes_there_and_shows_it_the_pictures() {
+    let (host, usual) = host(vec![done("1")]);
+    let other = Arc::new(ModelLog {
+        scripts: Mutex::new([done("2")].into()),
+        ..ModelLog::default()
+    });
+    let host =
+        host.with_files(Arc::new(Shelf))
+            .with_model("mine", "known", Arc::new(Sees(other.clone())));
+    let picture = |name: &str| psys_types::FileRef {
+        sha256: String::new(),
+        size: 7,
+        mime: "image/png".into(),
+        name: name.into(),
+    };
+    let mut task = run();
+    task.model = "mine".into();
+    // Whatever its kind would choose.
+    task.call = Some(CallKind::World);
+    task.files = vec![picture("berth.png"), picture("gone.png")];
+    for (task, answer) in [(task, "2"), (run(), "1")] {
+        let result = host.private(task, None, &Cancel::default()).await;
+        assert!(matches!(result.end, PrivateEnd::Answer(Json(text)) if text == answer));
+    }
+    let asked = other.requests.lock().unwrap();
+    assert_eq!(asked[0].model, "known");
+    let blocks = &asked[0].messages[0].blocks;
+    assert!(
+        matches!(&blocks[1], Block::Media { data: Some(data), .. } if &**data == "cGljdHVyZQ==")
+    );
+    assert!(matches!(&blocks[2], Block::Text(text) if text.contains("gone.png")));
+    assert_eq!(usual.requests.lock().unwrap()[0].model, "model");
 }

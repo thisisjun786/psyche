@@ -7,7 +7,7 @@ use crate::{
     Memories,
     context::{Brought, Keepsakes},
     draw::memory,
-    space::Reality,
+    space::{Reality, Space, Withdrawal},
     stream::{Seen, Stream, number, source},
     voices::{Ended, Minds, Scene, Spoke, Took, Voices, Voicing},
 };
@@ -47,10 +47,17 @@ struct Chosen {
     minds: Minds,
 }
 
-/// The space every life belongs to. It is always fiction.
+/// The space of the first life, which keeps the stream it always had. Every other life has a
+/// space of its own. All of them are fiction.
 pub const VILLAGE: &str = "village";
+/// The worker and the stream of the village.
+const WORLD: &str = "world";
 
 pub struct Living {
+    /// The name of its worker and of its stream.
+    name: String,
+    /// The ID of its space.
+    space: String,
     setting: Arc<Setting>,
     seat: Arc<dyn Commit>,
     news: Option<Arc<dyn News>>,
@@ -58,6 +65,7 @@ pub struct Living {
     voices: Voicing,
     guest: Option<Arc<dyn Guest>>,
     meetings: Option<CallProfile>,
+    profiles: BTreeMap<AgentId, CallProfile>,
     stream: Stream<Book>,
     chosen: Mutex<Option<Chosen>>,
 }
@@ -70,11 +78,48 @@ impl Living {
     /// # Errors
     /// Refuses a setting whose names could make two step keys alike or point nowhere.
     pub fn new(setting: Setting, seat: Arc<dyn Commit>) -> Result<Self, WorkerError> {
+        if setting.owner.agent() != WORLD {
+            return Err(WorkerError("invalid setting: expected world owner".into()));
+        }
+        Self::with(WORLD.into(), VILLAGE.into(), setting, seat)
+    }
+
+    /// A life in a space of its own, with its own stream. Any number of them can run side by
+    /// side. The owner of `setting` is the stream of this space.
+    ///
+    /// # Errors
+    /// Refuses a space that is not fiction, the village, and whatever [`Self::new`] refuses.
+    pub fn in_space(
+        space: &Space,
+        setting: Setting,
+        seat: Arc<dyn Commit>,
+    ) -> Result<Self, WorkerError> {
+        let refuse = |why: &str| Err(WorkerError(format!("the space {}: {why}", space.id())));
+        if space.reality() != Reality::Fiction {
+            return refuse("a life is always fiction");
+        }
+        if space.withdrawal() != Withdrawal::Keep {
+            return refuse("a life goes on from what happened, so it keeps its events");
+        }
+        if space.id() == VILLAGE || setting.owner.agent() == WORLD {
+            return refuse("the village keeps its own stream");
+        }
+        Self::with(space.engine(), space.id().into(), setting, seat)
+    }
+
+    fn with(
+        name: String,
+        space: String,
+        setting: Setting,
+        seat: Arc<dyn Commit>,
+    ) -> Result<Self, WorkerError> {
         check(&setting)?;
         let setting = Arc::new(setting);
         let book = Book::new(setting.clone());
         Ok(Self {
-            stream: Stream::new("world".into(), setting.owner.clone(), book),
+            stream: Stream::new(name.clone(), setting.owner.clone(), book),
+            name,
+            space,
             setting,
             seat,
             news: None,
@@ -82,6 +127,7 @@ impl Living {
             voices: Voicing::default(),
             guest: None,
             meetings: None,
+            profiles: BTreeMap::new(),
             chosen: Mutex::new(None),
         })
     }
@@ -111,6 +157,23 @@ impl Living {
     pub fn with_meetings(mut self, profile: CallProfile) -> Self {
         self.meetings = Some(profile);
         self
+    }
+
+    /// The model of single characters, by ID, for whatever each of them is asked alone. What is
+    /// told of several at once keeps the other settings.
+    ///
+    /// # Errors
+    /// Refuses a model for someone who does not live here.
+    pub fn with_profiles(
+        mut self,
+        profiles: BTreeMap<AgentId, CallProfile>,
+    ) -> Result<Self, WorkerError> {
+        let here = |id: &AgentId| self.setting.cast.iter().any(|one| one.id == *id);
+        if let Some(id) = profiles.keys().find(|id| !here(id)) {
+            return Err(WorkerError(format!("a model for {id}, who is not here")));
+        }
+        self.profiles = profiles;
+        Ok(self)
     }
 
     /// Lets characters marked `outside` call on others. Without it their open meeting waits
@@ -256,6 +319,10 @@ impl Living {
             .map(|kind| format!("{KIND}{kind}"))
             .ok_or_else(|| WorkerError("record without a kind".into()))?;
         value["v"] = json!(VERSION);
+        if self.space != VILLAGE {
+            value["space"] = json!(self.space);
+            value["reality"] = json!(Reality::Fiction);
+        }
         Ok(Proposal {
             kind,
             at: At(at),
@@ -276,7 +343,7 @@ impl Living {
         let seen = self.read_book().await?;
         let (life, finished) = (&seen.state.life, &seen.finished);
         if let Some(ended) = &life.ended {
-            self.voices.end(&told(ended)).await?;
+            self.voices.end(&told(&self.space, ended)).await?;
         }
         let outside = self.outside(now, finished).await?;
         let meeting = meet::due(&self.setting, life);
@@ -380,7 +447,7 @@ impl Living {
             let proposal = self.proposal(&body, at, made_from)?;
             return Ok(Some(Todo::Ready(step, vec![proposal])));
         }
-        let scene = scene(life, &due);
+        let scene = scene(&self.space, life, &due);
         let voices = self.voices.begin(&scene, self.seat.as_ref()).await?;
         let brought = self
             .memories
@@ -409,6 +476,13 @@ impl Living {
             crate::patience::meeting(&mut runs.first, profile);
             for run in &mut runs.others {
                 crate::patience::meeting(run, profile);
+            }
+        }
+        for run in std::iter::once(&mut *runs.first).chain(&mut runs.others) {
+            let who = run.lane.0.strip_prefix(run.label.as_str());
+            let who = who.and_then(|who| who.strip_prefix('/'));
+            if let Some(profile) = who.and_then(|who| self.profiles.get(who)) {
+                crate::patience::own(run, profile);
             }
         }
         *self.chosen.lock().map_err(lost)? = Some(Chosen {
@@ -520,7 +594,7 @@ fn omit_ledger_fields(value: &mut Value) {
 }
 
 /// The scene a step that asks belongs to: a whole talk, or one look at one's own day.
-fn scene(life: &Life, due: &Due) -> Scene {
+fn scene(space: &str, life: &Life, due: &Due) -> Scene {
     let (id, agents) = match (due, &life.meeting) {
         (Due::Turn { .. } | Due::Close { .. }, Some(running)) => (
             running.open.meeting.clone(),
@@ -532,19 +606,19 @@ fn scene(life: &Life, due: &Due) -> Scene {
         }
         _ => (due.key(), vec![]),
     };
-    village(id, agents)
+    of(space, id, agents)
 }
 
-fn village(id: String, agents: Vec<AgentId>) -> Scene {
+fn of(space: &str, id: String, agents: Vec<AgentId>) -> Scene {
     Scene {
         id,
-        space: VILLAGE.into(),
+        space: space.into(),
         reality: Reality::Fiction,
         agents,
     }
 }
 
-fn told(ended: &Finished) -> Ended {
+fn told(space: &str, ended: &Finished) -> Ended {
     // How someone speaks to another is told of a talk between two.
     let spoke = |(from, how): &(AgentId, String)| {
         let mut others = ended.agents.iter().filter(|id| *id != from);
@@ -562,7 +636,7 @@ fn told(ended: &Finished) -> Ended {
         text: text.clone(),
     };
     Ended {
-        scene: village(ended.meeting.clone(), ended.agents.clone()),
+        scene: of(space, ended.meeting.clone(), ended.agents.clone()),
         record: source(ended.record),
         what: ended.what.clone(),
         spoke: ended.spoke.iter().filter_map(spoke).collect(),
@@ -572,7 +646,7 @@ fn told(ended: &Finished) -> Ended {
 }
 
 impl Ended {
-    /// The end of a talk in a village as its record tells it, or `None` for any other record.
+    /// The end of a talk in a life as its record tells it, or `None` for any other record.
     /// Whoever keeps the voices can read back what it was told before a restart.
     #[must_use]
     pub fn of(record: &Record) -> Option<Self> {
@@ -590,20 +664,24 @@ impl Ended {
         let (a, b) = meeting.rsplit('/').next()?.split_once('+')?;
         let mut agents = vec![a.to_owned(), b.to_owned()];
         agents.extend(joined);
-        Some(told(&Finished {
-            agents,
-            record: record.seq,
-            what,
-            took: (sides.iter())
-                .filter_map(|side| Some((side.agent.clone(), side.took.clone()?)))
-                .collect(),
-            spoke: sides
-                .into_iter()
-                .filter_map(|side| Some((side.agent, side.spoke?)))
-                .collect(),
-            held,
-            meeting: meeting.clone(),
-        }))
+        let space = record.engine.strip_prefix(psys_outlets::stream::SPACE);
+        Some(told(
+            space.unwrap_or(VILLAGE),
+            &Finished {
+                agents,
+                record: record.seq,
+                what,
+                took: (sides.iter())
+                    .filter_map(|side| Some((side.agent.clone(), side.took.clone()?)))
+                    .collect(),
+                spoke: sides
+                    .into_iter()
+                    .filter_map(|side| Some((side.agent, side.spoke?)))
+                    .collect(),
+                held,
+                meeting: meeting.clone(),
+            },
+        ))
     }
 }
 
@@ -669,7 +747,7 @@ fn outside_words<'a>(life: &'a Life, due: &Due, minds: &[AgentId]) -> BTreeMap<S
 
 impl Worker for Living {
     fn name(&self) -> &str {
-        "world"
+        &self.name
     }
 
     fn next<'a>(
@@ -736,9 +814,6 @@ impl Worker for Living {
 
 fn check(setting: &Setting) -> Result<(), WorkerError> {
     let refuse = |why: &str| Err(WorkerError(format!("invalid setting: {why}")));
-    if setting.owner.agent() != "world" {
-        return refuse("expected world owner");
-    }
     let sound = |id: &str| crate::schedule::valid_id(id) && !id.contains('#');
     let mut people = BTreeSet::new();
     let mut places = BTreeSet::new();

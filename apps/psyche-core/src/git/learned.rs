@@ -18,6 +18,8 @@ const AGAIN: Duration = Duration::from_secs(60);
 pub(crate) struct Library {
     server: OnceCell<Server>,
     exclusions: Exclusions,
+    /// The agents of the product. The server names the one that commits before its conversation.
+    agents: Vec<String>,
 }
 
 fn edition(version: &Version) -> Edition {
@@ -29,6 +31,7 @@ fn edition(version: &Version) -> Edition {
         title: title.map_or_else(|| version.path.clone(), |t| t.to_string_lossy().into()),
         at: At(version.made.unsigned_abs()),
         gone: version.blob.is_none(),
+        agent: None,
     }
 }
 
@@ -37,10 +40,11 @@ fn unread(error: impl std::fmt::Display) -> WorkerError {
 }
 
 impl Library {
-    pub fn new(exclusions: Exclusions) -> Arc<Self> {
+    pub fn new(exclusions: Exclusions, agents: Vec<String>) -> Arc<Self> {
         Arc::new(Self {
             server: OnceCell::new(),
             exclusions,
+            agents,
         })
     }
 
@@ -80,6 +84,19 @@ impl Library {
         }
     }
 
+    /// The agent that made the commit of this version, if one did.
+    async fn writer(&self, edition: &Edition) -> Result<Option<String>, ForgeError> {
+        let opened = || ForgeError::Invalid("the Git server cannot be opened".into());
+        let server = self.server().await.map_err(|_| opened())?;
+        let mut db = server.service.connect().await?;
+        let forge = &server.service.forge;
+        let version = forge.version_of(&db, &edition.source).await?;
+        let (at, path) = (Some(&*version.commit), Some(&*version.path));
+        let history = forge.history(&mut db, &version.repository, at, path, 1);
+        let last = history.await?.into_iter().next();
+        Ok(last.and_then(|change| agent(&self.agents, &change.author)))
+    }
+
     async fn text(&self, edition: &Edition) -> Result<Option<String>, ForgeError> {
         let opened = || ForgeError::Invalid("the Git server cannot be opened".into());
         let server = self.server().await.map_err(|_| opened())?;
@@ -96,6 +113,12 @@ impl Library {
         let text = String::from_utf8(found.bytes).ok();
         Ok(text.and_then(|text| self.exclusions.receipt(text)))
     }
+}
+
+/// The agent behind the name of an author, which is `mara/CONVERSATION` for a commit that she made.
+fn agent(agents: &[String], author: &str) -> Option<String> {
+    let (name, _) = author.split_once('/')?;
+    agents.iter().find(|agent| *agent == name).cloned()
 }
 
 /// Withdraws everything that the memory has from these sources. Git is not asked and does not change.
@@ -127,5 +150,25 @@ impl documents::Library for Library {
         edition: &'a Edition,
     ) -> BoxFuture<'a, Result<Option<String>, WorkerError>> {
         Box::pin(async move { self.text(edition).await.map_err(unread) })
+    }
+
+    fn agent<'a>(
+        &'a self,
+        edition: &'a Edition,
+    ) -> BoxFuture<'a, Result<Option<String>, WorkerError>> {
+        Box::pin(async move { self.writer(edition).await.map_err(unread) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_commit_of_an_agent_is_told_from_one_of_a_person() {
+        let agents = ["mara".to_owned()];
+        let agent = |author| super::agent(&agents, author);
+        assert_eq!(agent("mara/s17-4"), Some("mara".into()));
+        for person in ["Ada", "mara", "Ada/Bo", ""] {
+            assert_eq!(agent(person), None, "{person}");
+        }
     }
 }

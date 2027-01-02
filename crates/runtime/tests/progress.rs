@@ -47,6 +47,7 @@ impl Worker for Queue {
                 instructions: "Return a number".into(),
                 input: key.into(),
                 looks: vec![],
+                files: vec![],
                 shape: Shape {
                     name: "integer".into(),
                     schema: Json(r#"{"type":"integer"}"#.into()),

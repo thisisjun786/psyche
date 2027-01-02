@@ -39,8 +39,13 @@ pub(crate) fn wait(run: Private, profile: &CallProfile) -> Private {
 
 /// Sends a request of a held meeting where the product wants those answered.
 pub(crate) fn meeting(run: &mut Private, profile: &CallProfile) {
+    run.call = Some(CallKind::WorldMeeting);
+    own(run, profile);
+}
+
+/// Asks somebody who has a model of their own.
+pub(crate) fn own(run: &mut Private, profile: &CallProfile) {
     let asked = Private {
-        call: Some(CallKind::WorldMeeting),
         model: profile.model.clone(),
         effort: profile.effort.clone(),
         thinking: profile.thinking.clone(),
@@ -60,6 +65,7 @@ mod tests {
         change(&mut profile);
         let run = Private {
             looks: vec![],
+            files: vec![],
             owner: Owner::new("app", "user", "world").unwrap(),
             label: "step".into(),
             lane: Lane("step".into()),

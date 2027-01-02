@@ -6,7 +6,7 @@
 //!
 //! This goes one way. A [`Library`] can only be read, so nothing that happens to a memory
 //! reaches the document.
-use super::{Fact, NAME, Originals, Version};
+use super::{Author, Fact, NAME, Originals, Provenance, SourceKind, Version};
 use psys_outlets::{
     At, BoxFuture, Json, Owner,
     commit::{Proposal, Step, StepKey},
@@ -61,6 +61,9 @@ pub struct Edition {
     pub at: At,
     /// This version is the end of the document.
     pub gone: bool,
+    /// The agent that wrote this version. Absent for a person, or if nobody knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 /// Where the documents are. It offers no way to change one.
@@ -72,6 +75,13 @@ pub trait Library: Send + Sync {
         &'a self,
         edition: &'a Edition,
     ) -> BoxFuture<'a, Result<Option<String>, WorkerError>>;
+    /// The agent that wrote this version, if one did.
+    fn agent<'a>(
+        &'a self,
+        _edition: &'a Edition,
+    ) -> BoxFuture<'a, Result<Option<String>, WorkerError>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// What was taken from one version.
@@ -230,7 +240,13 @@ impl Documents {
                 quote: quote.clone(),
                 replaces: replaces.clone(),
             });
+            let author = edition.agent.clone().map_or(Author::Person, Author::Agent);
             let version = Version {
+                // Whoever puts a document into the library means it to last.
+                from: Provenance {
+                    author,
+                    ..Provenance::person(SourceKind::Published)
+                },
                 root: source(&edition.document),
                 source: own,
                 address: edition.source.clone(),
@@ -285,6 +301,9 @@ impl Documents {
             false => self.library.open(&edition).await?,
         };
         let text = text.unwrap_or_default();
+        if !text.is_empty() {
+            edition.agent = self.library.agent(&edition).await?;
+        }
         let mut read = String::new();
         if let Some(last) = before.last() {
             // Two versions can come within one tick of the clock.
@@ -361,6 +380,7 @@ impl Documents {
             lane: Lane(LABEL.into()),
             label: LABEL.into(),
             looks: vec![],
+            files: vec![],
             call: Some(CallKind::Extract),
             model: self.profile.model.clone(),
             effort: self.profile.effort.clone(),

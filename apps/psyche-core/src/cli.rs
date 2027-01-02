@@ -178,8 +178,18 @@ Read what a space that the product declares noted or advised:
   psyche space ID [--sessions DIR]
                                One JSON line per record. Questions for it stand in
                                spaces/ID.json in the home folder
-  psyche space forget ID MATTER [--sessions DIR]
-                               Withdraw a question and all that was made from it
+  psyche space forget ID [MATTER] [--sessions DIR]
+                               Withdraw a question and all that was made from it.
+                               Without MATTER the whole space is over for good
+  psyche space stop ID [MATTER] [--sessions DIR]
+                               End one matter, or let the whole space rest. The
+                               records stay, and nothing of it is told or used
+  psyche space start ID [--sessions DIR]
+                               Go on with a space that was stopped
+  psyche space run [--once] [--folder DIR] [--sessions DIR]
+                               Run the spaces declared as always_on without a
+                               conversation, until stopped or with --once until
+                               nothing is due
 
 Say which accounts are one person, team, organization or other group:
   psyche directory [list] [--sessions DIR]

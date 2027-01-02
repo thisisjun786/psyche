@@ -598,3 +598,76 @@ fn a_core_that_contradicts_itself_is_refused() {
         assert!(reason.contains(named), "{core}: {reason}");
     }
 }
+
+#[test]
+fn a_core_says_when_its_spaces_run_what_they_may_use_and_what_they_hand_on() {
+    use psys_contract::core::{Reality, Running};
+    let text = format!(
+        "{PRODUCT}core:
+  engines: {{required: [clotho]}}
+  spaces:
+    - {{id: lab, reality: hypothetical, protocol: blind_round, missed_time: each, run: always_on,
+       limit: {{calls: 3, every_hours: 24}}, models: {{mara: {{model: one, effort: low}}, reed: {{model: two}}}}}}
+    - {{id: desk, reality: real, protocol: turns, missed_time: each, run: when_open}}
+    - {{id: watch, reality: real, protocol: observe, missed_time: once}}
+  links:
+    - {{from: watch, to: desk, asks: What does this change for us?}}
+    - {{from: desk, to: lab, asks: What would happen if we did this?}}
+"
+    );
+    let contract = Folder::new(&[("product.yaml", &text)]).read().unwrap();
+    let core = contract.core.unwrap();
+    let [lab, desk, watch] = &core.spaces[..] else {
+        panic!("three spaces: {core:?}")
+    };
+    assert_eq!(lab.reality, Reality::Hypothetical);
+    assert_eq!(lab.run, Some(Running::AlwaysOn));
+    assert_eq!(lab.limit.unwrap().calls.unwrap().get(), 3);
+    assert_eq!(lab.models["reed"].effort, None);
+    // No choice and no limit comes from the engine itself.
+    assert_eq!(desk.run, Some(Running::WhenOpen));
+    assert_eq!((watch.run, watch.limit), (None, None));
+    assert_eq!(core.linked_order().unwrap(), ["watch", "desk", "lab"]);
+}
+
+#[test]
+fn links_lead_one_way_from_real_work_to_a_room_and_never_in_a_circle() {
+    let room = |id: &str, more: &str| {
+        format!("{{id: {id}, reality: real, protocol: turns, missed_time: each{more}}}")
+    };
+    let supposed = "{id: lab, reality: hypothetical, protocol: turns, missed_time: each}";
+    let tale = "{id: tale, reality: fiction, protocol: turns, missed_time: each}";
+    let watch = "{id: watch, reality: real, protocol: observe, missed_time: each}";
+    let all = [&room("a", ""), &room("b", ""), supposed, tale, watch].map(String::from);
+    let link = |from: &str, to: &str| format!("{{from: {from}, to: {to}, asks: And then?}}");
+    let refuses = |spaces: &str, links: &str, named: &str| {
+        let text = format!(
+            "{PRODUCT}core:\n  engines: {{required: [clotho]}}\n  spaces: [{spaces}]\n  links: [{links}]\n"
+        );
+        let (_, reason) = refused(&[("product.yaml", &text)]);
+        assert!(reason.contains(named), "{links}: {reason}");
+    };
+    let spaces = all.join(", ");
+    for (links, named) in [
+        (format!("{}, {}", link("a", "b"), link("b", "a")), "circle"),
+        (link("a", "a"), "circle"),
+        (link("a", "attic"), "not declared"),
+        (format!("{0}, {0}", link("a", "b")), "stands twice"),
+        ("{from: a, to: b, asks: ' '}".into(), "asks nothing"),
+        (link("lab", "a"), "nothing is real"),
+        (link("tale", "a"), "nothing is real"),
+        (link("a", "tale"), "into a story"),
+        (link("a", "watch"), "asks nobody"),
+    ] {
+        refuses(&spaces, &links, named);
+    }
+    for (more, named) in [
+        (", limit: {every_hours: 1}", "neither calls nor tokens"),
+        (", models: {mara: {model: ' '}}", "no model for"),
+        (", run: sometimes", "sometimes"),
+    ] {
+        refuses(&room("a", more), "", named);
+    }
+    let watch = watch.replace('}', ", models: {mara: {model: one}}}");
+    refuses(&watch, "", "only observes");
+}

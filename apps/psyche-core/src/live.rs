@@ -18,7 +18,7 @@ pub(crate) mod placing;
 mod routes;
 mod spare;
 pub(crate) mod switch;
-mod tiers;
+pub(crate) mod tiers;
 pub(crate) mod titles;
 use crate::calls::{Calls, Endpoint};
 use psys_cognition::mind::{

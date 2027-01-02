@@ -7,6 +7,7 @@ use crate::{draw::draft::parse, life::ledger::AgentId};
 use psys_outlets::{commit::Record, run::WorkerError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 /// What a real room proposes to its core. It approves nothing and carries no permission.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,6 +19,58 @@ pub struct Advice {
     /// Where the evidence does not settle who is right.
     pub disputes: Vec<Dispute>,
     pub unknowns: Vec<String>,
+    /// How many independent originals stand behind the reasons of everyone who was asked. Three
+    /// who read the same document count once. Code counts, and only quotes it found.
+    #[serde(default)]
+    pub originals: usize,
+}
+
+/// What a room comes to that only supposes. It is a proposal with its open questions, and it
+/// says so wherever it goes. Nothing turns it into [`Advice`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Supposition {
+    /// Always [`Reality::Hypothetical`].
+    reality: Reality,
+    pub proposal: String,
+    pub points: Vec<Point>,
+    pub conditions: Vec<Point>,
+    pub disputes: Vec<Dispute>,
+    /// What would have to be known first.
+    pub questions: Vec<String>,
+    pub originals: usize,
+}
+
+impl Supposition {
+    #[must_use]
+    pub fn reality(&self) -> Reality {
+        self.reality
+    }
+
+    /// The proposal in a record of a space that supposes, and `None` for any other.
+    #[must_use]
+    pub fn of(record: &Record) -> Option<Self> {
+        Self::read(record, &serde_json::from_str(&record.proposal.body.0).ok()?)
+    }
+
+    pub(super) fn read(record: &Record, body: &Value) -> Option<Self> {
+        let advice = came_to(record, body, Reality::Hypothetical)?;
+        Some(Self {
+            reality: Reality::Hypothetical,
+            proposal: advice.answer,
+            points: advice.points,
+            conditions: advice.conditions,
+            disputes: advice.disputes,
+            questions: advice.unknowns,
+            originals: advice.originals,
+        })
+    }
+}
+
+/// What a room of this reality came to, if the record says so.
+fn came_to(record: &Record, body: &Value, reality: Reality) -> Option<Advice> {
+    let same = body["reality"] == json!(reality) && record.proposal.kind == "space_advice";
+    same.then(|| serde_json::from_value(body.clone()).ok())
+        .flatten()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,14 +92,11 @@ pub struct Dispute {
 
 impl Advice {
     /// The advice in a record, if it is about real work. What a fictional space came to is no
-    /// fact and no advice, so there is none to read from it.
+    /// fact and no advice, and what was only supposed is a [`Supposition`].
     #[must_use]
     pub fn of(record: &Record) -> Option<Self> {
-        let body: Value = serde_json::from_str(&record.proposal.body.0).ok()?;
-        let real = body["reality"] == json!(Reality::Real);
-        (real && record.proposal.kind == "space_advice")
-            .then(|| serde_json::from_value(body).ok())
-            .flatten()
+        let body = serde_json::from_str(&record.proposal.body.0).ok()?;
+        came_to(record, &body, Reality::Real)
     }
 
     /// Reads an answer to all of the evidence at once.
@@ -56,7 +106,12 @@ impl Advice {
         let all: Vec<_> = matter.evidence.iter().collect();
         ground(&mut advice.points, &all);
         ground(&mut advice.conditions, &all);
+        advice.originals = independent(matter, &rests_on(matter, advice.reasons()));
         Ok(advice)
+    }
+
+    fn reasons(&self) -> impl Iterator<Item = &Point> {
+        self.points.iter().chain(&self.conditions)
     }
 }
 
@@ -92,6 +147,42 @@ fn ground(points: &mut [Point], seen: &[&Evidence]) {
     }
 }
 
+/// The evidence in which the grounded quotes of these points really stand.
+fn rests_on<'a>(matter: &Matter, points: impl IntoIterator<Item = &'a Point>) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for point in points.into_iter().filter(|point| point.grounded) {
+        let quote = plain(point.quote.as_deref().unwrap_or_default());
+        let cited = matter
+            .evidence
+            .iter()
+            .filter(|e| point.evidence.contains(&e.id));
+        let cited = cited.filter(|e| plain(&e.text).contains(&quote));
+        found.extend(cited.map(|e| e.id.clone()));
+    }
+    found
+}
+
+fn independent(matter: &Matter, evidence: &BTreeSet<String>) -> usize {
+    let originals = matter.originals();
+    let first = evidence.iter().filter_map(|id| originals.get(id.as_str()));
+    first.collect::<BTreeSet<_>>().len()
+}
+
+/// The evidence behind the reasons that the members gave in their opinions.
+pub(super) fn behind<'a>(
+    matter: &Matter,
+    opinions: impl Iterator<Item = &'a Value>,
+) -> BTreeSet<String> {
+    let all = opinions.flat_map(|body| body["opinions"].as_array().into_iter().flatten());
+    let reasons = all.flat_map(|one| [&one["points"], &one["conditions"]]);
+    let points: Vec<Point> = reasons
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter_map(|point| Point::deserialize(point).ok())
+        .collect();
+    rests_on(matter, &points)
+}
+
 pub(super) fn opinion(matter: &Matter, id: &str, raw: &str) -> Result<Value, WorkerError> {
     #[derive(Serialize, Deserialize)]
     struct Opinion {
@@ -110,8 +201,17 @@ pub(super) fn opinion(matter: &Matter, id: &str, raw: &str) -> Result<Value, Wor
     Ok(body)
 }
 
-pub(super) fn advice(matter: &Matter, raw: &str) -> Result<Value, WorkerError> {
-    let mut body = json!(Advice::read(matter, raw)?);
+/// `behind` is what the members' own reasons rested on.
+pub(super) fn advice(
+    matter: &Matter,
+    behind: &BTreeSet<String>,
+    raw: &str,
+) -> Result<Value, WorkerError> {
+    let mut advice = Advice::read(matter, raw)?;
+    let mut evidence = rests_on(matter, advice.reasons());
+    evidence.extend(behind.iter().cloned());
+    advice.originals = independent(matter, &evidence);
+    let mut body = json!(advice);
     body["question"] = json!(matter.question);
     body["by_when"] = json!(matter.by.map(|at| at.0));
     Ok(body)
@@ -123,6 +223,12 @@ pub(super) fn turn(matter: &Matter, id: &str, raw: &str) -> Result<Value, Worker
         say: String,
         evidence: Vec<String>,
         done: bool,
+        #[serde(default)]
+        settles: Vec<String>,
+        #[serde(default)]
+        opens: Vec<String>,
+        #[serde(default)]
+        closes: Vec<String>,
     }
     let mut turn: Turn = parse(raw)?;
     if !turn.done {
@@ -130,7 +236,17 @@ pub(super) fn turn(matter: &Matter, id: &str, raw: &str) -> Result<Value, Worker
     }
     turn.evidence
         .retain(|cited| matter.seen_by(id).any(|e| e.id == *cited));
-    Ok(json!({"by":id,"say":turn.say,"evidence":turn.evidence,"done":turn.done}))
+    let mut body = json!({"by":id,"say":turn.say,"evidence":turn.evidence,"done":turn.done});
+    for (name, marks) in [
+        ("settles", turn.settles),
+        ("opens", turn.opens),
+        ("closes", turn.closes),
+    ] {
+        if !marks.is_empty() {
+            body[name] = json!(marks);
+        }
+    }
+    Ok(body)
 }
 
 pub(super) fn draft(id: &str, raw: &str) -> Result<Value, WorkerError> {

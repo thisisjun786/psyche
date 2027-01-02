@@ -24,6 +24,7 @@ use psys_outlets::{
     model::*,
     outlets::SourceRef,
     run::*,
+    store::Files,
     usage::MeasuredModel,
 };
 use tokio::time::{Instant, sleep};
@@ -35,10 +36,13 @@ pub struct PrivateHost {
     sources: Option<(Arc<dyn Commit>, Vec<SourceRef>)>,
     recording: Option<(Arc<dyn MeasuredModel>, Arc<dyn Outlet>)>,
     routes: BTreeMap<CallKind, Route>,
+    /// By the name a run has for its model, with the name that goes out.
+    own: BTreeMap<String, (String, Route)>,
     log: Option<ClaimLog>,
     queue: Option<Queue>,
     /// Set in the line once the person needs the place of this step.
     place: Option<Cancel>,
+    files: Option<Arc<dyn Files>>,
 }
 
 /// Where a worker of this host waits for its turn.
@@ -81,10 +85,20 @@ impl PrivateHost {
             sources: None,
             recording: None,
             routes: BTreeMap::new(),
+            own: BTreeMap::new(),
             log: None,
             queue: None,
             place: None,
+            files: None,
         }
+    }
+
+    /// Where the files that a run names are kept. Without it, or if one is gone, the model is
+    /// told so in their place.
+    #[must_use]
+    pub fn with_files(mut self, files: Arc<dyn Files>) -> Self {
+        self.files = Some(files);
+        self
     }
 
     /// Accepted for callers. These values change nothing while automatic
@@ -110,6 +124,16 @@ impl PrivateHost {
     pub fn with_route(mut self, call: CallKind, source: Arc<dyn MeasuredModel>) -> Self {
         let model: Arc<dyn Model> = source.clone();
         self.routes.insert(call, Route { model, source });
+        self
+    }
+
+    /// Send runs that name this model over a connection of its own, whatever their kind. There
+    /// the model goes by the name `known`.
+    #[must_use]
+    pub fn with_model(mut self, name: &str, known: &str, source: Arc<dyn MeasuredModel>) -> Self {
+        let model: Arc<dyn Model> = source.clone();
+        let route = Route { model, source };
+        self.own.insert(name.into(), (known.into(), route));
         self
     }
 
@@ -172,7 +196,8 @@ impl PrivateHost {
         let (model, outlet) = self.recording.take()?;
         let log = ClaimLog::default();
         self.model = log.observe(claim, model.as_ref(), outlet.clone());
-        for route in self.routes.values_mut() {
+        let own = self.own.values_mut().map(|(_, route)| route);
+        for route in self.routes.values_mut().chain(own) {
             route.model = log.observe(claim, route.source.as_ref(), outlet.clone());
         }
         self.log = Some(log.clone());
@@ -188,9 +213,11 @@ impl PrivateHost {
             sources: Some((seat, sources)),
             recording: self.recording.clone(),
             routes: self.routes.clone(),
+            own: self.own.clone(),
             log: None,
             queue: self.queue.clone(),
             place: None,
+            files: self.files.clone(),
         }
     }
 
@@ -240,11 +267,25 @@ impl PrivateHost {
             all_deaths: run.limits.all_deaths,
         });
         let mut request = psys_outlets::replay::private_request(&run, self.max_output);
-        let model = run
-            .call
-            .and_then(|call| self.routes.get(&call))
+        let own = self.own.get(&run.model);
+        if let Some((known, _)) = own {
+            request.model.clone_from(known);
+        }
+        let model = own
+            .map(|(_, route)| route)
+            .or_else(|| run.call.and_then(|call| self.routes.get(&call)))
             .map_or(&self.model, |route| &route.model);
         request.tools.sort_by(|a, b| a.name.cmp(&b.name));
+        if !run.files.is_empty() {
+            let reads = model.reads(&request.model);
+            let files = self.files.as_deref();
+            if crate::live::media::fill(&mut request, reads, files)
+                .await
+                .is_err()
+            {
+                return PrivateEnd::ModelLater { after_ms: 1_000 };
+            }
+        }
         let mut wire = None;
         let mut delay = Duration::ZERO;
         // The wait the provider named with its last refusal.

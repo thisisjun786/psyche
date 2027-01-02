@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{FileSeat, engines};
-use crate::{cli::Exit, database, program::Failure, recall::RecallIndex, views::Views};
+use crate::{
+    cli::Exit, database, pieria::reports::book, program::Failure, recall::RecallIndex, views::Views,
+};
 use psys_kit::{exclusions::RuleLog, seat::CoreSeat};
 use psys_ledger_pg::{Journal, PostgresSeat, local_config};
 use psys_session_journal::Sessions;
@@ -446,6 +448,13 @@ async fn postgres(
     let opening =
         tokio::task::spawn_blocking(move || crate::journals::bound(address, &name, &folder, held));
     let db = opening.await.map_err(unavailable)??;
+    // Everyone's, not only those of the person who is here: a backup of a bound
+    // folder looks for them in the database.
+    if let Err(cause) = book::move_all(dir, &config, &journal.id, ledger.as_ref()).await {
+        eprintln!(
+            "psyche: promised reports are still in their files, so there is no backup until the next start moves them ({cause})"
+        );
+    }
     let db = db.with_library(Some(library));
     let views = Views::postgres(&config, seat.product_seat_id());
     let collection = crate::corpus::Place {

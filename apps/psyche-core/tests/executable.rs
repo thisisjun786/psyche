@@ -202,12 +202,12 @@ fn storage_rejects_unreachable_server_before_creating_a_session() {
 }
 
 #[test]
-fn storage_rejects_engine_state_before_creating_a_session() {
+fn storage_leaves_engine_state_alone_while_its_server_is_unreachable() {
     let dir = tempfile::tempdir().unwrap();
     refused_storage(
         &format!("host={}", dir.path().display()),
         true,
         4,
-        "new sessions folder",
+        "engine storage",
     );
 }

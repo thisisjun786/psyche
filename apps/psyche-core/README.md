@@ -716,8 +716,8 @@ and to the conversations. Nothing has to be repeated, and nothing is deleted:
 2. Only then does `engines.postgres` bind the folder to the database, and
    `engines.json` becomes `engines.json.imported`.
 3. Each conversation moves in a transaction of its own and its file gets the
-   ending `.imported`. The clock and the delivery ledger of promised reports
-   follow when they are first used, with the same ending.
+   ending `.imported`. The clocks and the delivery ledgers of promised reports
+   follow, for everyone in the folder, with the same ending. A backup waits for them.
 
 A stop in between loses nothing and repeats nothing. Before the second step the
 files still count, and the next start begins again with the same place in the

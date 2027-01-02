@@ -160,6 +160,11 @@ impl Sessions for RecoverySessions {
         let binding = seat::binding(&marker).map_err(|_| invalid())?;
         if binding.is_some() {
             regular(&marker)?;
+            if !crate::pieria::reports::book::waiting(&self.path)?.is_empty() {
+                return Err(Error::Mismatch(
+                    "promised reports are still in files; open a conversation once to move them into PostgreSQL".into(),
+                ));
+            }
         }
         let journals = psys_session_journal::Sessions::at(&self.path)
             .backup_journals()

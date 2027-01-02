@@ -247,6 +247,11 @@ async fn lived_in(path: &Path) -> FileSeat {
 #[tokio::test]
 #[ignore = "requires an isolated local PostgreSQL test database"]
 async fn a_folder_of_files_moves_whole_however_often_it_is_interrupted() {
+    use psys_backend::{
+        Restored,
+        store::{Change, SharedStore, Store},
+    };
+    use psys_ledger_pg::backend::PgStore;
     let setting = local_database();
     let value = Some(OsStr::new(&setting));
     let (config, _) = local_config(&setting).unwrap();
@@ -257,6 +262,18 @@ async fn a_folder_of_files_moves_whole_however_often_it_is_interrupted() {
     // Other files of the folder are nobody's business here.
     fs::create_dir(dir.join("goals")).unwrap();
     fs::write(dir.join("goals/board.json"), "{}").unwrap();
+
+    // Two people were promised something, and only one of them comes back.
+    let people = ["reports-a", "reports-b"];
+    for name in people {
+        let row = Change {
+            key: "clock/schedule/one".into(),
+            expect: 0,
+            body: Some(name.into()),
+        };
+        let reports = SharedStore::at(dir.join(name));
+        reports.commit(vec![row]).await.unwrap();
+    }
 
     // Stopped after the records are saved and before the folder is bound. The
     // file still counts, so a session on files can go on with it.
@@ -288,6 +305,14 @@ async fn a_folder_of_files_moves_whole_however_often_it_is_interrupted() {
     assert!(!path.exists());
     let kept = dir.join("engines.json.imported.2");
     assert_eq!(fs::read(&kept).unwrap(), original);
+    for name in people {
+        let store = format!("{}/{name}", journal.id);
+        let store = PgStore::open_as(config.clone(), &store, &Restored, None).await;
+        let row = store.unwrap().get("clock/schedule/one").await.unwrap();
+        assert_eq!(row.unwrap().body, name);
+        assert!(dir.join(name).join("log.jsonl.imported").exists());
+    }
+    assert!(book::waiting(dir).unwrap().is_empty());
     // What fell stays fallen, and a later step gets the next number.
     let fallen = selected.seat.fallen_since(0, 9).await.unwrap();
     assert_eq!(fallen.len(), 5, "{fallen:?}");

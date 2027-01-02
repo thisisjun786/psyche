@@ -265,7 +265,13 @@ impl SharedStore {
         Some((log.modified().ok()?, log.len()))
     }
 
-    fn with<T>(&self, f: impl FnOnce(&mut Log) -> Result<T, RowError>) -> Result<T, RowError> {
+    /// Hold the log against every other program, or return `None` if `moved` says that
+    /// another store took over. It is asked under the lock, so nobody can empty the
+    /// log between the answer and the work on it.
+    ///
+    /// # Errors
+    /// Fails if another program holds the log for long or it cannot be read.
+    pub fn hold(&self, moved: impl FnOnce() -> bool) -> Result<Option<FileStore>, RowError> {
         let failed = |error: io::Error| RowError::Unsure(error.to_string());
         let lock = lock_file(&self.folder).map_err(failed)?;
         let start = Instant::now();
@@ -275,7 +281,17 @@ impl SharedStore {
             }
             std::thread::sleep(Duration::from_millis(2));
         }
-        f(&mut Log::load(&self.folder, lock, false).map_err(failed)?)
+        if moved() {
+            return Ok(None);
+        }
+        let log = Log::load(&self.folder, lock, false).map_err(failed)?;
+        Ok(Some(FileStore(Mutex::new(log))))
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut Log) -> Result<T, RowError>) -> Result<T, RowError> {
+        let held = self.hold(|| false)?;
+        let held = held.ok_or_else(|| RowError::Unsure("the store moved".into()))?;
+        held.with(f)
     }
 }
 

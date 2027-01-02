@@ -93,7 +93,7 @@ impl Attempts for Outside {
     }
 }
 
-mod book;
+pub(crate) mod book;
 use book::Book;
 
 /// The clock and the ledger for the reports of one person.

@@ -105,3 +105,17 @@ impl FileSeat {
         self.file.read_blocking()?.contents()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_of_an_earlier_version_can_be_taken_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("engines.json");
+        std::fs::write(&path, include_bytes!("../../../tests/legacy-seat.json")).unwrap();
+        let contents = FileSeat::open(path).unwrap().contents().unwrap();
+        assert!(!contents.records.is_empty());
+    }
+}

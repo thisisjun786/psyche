@@ -561,7 +561,7 @@ impl Scenarios {
                     }
                     Some(_) => {}
                 }
-                let sent = channels.deliver(&store, &id, now).await;
+                let sent = channels.deliver(&store, &id, &|| Wall.now()).await;
                 sent.map(|delivery| delivery.state)
             };
             match sent.await {

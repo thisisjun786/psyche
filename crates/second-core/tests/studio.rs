@@ -178,7 +178,8 @@ impl Core {
                 let letter = Outbound::text(place, act.text);
                 let ledger = Deliveries::new(&self.store);
                 ledger.enqueue(&id, &letter, At(now)).await.unwrap();
-                let sent = self.channels.deliver(&self.store, &id, At(now));
+                let clock = || At(now);
+                let sent = self.channels.deliver(&self.store, &id, &clock);
                 sent.await.unwrap();
             }
         }

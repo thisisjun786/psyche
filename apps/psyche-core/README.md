@@ -1381,7 +1381,7 @@ echo "See you." | psyche mail send bo@x.example "Trip" --id trip
 
 The agent has the same through its `originals` tool, and also deletes originals with it when asked.
 What was learned from them stays. A mail goes through the delivery ledger: the same `--id` never goes
-out twice, also after a restore. If the program ends while it sends, the same `--id` looks into the
+out twice, also after a restore, and another mail under it is refused. If the program ends while it sends, the same `--id` looks into the
 Sent folder first. A mail that is there counts as delivered. Otherwise the answer is `unknown` and
 nothing goes out. Look yourself, and add `--again` if it did not arrive.
 
@@ -2280,8 +2280,10 @@ Without PostgreSQL, attached files stay in the folder of their owner beside the
 conversations. With it, new ones go to one large-file store, and the same file is
 stored once. Files from before remain readable where they are.
 
-The store is the folder `files` in the `data` folder of `PSYCHE_RECOVERY`, or next
-to the sessions folder without that setting. To use an S3-compatible bucket, set:
+The store is the folder `files` in the `data` folder of `PSYCHE_RECOVERY`, or in
+`PSYCHE_HOME` without that setting, also for conversations in another folder from
+`--sessions`. What an earlier version kept next to such a folder comes along when
+the next conversation opens there. To use an S3-compatible bucket, set:
 
 | Variable | Value |
 | --- | --- |
@@ -2289,8 +2291,8 @@ to the sessions folder without that setting. To use an S3-compatible bucket, set
 | `PSYCHE_LARGE_FILES_KEY_ID`, `PSYCHE_LARGE_FILES_SECRET` | The credentials. Both are required |
 | `PSYCHE_LARGE_FILES_REGION` | `us-east-1` unless set |
 
-Set the same values for conversations and for backup commands. A change of the
-store does not move existing files. To move them, make a backup, set the variables
+Set the same values for conversations and for backup commands. A change to a
+bucket does not move existing files. To move them, make a backup, set the variables
 and restore it. The restore uploads what the bucket does not have.
 
 The repositories of `psyche git` and the files of jobs use the same store.

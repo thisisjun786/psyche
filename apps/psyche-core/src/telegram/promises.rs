@@ -405,6 +405,14 @@ impl Courier {
                 Taken::Later(at) => Attempt::Later(at),
             });
         }
+        let delivery = if delivery.state == State::Dispatching {
+            // Only this courier sends these, one at a time, so an earlier look lost
+            // the end of this one: its record could not be written.
+            ledger.cut_off(id, now).await.map_err(failed)?;
+            ledger.caught_up(id, now).await.map_err(failed)?
+        } else {
+            delivery
+        };
         // The home chat can have changed since.
         let place = delivery.message.as_ref().map(|m| &m.place);
         let target = place.and_then(scope).unwrap_or(target);
@@ -435,7 +443,7 @@ impl Courier {
                 words: words(promise),
             };
             channels.add_sender(Arc::new(saying)).map_err(failed)?;
-            let sent = channels.deliver(&self.mail.store, id, now).await;
+            let sent = channels.deliver(&self.mail.store, id, &|| Wall.now()).await;
             sent.map_err(failed)?
         } else {
             delivery

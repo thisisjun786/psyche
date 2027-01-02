@@ -28,9 +28,13 @@ checks it before every send and automatically skips messages already delivered.
 A permanent refusal stays final. A temporary refusal keeps its original retry
 time. An unknown outcome still needs confirmation before another attempt.
 
-The [restore handler](src/restored.rs) keeps approvals as they were and holds no
-message back. It still advances active schedules past the restore time. This step
-remains to be aligned with the policy.
+It also keeps the SHA-256 of what each delivery ID names. An ID that was first used
+after the backup is refused for another message, and for the same one it returns the
+receipt.
+
+The [restore handler](src/restored.rs) leaves schedules and approvals as they were
+and holds no message back. Slots that passed since the backup follow the misfire
+rule of their schedule at the next poll.
 
 ## Clock
 
@@ -63,6 +67,8 @@ for fire in clock.poll(At(1_804_896_000_000)).await?.fires {
   `CoalesceOne` or `CatchUp`. Slots that were left out are counted and returned.
 - A cron time that daylight saving skips comes later by as much, and a repeated
   one comes once. A schedule for every hour follows the hours that pass.
+- Slots that a repeating schedule missed before `put` changes its plan follow the
+  misfire rule they had. The next `poll` hands them out.
 - `resume` goes on with the next slot. `cancel` is final.
 
 ## Messages and deliveries
@@ -81,7 +87,8 @@ Planned ──claim──▶ Dispatching ──▶ Delivered { receipt }
 
 1. `Deliveries::enqueue` records the message under an ID that the product chooses.
    The same ID never names two messages.
-2. `Channels::deliver` sends it. If an earlier attempt is unknown, it asks the
+2. `Channels::deliver` sends it. It takes a clock, because a wait that a provider
+   asks for starts when its answer is in. If an earlier attempt is unknown, it asks the
    provider first and sends again only when the message certainly did not arrive.
 3. Call `Deliveries::recover` once at the start. What was in flight is unknown.
 4. If the provider cannot tell, a person decides: `accept_duplicate` or `give_up`.
@@ -113,6 +120,7 @@ that needs no approval sends no question.
    implements `Approvers` instead.
 3. The first valid vote counts. Every surface gets `Resolved` and drops the card.
    Later votes get `AlreadyResolved`, and votes for an older revision `Stale`.
+   `Relay::wait` ends only with the revision it was asked about, or a newer one.
 4. `Relay::answer` returns an `Answer` for the core's gate, which compares it with
    the act it is about to run. The relay itself permits nothing.
 

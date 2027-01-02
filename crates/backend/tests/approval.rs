@@ -362,3 +362,24 @@ async fn a_surface_hears_of_changes_in_the_order_they_were_saved() {
     }
     assert_eq!(shown, Some(newest));
 }
+
+#[tokio::test]
+async fn a_wait_for_a_new_revision_never_ends_with_the_old_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let relay = relay(dir.path());
+    let old = relay.ask(&question(&payment(1, "A")), NOW).await.unwrap();
+    let vote = Vote::new(&old, true, "phone", "mara").signed(PHONE);
+    relay.decide(&vote, NOW).await.unwrap();
+    assert_eq!(relay.wait(&old.id, 1).await, Ok(Ending::Allowed));
+
+    // The core waits before its second question has arrived.
+    let mut waiting = Box::pin(relay.wait(&old.id, 2));
+    let early = tokio::time::timeout(Duration::from_millis(50), &mut waiting).await;
+    assert!(early.is_err(), "{early:?}");
+    let new = relay.ask(&question(&payment(2, "B")), NOW).await.unwrap();
+    let early = tokio::time::timeout(Duration::from_millis(50), &mut waiting).await;
+    assert!(early.is_err(), "{early:?}");
+    let vote = Vote::new(&new, false, "phone", "mara").signed(PHONE);
+    relay.decide(&vote, NOW).await.unwrap();
+    assert_eq!(waiting.await, Ok(Ending::Denied));
+}

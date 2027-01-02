@@ -241,3 +241,43 @@ fn a_chat_attaches_the_files_of_its_first_message_only() {
     let counts: Vec<_> = chat.words().iter().map(|words| words.files.len()).collect();
     assert_eq!(counts, [1, 0]);
 }
+
+#[test]
+fn a_new_file_that_fits_is_taken_and_an_older_one_makes_room_for_it() {
+    let chat = Chat::new();
+    let work = chat.dir.path().join("work");
+    // Pictures cost few tokens, so nothing is summarized here.
+    let picture = |name: &str, size: usize| {
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.resize(size << 20, b' ');
+        fs::write(work.join(name), bytes).unwrap();
+    };
+    picture("old.png", 24);
+    picture("new.png", 22);
+    picture("huge.png", 46);
+    chat.ok(MODEL, &["--file", "old.png", "Read this."]);
+    chat.ok(MODEL, &["--file", "new.png", "And this."]);
+    let requests = chat.gateway.requests();
+    let input = requests.last().unwrap()["input"].to_string();
+    assert_eq!(input.matches("data:image/png;base64,").count(), 1);
+    assert!(!input.contains("[new.png"));
+    assert!(input.contains("[old.png · image · left out, over the size limit of this model]"));
+    // Both are still in the conversation, and the earlier request had the first one.
+    assert!(
+        requests[0]["input"]
+            .to_string()
+            .contains("data:image/png;base64,")
+    );
+    assert_eq!(chat.words().len(), 2);
+
+    // Two files of one message that never fit together are refused as before.
+    let out = chat.run(MODEL, &["--file", "old.png", "--file", "new.png", "Both."]);
+    assert!(!out.status.success());
+    assert!(
+        !chat
+            .run(MODEL, &["--file", "huge.png", "This."])
+            .status
+            .success()
+    );
+    assert_eq!(chat.words().len(), 2);
+}

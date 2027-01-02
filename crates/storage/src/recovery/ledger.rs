@@ -400,12 +400,46 @@ fn reserve(cursors: &mut BTreeMap<String, i64>, name: String, cursor: i64) {
     *current = (*current).max(cursor);
 }
 
+const HEADER: &str = "psyche-recovery-v1\t";
+
+fn header(ledger: Uuid) -> String {
+    format!("{HEADER}{ledger}\n")
+}
+
+/// Put away a log whose first line was cut short, by a program that ended while it
+/// made the log. No event can have followed it. Anything else stays as it is.
+fn drop_unfinished(file: &Path) -> Result<()> {
+    let stream = match File::open(file) {
+        Ok(stream) => stream,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    let whole = header(Uuid::nil()).len() as u64;
+    if stream.metadata()?.len() >= whole {
+        return Ok(());
+    }
+    stream.try_lock().map_err(|_| Error::Busy)?;
+    let stream = LedgerFile(stream);
+    // Another program may have replaced it before the lock.
+    let (own, now) = (stream.0.metadata()?, std::fs::metadata(file)?);
+    let text = std::fs::read(file)?;
+    let id = text.get(HEADER.len()..).unwrap_or_default();
+    let begun = HEADER
+        .as_bytes()
+        .starts_with(&text[..text.len().min(HEADER.len())])
+        && id.iter().all(|c| c.is_ascii_hexdigit() || *c == b'-');
+    if (own.dev(), own.ino()) == (now.dev(), now.ino()) && begun {
+        std::fs::remove_file(file)?;
+    }
+    Ok(())
+}
+
 fn ledger_id(file: &Path) -> Result<Uuid> {
     BufReader::new(File::open(file).map_err(|_| Error::Ledger)?)
         .lines()
         .next()
         .ok_or(Error::Ledger)??
-        .strip_prefix("psyche-recovery-v1\t")
+        .strip_prefix(HEADER)
         .and_then(|s| s.parse().ok())
         .ok_or(Error::Ledger)
 }
@@ -418,14 +452,17 @@ impl Ledger {
         if witness.try_exists()? {
             return Err(Error::Ledger);
         }
-        let mut stream = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&file)?;
         let ledger = Uuid::new_v4();
-        let header = format!("psyche-recovery-v1\t{ledger}\n");
+        let header = header(ledger);
+        // The log gets its name with its whole first line, and never takes the
+        // place of another one.
+        let stage = file.with_extension(Uuid::new_v4().to_string());
+        let mut stream = File::create_new(&stage)?;
         stream.write_all(header.as_bytes())?;
         stream.sync_all()?;
+        let named = std::fs::hard_link(&stage, &file);
+        std::fs::remove_file(stage)?;
+        named?;
         publish(&witness, digest(header.as_bytes()))?;
         Ok(Self {
             file,
@@ -445,12 +482,15 @@ impl Ledger {
         // Only an unenrolled, header-only ledger may finish first creation.
         // An installation that has ever recorded an event needs its own head.
         let file = folder.join("recovery.log");
+        if !folder.join("recovery.head").try_exists()? {
+            drop_unfinished(&file)?;
+        }
         if !file.try_exists()? {
             Self::create(folder)?;
         }
         let stream = File::open(&file)?;
         stream.try_lock().map_err(|_| Error::Busy)?;
-        let header = format!("psyche-recovery-v1\t{}\n", ledger_id(&file)?);
+        let header = header(ledger_id(&file)?);
         if stream.metadata()?.len() != header.len() as u64
             || std::fs::read(file)? != header.as_bytes()
         {
@@ -595,7 +635,7 @@ impl Ledger {
         let mut input = BufReader::new(file);
         let mut line = String::new();
         input.read_line(&mut line)?;
-        if line != format!("psyche-recovery-v1\t{}\n", self.id()) {
+        if line != header(self.id()) {
             return Err(Error::Ledger);
         }
         let mut state = State::new(digest(line.as_bytes()));

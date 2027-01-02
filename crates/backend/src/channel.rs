@@ -213,10 +213,19 @@ impl Channels {
     /// Dropping this future midway leaves the delivery in flight, which
     /// [`Deliveries::recover`] turns into unknown.
     ///
+    /// `clock` tells the time. It is asked again once the channel has answered, so a
+    /// wait that the channel asks for starts then, however long the answer took.
+    ///
     /// # Errors
     /// Fails if the delivery cannot be sent now, or the store fails.
-    pub async fn deliver(&self, store: &dyn Store, id: &str, now: At) -> Result<Delivery, Error> {
+    pub async fn deliver(
+        &self,
+        store: &dyn Store,
+        id: &str,
+        clock: &(dyn Fn() -> At + Sync),
+    ) -> Result<Delivery, Error> {
         let ledger = Deliveries::new(store);
+        let now = clock();
         let mut delivery = ledger.caught_up(id, now).await?;
         if matches!(delivery.state, State::Uncertain { .. }) {
             delivery = self.look(store, id, now).await?;
@@ -229,6 +238,7 @@ impl Channels {
         };
         let sender = self.sender(&message)?;
         // They can be withdrawn or changed while the channel looks.
+        let now = clock();
         let message = match self.words(&message).await? {
             Words::Ready(message) => message,
             Words::Withdrawn => return ledger.cancel(id, now).await,
@@ -236,7 +246,7 @@ impl Channels {
         };
         let attempt = ledger.claim(id, now).await?;
         let sent = sender.send(id, &message).await;
-        ledger.settle(id, attempt.number, sent, now).await
+        ledger.settle(id, attempt.number, sent, clock()).await
     }
 }
 

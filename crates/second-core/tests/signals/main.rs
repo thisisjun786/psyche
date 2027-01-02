@@ -148,7 +148,7 @@ async fn another_product_brings_its_own_routine_and_channel() {
     for fire in clock.poll(At(START + 13 * HOUR)).await.unwrap().fires {
         let count = Outbound::text(place("letters"), "Count the flour");
         ledger.enqueue(&fire.id, &count, At(1)).await.unwrap();
-        let done = channels.deliver(&store, &fire.id, At(1)).await.unwrap();
+        let done = channels.deliver(&store, &fire.id, &|| At(1)).await.unwrap();
         assert!(matches!(done.state, State::Delivered(_)));
         clock.finish(&fire.id).await.unwrap();
     }

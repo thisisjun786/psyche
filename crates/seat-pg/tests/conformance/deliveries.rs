@@ -87,7 +87,7 @@ async fn an_older_folder_sends_only_what_the_ledger_lets_out() {
     fs::create_dir(&copy).unwrap();
     fs::copy(folder.join("log.jsonl"), copy.join("log.jsonl")).unwrap();
     for id in ids {
-        channels.deliver(&store, id, SENT).await.unwrap();
+        channels.deliver(&store, id, &|| SENT).await.unwrap();
     }
     *post.well.lock().unwrap() = true;
 
@@ -99,7 +99,7 @@ async fn an_older_folder_sends_only_what_the_ledger_lets_out() {
         let ledger = Deliveries::new(&store);
         Restored.settle(&store, now).await.unwrap();
         for id in ids {
-            let sent = channels.deliver(&store, id, now).await;
+            let sent = channels.deliver(&store, id, &|| now).await;
             let state = ledger.get(id).await.unwrap().unwrap().state;
             match id {
                 "refused" => assert!(matches!(state, State::Failed { retry_ms: None, .. })),
@@ -111,7 +111,61 @@ async fn an_older_folder_sends_only_what_the_ledger_lets_out() {
         assert_eq!(*post.asked.lock().unwrap(), ids);
     }
     let store = open(&log);
-    let busy = channels.deliver(&store, "busy", At(DUE)).await.unwrap();
+    let busy = channels.deliver(&store, "busy", &|| At(DUE)).await.unwrap();
     assert_eq!(busy.state, State::Delivered(receipt("busy")));
     assert_eq!(busy.attempts, 2);
+}
+
+#[tokio::test]
+async fn an_id_keeps_its_content_in_the_ledger_when_the_folder_goes_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = Ledger::create(dir.path()).unwrap();
+    let open = |rows: &str| {
+        let attempts = LedgerAttempts::new(log.clone(), "one");
+        SharedStore::at(dir.path().join(rows)).with_attempts(Arc::new(attempts))
+    };
+    let post = Arc::new(Post::default());
+    let mut channels = Channels::default();
+    channels.add_sender(post.clone()).unwrap();
+    let to = |room: &str, text: &str| {
+        let (channel, room) = ("post".into(), room.into());
+        let place = Place {
+            channel,
+            room,
+            topic: None,
+        };
+        Outbound::text(place, text)
+    };
+    let first = to("harbour", "Low tide at six");
+    let store = open("before");
+    Deliveries::new(&store)
+        .enqueue("trip", &first, SENT)
+        .await
+        .unwrap();
+    channels.deliver(&store, "trip", &|| SENT).await.unwrap();
+
+    let store = open("restored");
+    let ledger = Deliveries::new(&store);
+    for other in [to("office", "Low tide at six"), to("harbour", "High tide")] {
+        let reused = ledger.enqueue("trip", &other, At(10_000)).await;
+        assert_eq!(reused, Err(Error::ReusedId));
+    }
+    ledger.enqueue("trip", &first, At(10_000)).await.unwrap();
+    let same = channels
+        .deliver(&store, "trip", &|| At(10_000))
+        .await
+        .unwrap();
+    assert_eq!(same.state, State::Delivered(receipt("trip")));
+    assert_eq!(*post.asked.lock().unwrap(), ["trip"]);
+
+    // An entry from before the ledger kept the content still counts as it did.
+    let old = LedgerAttempts::new(log.clone(), "one").key("old");
+    log.dispatch(&old, || Ok(())).unwrap();
+    ledger.enqueue("old", &first, At(10_000)).await.unwrap();
+    let old = channels
+        .deliver(&store, "old", &|| At(10_000))
+        .await
+        .unwrap();
+    assert!(matches!(old.state, State::Delivered(_)));
+    assert_eq!(post.asked.lock().unwrap().len(), 1);
 }

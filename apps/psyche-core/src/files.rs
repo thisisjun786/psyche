@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Where this installation keeps its large files. They are next to the session
-//! folder or in the S3-compatible store that the environment names, and
-//! PostgreSQL records who holds them. Without PostgreSQL each original stays
-//! beside the journals of its owner.
+//! Where this installation keeps its large files. They are in its home folder or in
+//! the S3-compatible store that the environment names, and PostgreSQL records who
+//! holds them, for conversations in any folder, repositories and jobs alike. Without
+//! PostgreSQL each original stays beside the journals of its owner.
 use crate::{cli::Exit, program::Failure};
 use psys_ledger_pg::files::Originals;
 use psys_storage::{
-    large_files::{Address, LargeFiles, catalog::Catalog},
+    large_files::{
+        Address, Bucket, LargeFiles, StoreError,
+        catalog::{Catalog, CatalogError},
+    },
     recovery::{Error, Plan},
 };
 use std::{
@@ -53,17 +56,15 @@ fn from(data: &Path, lookup: impl Fn(&str) -> Option<String>) -> Result<LargeFil
     }
 }
 
-/// Backups look for large files in the `data` folder of `PSYCHE_RECOVERY`, and
-/// that holds the session folder as `sessions`.
-fn data(sessions: &Path, recovery: Option<PathBuf>) -> PathBuf {
-    recovery.unwrap_or_else(|| {
-        let parent = sessions.parent().filter(|_| sessions.ends_with("sessions"));
-        parent.unwrap_or(sessions).to_owned()
-    })
+/// Where the originals of a session folder stood before everything of one home
+/// shared a place, and where they stay for a program that has no home.
+fn former(sessions: &Path) -> &Path {
+    let parent = sessions.parent().filter(|_| sessions.ends_with("sessions"));
+    parent.unwrap_or(sessions)
 }
 
-/// Where the large files of everything but conversations stand. It is the same
-/// place, so that a file which comes in by two ways is there once.
+/// Where the large files of repositories and jobs stand. [`beside`] gives the same
+/// place to conversations, so that a file which comes in by two ways is there once.
 pub(crate) fn folder() -> Result<PathBuf, Failure> {
     match crate::git::recovery()? {
         Some(set) => Ok(set.data),
@@ -88,9 +89,31 @@ pub(crate) async fn tidy(config: &Config, catalog: &Catalog) {
     }
 }
 
-/// The large files of this session folder. With backups the operator names where they are.
+/// The large files of this session folder, wherever it is: backups look in the `data`
+/// folder of `PSYCHE_RECOVERY`, and without them they are in the home folder.
 pub(crate) fn beside(sessions: &Path, recovery: Option<PathBuf>) -> Result<LargeFiles, Failure> {
-    store(&data(sessions, recovery))
+    let home = recovery.or_else(|| crate::git::home().ok());
+    store(home.as_deref().unwrap_or(former(sessions)))
+}
+
+/// Bring in the originals that an earlier version kept next to this session folder.
+/// What cannot be read there stays, and the next opening tries again.
+async fn bring(sessions: &Path, catalog: &Catalog) -> Result<(), CatalogError> {
+    let Some(store) = catalog.files().streamed() else {
+        return Ok(());
+    };
+    let former = former(sessions);
+    // The same folder can have several names.
+    let real = |root: &Path| root.join(Bucket::Files.folder()).canonicalize().ok();
+    let found = real(former).filter(|found| found.is_dir());
+    if found.is_none() || found == real(store.root()) {
+        return Ok(());
+    }
+    // A folder that was only for conversations has no other user. Another one can be
+    // the home of somebody else, who still needs the files.
+    let own = former == sessions && !former.join("sessions").exists();
+    let place = std::path::absolute(former).map_err(StoreError::from)?;
+    catalog.bring(&LargeFiles::built_in(place), own).await
 }
 
 /// The originals of every conversation of one journal. Without `scheduled` backups this also
@@ -99,6 +122,7 @@ pub(crate) async fn originals(
     config: Config,
     journal: &str,
     files: Arc<LargeFiles>,
+    sessions: &Path,
     scheduled: bool,
 ) -> Result<Arc<Originals>, Failure> {
     let refused = |_| {
@@ -115,6 +139,9 @@ pub(crate) async fn originals(
             .map_err(|_| refused(()))?
             .map_err(|_| refused(()))?,
     );
+    if let Err(error) = bring(sessions, &catalog).await {
+        eprintln!("psyche: some attached files are still next to the conversations ({error})");
+    }
     if !scheduled {
         // With backups, each of them collects.
         let catalog = Arc::clone(&catalog);
@@ -135,6 +162,7 @@ async fn collect(config: &Config, catalog: &Catalog) -> Result<usize, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::Digest as _;
 
     #[test]
     fn an_external_store_needs_a_bucket_and_both_credentials() {
@@ -174,20 +202,25 @@ mod tests {
         let folder = tempfile::tempdir_in(&here).unwrap();
         let name = Path::new(folder.path().file_name().unwrap());
         for sessions in [name.to_owned(), name.join("sessions")] {
-            let files = from(&data(&sessions, None), |_| None).unwrap();
+            let files = from(former(&sessions), |_| None).unwrap();
             let mut bytes = psys_storage::large_files::catalog::pieces(b"film"[..].into());
             let bucket = psys_storage::large_files::Bucket::Files;
             files.add(bucket, &mut bytes).await.unwrap();
         }
     }
 
-    #[test]
-    fn large_files_stand_where_a_backup_looks_for_them() {
-        let at = |sessions: &str, recovery: Option<&str>| {
-            data(Path::new(sessions), recovery.map(PathBuf::from))
-        };
-        assert_eq!(at("/srv/sessions", None), Path::new("/srv"));
-        assert_eq!(at("/tmp/talks", None), Path::new("/tmp/talks"));
-        assert_eq!(at("/srv/sessions", Some("/data")), Path::new("/data"));
+    #[tokio::test]
+    async fn every_session_folder_uses_the_place_that_git_and_backups_use() {
+        let bytes = b"film";
+        let sha256 = psys_storage::large_files::Sha256(sha2::Sha256::digest(bytes).into());
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        for sessions in ["home/sessions", "talks"] {
+            let files = beside(&root.path().join(sessions), Some(data.clone())).unwrap();
+            let stored = files.store_bytes(Bucket::Files, &sha256, bytes).await;
+            stored.unwrap();
+            assert!(data.join("files").join(sha256.to_string()).is_file());
+            assert!(!root.path().join("home").exists() && !root.path().join("talks").exists());
+        }
     }
 }

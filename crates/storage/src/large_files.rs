@@ -11,12 +11,12 @@ pub mod transfer;
 
 pub use reading::Reading;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::str::{self, FromStr};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
@@ -29,7 +29,7 @@ use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Deserializer};
 use sha2::Digest as _;
 use tokio::fs::{self, File};
-use tokio::io::{AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
+use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::sync::{OwnedRwLockReadGuard, RwLock};
 use url::Url;
 use uuid::Uuid;
@@ -186,6 +186,28 @@ struct S3 {
 
 pub struct BuiltIn {
     root: PathBuf,
+    /// The objects whose hash was right when a part of them was asked for, as their
+    /// files were then.
+    whole: Mutex<HashMap<PathBuf, Stamp>>,
+}
+
+/// Shows that nobody has written to a file since.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Stamp(u64, Option<SystemTime>, [i64; 4]);
+
+impl Stamp {
+    async fn of(file: &File) -> io::Result<Self> {
+        let kept = file.metadata().await?;
+        #[cfg(unix)]
+        let more = {
+            use std::os::unix::fs::MetadataExt as _;
+            let place = [kept.dev().cast_signed(), kept.ino().cast_signed()];
+            [place[0], place[1], kept.ctime(), kept.ctime_nsec()]
+        };
+        #[cfg(not(unix))]
+        let more = [0; 4];
+        Ok(Self(kept.len(), kept.modified().ok(), more))
+    }
 }
 
 enum Backend {
@@ -263,6 +285,15 @@ impl From<io::Error> for StoreError {
     }
 }
 
+/// `None` for a file that is gone.
+fn there<T>(found: io::Result<T>) -> io::Result<Option<T>> {
+    match found {
+        Ok(found) => Ok(Some(found)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 type Bytes = BoxStream<'static, io::Result<Vec<u8>>>;
 
 /// Bytes on their way into the store, without a name. Dropping it removes them.
@@ -321,7 +352,10 @@ impl LargeFiles {
 
     /// Writes nothing to `root` until the first upload, so a check reads a restored folder without changing it.
     pub fn built_in(root: PathBuf) -> Self {
-        Self::of(Backend::BuiltIn(BuiltIn { root }))
+        Self::of(Backend::BuiltIn(BuiltIn {
+            root,
+            whole: Mutex::default(),
+        }))
     }
 
     fn of(backend: Backend) -> Self {
@@ -357,10 +391,14 @@ impl LargeFiles {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             entries => entries?,
         };
+        // One can get its name or be removed by another program after it was listed.
         while let Some(entry) = entries.next_entry().await? {
-            let since = entry.metadata().await?.modified()?.elapsed();
+            let Some(upload) = there(entry.metadata().await)? else {
+                continue;
+            };
+            let since = upload.modified()?.elapsed();
             if since.is_ok_and(|since| since > DAY) {
-                fs::remove_file(entry.path()).await?;
+                there(fs::remove_file(entry.path()).await)?;
             }
         }
         Ok(())
@@ -783,6 +821,12 @@ impl S3 {
 }
 
 impl BuiltIn {
+    /// The folder that holds a folder for each [`Bucket`].
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     fn object(&self, bucket: Bucket, sha256: &Sha256) -> PathBuf {
         self.root.join(bucket.folder()).join(sha256.to_string())
     }
@@ -795,6 +839,38 @@ impl BuiltIn {
         };
         let size = file.metadata().await?.len();
         Ok(Some((file, size)))
+    }
+
+    /// Whether an open object has its size and hash, for a reader that takes only a
+    /// part. The whole is read once, and again after someone wrote to the file.
+    /// Leaves `file` at its start.
+    async fn is_whole(
+        &self,
+        bucket: Bucket,
+        sha256: &Sha256,
+        size: u64,
+        file: &mut File,
+    ) -> io::Result<bool> {
+        let name = self.object(bucket, sha256);
+        let stamp = Stamp::of(file).await?;
+        let known = || self.whole.lock().unwrap_or_else(PoisonError::into_inner);
+        if known().get(&name) == Some(&stamp) {
+            return Ok(true);
+        }
+        let mut reading = Reading::new(chunks(file.try_clone().await?), *sha256, size);
+        let right = loop {
+            match reading.next().await {
+                Ok(Some(_)) => {}
+                Ok(None) => break true,
+                Err(StoreError::Store(LargeFilesError::Folder(error))) => return Err(error),
+                Err(_) => break false,
+            }
+        };
+        file.rewind().await?;
+        if right && Stamp::of(file).await? == stamp {
+            known().insert(name, stamp);
+        }
+        Ok(right)
     }
 
     pub async fn take<B: AsRef<[u8]>, E>(
@@ -854,7 +930,10 @@ impl BuiltIn {
         };
         let mut objects = Vec::new();
         while let Some(entry) = entries.next_entry().await? {
-            let kept = entry.metadata().await?;
+            // Another program can remove it after it was listed.
+            let Some(kept) = there(entry.metadata().await)? else {
+                continue;
+            };
             let modified = kept
                 .modified()?
                 .duration_since(UNIX_EPOCH)

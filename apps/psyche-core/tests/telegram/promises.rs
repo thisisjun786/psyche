@@ -3,6 +3,7 @@
 //! chat they were promised in, or to the home chat.
 use super::*;
 use std::{
+    os::unix::fs::PermissionsExt as _,
     process::ChildStdin,
     sync::mpsc::{Receiver, channel},
     time::{SystemTime, UNIX_EPOCH},
@@ -319,6 +320,42 @@ fn an_attempt_with_an_unclear_end_is_not_repeated_but_mentioned() {
     for name in ["backup", "index"] {
         assert_eq!(reports(&telegram, name).len(), 1, "{name}");
     }
+    psyche.stop();
+}
+
+/// The disk is full for a moment, right after Telegram took a report.
+#[test]
+fn a_receipt_that_cannot_be_written_ends_as_unsure_while_the_gateway_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let telegram = Telegram::new();
+    let model = agent();
+    promise(root.path(), &model, "backup", Some("dm:5"), Duration::ZERO);
+    let log = fs::read_dir(root.path().join("home/sessions")).unwrap();
+    let log = log
+        .map(|folder| folder.unwrap().path().join("log.jsonl"))
+        .find(|log| log.to_string_lossy().contains("/reports-") && log.exists());
+    let log = log.expect("the clock on disk");
+    *telegram.shared.arrived.lock().unwrap() = Some(Box::new(move || {
+        let mode = |mode| fs::set_permissions(&log, fs::Permissions::from_mode(mode)).unwrap();
+        mode(0o400);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(3));
+            fs::set_permissions(&log, fs::Permissions::from_mode(0o600)).unwrap();
+        });
+    }));
+    let psyche = start(root.path(), &telegram, &model);
+    telegram.text(0, "The backup is done");
+    // Once the record can be written again, the agent of that chat knows the end.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !telegram
+        .all_text()
+        .contains("arrived 0, unsure 1, failed 0")
+    {
+        assert!(Instant::now() < deadline, "{}", telegram.all_text());
+        telegram.write(OWNER, &private(), "Any news?");
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    assert_eq!(reports(&telegram, "backup").len(), 1);
     psyche.stop();
 }
 

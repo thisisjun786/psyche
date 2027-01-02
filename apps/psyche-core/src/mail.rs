@@ -153,7 +153,7 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
                 deliveries.accept_duplicate(&id, now).await?;
             }
         }
-        match channels.deliver(&ledger, &id, now).await {
+        match channels.deliver(&ledger, &id, &|| Wall.now()).await {
             // It went out under this name before.
             Err(psys_backend::Error::Finished) => {
                 Deliveries::new(&ledger).caught_up(&id, now).await

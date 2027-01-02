@@ -123,7 +123,8 @@ between the two kinds of store:
 - **Backup.** The recovery plan finds the table by itself. A set contains every
   object that a row names.
 - **Signed addresses.** `large_files::transfer::Transfers` signs one object, size,
-  type and direction for an hour. The router answers ranges with 206 and sends
+  type and direction for an hour. The router answers ranges with 206 once the whole
+  file has matched its SHA-256, which it reads again only after a change, and sends
   `nosniff` and a `sandbox` policy, so a stored page cannot act as the host.
   The host mounts the router and decides who gets an address. `Transfers::reached`
   takes the name and the tunnel by which a client came, and `transfer::open` and
@@ -298,6 +299,7 @@ Use that handle for the Forge, seat withdrawal callback and `Backups::open`.
 Each acknowledged event advances the separate checkpoint under the ledger
 lock. A mismatch blocks access. Keep all three files on reliable storage.
 Never replace a missing checkpoint with one read from a backup.
+If a program ends while it creates the ledger, call `create_tracked` again.
 
 `Backups::run` handles a single scheduled or forced capture. Give it exclusive
 use of a private backup root. Only sealed timestamped sets count toward

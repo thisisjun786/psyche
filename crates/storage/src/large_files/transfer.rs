@@ -318,7 +318,7 @@ async fn read_out(
 ) -> Result<Response, StatusCode> {
     let (object, store) = transfers.check("GET", &path, &claim)?;
     let found = store.open(object.bucket, &object.sha256).await;
-    let (file, kept) = found
+    let (mut file, kept) = found
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .ok_or(StatusCode::NOT_FOUND)?;
     if kept != object.size {
@@ -363,6 +363,11 @@ async fn read_out(
     let body = if head {
         Body::empty()
     } else {
+        // A part shows no damage by itself, and its reader cannot check it.
+        let whole = store.is_whole(object.bucket, &object.sha256, size, &mut file);
+        if !whole.await.unwrap_or(false) {
+            return Err(StatusCode::INTERNAL_SERVER_ERROR);
+        }
         Body::from_stream(slice(file, part).await?)
     };
     Ok((StatusCode::PARTIAL_CONTENT, headers, body).into_response())

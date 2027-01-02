@@ -95,6 +95,10 @@ pub struct Schedule {
     pub last_ms: Option<u64>,
     /// The latest slots that were left out.
     pub skipped: Option<Skipped>,
+    /// What had passed under an earlier plan when it was replaced. The next poll
+    /// hands it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owed: Option<Woken>,
 }
 
 /// Slots that passed without a wake, and are not made up for.
@@ -116,11 +120,24 @@ pub struct Fire {
     pub coalesced: u64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Woken {
     /// In the order of their slots.
     pub fires: Vec<Fire>,
     pub skipped: Vec<Skipped>,
+}
+
+impl Woken {
+    fn add(&mut self, mut more: Self) {
+        self.fires.append(&mut more.fires);
+        self.skipped.append(&mut more.skipped);
+    }
+
+    fn noticed_ms(&self) -> Option<u64> {
+        let fires = self.fires.iter().map(|fire| fire.fired_ms);
+        let skipped = self.skipped.iter().map(|skipped| skipped.noticed_ms);
+        fires.chain(skipped).min()
+    }
 }
 
 fn signed(ms: u64) -> Result<i64, Error> {
@@ -180,9 +197,21 @@ impl Schedule {
         }
     }
 
-    fn wake_ms(&self) -> Option<u64> {
+    /// When the next slot is due.
+    fn due_ms(&self) -> Option<u64> {
         (self.standing == Standing::Active).then_some(())?;
         self.next_ms?.checked_add(self.delay())
+    }
+
+    /// What an earlier plan left, unless nothing may wake now.
+    fn owed(&self) -> Option<&Woken> {
+        let wakes = matches!(self.standing, Standing::Active | Standing::Ended);
+        self.owed.as_ref().filter(|_| wakes)
+    }
+
+    fn wake_ms(&self) -> Option<u64> {
+        let owed = self.owed().and_then(Woken::noticed_ms);
+        owed.into_iter().chain(self.due_ms()).min()
     }
 
     /// Continue with the first slot from `from` on, and always after the last one.
@@ -195,16 +224,28 @@ impl Schedule {
         Ok(())
     }
 
-    /// Take every slot that is due and choose the next one.
+    /// Take every slot that is due, also under an earlier plan, and choose the next
+    /// one.
     fn advance(&mut self, now: u64) -> Result<Woken, Error> {
         let mut woken = Woken::default();
-        let (Some(wake), Some(first)) = (self.wake_ms(), self.next_ms) else {
+        if self.owed().is_some() {
+            woken = self.owed.take().unwrap_or_default();
+            for fire in &mut woken.fires {
+                fire.fired_ms = now;
+            }
+        }
+        if self.due_ms().is_some_and(|due| due <= now) {
+            woken.add(self.take(now - self.delay(), now)?);
+        }
+        Ok(woken)
+    }
+
+    /// Take the slots through `until` by the misfire rule of the plan.
+    fn take(&mut self, until: u64, now: u64) -> Result<Woken, Error> {
+        let mut woken = Woken::default();
+        let Some(first) = self.next_ms.filter(|first| *first <= until) else {
             return Ok(woken);
         };
-        if wake > now {
-            return Ok(woken);
-        }
-        let until = now - self.delay();
         let keep = match self.plan.misfire {
             Misfire::CatchUp { most } => most as usize,
             Misfire::Skip => MOST_CAUGHT_UP as usize,
@@ -262,7 +303,9 @@ impl<'a> Clock<'a> {
 
     /// Create a schedule or change its plan. The same plan again changes nothing,
     /// so a product can declare its schedules at every start without losing a
-    /// slot that passed meanwhile.
+    /// slot that passed meanwhile. Under another plan, the slots of a repeating
+    /// schedule that had passed follow the misfire rule they had, and the next
+    /// [`Self::poll`] hands them out. A single time that changes is moved.
     ///
     /// # Errors
     /// Refuses a plan that never comes and an ID that was cancelled.
@@ -299,10 +342,18 @@ impl<'a> Clock<'a> {
                     next_ms: None,
                     last_ms: None,
                     skipped: None,
+                    owed: None,
                 };
                 (0, fresh)
             }
         };
+        if schedule.standing == Standing::Active && !matches!(schedule.plan.when, When::Once { .. })
+        {
+            let passed = schedule.take(now.0, now.0)?;
+            if passed != Woken::default() {
+                schedule.owed.get_or_insert_default().add(passed);
+            }
+        }
         schedule.plan = plan.clone();
         if schedule.standing == Standing::Ended {
             schedule.standing = Standing::Active;
@@ -378,17 +429,6 @@ impl<'a> Clock<'a> {
         .await
     }
 
-    /// After a restore: slots that passed since the backup were handed out then.
-    pub(crate) async fn settle_restored(&self, now: At) -> Result<(), Error> {
-        for schedule in self.schedules().await? {
-            if schedule.standing == Standing::Active {
-                self.pause(&schedule.id).await?;
-                self.resume(&schedule.id, now).await?;
-            }
-        }
-        Ok(())
-    }
-
     /// End a schedule for good. Fires that were already handed out stay.
     ///
     /// # Errors
@@ -397,6 +437,7 @@ impl<'a> Clock<'a> {
         let cancelled = self.change(id, |schedule| {
             schedule.standing = Standing::Cancelled;
             schedule.next_ms = None;
+            schedule.owed = None;
             Ok(())
         });
         match cancelled.await {

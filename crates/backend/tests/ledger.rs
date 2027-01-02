@@ -237,7 +237,7 @@ fn no_order_of_events_sends_twice_or_after_a_cancel_or_changed_words() {
                         Line::Ends,
                     ];
                     *world.line.lock().unwrap() = random.pick(&lines);
-                    let _ = once(Box::pin(channels.deliver(&store, id, NOW)));
+                    let _ = once(Box::pin(channels.deliver(&store, id, &|| NOW)));
                 }
                 7 => drop(block(ledger.recover(NOW)).unwrap()),
                 8 | 9 => {
@@ -368,7 +368,7 @@ fn a_cancelled_delivery_leaves_no_words_and_keeps_its_id() {
         State::Cancelled
     );
     assert_eq!(
-        state(block(channels.deliver(&store, "a", NOW))),
+        state(block(channels.deliver(&store, "a", &|| NOW))),
         State::Cancelled
     );
     assert_eq!(block(ledger.claim("a", NOW)), Err(Error::Finished));
@@ -383,7 +383,7 @@ fn a_cancelled_delivery_leaves_no_words_and_keeps_its_id() {
     // A copy may still be under way from before. Its receipt is the truth.
     *world.line.lock().unwrap() = Line::LosesReply;
     block(ledger.enqueue("b", &message, NOW)).unwrap();
-    block(channels.deliver(&store, "b", NOW)).unwrap();
+    block(channels.deliver(&store, "b", &|| NOW)).unwrap();
     assert_eq!(block(ledger.cancel("b", NOW)), Err(Error::CheckFirst));
     block(ledger.accept_duplicate("b", NOW)).unwrap();
     block(ledger.cancel("b", NOW)).unwrap();
@@ -400,12 +400,12 @@ fn other_content_under_the_id_ends_the_delivery_for_good() {
     let message = Outbound::text(place(), "Low tide at six");
     *world.line.lock().unwrap() = Line::LosesReply;
     block(ledger.enqueue("a", &message, NOW)).unwrap();
-    block(channels.deliver(&store, "a", NOW)).unwrap();
+    block(channels.deliver(&store, "a", &|| NOW)).unwrap();
     world.overwritten.lock().unwrap().insert("a".into());
     *world.line.lock().unwrap() = Line::Good;
-    let end = state(block(channels.deliver(&store, "a", NOW)));
+    let end = state(block(channels.deliver(&store, "a", &|| NOW)));
     assert!(matches!(end, State::Altered { .. }), "{end:?}");
-    assert_eq!(state(block(channels.deliver(&store, "a", NOW))), end);
+    assert_eq!(state(block(channels.deliver(&store, "a", &|| NOW))), end);
     let late = Sent::Delivered(receipt("a"));
     assert_eq!(state(block(ledger.settle("a", 1, late, NOW))), end);
     assert_eq!(block(ledger.cancel("a", NOW)), Err(Error::Finished));
@@ -428,19 +428,19 @@ fn the_ledger_can_refer_to_words_it_never_holds() {
     let mut bare = Channels::default();
     bare.add_sender(world.clone()).unwrap();
     assert!(matches!(
-        block(bare.deliver(&store, "sent", NOW)),
+        block(bare.deliver(&store, "sent", &|| NOW)),
         Err(Error::Invalid(_))
     ));
 
     world.keep("note-1", words);
-    let done = state(block(channels.deliver(&store, "sent", NOW)));
+    let done = state(block(channels.deliver(&store, "sent", &|| NOW)));
     assert_eq!(done, State::Delivered(receipt("sent")));
     assert_eq!(world.arrived.lock().unwrap()[0].1, words);
     world.keep("note-1", "Rin asked about nothing");
-    let done = state(block(channels.deliver(&store, "changed", NOW)));
+    let done = state(block(channels.deliver(&store, "changed", &|| NOW)));
     assert!(matches!(done, State::Altered { .. }));
     world.words.lock().unwrap().clear();
-    let done = state(block(channels.deliver(&store, "withdrawn", NOW)));
+    let done = state(block(channels.deliver(&store, "withdrawn", &|| NOW)));
     assert_eq!(done, State::Cancelled);
     assert_eq!(world.arrived.lock().unwrap().len(), 1);
 
@@ -474,11 +474,11 @@ fn words_withdrawn_or_changed_during_a_look_up_are_not_sent_again() {
         let message = Outbound::referring(place(), Payload::of("note-1", words));
         block(ledger.enqueue("a", &message, NOW)).unwrap();
         *world.line.lock().unwrap() = Line::LosesMessage;
-        let lost = state(block(channels.deliver(&store, "a", NOW)));
+        let lost = state(block(channels.deliver(&store, "a", &|| NOW)));
         assert!(matches!(lost, State::Uncertain { .. }));
         *world.line.lock().unwrap() = Line::Good;
         *world.meanwhile.lock().unwrap() = Some(happens);
-        let end = state(block(channels.deliver(&store, "a", NOW)));
+        let end = state(block(channels.deliver(&store, "a", &|| NOW)));
         assert_eq!(world.count("a"), 0);
         assert_eq!(end == State::Cancelled, cancelled);
         assert_eq!(matches!(end, State::Altered { .. }), !cancelled);

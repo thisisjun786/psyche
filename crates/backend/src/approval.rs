@@ -556,7 +556,9 @@ impl Relay {
     }
 
     /// Wait for the end of one revision. Only the caller waits. Call
-    /// [`Self::expire`] on time, or a question nobody answers never ends.
+    /// [`Self::expire`] on time, or a question nobody answers never ends. What
+    /// became of an older revision is no answer, so a revision that nobody has
+    /// asked about yet is waited for.
     ///
     /// # Errors
     /// Fails if there is no such card or the store fails.
@@ -567,7 +569,9 @@ impl Relay {
             if card.question.revision > revision {
                 return Ok(Ending::Superseded);
             }
-            if let Some(ending) = card.ending {
+            if card.question.revision == revision
+                && let Some(ending) = card.ending
+            {
                 return Ok(ending);
             }
             // A missed event is no harm, because the card is read again. This

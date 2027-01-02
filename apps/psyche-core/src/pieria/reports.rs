@@ -46,7 +46,10 @@ const SCREEN: &str = "screen";
 pub(super) const ELSEWHERE_MS: u64 = 15_000;
 /// A screen answers within moments. After this its program has ended.
 pub(super) const SCREEN_MS: u64 = 60_000;
-/// How long the ID of an ended delivery stays taken.
+/// What the ID of every report starts with. `psyche mail` keeps its own in the same
+/// store, under other names.
+const REPORT: &str = "report-";
+/// How long the ID of an ended report stays taken.
 const KEPT_MS: u64 = 90 * 24 * 60 * 60_000;
 
 fn hash(text: &str) -> String {
@@ -79,7 +82,29 @@ impl Outside {
     }
 }
 
+/// A report is the same one wherever it goes, and its letter only names the place.
+/// After a restore that can be another place, so the ledger keeps none for it.
+fn is_report(id: &str) -> bool {
+    id.starts_with(REPORT)
+}
+
 impl Attempts for Outside {
+    fn content<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<String>, Unsure>> {
+        Box::pin(async move {
+            if is_report(id) {
+                return Ok(None);
+            }
+            self.ledger()?.content(id).await
+        })
+    }
+    fn name<'a>(&'a self, id: &'a str, content: &'a str) -> BoxFuture<'a, Result<(), Unsure>> {
+        Box::pin(async move {
+            if is_report(id) {
+                return Ok(());
+            }
+            self.ledger()?.name(id, content).await
+        })
+    }
     fn standing<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<Standing>, Unsure>> {
         Box::pin(async move { self.ledger()?.standing(id).await })
     }
@@ -147,7 +172,7 @@ impl Mail {
 
     /// The name of a report in the clock and the ledger. It tells nothing.
     pub fn id(promise: &str) -> String {
-        format!("report-{}", hash(promise))
+        format!("{REPORT}{}", hash(promise))
     }
 
     /// The home chat gets a report under this name if it did not reach its first place.
@@ -218,7 +243,9 @@ impl Mail {
                 ledger.noted(&notice).await?;
             }
         }
-        ledger.forget(At(now.0.saturating_sub(KEPT_MS))).await?;
+        // A mail that went out under a name of the person's choice never goes again.
+        let old = At(now.0.saturating_sub(KEPT_MS));
+        ledger.forget(old, is_report).await?;
         Ok(fresh)
     }
 }
@@ -382,7 +409,7 @@ impl Postman {
             event,
             gone: gone.clone(),
         }))?;
-        let sent = channels.deliver(&self.mail.store, id, now).await;
+        let sent = channels.deliver(&self.mail.store, id, &|| Wall.now()).await;
         if *gone.lock().unwrap_or_else(PoisonError::into_inner) {
             return Ok(Shown::Gone);
         }
@@ -559,7 +586,11 @@ pub(super) mod tests {
         let open = |session: &str| {
             let (postman, seen) = postman(dir.path(), session);
             let mut postman = Arc::into_inner(postman).unwrap();
-            let attempts = LedgerAttempts::new(ledger.clone(), Mail::name(&owner));
+            let name = Mail::name(&owner);
+            let attempts = Outside {
+                ledger: LedgerAttempts::new(ledger.clone(), &*name).into(),
+                name,
+            };
             postman.mail.store = postman.mail.store.with_attempts(Arc::new(attempts));
             (postman, seen)
         };
@@ -615,6 +646,59 @@ pub(super) mod tests {
         attempts.record(&home, 1, proof).await.unwrap();
         assert_eq!(two.show("q", None, event()).await, Shown::Yes);
         assert!(seen.try_recv().is_err());
+    }
+
+    /// `psyche mail` keeps its deliveries in the same store.
+    #[tokio::test]
+    async fn planning_reports_frees_no_id_of_a_mail() {
+        let dir = tempfile::tempdir().unwrap();
+        let (one, _seen) = postman(dir.path(), "one");
+        let ledger = Deliveries::new(&one.mail.store);
+        let place = Place {
+            channel: "mail".into(),
+            room: "bo@x.example".into(),
+            topic: None,
+        };
+        let letter = Outbound::text(place, "See you.");
+        let long_ago = At(Wall.now().0 - KEPT_MS - 1_000);
+        let sent = Sent::Delivered(Receipt {
+            message: "1".into(),
+            at_ms: 1,
+        });
+        for id in ["mail-trip", &Mail::id("p"), &Mail::home_id(&Mail::id("p"))] {
+            ledger.enqueue(id, &letter, long_ago).await.unwrap();
+            ledger.claim(id, long_ago).await.unwrap();
+            let sent = ledger.settle(id, 1, sent.clone(), long_ago).await;
+            sent.unwrap();
+        }
+        for _ in 0..2 {
+            one.mail.plan(&[]).await.unwrap();
+        }
+        let left = async |id: &str| ledger.get(id).await.unwrap().map(|own| own.state);
+        assert!(matches!(left("mail-trip").await, Some(State::Delivered(_))));
+        assert_eq!(left(&Mail::id("p")).await, None);
+        assert_eq!(left(&Mail::home_id(&Mail::id("p"))).await, None);
+        // The same mail again is the one that went out, and it ends there.
+        let again = ledger.enqueue("mail-trip", &letter, Wall.now()).await;
+        assert!(matches!(again.unwrap().state, State::Delivered(_)));
+    }
+
+    /// The ledger outside tells a mail from another one under its name. A report is
+    /// the same one wherever it goes.
+    #[tokio::test]
+    async fn the_outside_ledger_keeps_what_a_mail_was_and_not_a_report() {
+        let state = tempfile::tempdir().unwrap();
+        let ledger = psys_storage::recovery::Ledger::create(state.path()).unwrap();
+        let outside = Outside {
+            name: "one".into(),
+            ledger: LedgerAttempts::new(ledger, "one").into(),
+        };
+        let (content, report) = (hash("See you."), Mail::id("p"));
+        for id in ["mail-trip", &report, &Mail::home_id(&report)] {
+            outside.name(id, &content).await.unwrap();
+            let kept = outside.content(id).await.unwrap();
+            assert_eq!(kept.is_some(), id == "mail-trip", "{id}");
+        }
     }
 
     #[tokio::test]

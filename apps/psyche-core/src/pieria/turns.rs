@@ -280,7 +280,9 @@ impl Postman {
         self.turns.running().insert(name.clone());
         tokio::spawn(async move {
             let id = Mail::id(&name);
-            let sent = channels.deliver(&postman.mail.store, &id, Wall.now()).await;
+            let sent = channels
+                .deliver(&postman.mail.store, &id, &|| Wall.now())
+                .await;
             // Without the sender, whoever still waits learns that nothing started.
             drop(channels);
             let here = Some(postman.key.name.as_str());
@@ -585,8 +587,10 @@ mod tests {
         };
         let mut channels = Channels::default();
         channels.add_sender(Arc::new(starter)).unwrap();
-        let (id, now) = (Mail::id("p"), Wall.now());
-        let sent = channels.deliver(&postman.mail.store, &id, now).await;
+        let id = Mail::id("p");
+        let sent = channels
+            .deliver(&postman.mail.store, &id, &|| Wall.now())
+            .await;
         assert!(matches!(sent.unwrap().state, State::Failed { .. }));
         gone.load(Ordering::Relaxed)
     }

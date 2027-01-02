@@ -33,7 +33,7 @@ pub(super) fn decide(ask: Ask, settings: &Settings, folder: &Folder) -> Result<A
         product, bridged, ..
     } = ask;
     let pieria = settings.pieria;
-    let switches = product.switches()?;
+    let switches = product.switches(settings.opens_spaces)?;
     if !pieria && !switches.named().is_empty() {
         eprintln!(
             "psyche: {} has no effect without the lachesis engine. Add lachesis to --engines or PSYCHE_ENGINES",

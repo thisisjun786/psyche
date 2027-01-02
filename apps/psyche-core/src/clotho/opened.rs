@@ -177,6 +177,24 @@ pub(crate) fn id(kind: Kind, home: &Owner, words: &str) -> String {
     format!("{}-{digest}", kind.name().replace('_', "-"))
 }
 
+/// Whether [`id`] made this name, also for another agent, whose catalog is not read here.
+pub(crate) fn is_opened(name: &str) -> bool {
+    let kinds = [
+        Kind::Watch,
+        Kind::Review,
+        Kind::WhatIf,
+        Kind::Workshop,
+        Kind::Life,
+    ];
+    kinds.iter().any(|kind| {
+        let rest = name.strip_prefix(&kind.name().replace('_', "-"));
+        let rest = rest.and_then(|rest| rest.strip_prefix('-'));
+        // One that was opened again has a number behind it.
+        let digest = rest.and_then(|rest| rest.split('-').next());
+        digest.is_some_and(|d| d.len() == 8 && d.bytes().all(|b| b.is_ascii_hexdigit()))
+    })
+}
+
 impl Brief {
     pub fn supposes(&self) -> bool {
         self.kind == Kind::WhatIf || self.by == By::Judge
@@ -716,6 +734,8 @@ mod tests {
             .unwrap();
         // The same words are the same space.
         assert_eq!(one.id, id(Kind::Review, &agent("core"), "Do we move?"));
+        assert!(is_opened(&one.id) && is_opened("what-if-1a2b3c4d-2"));
+        assert!(!is_opened("review-board") && !is_opened("desk"));
         // Another agent has a space of its own for them.
         assert_ne!(one.id, id(Kind::Review, &agent("second"), "Do we move?"));
         assert!(

@@ -84,13 +84,15 @@ impl Field {
             }
             return Ok(());
         }
+        // Asked before the board is read. What lands in between would be missing from the line.
+        let back = self.back.as_ref().filter(|back| back.caught_up());
         let all = self.board.pinned().await?;
         for pinned in &all {
             let newest = !all.iter().any(|other| overtakes(other, pinned));
             self.remember(pinned).await?;
             self.offer(pinned, newest).await?;
         }
-        if let (Some(back), Some(notices)) = (&self.back, &self.notices) {
+        if let (Some(back), Some(notices)) = (back, &self.notices) {
             back.greet(notices, &self.space, &all).await;
         }
         self.seen.notify_one();

@@ -6,7 +6,7 @@ use super::{JournalTalks, Wall, steps, tiers::Tiers};
 use crate::{
     cli::Exit,
     clotho::{
-        opened::{Catalog, short_name},
+        opened::{Catalog, is_opened, short_name},
         studio::{self, Studio},
     },
     config,
@@ -334,12 +334,8 @@ pub(crate) async fn change(
                 let gone = seat.withdraw_source(source).await;
                 gone.map_err(|_| Failure::new(Exit::Session, unsure))
             };
-            let catalog = Catalog {
-                seat: seat.clone(),
-                home: home.clone(),
-            };
-            let opened = catalog.all().await.map_err(unavailable)?;
-            let opened = opened.iter().any(|one| one.brief.id == space);
+            // Another agent of this product may have opened it.
+            let opened = is_opened(space);
             if opened {
                 // A step that is out may rest on no original. It cannot be committed after this.
                 seat.stop(&engine).await.map_err(unavailable)?;

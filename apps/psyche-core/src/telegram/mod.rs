@@ -215,7 +215,11 @@ pub fn execute(args: &[String]) -> Result<Exit, Failure> {
 fn promising() -> Result<Option<Owner>, Failure> {
     let product = crate::contexts::product()?;
     let engines = product.engines(None)?;
-    let on = engines.iter().any(|name| name == "pieria") && product.switches()?.contacts.is_some();
+    let on = engines.iter().any(|name| name == "pieria")
+        && product
+            .switches(product.opens_spaces(None)?)?
+            .contacts
+            .is_some();
     Ok(on.then_some(product.owner))
 }
 

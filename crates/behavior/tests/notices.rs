@@ -558,6 +558,10 @@ fn a_result_that_was_asked_for_comes_at_once_and_without_a_judge() {
 fn the_talk_goes_on_after_a_result_that_was_asked_for() {
     block(async {
         let world = World::new(script(|_| TELL, |_| "was bothered")).await;
+        // What came by itself before does not make the next words an answer to it.
+        world.news("prices", "The fee rises.").await;
+        assert_eq!(world.until(1).await.len(), 1);
+        world.judge.asked.lock().unwrap().clear();
         world.talk.say("m1", "Open a room on the move");
         world.as_to(Manner::Asked, "move", 1, "Wait a week.").await;
         assert_eq!(world.until(5).await.len(), 1);

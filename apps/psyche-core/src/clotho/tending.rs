@@ -178,7 +178,8 @@ async fn ring(rung: &AtomicBool, so: impl Fn() -> bool) {
 }
 
 impl Back {
-    fn caught_up(&self) -> bool {
+    /// Whether the worker went through the folder since the conversation opened.
+    pub fn caught_up(&self) -> bool {
         let now = self.activities.of(&self.engine);
         now.is_some_and(|now| now.caught_up.is_some_and(|at| at >= self.opened))
     }
@@ -191,9 +192,10 @@ impl Back {
         ring(&self.rung, || self.caught_up()).await;
     }
 
-    /// What changed while nobody was here, and was found only now.
+    /// What changed while nobody was here, and was found only now. `all` was read once the folder
+    /// was caught up with.
     pub async fn greet(&self, notices: &Notices, space: &str, all: &[Pinned]) {
-        if self.over.load(Ordering::Relaxed) || !self.caught_up() {
+        if self.over.load(Ordering::Relaxed) {
             return;
         }
         self.over.store(true, Ordering::Relaxed);

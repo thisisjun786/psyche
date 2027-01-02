@@ -361,7 +361,8 @@ fn an_issue(home: &Path) {
     let held = free.clone();
     let judge = Gateway::routed(1000, move |request| {
         let issue = String::from_utf8_lossy(request).contains("if advisers looked into it");
-        let end = Instant::now() + Duration::from_secs(8);
+        // No longer than whoever asks next can wait.
+        let end = Instant::now() + Duration::from_secs(3);
         while issue && !held.load(Ordering::Relaxed) && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -724,7 +725,8 @@ fn an_issue_between_two_greetings_is_not_missed_and_goes_with_its_message() {
     let held = free.clone();
     let judge = Gateway::routed(1000, move |request| {
         let issue = String::from_utf8_lossy(request).contains("if advisers looked into it");
-        let end = Instant::now() + Duration::from_secs(8);
+        // No longer than whoever asks next can wait.
+        let end = Instant::now() + Duration::from_secs(3);
         while issue && !held.load(Ordering::Relaxed) && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -760,15 +762,23 @@ fn an_issue_between_two_greetings_is_not_missed_and_goes_with_its_message() {
 
 /// An agent of another product that may open spaces.
 fn second_agent(home: &Path, writer: &MockGateway) -> Command {
+    of_product(home, writer, "mara")
+}
+
+/// One of the two agents of that product.
+fn of_product(home: &Path, writer: &MockGateway, agent: &str) -> Command {
     let product = home.join("product");
     fs::create_dir_all(product.join("agents")).unwrap();
     let head = "format: unstable-1\nname: harbor\nmade_for: 0.0.1-alpha.1\n";
     fs::write(product.join("product.yaml"), head).unwrap();
-    let agent = "name: Mara\ntools: [read, space]\n";
-    fs::write(product.join("agents/mara.yaml"), agent).unwrap();
+    for (id, name) in [("mara", "Mara"), ("noor", "Noor")] {
+        let text = format!("name: {name}\ntools: [read, space]\n");
+        fs::write(product.join(format!("agents/{id}.yaml")), text).unwrap();
+    }
     let mut command = psyche(home, writer, None);
     command
         .env("PSYCHE_PRODUCT", product)
+        .env("PSYCHE_AGENT", agent)
         .env("PSYCHE_ENGINES", "pieria,clotho");
     command
 }
@@ -801,7 +811,7 @@ fn a_story_that_was_forgotten_in_the_middle_of_a_step_leaves_nothing() {
     let home = dir.path();
     let gate = Gate::default();
     let (writer, seen) = patient(&gate);
-    let mut command = psyche(home, &writer, None);
+    let mut command = of_product(home, &writer, "mara");
     command.env("PSYCHE_SPACES", "field=off");
     let mut open = Open::start(command, "first");
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
@@ -815,8 +825,8 @@ fn a_story_that_was_forgotten_in_the_middle_of_a_step_leaves_nothing() {
         assert!(Instant::now() < end, "waited for the first step");
         std::thread::sleep(Duration::from_millis(20));
     }
-    // Somebody else forgets it, so the window does not know of it before its step is through.
-    let gone = psyche(home, &writer, None)
+    // Another agent of the product forgets it, so the window does not know of it before its step is through.
+    let gone = of_product(home, &writer, "noor")
         .args(["space", "forget", &id])
         .output()
         .unwrap();
@@ -824,7 +834,9 @@ fn a_story_that_was_forgotten_in_the_middle_of_a_step_leaves_nothing() {
     gate.open();
     std::thread::sleep(Duration::from_secs(1));
     open.close();
-    let left = psyche(home, &writer, None).args(["space", &id]).output();
+    let left = of_product(home, &writer, "mara")
+        .args(["space", &id])
+        .output();
     let left = String::from_utf8(left.unwrap().stdout).unwrap();
     assert_eq!(left, "");
 }
@@ -916,4 +928,44 @@ fn a_room_that_could_not_be_opened_on_request_keeps_no_issue_away() {
     let all = open.wait("both", finished);
     assert_eq!(all.len(), 2, "{all:?}");
     open.close();
+}
+
+#[test]
+fn a_folder_is_followed_again_after_another_agent_forgot_its_watch() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let (writer, _) = writer();
+    let mut open = Open::start(of_product(home, &writer, "mara"), "first");
+    let watch = || json!({"do":"open","kind":"watch"});
+    let first = open.space(watch())["id"].as_str().unwrap().to_owned();
+    let gone = of_product(home, &writer, "noor")
+        .args(["space", "forget", &first])
+        .output()
+        .unwrap();
+    assert!(gone.status.success(), "{gone:?}");
+    let second = open.space(watch());
+    assert_eq!(second["opened"], true, "{second}");
+    assert_ne!(second["id"], json!(first));
+    assert_eq!(open.opened().len(), 1);
+    open.close();
+}
+
+#[test]
+fn engines_named_at_the_start_are_enough_to_open_spaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let (writer, _) = writer();
+    let mut command = second_agent(home, &writer);
+    let core = "core: {engines: {required: [lachesis, clotho]}}\n";
+    let file = home.join("product/product.yaml");
+    let head = fs::read_to_string(&file).unwrap();
+    fs::write(file, head + core).unwrap();
+    let output = command
+        .env("PSYCHE_ENGINES", "lachesis")
+        .env_remove("PSYCHE_CONTACTS")
+        .args(["run", "--model", "fixture", "--session", "one"])
+        .args(["--engines", "lachesis,clotho", "Hello."])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
 }

@@ -274,7 +274,11 @@ impl Desk {
 
     /// Whether nobody took this space back. It may rest.
     async fn stands(&self, id: &str) -> Result<bool, String> {
-        let all = self.all.catalog.all().await.map_err(|why| why.0)?;
+        let catalog = &self.all.catalog;
+        if catalog.ended(id).await.map_err(|why| why.0)? == Some(Ending::Forgotten) {
+            return Ok(false);
+        }
+        let all = catalog.all().await.map_err(|why| why.0)?;
         Ok(all.iter().any(|one| one.brief.id == id))
     }
 

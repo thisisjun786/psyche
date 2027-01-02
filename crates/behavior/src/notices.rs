@@ -264,7 +264,7 @@ struct Book {
     open: BTreeMap<u64, Notice>,
     told: BTreeMap<u64, (String, At)>,
     last_told: Option<(Vec<u64>, At)>,
-    /// When the person last heard news that they did not ask for.
+    /// When the person heard the last news, if they did not ask for it.
     spoke_up: Option<At>,
     rhythm: Option<(String, At)>,
     feedback: Vec<(Vec<u64>, Wish, String)>,
@@ -386,6 +386,7 @@ impl Notices {
                 }
                 TOLD => {
                     let told: Told = read(text)?;
+                    book.spoke_up = None;
                     for seq in &told.notices {
                         if let Some(notice) = book.open.remove(seq) {
                             if notice.manner.usual() {

@@ -122,7 +122,7 @@ The [workflow](.github/workflows/ci.yml) gives the full Checks and Toolbox comma
 - Never judge meaning, intent, tone, sensitivity, a correction, a promise or small talk with a list of words or phrases in code. A judge model decides by
   written criteria, and you improve the criteria ([0010](docs/decisions/0010-protect-the-act-not-the-tool.md#no-word-list-decides-what-a-sentence-means)).
 - Automatic runtime masking is off by default. Only the owner brings back a rule.
-- Add no default spending, token, call or daily limit, no default cap on messages an agent sends first, subscription cutoff, model-option refusal or arbitrary time or count limit.
+- Add no default spending, token, call or daily limit, cap on messages that an agent sends first, subscription cutoff, model-option refusal or arbitrary time or count limit.
   Keep receipts and the guard against endless consecutive failures. A product switches on the gates it wants ([0010](docs/decisions/0010-protect-the-act-not-the-tool.md#no-built-in-limits-on-spending-options-or-time)).
 - The floor is three items: stop and no automatic repeat of an external act with an unknown outcome, confirmation for
   wiping a whole system and for outward acts a product names, and other people's data kept apart.

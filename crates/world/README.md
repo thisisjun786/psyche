@@ -87,7 +87,7 @@ room on real work answered. Only originals travel as evidence, word for word. A 
 - One cause passes each link once. Its step is named by the cause, so a restart asks nothing again.
 - A cause remembers the spaces it went `through` and never returns to one of them.
 - A version that was overtaken, a stopped matter and a withdrawn original are no causes any more.
-- A link needs no memory engine. Atropos is no way to send messages between spaces.
+- A link works with Atropos switched off. Atropos never carries messages between spaces.
 
 ## The board
 

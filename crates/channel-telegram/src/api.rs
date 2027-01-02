@@ -71,6 +71,21 @@ pub struct User {
     pub id: i64,
     #[serde(default)]
     pub username: String,
+    #[serde(default)]
+    pub first_name: String,
+    #[serde(default)]
+    pub last_name: String,
+}
+
+impl User {
+    /// The name that chats show, or the user name where there is none.
+    pub fn name(&self) -> String {
+        let name = format!("{} {}", self.first_name, self.last_name);
+        match name.trim() {
+            "" => self.username.clone(),
+            name => name.into(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]

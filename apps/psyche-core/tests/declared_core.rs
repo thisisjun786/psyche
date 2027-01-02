@@ -300,7 +300,7 @@ fn a_missing_engine_or_a_switch_that_names_nothing_stops_the_start() {
 }
 
 #[test]
-fn a_declared_check_in_comes_by_itself_and_only_once() {
+fn a_declared_check_in_comes_only_with_something_open_and_only_once() {
     let core = "core:
   engines: {required: [lachesis]}
   behavior: [mood_and_closeness]
@@ -348,8 +348,31 @@ fn a_declared_check_in_comes_by_itself_and_only_once() {
     let policy =
         r#"{"cap":1,"window_ms":60000,"first_gap_ms":1,"check_ins":true,"decision":"host"}"#;
     let host = [("PSYCHE_CONTACTS", policy)];
+    // The same room without check-ins of its own.
+    let quiet_check_ins = [(
+        "PSYCHE_CONTACTS",
+        r#"{"cap":1,"window_ms":60000,"first_gap_ms":1}"#,
+    )];
     let quiet = [("PSYCHE_CONTACTS", "off")];
     assert!(!open(&quiet, &|_| false, 10), "the person's switch wins");
+    assert_eq!(waiting(), 0);
+    // Nothing is open, so there is nothing to speak of and no model is asked.
+    assert!(!open(&host, &|_| false, 10));
+    assert_eq!(waiting(), 0);
+    // A promise for tomorrow gives the next conversation a reason.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let tomorrow = now.unwrap().as_millis() + 24 * 60 * 60 * 1000;
+    let promise = json!({"type":"promise","id":1,"promise":"tide","due_ms":tomorrow as u64,
+        "text":"Look at the tide table"});
+    let mut child = psyche(dir.path(), &gateway)
+        .envs(quiet_check_ins)
+        .args(["rpc", "--model", "fixture"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    writeln!(child.stdin.take().unwrap(), "{promise}").unwrap();
+    assert!(child.wait().unwrap().success());
     assert_eq!(waiting(), 0);
     let spoken =
         |event: &Value| event["type"] == "check_in" && event["text"] == "The tide is in. Coffee?";
@@ -357,6 +380,7 @@ fn a_declared_check_in_comes_by_itself_and_only_once() {
     assert_eq!(waiting(), 1);
     let asked = named(&seen.lock().unwrap(), "check_in").next().unwrap();
     assert!(asked.contains("Trusts tide tables") && asked.contains("morning"));
+    assert!(asked.contains("Look at the tide table"), "{asked}");
     // Opening again on the same day brings no second one.
     assert!(!open(&host, &spoken, 10));
     assert_eq!(waiting(), 1);

@@ -114,6 +114,7 @@ impl Home {
                     delivery: Delivery::Immediate,
                     text: m.text.into(),
                     files: vec![],
+                    speaker: None,
                 };
                 session
                     .record_batch_at(

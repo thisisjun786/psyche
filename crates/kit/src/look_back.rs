@@ -801,7 +801,7 @@ fn content<'a>(
     let text = match &item.event {
         Entry::Words(words) => {
             files = &words.files;
-            Cow::Borrowed(words.text.as_str())
+            words.shown()
         }
         // The trace holds no other note. Check again where it leaves the record.
         Entry::Note(_, note) if note.seen == Seen::Everyone => note.text.as_str().into(),

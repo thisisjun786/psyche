@@ -39,6 +39,7 @@ fn words(id: u64) -> Entry {
         delivery: Delivery::Boundary,
         text: "Remember Monday".into(),
         files: vec![],
+        speaker: None,
     })
 }
 

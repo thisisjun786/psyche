@@ -80,6 +80,22 @@ impl Cast {
         }
     }
 
+    /// What the product calls each of its people.
+    pub fn names(&self) -> BTreeMap<String, String> {
+        let named = self.declared.iter().filter_map(|(id, person)| {
+            let name = person.initial.name.trim();
+            (!name.is_empty()).then(|| (id.clone(), name.to_owned()))
+        });
+        named.collect()
+    }
+
+    /// Who tells a shared room whether someone has something to add.
+    pub fn chair(&self, space: &str) -> Option<super::floor::Chair> {
+        let judges = self.judges.clone()?;
+        let space = space.into();
+        Some(super::floor::Chair { space, judges })
+    }
+
     /// Whether the product itself says who this is.
     pub fn declares(&self, agent: &str) -> bool {
         let known = self.declared.get(agent);

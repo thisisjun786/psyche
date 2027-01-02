@@ -235,6 +235,9 @@ fn pieria(view: Option<&PieriaView>) -> Vec<Line> {
             .as_ref()
             .map(|text| Line::new(Ink::Muted, "last  ").with(Ink::Text, text)),
     );
+    let model = view.model.as_ref();
+    rows.extend(model.map(|model| Line::new(Ink::Text, model)));
+    rows.extend(view.latest.as_ref().map(call));
     rows
 }
 

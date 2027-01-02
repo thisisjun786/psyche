@@ -61,3 +61,21 @@ pub(super) fn side() -> Value {
         "matters":crate::life::bond::matters_schema()}),
     )
 }
+
+/// A turn in front of several people, where nobody can accept for everyone.
+pub(super) fn group_turn() -> Value {
+    let text = json!({"type":"string"});
+    object(
+        json!({"say":text,"does":optional(text.clone()),"mentions":list(json!({"type":"integer"})),
+        "leaves":{"type":"boolean"}}),
+    )
+}
+
+pub(super) fn group_side() -> Value {
+    let mut shape = side();
+    if let Some(fields) = shape["properties"].as_object_mut() {
+        fields.remove("spoke");
+    }
+    shape["required"] = json!(["took", "told", "heard", "matters"]);
+    shape
+}

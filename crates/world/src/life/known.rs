@@ -123,7 +123,7 @@ fn learned(life: &Life, setting: &Setting, entry: &Entry<'_>) -> Vec<(AgentId, K
                 .map(|m| &m.open)
                 .filter(|o| o.meeting == close.meeting);
             let agents: Vec<_> = match open {
-                Some(o) => o.encounter.agents.to_vec(),
+                Some(o) => o.encounter.people().cloned().collect(),
                 None => close.sides.iter().map(|s| s.agent.clone()).collect(),
             };
             for agent in &agents {
@@ -261,7 +261,9 @@ fn day_so_far(life: &mut Life, setting: &Setting, entry: &Entry<'_>) {
 fn remember_told(life: &mut Life, setting: &Setting, close: &Close) {
     const TALKS: usize = 3;
     let running = life.meeting.as_ref();
-    let Some(r) = running.filter(|r| r.open.meeting == close.meeting) else {
+    // What is said in front of several people belongs to no talk between two of them.
+    let Some(r) = running.filter(|r| r.open.meeting == close.meeting && !r.open.encounter.group())
+    else {
         return;
     };
     // The notes may hold what a line said that was taken back since. It leaves a gap, or a talk

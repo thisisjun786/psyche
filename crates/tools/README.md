@@ -47,7 +47,10 @@ folder holds them. Exclude nested mounts and concurrent moves out of the folder.
 one component at a time without following links. Writes publish by rename.
 Interrupted writes may leave a staging file. Edits match the original UTF-8
 text exactly, including line endings. If an edit has no match, the error
-names the edit and shows the closest lines. Search includes ignored files.
+names the edit and shows the closest lines. Search includes hidden and ignored
+files, but `find` and `grep` do not enter folders named `.git`, `.venv`,
+`__pycache__`, `node_modules`, `target` or `venv`. Name such a folder, or one below
+it, in `path` to search it.
 `grep` takes a regular expression and searches for the literal text when the
 expression is invalid.
 `find` matches regular file names without opening the files, so a name

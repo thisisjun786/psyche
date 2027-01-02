@@ -55,6 +55,7 @@ fn a_silent_meeting_ends(recalled: &'static str) {
         agents: ["kite".into(), "reed".into()],
         why: Meaning::Unsettled,
         sought_by: None,
+        joined: vec![],
     };
     let tick = Body::Tick(Tick {
         at: noon,
@@ -195,6 +196,7 @@ fn life_goes_on_whichever_record_is_withdrawn() {
         agents: ["kite".into(), "reed".into()],
         why,
         sought_by: None,
+        joined: vec![],
     };
     let seq = seat.done.len() as Seq + 1;
     let tick = Body::Tick(Tick {
@@ -358,6 +360,7 @@ fn a_character_talking_with_the_person_joins_no_light_exchange() {
             agents: ["kite".into(), "reed".into()],
             why: Meaning::Everyday,
             sought_by: None,
+            joined: vec![],
         }],
     });
     let mut seat = Pages {
@@ -536,6 +539,7 @@ fn resume_meeting(letter: &str) {
             agents: ["kite".into(), "reed".into()],
             why: Meaning::Sought,
             sought_by: Some("kite".into()),
+            joined: vec![],
         }],
     });
     pages.rows.push(record(3, "tick", noon, &tick));

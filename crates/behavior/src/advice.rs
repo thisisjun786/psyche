@@ -202,7 +202,8 @@ pub struct Decision<'a> {
 
 /// A group-chat turn with candidate IDs and the core's trusted inventory for
 /// this scope. Recheck current membership when accepting a proposal. Nothing
-/// in Pieria builds one. It stays off until a host with several people opts in.
+/// in Lachesis builds one. A host where several people talk does, as Psyche Core
+/// does for a shared room of three or more.
 pub struct Turn<'a> {
     pub evidence: &'a str,
     pub skill: Option<&'a str>,

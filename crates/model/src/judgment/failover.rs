@@ -418,6 +418,10 @@ impl JudgmentProvider for FailoverJudge {
         &self.path
     }
 
+    fn model(&self) -> &str {
+        self.jev.gateway.model()
+    }
+
     /// Of the one that is asked last. An answer names the one that gave it.
     fn route(&self) -> &str {
         self.usual.route()

@@ -29,6 +29,10 @@ pub(super) fn what(one: &Asked<'_>) -> Result<String, WorkerError> {
 }
 
 fn offer(setting: &Setting, life: &Life, r: &Running, v: &Value) -> Option<Offer> {
+    // One yes cannot bind everyone who listens, so a group settles nothing by offer and answer.
+    if r.open.encounter.group() {
+        return None;
+    }
     let at = r.open.at;
     let shared = v["plan"].as_str().and_then(|id| {
         let plan = life.plans.get(id)?;
@@ -235,26 +239,33 @@ pub(super) fn words(
     Ok(words)
 }
 
-/// Whether the words repeat a secret of the speaker's to someone they have never talked with.
+/// Whether the words repeat a secret of the speaker's while someone listens whom they have never
+/// talked with.
 /// The request leaves those out, but a memory or a plan of their own can still hold one.
 /// What the other already said, or what is open between them, gives nothing away.
 fn gives_away(setting: &Setting, life: &Life, r: &Running, agent: &str, words: &Words) -> bool {
-    let pair = &r.open.encounter.agents;
-    let other = &pair[usize::from(agent == pair[0])];
+    let here = &r.open.encounter;
     let Some(person) = setting.person(agent) else {
         return false;
     };
-    if person.secrets.is_empty() || known::have_talked(life, agent, other) {
+    if person.secrets.is_empty()
+        || here
+            .others(agent)
+            .all(|other| known::have_talked(life, agent, other))
+    {
         return false;
     }
     let secrets: Vec<_> = person.secrets.iter().map(String::as_str).collect();
     let mut open: Vec<_> = setting
         .ties
         .iter()
-        .filter(|t| pair.contains(&t.from) && pair.contains(&t.toward))
+        // What is open between two of them is news to a third.
+        .filter(|t| {
+            !here.group() && here.agents.contains(&t.from) && here.agents.contains(&t.toward)
+        })
         .filter_map(|t| t.unsettled.as_deref())
         .collect();
-    let heard = r.turns.iter().filter(|t| t.agent == *other);
+    let heard = r.turns.iter().filter(|t| t.agent != agent);
     open.extend(heard.filter_map(|t| Some(t.words.as_ref()?.say.as_str())));
     let offer = words.offer.as_ref();
     let said = [
@@ -285,8 +296,8 @@ fn quotes(note: &str, turns: &[Turn]) -> bool {
     said.iter().any(whole) || memory::copied(&note.into(), &said, &[])
 }
 
-/// Whether a note of what someone said holds something they keep to themselves and that neither
-/// of the two said aloud. Read again before the next talk, it would pass for told.
+/// Whether a note of what someone said holds something they keep to themselves and that nobody
+/// there said aloud. Read again before the next talk, it would pass for told.
 fn unsaid(setting: &Setting, r: &Running, agent: &str, note: &str) -> bool {
     let Some(person) = setting.person(agent) else {
         return false;
@@ -310,43 +321,36 @@ pub(super) fn side(
     setting: &Setting,
     life: &Life,
     r: &Running,
-    index: usize,
+    agent: &AgentId,
     one: &Asked<'_>,
 ) -> Result<Side, WorkerError> {
     let v: Value = parse(&one.answer.0)?;
     if !v["told"].is_array() || !v["heard"].is_array() || !v["matters"].is_object() {
         return Err(WorkerError("missing meeting account".into()));
     }
-    let pair = &r.open.encounter.agents;
-    let agent = &pair[index];
-    let other = &pair[1 - index];
+    let here = &r.open.encounter;
+    let others: Vec<_> = here.others(agent).cloned().collect();
     let heard = items(&v["heard"])
         .filter_map(|h| {
             let about = h["about"].as_u64()?;
-            if !r.turns.iter().any(|t| {
-                t.agent == *other
+            let teller = r.turns.iter().find(|t| {
+                t.agent != *agent
                     && t.words
                         .as_ref()
                         .is_some_and(|w| w.mentions.contains(&about))
-            }) {
-                return None;
-            }
+            })?;
             Some(Heard {
-                from: other.clone(),
+                from: teller.agent.clone(),
                 about,
                 text: text(&h["text"])?,
             })
         })
         .collect();
-    let matters = bond::admit(
-        life,
-        agent,
-        std::slice::from_ref(other),
-        bond::moves(&v["matters"]),
-    );
+    let matters = bond::admit(life, agent, &others, bond::moves(&v["matters"]));
     Ok(Side {
         agent: agent.clone(),
-        spoke: text(&v["spoke"]).filter(|t| bond::text_ok(t) && !quotes(t, &r.turns)),
+        spoke: text(&v["spoke"])
+            .filter(|t| !here.group() && bond::text_ok(t) && !quotes(t, &r.turns)),
         took: text(&v["took"])
             .filter(|t| bond::text_ok(t) && !quotes(t, &r.turns) && !unsaid(setting, r, agent, t)),
         told: items(&v["told"])

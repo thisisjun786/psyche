@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Carries what a real room came to into the queue of news, where Lachesis decides when the
+//! person hears of it. It stays a proposal: nothing here acts on it or settles the question.
+use psys_behavior::notices::{News, Notices};
+use psys_outlets::{Cancel, canon::Reality, run::WorkerError};
+use psys_world::space::{End, Minute, Minutes};
+use std::{collections::HashSet, sync::Arc, time::Duration};
+use tokio::sync::{Notify, watch};
+
+/// Another process may have gone on with the room, so look now and then without a wake.
+const LOOK: Duration = Duration::from_secs(60);
+
+pub(crate) struct Rounds {
+    pub space: String,
+    pub minutes: Arc<Minutes>,
+    pub notices: Arc<Notices>,
+    /// Rings when a matter is over.
+    pub ended: Arc<Notify>,
+    /// Ends the rest of whoever goes through the notices.
+    pub told: Arc<Notify>,
+}
+
+/// Where the person reads all of it, with the evidence behind each point.
+pub(crate) fn address(space: &str) -> String {
+    format!("psyche space {space}")
+}
+
+/// What the room came to, in words. `None` if there is no conclusion.
+pub(crate) fn words(end: &End) -> Option<String> {
+    let text = match end {
+        End::Advice(advice) => {
+            let mut text = format!("The room proposes: {}", advice.answer.trim());
+            // Without them a qualified answer would read as a plain yes.
+            let conditions = advice.conditions.iter().map(|one| one.claim.trim());
+            let conditions: Vec<_> = conditions.collect();
+            if !conditions.is_empty() {
+                text.push_str(&format!("\nOn condition: {}", conditions.join(" / ")));
+            }
+            let open = advice.disputes.iter().map(|one| one.about.trim());
+            let open: Vec<_> = open
+                .chain(advice.unknowns.iter().map(|one| one.trim()))
+                .collect();
+            if !open.is_empty() {
+                text.push_str(&format!("\nStill open: {}", open.join(" / ")));
+            }
+            text
+        }
+        End::Drafts(drafts) => {
+            let drafts = drafts
+                .iter()
+                .map(|(by, draft)| format!("{by}: {}", draft.trim()));
+            let drafts: Vec<_> = drafts.collect();
+            format!("Each member has a proposal.\n{}", drafts.join("\n"))
+        }
+        End::GaveUp => return None,
+    };
+    Some(text)
+}
+
+fn news(space: &str, minute: &Minute) -> Option<News> {
+    let about = format!("space/{space}/{}", minute.matter);
+    Some(News {
+        key: format!("{about}/concluded"),
+        about,
+        version: 1,
+        title: minute
+            .question
+            .clone()
+            .unwrap_or_else(|| minute.matter.clone()),
+        text: words(minute.end.as_ref()?)?,
+        address: address(space),
+        // Only a real room is attached here.
+        reality: Reality::Real,
+        sources: minute.sources.clone(),
+    })
+}
+
+impl Rounds {
+    /// Offers every conclusion that this process did not offer yet. The queue knows those that
+    /// an earlier one did.
+    async fn pass(&self, done: &mut HashSet<String>) -> Result<(), WorkerError> {
+        for minute in self.minutes.all().await? {
+            let Some(news) = news(&self.space, &minute).filter(|news| !done.contains(&news.key))
+            else {
+                continue;
+            };
+            let offered = self.notices.offer(&news).await;
+            let offered = offered.map_err(|cause| WorkerError(cause.into()))?;
+            done.insert(news.key);
+            if offered {
+                self.told.notify_one();
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs beside a conversation until that ends. What fails is tried again later and never
+    /// reaches the conversation.
+    pub async fn run(self, mut wakes: watch::Receiver<()>, cancel: Cancel) {
+        let (mut done, mut reported) = (HashSet::new(), false);
+        loop {
+            let failed = self.pass(&mut done).await.err();
+            if let Some(WorkerError(cause)) = &failed
+                && !reported
+            {
+                let space = &self.space;
+                crate::report()(&format!(
+                    "the space {space} waits with what it concluded ({cause})"
+                ));
+            }
+            reported = failed.is_some();
+            tokio::select! {
+                () = cancel.cancelled() => return,
+                () = self.ended.notified() => {}
+                woken = wakes.changed() => if woken.is_err() { return },
+                () = tokio::time::sleep(LOOK) => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use psys_outlets::{At, outlets::SourceRef};
+    use psys_world::space::{Advice, Dispute, Point};
+
+    #[test]
+    fn a_conclusion_is_told_as_a_proposal_with_what_is_still_open() {
+        let advice = Advice {
+            answer: "Leave on the 15th.".into(),
+            points: vec![],
+            conditions: vec![Point {
+                claim: "Only once the contract has ended".into(),
+                evidence: vec![],
+                quote: None,
+                grounded: false,
+            }],
+            disputes: vec![Dispute {
+                about: "Whether the fee is negotiable".into(),
+                positions: vec![],
+            }],
+            unknowns: vec!["The new price".into()],
+        };
+        let minute = |end| Minute {
+            matter: "move-1a2b".into(),
+            question: Some("Do we leave?".into()),
+            by: None,
+            at: At(1),
+            end,
+            sources: vec![SourceRef {
+                id: "record:7".into(),
+                revision: 1,
+            }],
+        };
+        let told = news("desk", &minute(Some(End::Advice(advice)))).unwrap();
+        assert_eq!(told.title, "Do we leave?");
+        assert_eq!(
+            told.text,
+            "The room proposes: Leave on the 15th.\n\
+             On condition: Only once the contract has ended\n\
+             Still open: Whether the fee is negotiable / The new price"
+        );
+        assert_eq!(told.address, "psyche space desk");
+        assert_eq!(told.sources[0].id, "record:7");
+        // A talk that goes on or came to nothing is no news.
+        assert!(news("desk", &minute(None)).is_none());
+        assert!(news("desk", &minute(Some(End::GaveUp))).is_none());
+    }
+}

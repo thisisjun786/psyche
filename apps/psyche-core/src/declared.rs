@@ -25,6 +25,7 @@ use std::{collections::BTreeMap, env, path::Path};
 
 pub(crate) mod documents;
 pub(crate) mod folder;
+pub(crate) mod grounds;
 pub(crate) mod question;
 pub(crate) mod rhythm;
 pub(crate) mod spaces;
@@ -327,14 +328,21 @@ fn watches(core: &CoreDeclaration) -> bool {
     all.any(|space| (space.reality, space.protocol) == (Reality::Real, Way::Observe))
 }
 
-/// News from a watched space within a day, where nobody set a policy. What the person asked to
+/// Whether a space brings the person something by itself: what changed in the work it watches,
+/// or what a room on real work came to.
+fn brings_news(core: &CoreDeclaration) -> bool {
+    let mut all = core.spaces.iter();
+    all.any(|space| space.reality == Reality::Real)
+}
+
+/// News from a watched space or a room within a day, where nobody set a policy. What the person asked to
 /// hear at a time of their own is not counted.
 const NEWS: u32 = 8;
 
 /// The policy for what only the product declares: check-ins, each at its own rhythm, and news
-/// from the work that a space watches. No other contact of that kind.
+/// from the work that a space watches or a room talks about. No other contact of that kind.
 pub(crate) fn contacts(core: &CoreDeclaration) -> Option<psys_behavior::contacts::Policy> {
-    let (check_ins, news) = (&core.rhythm.check_ins, watches(core));
+    let (check_ins, news) = (&core.rhythm.check_ins, brings_news(core));
     if check_ins.is_empty() && !news {
         return None;
     }

@@ -396,7 +396,8 @@ impl Notices {
             about: news.about.clone(),
             version: news.version,
             title: news.title.clone(),
-            text: news.text.chars().take(TEXT_CHARS).collect(),
+            // Whole, because what qualifies it may stand at its end.
+            text: news.text.clone(),
             address: news.address.clone(),
         };
         self.commit(|book| {
@@ -415,6 +416,26 @@ impl Notices {
     /// The engine's storage could not be read.
     pub async fn waiting(&self) -> Result<Vec<Notice>, &'static str> {
         Ok(self.load().await?.open.into_values().collect())
+    }
+
+    /// What may come up when the agent speaks first for another reason, with what each rests on.
+    /// Nothing that was held back, and nothing at all once the person said when to be told.
+    ///
+    /// # Errors
+    /// The engine's storage could not be read.
+    pub async fn mentionable(&self) -> Result<Vec<(Notice, Vec<SourceRef>)>, &'static str> {
+        let book = self.load().await?;
+        if book.rhythm.is_some() {
+            return Ok(vec![]);
+        }
+        let held = |one: &Notice| matches!(one.weighed, Some((Choice::Hold, ..)));
+        let open = book.open.into_values().filter(|one| !held(one));
+        let resting = |one: Notice| {
+            let sources = std::iter::once(record(one.seq)).chain(one.sources.clone());
+            let sources = sources.collect();
+            (one, sources)
+        };
+        Ok(open.map(resting).collect())
     }
 
     /// Reads what the person says about news: a rhythm, taking it back, or how they took what
@@ -575,7 +596,9 @@ impl Notices {
         };
         let news = news.iter().map(|one| {
             let waited = ago(one.since);
-            let (title, text) = (&one.title, &one.text);
+            // To weigh it, the start is enough. The line is written from all of it.
+            let text: String = one.text.chars().take(TEXT_CHARS).collect();
+            let title = &one.title;
             format!("- {title:?}: {text:?} (waiting for {waited} minutes)")
         });
         let offset = self.room.offset(now);
@@ -885,11 +908,13 @@ impl Plug<Heard> for Untold {
             Ok(latest
                 .map(|one| Note {
                     text: format!(
-                        "News from the watched work that was not told yet, for the person's question. \
+                        "News from the work that was not told yet, for the person's question. \
                          {}: {} (source: {})",
                         one.title, one.text, one.address
                     ),
-                    from: std::iter::once(record(one.seq)).chain(one.sources).collect(),
+                    from: std::iter::once(record(one.seq))
+                        .chain(one.sources)
+                        .collect(),
                     seen: Seen::ModelOnly,
                 })
                 .collect())

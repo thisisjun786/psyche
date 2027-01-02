@@ -173,6 +173,7 @@ impl<C: Connection> Session<C> {
             id: 1,
             text,
             files: Vec::new(),
+            speaker: None,
         };
         if self.turn.is_some() || self.state.check(&request).is_err() {
             return wire.error(id, -32000, "Session is busy");

@@ -41,6 +41,7 @@ fn words(id: u64) -> Entry {
         delivery: Delivery::Immediate,
         text: "Where are the roses?".into(),
         files: vec![],
+        speaker: None,
     })
 }
 

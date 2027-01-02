@@ -32,7 +32,6 @@ pub trait JudgmentHost: Send + Sync {
 pub struct JudgmentRunner {
     provider: Option<Arc<dyn JudgmentProvider>>,
     host: Arc<dyn JudgmentHost>,
-    clock: SystemClock,
     outage: Cancel,
     alert: Once,
     budget: Option<Arc<dyn Allowance>>,
@@ -43,7 +42,6 @@ impl JudgmentRunner {
         Self {
             provider,
             host,
-            clock: SystemClock::default(),
             outage: Cancel::default(),
             alert: Once::new(),
             budget: None,
@@ -59,6 +57,7 @@ impl JudgmentRunner {
 
     async fn verify(
         &self,
+        clock: &SystemClock,
         scope: &JudgmentScope,
         caller: Option<&SourceCheck<'_>>,
         cancel: &Cancel,
@@ -75,7 +74,7 @@ impl JudgmentRunner {
             standing = standing => standing,
             _ = cancel.cancelled() => return Err(JudgmentError::Cancelled),
             // The caller rechecks the clock and reports the timeout.
-            _ = self.clock.until(scope.deadline) => true,
+            _ = clock.until(scope.deadline) => true,
         };
         if !standing {
             return Err(JudgmentError::StaleRevision);
@@ -107,6 +106,7 @@ impl JudgmentRunner {
         if questions.is_empty() {
             return Err(JudgmentError::InvalidRequest);
         }
+        let clock = &SystemClock::default();
         let deadlines: Vec<_> = questions.iter().map(|q| q.scope.deadline).collect();
         let mut results = vec![Err(FallbackReason::Unconfigured); questions.len()];
         let mut groups: Vec<(JudgmentBatchRequest, Vec<usize>)> = Vec::new();
@@ -127,16 +127,16 @@ impl JudgmentRunner {
         for (request, positions) in groups {
             for (index, outcome) in positions
                 .into_iter()
-                .zip(self.run(request, None, cancel).await?)
+                .zip(self.run(clock, request, None, cancel).await?)
             {
                 results[index] = outcome;
             }
         }
         // A later group may have consumed an earlier one's remaining time.
         for scope in scopes.keys() {
-            self.verify(scope, None, cancel).await?;
+            self.verify(clock, scope, None, cancel).await?;
         }
-        let now = self.clock.now();
+        let now = clock.now();
         for (outcome, deadline) in results.iter_mut().zip(deadlines) {
             if now >= deadline {
                 *outcome = Err(FallbackReason::TimedOut);
@@ -147,6 +147,7 @@ impl JudgmentRunner {
 
     async fn run(
         &self,
+        clock: &SystemClock,
         request: JudgmentBatchRequest,
         standing: Option<&SourceCheck<'_>>,
         cancel: &Cancel,
@@ -156,7 +157,7 @@ impl JudgmentRunner {
         self.check(&scope, cancel)?;
         let count = request.questions.len();
         let timed_out = || vec![Err(FallbackReason::TimedOut); count];
-        if self.clock.now() >= scope.deadline {
+        if clock.now() >= scope.deadline {
             return Ok(timed_out());
         }
         let Some(provider) = self
@@ -179,8 +180,8 @@ impl JudgmentRunner {
         for (offset, (chunk, indices)) in
             questions.chunks(cap).zip(positions.chunks(cap)).enumerate()
         {
-            self.verify(&scope, standing, cancel).await?;
-            let now = self.clock.now();
+            self.verify(clock, &scope, standing, cancel).await?;
+            let now = clock.now();
             if now >= scope.deadline {
                 return Ok(timed_out());
             }
@@ -198,7 +199,7 @@ impl JudgmentRunner {
                     break;
                 }
             };
-            let mut attempt = Attempt::new(self.host.as_ref(), &scope, chunk, permit);
+            let mut attempt = Attempt::new(self.host.as_ref(), clock, &scope, chunk, permit);
             let result = self
                 .send(provider, chunk, standing, cancel, &mut attempt, now)
                 .await;
@@ -229,8 +230,8 @@ impl JudgmentRunner {
                 break;
             }
         }
-        self.verify(&scope, standing, cancel).await?;
-        if self.clock.now() >= scope.deadline {
+        self.verify(clock, &scope, standing, cancel).await?;
+        if clock.now() >= scope.deadline {
             return Ok(timed_out());
         }
         Ok(outcomes)
@@ -245,17 +246,17 @@ impl JudgmentRunner {
         attempt: &mut Attempt<'_>,
         now: At,
     ) -> Result<Vec<JudgmentOutcome>, JudgmentError> {
-        let scope = attempt.scope;
+        let (clock, scope) = (attempt.clock, attempt.scope);
         let limit = At(now.0.saturating_add(provider.time_limit_ms())).min(scope.deadline);
         // Durable admission may have consumed the remaining time. Do not
         // construct a provider future after cancellation or expiry.
         self.check(scope, cancel)?;
-        if self.clock.now() >= limit {
+        if clock.now() >= limit {
             return Ok(vec![Err(FallbackReason::TimedOut); chunk.len()]);
         }
         attempt.sent = true;
         let current = || -> BoxFuture<'_, bool> {
-            Box::pin(async move { self.verify(scope, standing, cancel).await.is_ok() })
+            Box::pin(async move { self.verify(clock, scope, standing, cancel).await.is_ok() })
         };
         let response = tokio::select! {
             biased;
@@ -267,7 +268,7 @@ impl JudgmentRunner {
                 return Err(JudgmentError::GatewayOutage);
             },
             _ = cancel.cancelled() => return Err(JudgmentError::Cancelled),
-            _ = self.clock.until(limit) => return Ok(vec![Err(FallbackReason::TimedOut);chunk.len()]),
+            _ = clock.until(limit) => return Ok(vec![Err(FallbackReason::TimedOut);chunk.len()]),
         };
         attempt.receipt.usage = response.usage;
         let provenance = response.provenance;
@@ -289,7 +290,7 @@ impl JudgmentRunner {
             Ok(answers) => reconcile(chunk, answers, provenance),
         };
         self.check(scope, cancel)?;
-        if self.clock.now() >= limit {
+        if clock.now() >= limit {
             return Ok(vec![Err(FallbackReason::TimedOut); chunk.len()]);
         }
         Ok(answers)
@@ -306,7 +307,10 @@ impl JudgmentOutlet for JudgmentRunner {
         request: JudgmentBatchRequest,
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Result<Vec<JudgmentOutcome>, JudgmentError>> {
-        Box::pin(self.run(request, None, cancel))
+        Box::pin(async move {
+            let clock = &SystemClock::default();
+            self.run(clock, request, None, cancel).await
+        })
     }
 
     fn judge_while<'a>(
@@ -315,7 +319,10 @@ impl JudgmentOutlet for JudgmentRunner {
         standing: &'a SourceCheck<'a>,
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Result<Vec<JudgmentOutcome>, JudgmentError>> {
-        Box::pin(self.run(request, Some(standing), cancel))
+        Box::pin(async move {
+            let clock = &SystemClock::default();
+            self.run(clock, request, Some(standing), cancel).await
+        })
     }
 }
 
@@ -354,6 +361,7 @@ fn reconcile(
 // even when the provider has not reported any counts.
 struct Attempt<'a> {
     host: &'a dyn JudgmentHost,
+    clock: &'a SystemClock,
     scope: &'a JudgmentScope,
     receipt: JudgmentReceipt,
     sent: bool,
@@ -363,12 +371,14 @@ struct Attempt<'a> {
 impl<'a> Attempt<'a> {
     fn new(
         host: &'a dyn JudgmentHost,
+        clock: &'a SystemClock,
         scope: &'a JudgmentScope,
         questions: &[JudgmentQuestion],
         permit: Option<Box<dyn Settle>>,
     ) -> Self {
         Self {
             host,
+            clock,
             scope,
             permit,
             sent: false,

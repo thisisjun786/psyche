@@ -12,6 +12,26 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+/// What a caller inside a Git hook has set for the repository of that hook. Remove
+/// them for a command in any other folder, or Git works on the hook's repository.
+/// The person's own settings and sign-in are not among them.
+pub const ELSEWHERE: [&str; 14] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_QUARANTINE_PATH",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+    "GIT_CONFIG",
+    "GIT_GRAFT_FILE",
+    "GIT_SHALLOW_FILE",
+    "GIT_REPLACE_REF_BASE",
+];
+
 #[derive(Debug, thiserror::Error)]
 pub enum SyncError {
     /// Git's own explanation. An address in it carries no login.
@@ -435,17 +455,7 @@ impl Checkout {
 
     fn run(&self, args: &[&str]) -> Result<Output> {
         let mut command = Command::new("git");
-        // A caller inside a hook has these set for another repository.
-        for name in [
-            "GIT_DIR",
-            "GIT_WORK_TREE",
-            "GIT_INDEX_FILE",
-            "GIT_COMMON_DIR",
-            "GIT_OBJECT_DIRECTORY",
-            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-            "GIT_NAMESPACE",
-            "GIT_PREFIX",
-        ] {
+        for name in ELSEWHERE {
             command.env_remove(name);
         }
         command

@@ -361,10 +361,13 @@ async fn open_journal(
     ledger: Option<&str>,
 ) -> Result<PostgresSeat, Failure> {
     let opening = PostgresSeat::open_journal_with_recovery(config.clone(), binding, ledger);
-    tokio::time::timeout(Duration::from_secs(8), opening)
+    let opened = tokio::time::timeout(Duration::from_secs(8), opening)
         .await
-        .map_err(|_| Failure::new(Exit::Session, "engine storage connection timed out"))?
-        .map_err(|_| foreign())
+        .map_err(|_| Failure::new(Exit::Session, "engine storage connection timed out"))?;
+    match opened {
+        Ok(seat) => Ok(seat),
+        Err(_) => Err(database::full(config).await.unwrap_or_else(foreign)),
+    }
 }
 
 async fn postgres(

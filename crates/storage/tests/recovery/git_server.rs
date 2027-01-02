@@ -274,6 +274,53 @@ async fn an_issue_becomes_a_checked_merge_without_any_other_host() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_shallow_clone_brings_only_what_is_whole_with_it() {
+    databases(|mut db, _, dir| async move {
+        let owner = Caller::owner("Jo");
+        let forge = Forge::open(dir.0.join("git"), None);
+        Forge::prepare(&db).await.unwrap();
+        let full = Checkout(dir.0.join("full"));
+        fs::create_dir(&full.0).unwrap();
+        full.run(&["init", "-qb", "main"]).await;
+        let first = full.commit(&[("a", "1")], "one").await;
+        let second = full.commit(&[("a", "2")], "two").await;
+        let source = full.0.to_str().unwrap();
+        full.run(&["reset", "-q", "--hard", &first]).await;
+        forge
+            .create(&mut db, "app", Kind::Code, Some(source))
+            .await
+            .unwrap();
+        full.run(&["reset", "-q", "--hard", &second]).await;
+        let address = format!("file://{source}");
+        let out = git(&dir.0, &["clone", "-q", "--depth=1", &address, "shallow"]).await;
+        assert!(out.status.success(), "{}", said(&out));
+        let shallow = Checkout(dir.0.join("shallow"));
+        let third = shallow.commit(&[("b", "3")], "three").await;
+
+        let refused = forge
+            .take(&mut db, &owner, "app", "topic", &shallow.0, &third)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("--unshallow"), "{refused}");
+        // Nothing of it stayed, and the repository can still be copied whole.
+        let branches = forge.branches(&mut db, "app").await.unwrap();
+        assert_eq!(branches, [("main".to_owned(), first)]);
+
+        // Once the server has what the clone begins with, its new work is whole.
+        let taken = forge.take(&mut db, &owner, "app", "main", &full.0, &second);
+        taken.await.unwrap();
+        let taken = forge.take(&mut db, &owner, "app", "topic", &shallow.0, &third);
+        taken.await.unwrap();
+        let kept = forge.folder(&mut db, "app").await.unwrap();
+        let kept = Checkout(kept);
+        kept.run(&["fsck", "--connectivity-only"]).await;
+        assert_eq!(kept.run(&["rev-list", "--count", "topic"]).await, "3");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn branches_that_conflict_or_that_moved_apart_say_so() {
     databases(|db, _, dir| async move {
         let at = Served::new(&db, &dir, None).await;

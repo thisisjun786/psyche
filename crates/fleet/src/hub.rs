@@ -14,7 +14,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
-    sync::watch,
+    sync::{Mutex, watch},
     time::{Instant, sleep, timeout_at},
 };
 
@@ -46,6 +46,8 @@ pub struct Hub {
     ledger: Arc<dyn Ledger>,
     policy: Policy,
     clock: Clock,
+    /// When a command last went through, unless a test lets time pass at once.
+    heard: Option<Mutex<Option<u64>>>,
     changed: watch::Sender<()>,
 }
 
@@ -56,14 +58,25 @@ impl Hub {
             ledger,
             policy,
             clock: Arc::new(computer_time),
+            heard: Some(Mutex::default()),
             changed: watch::Sender::new(()),
         }
     }
 
-    /// For tests that let time pass at once.
+    /// For tests that let time pass at once. That is no pause of the hub, unless
+    /// the test asks for [`Self::noticing_pauses`].
     #[must_use]
     pub fn with_clock(mut self, clock: Clock) -> Self {
         self.clock = clock;
+        self.heard = None;
+        self
+    }
+
+    /// Give every holder a full lease after the hub itself was away. It is so unless
+    /// a test brought its own clock.
+    #[must_use]
+    pub fn noticing_pauses(mut self) -> Self {
+        self.heard = Some(Mutex::default());
         self
     }
 
@@ -91,16 +104,44 @@ impl Hub {
                 | Command::Jobs { .. }
                 | Command::Job { .. }
         );
-        let change = Change {
-            at: self.now(),
-            policy: self.policy.clone(),
-            command,
-        };
-        let applied = self.ledger.commit(change).await?;
+        let at = self.awake().await?;
+        let applied = self.ledger.commit(self.change_at(at, command)).await?;
+        if let Some(heard) = &self.heard {
+            *heard.lock().await = Some(at);
+        }
         if wakes || !applied.receipts.is_empty() {
             self.changed.send_replace(());
         }
         Ok(applied.reply)
+    }
+
+    fn change_at(&self, at: u64, command: Command) -> Change {
+        Change {
+            at,
+            policy: self.policy.clone(),
+            command,
+        }
+    }
+
+    /// The time for the next command. [`Self::tend`] sends one every few seconds. If
+    /// none went through for half a lease, the computer slept, the program stood
+    /// still or the ledger was out of reach. No holder could be heard meanwhile, so
+    /// their silence says nothing, and no command may see it before they get a full
+    /// lease to report back.
+    async fn awake(&self) -> Result<u64, Error> {
+        let Some(heard) = &self.heard else {
+            return Ok(self.now());
+        };
+        // Whoever comes second waits here until the leases are renewed.
+        let mut heard = heard.lock().await;
+        let now = self.now();
+        if heard.is_some_and(|last| now.saturating_sub(last) >= self.policy.lease / 2) {
+            self.ledger
+                .commit(self.change_at(now, Command::Wake))
+                .await?;
+            *heard = Some(now);
+        }
+        Ok(now)
     }
 
     async fn job_of(&self, command: Command) -> Result<Job, Error> {

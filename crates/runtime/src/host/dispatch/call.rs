@@ -23,7 +23,10 @@ pub trait Clock: Send + Sync + 'static {
     fn until(&self, deadline: At) -> BoxFuture<'_, ()>;
 }
 
-/// Give plugs epoch milliseconds while measuring elapsed time monotonically.
+/// Epoch milliseconds, read from the computer once and counted from there by the
+/// monotonic clock, so that a correction cannot stretch or cut a time limit. That
+/// clock stands still while the computer sleeps. Make a new one for each piece of
+/// work instead of keeping one.
 pub struct SystemClock {
     epoch: u64,
     start: Instant,

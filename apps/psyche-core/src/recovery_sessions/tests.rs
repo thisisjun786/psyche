@@ -56,10 +56,10 @@ async fn replay_matches_real_seat_and_line_ids_and_preserves_unrelated_history()
     let lost = record(&live, &main, "Forget the lilacs").await;
     let keep = record(&live, &other, "Remember the roses").await;
     let sessions = RecoverySessions::new(dir.clone());
-    assert!(sessions.capture().is_err());
+    assert!(sessions.capture(false).is_err());
     bind(&dir);
     fs::write(dir.join("gateway.json"), "never-archive").unwrap();
-    let (bytes, lock) = sessions.capture().unwrap();
+    let (bytes, lock) = sessions.capture(false).unwrap();
     assert_eq!(
         sessions.binding(&bytes).unwrap(),
         Some((SEAT.into(), TOKEN.into()))
@@ -69,11 +69,16 @@ async fn replay_matches_real_seat_and_line_ids_and_preserves_unrelated_history()
             .unwrap()
             .contains("never-archive")
     );
-    assert!(live.resume(&main).is_err());
-    drop(lock);
-    let _writer = live.resume(&main).unwrap();
-    assert!(matches!(sessions.capture(), Err(Error::Busy)));
+    // A backup and an open conversation leave each other alone. An update and a
+    // restore do not.
+    let writer = live.resume(&main).unwrap();
+    assert!(sessions.capture(false).is_ok());
+    assert!(matches!(sessions.capture(true), Err(Error::Busy)));
     assert!(matches!(sessions.lock(), Err(Error::Busy)));
+    drop((writer, lock));
+    let (_, alone) = sessions.capture(true).unwrap();
+    assert!(live.resume(&main).is_err());
+    drop(alone);
     let dest = root.path().join("restored");
     sessions
         .restore(
@@ -104,7 +109,7 @@ fn capture_and_replay_keep_only_the_latest_rule_names() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("sessions");
     let sessions = RecoverySessions::new(dir.clone());
-    let (empty, lock) = sessions.capture().unwrap();
+    let (empty, lock) = sessions.capture(false).unwrap();
     assert!(sessions.binding(&empty).unwrap().is_none());
     drop(lock);
     fs::create_dir_all(&dir).unwrap();
@@ -114,18 +119,22 @@ fn capture_and_replay_keep_only_the_latest_rule_names() {
     rules
         .input("My room number is 4417, don't keep it.".into(), None, false)
         .unwrap();
-    let (bytes, lock) = sessions.capture().unwrap();
+    let (bytes, lock) = sessions.capture(false).unwrap();
     assert!(!std::str::from_utf8(&bytes).unwrap().contains("4417"));
-    assert!(
-        rules
-            .input(
-                "My locker number is 5528, don't keep it.".into(),
-                None,
-                false
-            )
-            .is_err()
-    );
+    let locker = || {
+        let words = "My locker number is 5528, don't keep it.";
+        rules.input(words.into(), None, false)
+    };
     drop(lock);
+    let (_, lock) = sessions.capture(true).unwrap();
+    assert!(locker().is_err());
+    drop(lock);
+    // While a conversation changes its rules, a backup waits and then gives up.
+    let id = psys_kit::exclusions::owner_id(&owner);
+    let changing = File::open(dir.join(format!("exclusions-{id}.lock"))).unwrap();
+    changing.try_lock().unwrap();
+    assert!(matches!(sessions.capture(false), Err(Error::Busy)));
+    drop(changing);
     let first = root.path().join("first");
     sessions.restore(Some(&bytes), &first, &[], &[]).unwrap();
     let old = Exclusions::open(&first, &owner, &[]).unwrap();
@@ -161,10 +170,23 @@ fn capture_and_replay_keep_only_the_latest_rule_names() {
 }
 
 #[test]
+fn a_folder_that_is_still_in_files_has_to_be_quiet_for_a_backup() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("sessions");
+    fs::create_dir(&dir).unwrap();
+    let open = File::open(&dir).unwrap();
+    open.try_lock_shared().unwrap();
+    let sessions = RecoverySessions::new(dir.clone());
+    assert!(matches!(sessions.capture(false), Err(Error::Busy)));
+    bind(&dir);
+    assert!(sessions.capture(false).is_ok());
+}
+
+#[test]
 fn an_empty_set_predating_the_first_journal_keeps_later_exclusions() {
     let root = tempfile::tempdir().unwrap();
     let sessions = RecoverySessions::new(root.path().join("empty"));
-    let (bytes, _lock) = sessions.capture().unwrap();
+    let (bytes, _lock) = sessions.capture(false).unwrap();
     let owner = index::owner();
     let id = exclusions::owner_id(&owner);
     let policies = [(SEAT.into(), id, r#"["locker"]"#.into())];
@@ -179,7 +201,7 @@ fn an_empty_set_predating_the_first_journal_keeps_later_exclusions() {
                 .unwrap()
                 .contains("8532")
         );
-        let (archived, _) = RecoverySessions::new(dir).capture().unwrap();
+        let (archived, _) = RecoverySessions::new(dir).capture(false).unwrap();
         assert!(
             Backup::parse(&archived)
                 .unwrap()
@@ -199,10 +221,10 @@ fn a_backup_waits_until_the_reports_of_everyone_are_in_the_database() {
     fs::create_dir(log.parent().unwrap()).unwrap();
     fs::write(&log, "[]\n").unwrap();
     let sessions = RecoverySessions::new(dir);
-    let cause = sessions.capture().err().unwrap().to_string();
+    let cause = sessions.capture(false).err().unwrap().to_string();
     assert!(cause.contains("promised reports"), "{cause}");
     fs::rename(&log, log.with_added_extension("imported")).unwrap();
-    assert!(sessions.capture().is_ok());
+    assert!(sessions.capture(false).is_ok());
 }
 
 #[test]
@@ -221,11 +243,11 @@ fn missing_rules_and_links_fail_closed() {
         ))
         .join("kinds.json");
     fs::remove_file(&kinds).unwrap();
-    assert!(sessions.capture().is_err());
+    assert!(sessions.capture(false).is_err());
     let private = root.path().join("private");
     fs::write(&private, "[]").unwrap();
     std::os::unix::fs::symlink(private, kinds).unwrap();
-    assert!(sessions.capture().is_err());
+    assert!(sessions.capture(false).is_err());
 }
 
 #[tokio::test]
@@ -444,7 +466,7 @@ async fn postgres_replays_later_forget_and_exclusion_from_the_tracked_ledger() {
     drop(lock);
     drop(seat);
     let owner = exclusions::owner_id(&key.owner);
-    let (snapshot, guard) = RecoverySessions::new(dir.clone()).capture().unwrap();
+    let (snapshot, guard) = RecoverySessions::new(dir.clone()).capture(false).unwrap();
     assert_eq!(
         Backup::parse(&snapshot).unwrap().rules[&owner],
         r#"["room"]"#
@@ -503,7 +525,7 @@ async fn a_file_of_old_limits_neither_stops_a_backup_nor_comes_back() {
     let old = format!("budget-{}.ledger", "a".repeat(64));
     fs::write(dir.join(&old), b"invalid or torn").unwrap();
     let sessions = RecoverySessions::new(dir.clone());
-    let (bytes, guard) = sessions.capture().unwrap();
+    let (bytes, guard) = sessions.capture(false).unwrap();
     drop(guard);
     let mut set: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert!(set.get("budgets").is_none());

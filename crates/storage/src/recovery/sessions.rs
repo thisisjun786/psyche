@@ -7,7 +7,9 @@ use tokio_postgres::Transaction;
 /// Only the allowlisted payload crosses the storage boundary.
 pub trait Sessions: Send + Sync {
     fn lock(&self) -> Result<Box<dyn Send>>;
-    fn capture(&self) -> Result<(Vec<u8>, Box<dyn Send>)>;
+    /// `alone` also keeps every conversation out until the guard is dropped, as an
+    /// update needs. A backup leaves open conversations alone wherever it can.
+    fn capture(&self, alone: bool) -> Result<(Vec<u8>, Box<dyn Send>)>;
     fn binding(&self, bytes: &[u8]) -> Result<Option<(String, String)>>;
     fn restore(
         &self,
@@ -32,9 +34,12 @@ impl Plan {
         self
     }
 
-    pub(super) fn capture_sessions(&self) -> Result<Capture> {
+    pub(super) fn capture_sessions(&self, alone: bool) -> Result<Capture> {
         Ok(Capture(
-            self.sessions.as_ref().map(|s| s.capture()).transpose()?,
+            self.sessions
+                .as_ref()
+                .map(|s| s.capture(alone))
+                .transpose()?,
         ))
     }
 

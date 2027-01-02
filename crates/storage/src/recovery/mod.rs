@@ -297,7 +297,7 @@ impl Plan {
         log: &Ledger,
     ) -> Result<()> {
         let _pins = files.using_all([]).await;
-        let capture = self.capture_sessions()?;
+        let capture = self.capture_sessions(false)?;
         let (tx, plan) = self.snapshot(db, false).await?;
         let seal = plan
             .write(&tx, files, set, log.id(), capture.bytes())
@@ -395,7 +395,7 @@ impl Plan {
         start: impl AsyncFnOnce(&Transaction<'_>) -> Result<T>,
     ) -> Result<T> {
         let _pins = files.using_all([]).await;
-        let capture = self.capture_sessions()?;
+        let capture = self.capture_sessions(true)?;
         let (live, plan) = self.snapshot(source, true).await?;
         let mut guard = log.lock()?;
         guard.seal(

@@ -12,6 +12,7 @@ use psys_storage::{
     forge::Forge,
     large_files::{LargeFiles, catalog::Catalog},
     recovery::{Backups, Error, Ledger, Plan, Role},
+    server::{FULL, is_full},
 };
 use serde::Deserialize;
 use std::{
@@ -124,6 +125,20 @@ impl Settings {
         // would keep the newer conversations attached to the older database.
         if self.session_dir()? != self.data.join("sessions") {
             return Err("update and rollback require the sessions folder at data/sessions".into());
+        }
+        // The same rename would take the database, the settings and the sign-ins along,
+        // and the next start would make an empty database in their place.
+        let home = std::path::absolute(psys::config::home()?)?;
+        let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        if real(&home).starts_with(real(&self.data)) {
+            return Err(format!(
+                "update and rollback replace the data folder {} as a whole, and the home of \
+                 Psyche, {}, with its database is in it. Nothing was changed. Use a data folder \
+                 that does not contain that home",
+                self.data.display(),
+                home.display()
+            )
+            .into());
         }
         Ok(())
     }
@@ -333,7 +348,10 @@ pub async fn connect(config: Config) -> Result<Client> {
     let (client, driver) = config
         .connect(NoTls)
         .await
-        .map_err(|_| "cannot connect to local PostgreSQL")?;
+        .map_err(|error| match is_full(&error) {
+            true => FULL,
+            false => "cannot connect to local PostgreSQL",
+        })?;
     tokio::spawn(driver);
     Ok(client)
 }
@@ -466,30 +484,17 @@ fn tick(
     settings: &Settings,
     args: &[&str],
 ) -> std::result::Result<Exit, Failure> {
-    let scheduled = args == ["backup", "due"];
     let _lock = settings
         .lock()
         .map_err(|error| Failure::new(Exit::Failed, error.to_string()))?;
-    let warning = settings.state.join("backup-failed");
     match runtime.block_on(settings.run(args)) {
         Ok(message) => {
-            if (scheduled || args == ["backup", "run"]) && warning.try_exists()? {
-                fs::remove_file(warning)?;
-            }
             if !message.is_empty() {
                 writeln!(io::stdout(), "{message}")?;
             }
             Ok(Exit::Success)
         }
-        Err(error) => {
-            // A recurring timer still sees failure on every unsuccessful tick.
-            if scheduled
-                && let Err(e) = File::create_new(warning)
-                && e.kind() == io::ErrorKind::AlreadyExists
-            {
-                return Ok(Exit::Failed);
-            }
-            Err(Failure::new(Exit::Failed, error.to_string()))
-        }
+        // Each time, or the missing backups would go unnoticed.
+        Err(error) => Err(Failure::new(Exit::Failed, error.to_string())),
     }
 }

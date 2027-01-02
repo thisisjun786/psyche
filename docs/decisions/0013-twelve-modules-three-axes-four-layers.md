@@ -1,6 +1,6 @@
 # 0013. One kernel, two engines and twelve modules, and each module is replaced by itself
 
-**Accepted, partly built** · 2027-01-01 · [Decision index](README.md) · Amends [0005](0005-psyche-proposes-core-commits.md), [0006](0006-lina-is-built-on-psyche.md), [0007](0007-release-number-names-the-contract.md), [0011](0011-one-hub-many-workers.md) and [0012](0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md)
+**Accepted, partly built** · 2027-01-01, old names ended 2027-01-02 · [Decision index](README.md) · Amends [0005](0005-psyche-proposes-core-commits.md), [0006](0006-lina-is-built-on-psyche.md), [0007](0007-release-number-names-the-contract.md), [0011](0011-one-hub-many-workers.md) and [0012](0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md)
 
 This is Brand v1.2. Who owns what is settled here. The [design map](../../.design-map/map.json) holds the mechanisms, their tests and what is built.
 
@@ -17,13 +17,13 @@ This is Brand v1.2. Who owns what is settled here. The [design map](../../.desig
 | | **Lachesis** | How an agent judges, speaks and acts |
 | | **Atropos** | What an agent knows, and the `directory` of people, teams and organizations |
 | **`GAIA · FOUNDATION ENGINES`** | **Mnemosyne** | Stores originals and the ledger for as long as possible, and restores them together |
-| | **Themis** (L2) | Methods: skills, work kits and scenarios. Was Larnax |
-| | **Rhea** | Runs remote and local models. Was RIYA |
+| | **Themis** (L2) | Methods: skills, work kits and scenarios |
+| | **Rhea** | Runs remote and local models |
 | | **Theia** | Sees and operates screens, and is the way in for the senses of a device |
 | | **Phoebe** | Joins computers: the hub, outbound workers, leases and placement |
 | | **Tethys** | Carries messages in and out |
 
-Engines (`Moirai`, `Gaia`) and `Pieria` are architectural grouping names. The actual unit of replacement, record ownership, and acyclic isolation is the individual module (1+ Cargo crates). Legacy code/map identifiers named `engine` refer to this module unit. **Moirai runs on the Icarus runtime:** its three modules think and remember in sessions that Icarus runs. Inside the kernel, dependency flows one way: `permission → Icarus → kit`. Each part in that line may be used by those to its right and never uses them.
+Engines (`Moirai`, `Gaia`) and `Pieria` are architectural grouping names. The actual unit of replacement, record ownership, and acyclic isolation is the individual module (1+ Cargo crates). Code and map identifiers named `engine` refer to this module unit. **Moirai runs on the Icarus runtime:** its three modules think and remember in sessions that Icarus runs. Inside the kernel, dependency flows one way: `permission → Icarus → kit`. Each part in that line may be used by those to its right and never uses them.
 
 Work is built in four layers, and each rests on the one before it.
 
@@ -34,7 +34,14 @@ Work is built in four layers, and each rests on the one before it.
 | L2 | Themis | By which method? |
 | L3 | The product's core | What is it for, and is it accepted? |
 
-**Old names stay where something already reads them.** Stored identifiers, applied migrations, the address `/riya/v1/`, settings such as `PSYCHE_GATEWAY=RIYA` and `RIYA_ACCOUNT`, the card IDs of the design map and its JSON key `engines` do not change. There `larnax` means Themis and `riya` means Rhea, as `cradle`, `pieria` and `moirai` mean the engines of [0012](0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#the-names).
+**The old module names end before `0.0.1`, with no compatibility code.** Five names go: `cradle` is Clotho, `pieria` is Lachesis, `moirai` is Atropos, `larnax` is Themis and `riya` is Rhea. They leave code, folders, commands, settings, environment variables, addresses, stored keys and the card IDs of the design map.
+
+- **Nothing reads an old name.** There is no alias, fallback, second spelling or warning for one. An old value is an unknown value.
+- **What is stored moves once.** A new migration renames it. A migration that has already run keeps its text, because it is the record of what was done.
+- **The group names stay.** `Pieria` is the kernel and `Moirai` is the bundle of the three agent engines. Neither ever names a module again.
+- **History stays as written.** The file names and the older text of these records, and what an evidence file observed, may use an old name.
+
+Documents and the design map use the new names first. The code follows in one change of its own, and until that is merged it still shows the old ones.
 
 ### Package names
 
@@ -60,7 +67,7 @@ What `0.0.1-alpha.1` published under the old ones is not yanked.
 
 - **Its features are named by role,** which is the package name without `psys-`: `channel`, `ingest`, `capture`, `surface-browser`, `git-sync`, `pack-coding`. A PostgreSQL adapter is a feature like any other, and `pg` turns on all of them. A new brand name never breaks a product's manifest.
 - **Its paths are named by module:** `psyche_system::daedalus`, `::lachesis`, `::atropos`, `::clotho`, `::mnemosyne`, `::themis`, `::rhea` and `::phoebe`. A module with two halves has both below it: `::tethys::channel` and `::tethys::ingest`, `::theia::surface` and `::theia::capture`. `connector_runner` and `session_journal` stand at the top.
-- The aliases that `0.0.1-alpha.1` published stay until `0.1.0` and are then removed. `pieria` and `moirai` are never used again for something else. Like `gaia`, they group modules in documents only.
+- The aliases that `0.0.1-alpha.1` published are removed before `0.0.1`. `pieria` and `moirai` are never used again for something else. Like `gaia`, they group modules in documents only.
 
 ### Words that are easy to confuse
 
@@ -209,12 +216,12 @@ Phoebe places a job by the labels it `needs`. `NewJob.node` may name one compute
 
 **Install plugins from a registry now.** It would be convenient. It also needs signing, updates and trust, before anyone has used a single plugin.
 
-**Rename every stored identifier.** Code and brand would agree. Applied migrations, backups and links would break, and nobody would gain a feature.
+**Keep the old names where something reads them, and aliases until `0.1.0`.** This was the earlier choice. Nothing would break for the few who run an alpha. Every reader of the code, and every agent that edits it, would have to know two names for five modules, and `pieria` and `moirai` would mean both a module and a group.
 
 ## Consequences
 
 Five older records change in part. Each one says where.
 
-Today the packages are those of the [module map](../development/modules.md). The two renames are done. Of the new packages above, `psys-harness`, `psys-surface`, `psys-surface-browser`, `psys-surface-desktop`, `psys-capture`, `psys-capture-pg`, `psys-git-sync`, `psys-fleet-pg`, `psys-session-journal-pg`, `psys-corpus`, `psys-corpus-pg`, `psys-channel`, `psys-channel-telegram`, `psys-channel-mail`, `psys-ingest`, `psys-ingest-pg`, `psys-connector-runner`, `psys-pack-coding` and `psys-pack-general` exist, and Themis holds no method without a pack. Until the code moves, its modules and settings use the old names. The pictures in the README show v1.2.
+Today the packages are those of the [module map](../development/modules.md). The two renames are done. Of the new packages above, `psys-harness`, `psys-surface`, `psys-surface-browser`, `psys-surface-desktop`, `psys-capture`, `psys-capture-pg`, `psys-git-sync`, `psys-fleet-pg`, `psys-session-journal-pg`, `psys-corpus`, `psys-corpus-pg`, `psys-channel`, `psys-channel-telegram`, `psys-channel-mail`, `psys-ingest`, `psys-ingest-pg`, `psys-connector-runner`, `psys-pack-coding` and `psys-pack-general` exist, and Themis holds no method without a pack. Until the code moves, its modules and settings use the old names. That move is the next change, and `0.0.1` does not ship before it. A backup or a settings file of an alpha is not read under an old name afterwards. The pictures in the README show v1.2.
 
-A later change must not let a group name become a package, must not let Daedalus or Themis close a goal, must not put a model's judgment into Gaia, must not join two entries of the directory without the owner, must not give originals an expiry date, must not sync research documents both ways, and must not let a restore repeat a delivery.
+A later change must not bring back an old module name or an alias for one, must not let a group name become a package, must not let Daedalus or Themis close a goal, must not put a model's judgment into Gaia, must not join two entries of the directory without the owner, must not give originals an expiry date, must not sync research documents both ways, and must not let a restore repeat a delivery.

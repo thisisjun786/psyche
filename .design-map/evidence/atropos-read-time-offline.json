@@ -1,5 +1,5 @@
 {
-  "ref": "moirai-read-time-offline",
+  "ref": "atropos-read-time-offline",
   "kind": "Offline integration test",
   "date": "2026-12-29",
   "finding": "With scripted replies, storing several sessions through the default engine sent extraction requests and no comparison. A repeated statement at cosine 0.95 or above got a code-made link with zero model calls. Asking about two dated homes showed both dates and queued one comparison. Its verdict cited both claims, was kept across restart and disappeared when either original was withdrawn.",

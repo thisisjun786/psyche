@@ -7,7 +7,7 @@ import pytest
 
 from scripts.ci import check_old_names, check_psyche_alone
 
-TERMS = ("Icarus Pieria Moirai Cradle Mnemosyne Themis Rhea Core Slot Outlet Plug Gaia Clotho Lachesis Atropos "
+TERMS = ("Icarus Pieria Moirai Mnemosyne Themis Rhea Core Slot Outlet Plug Gaia Clotho Lachesis Atropos "
          "Daedalus Theia Phoebe Tethys 1 Kernel · 2 Engines · 12 Modules")
 MODULES = "docs/development/modules.md"
 HEADER = "| Package | Folder | Owner | Licence | Purpose |\n| --- | --- | --- | --- | --- |"
@@ -104,8 +104,8 @@ def test_settings_and_addresses_keep_the_old_gateway_name(repo, text):
     assert not check_old_names.check(repo)
 
 
-def test_the_module_map_names_the_owner_and_not_the_card_id(repo):
-    (repo / ".design-map/map.json").write_text('{"engines":[{"id":"larnax","live_paths":["crates/runtime/"]}]}')
+def test_the_module_map_names_the_owner_of_the_card_id(repo):
+    (repo / ".design-map/map.json").write_text('{"engines":[{"id":"themis","live_paths":["crates/runtime/"]}]}')
     assert any("Themis" in error for error in check_old_names.check(repo))
     (repo / MODULES).write_text(f"{TERMS}\n{HEADER}\n" + ROW.replace("Icarus", "Themis"))
     assert not check_old_names.check(repo)
@@ -125,7 +125,7 @@ def test_a_matching_table_cannot_relicense_a_package(repo):
 def test_shared_ownership_includes_nested_engine_paths_once(repo):
     (repo / ".design-map/map.json").write_text(
         '{"engines":[{"id":"icarus","live_paths":["crates/runtime/"]},'
-        '{"id":"riya","live_paths":["crates/runtime/src/a/","crates/runtime/src/b/"]}]}'
+        '{"id":"rhea","live_paths":["crates/runtime/src/a/","crates/runtime/src/b/"]}]}'
     )
     assert any(MODULES in error for error in check_old_names.check(repo))
     (repo / MODULES).write_text(f"{TERMS}\n{HEADER}\n" + ROW.replace("Icarus", "Icarus, Rhea"))

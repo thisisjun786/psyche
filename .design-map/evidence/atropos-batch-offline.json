@@ -1,5 +1,5 @@
 {
-  "ref": "moirai-batch-offline",
+  "ref": "atropos-batch-offline",
   "kind": "Offline integration test",
   "date": "2027-01-02",
   "finding": "Ten short runs of an open conversation made one extraction with one claim per line. Withdrawing one removed only its claim. Reopening before, during and after the request lost and repeated nothing. A changed run was read again alone. A summary cut, 16K tokens and a closed conversation did not wait. With identical end times, journal order survived a restart in 30 of 30 runs.",

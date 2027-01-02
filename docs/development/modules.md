@@ -24,22 +24,22 @@ The [package rules](../decisions/0013-twelve-modules-three-axes-four-layers.md#p
 
 ## Modules
 
-The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-four-layers.md#the-names). Screens and commands use them, and commands also accept the older ones. The third column is the name that code uses now. Stored records keep the older ones. The folders are current.
+The names are those of [Brand v1.2](../decisions/0013-twelve-modules-three-axes-four-layers.md#the-names). The folders are current.
 
-| Group | Module | In code today | What runs today |
-| --- | --- | --- | --- |
-| Pieria, the kernel | **Core Slot** | Core Slot | The contract for a product's core, the assembly kit, permission checks, the clock and the approval relay. |
-| Pieria, the kernel | **Icarus** | Icarus | Runs sessions, model calls, tools, compaction and child sessions. |
-| Pieria, the kernel | **Daedalus** | Daedalus | Keeps the ledger of a goal, its steps and their evidence in [`crates/harness/`](../../crates/harness/README.md). Psyche Core uses it for the goals and doors of a conversation and for local file work. It also reads and checks [design maps](../../crates/harness/README.md#design-map). |
-| Moirai, the agent engine | **Lachesis** | Pieria | Compiles product definitions into instructions and supplies context to Icarus. |
-| Moirai, the agent engine | **Atropos** | Moirai | Records and recalls memories, tracks sources and ranks evidence in `crates/cognition/src/mind/` and `crates/cognition/src/moirai/`. |
-| Moirai, the agent engine | **Clotho** | Clotho, and Cradle in stored records and files | Runs separate spaces under one kernel in `crates/world/src/space/`, among them daily life and drawing through `crates/world/src/life/` and `crates/world/src/draw/`. |
-| Gaia, the foundation engine | **Mnemosyne** | Mnemosyne | Owns every database table and migration, including those of products, with backup, restore, deletion, the bundled PostgreSQL build and large files. |
-| Gaia, the foundation engine | **Themis** | Larnax | Selects reviewed methods and pins a version for each run. It is empty until a product names a pack. Hosts supply the tools and verify results. |
-| Gaia, the foundation engine | **Rhea** | RIYA | The [built-in gateway](../../model-gateway/README.md) in `psys-model` calls OpenAI-compatible providers and signed-in subscriptions. `psys-model-relay` lends them to worker computers. `psys-embed` runs embedding and reranking models on this computer. The mock server supplies scripted replies for tests. |
-| Gaia, the foundation engine | **Theia** | `theia::surface`, `theia::capture` | The contract for seeing and operating a screen, browser pages over the DevTools protocol, and the windows of a Mac. Psyche Core offers the browser pages, and the windows once `desktop` in `connections.json` names a signed app. `psys-capture` holds the originals of what was on a screen or heard. |
-| Gaia, the foundation engine | **Phoebe** | `fleet` | A hub, the workers that connect out to it, leases and confirmed stops. |
-| Gaia, the foundation engine | **Tethys** | `channel`, `delivery`, `ingest` | The contract for messengers and mail in `psys-channel`, Telegram and outgoing mail as adapters of it, and the delivery ledger of five states in `psys-backend`. Psyche Core uses Telegram, and `psyche mail` sends through the account in `connections.json`. `psys-ingest` reads messages in, from a folder of mail or a connector program, and cannot send. No single service has a built-in reader yet. |
+| Group | Module | What runs today |
+| --- | --- | --- |
+| Pieria, the kernel | **Core Slot** | The contract for a product's core, the assembly kit, permission checks, the clock and the approval relay. |
+| Pieria, the kernel | **Icarus** | Runs sessions, model calls, tools, compaction and child sessions. |
+| Pieria, the kernel | **Daedalus** | Keeps the ledger of a goal, its steps and their evidence in [`crates/harness/`](../../crates/harness/README.md). Psyche Core uses it for the goals and doors of a conversation and for local file work. It also reads and checks [design maps](../../crates/harness/README.md#design-map). |
+| Moirai, the agent engine | **Lachesis** | Compiles product definitions into instructions and supplies context to Icarus. |
+| Moirai, the agent engine | **Atropos** | Records and recalls memories, tracks sources and ranks evidence in `crates/cognition/src/mind/` and `crates/cognition/src/moirai/`. |
+| Moirai, the agent engine | **Clotho** | Runs separate spaces under one kernel in `crates/world/src/space/`, among them daily life and drawing through `crates/world/src/life/` and `crates/world/src/draw/`. |
+| Gaia, the foundation engine | **Mnemosyne** | Owns every database table and migration, including those of products, with backup, restore, deletion, the bundled PostgreSQL build and large files. |
+| Gaia, the foundation engine | **Themis** | Selects reviewed methods and pins a version for each run. It is empty until a product names a pack. Hosts supply the tools and verify results. |
+| Gaia, the foundation engine | **Rhea** | The [built-in gateway](../../model-gateway/README.md) in `psys-model` calls OpenAI-compatible providers and signed-in subscriptions. `psys-model-relay` lends them to worker computers. `psys-embed` runs embedding and reranking models on this computer. The mock server supplies scripted replies for tests. |
+| Gaia, the foundation engine | **Theia** | The contract for seeing and operating a screen, browser pages over the DevTools protocol, and the windows of a Mac. Psyche Core offers the browser pages, and the windows once `desktop` in `connections.json` names a signed app. `psys-capture` holds the originals of what was on a screen or heard. |
+| Gaia, the foundation engine | **Phoebe** | A hub, the workers that connect out to it, leases and confirmed stops. |
+| Gaia, the foundation engine | **Tethys** | The contract for messengers and mail in `psys-channel`, Telegram and outgoing mail as adapters of it, and the delivery ledger of five states in `psys-backend`. Psyche Core uses Telegram, and `psyche mail` sends through the account in `connections.json`. `psys-ingest` reads messages in, from a folder of mail or a connector program, and cannot send. No single service has a built-in reader yet. |
 
 ## Layers
 

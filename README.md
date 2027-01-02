@@ -51,13 +51,11 @@ psyche
 | | **Lachesis** | Shapes how an agent judges, speaks and behaves |
 | | **Atropos** | Remembers and understands |
 | **Gaia** | **Mnemosyne** | Keeps and recovers what the core commits |
-| | **Themis** | Finds, assembles and pins the right method for a job. Was Larnax |
-| | **Rhea** | Carries each call to the model and account the core chose, and brings back the answer and what was used. Was RIYA |
+| | **Themis** | Finds, assembles and pins the right method for a job |
+| | **Rhea** | Carries each call to the model and account the core chose, and brings back the answer and what was used |
 | | **Theia** | Sees and operates screens |
 | | **Phoebe** | Joins the computers you designate to one hub |
 | | **Tethys** | Brings messages in and sends them out with proof of delivery |
-
-The names are new. Code, settings and stored records keep older names where something reads them: `cradle` for Clotho, `pieria` for Lachesis, `moirai` for Atropos, `larnax` for Themis and `riya` for Rhea ([why](docs/decisions/0013-twelve-modules-three-axes-four-layers.md#the-names)).
 
 Each product has one core. It decides who the agent is, which engines to use, what to allow, what to keep as fact and what to show on screen. The **Core Slot** is the contract for connecting those parts. You will be able to replace Psyche Core with your own core without changing the engines.
 
@@ -87,12 +85,12 @@ Psyche keeps a session going, and joining several computers is its job too. One 
 | Part | Today |
 | --- | --- |
 | **Icarus** | Runs as Rust crates. [`crates/runtime/`](crates/runtime/README.md) drives conversations and engine work, with the loop, the journal, permissions, model calls and tools in crates beside it. |
-| **Lachesis** (was Pieria) | [`crates/behavior/`](crates/behavior/README.md) compiles product definitions into instructions and supplies context through Icarus Outlets. |
-| **Atropos** (was Moirai) | [`crates/cognition/`](crates/cognition/README.md) learns from ended conversations and recalls in later ones, as a Plug and a worker for Icarus. It also holds the ontology rules and the packing of memories. |
-| **Clotho** (was Cradle) | [`crates/world/`](crates/world/README.md) runs the field agents live and work in as separate spaces, from the days of characters to a room that weighs evidence, as workers for Icarus. A zone that watches the documents of a folder for change is connected. Web pages are not. |
+| **Lachesis** | [`crates/behavior/`](crates/behavior/README.md) compiles product definitions into instructions and supplies context through Icarus Outlets. |
+| **Atropos** | [`crates/cognition/`](crates/cognition/README.md) learns from ended conversations and recalls in later ones, as a Plug and a worker for Icarus. It also holds the ontology rules and the packing of memories. |
+| **Clotho** | [`crates/world/`](crates/world/README.md) runs the field agents live and work in as separate spaces, from the days of characters to a room that weighs evidence, as workers for Icarus. A zone that watches the documents of a folder for change is connected. Web pages are not. |
 | **Mnemosyne** | [`crates/storage/`](crates/storage/README.md) holds recovery code, the database schema, migrations, large file store and the [build for the bundled PostgreSQL server](crates/storage/postgres/server/README.md) |
-| **Themis** (was Larnax) | [`crates/method/`](crates/method/README.md) selects reviewed methods and pins the chosen version for a run. It starts empty, and a product names the [packs](crates/method/README.md#packs) it wants. |
-| **Rhea** (was RIYA) | The [built-in gateway](model-gateway/README.md) calls providers and signed-in subscriptions directly. Without gateway settings, Psyche uses a sign-in that it finds on this computer. `PSYCHE_GATEWAY` keeps to one route. If you set an endpoint with `ICARUS_BASE_URL` instead, it gets OpenAI Responses or Anthropic Messages requests. |
+| **Themis** | [`crates/method/`](crates/method/README.md) selects reviewed methods and pins the chosen version for a run. It starts empty, and a product names the [packs](crates/method/README.md#packs) it wants. |
+| **Rhea** | The [built-in gateway](model-gateway/README.md) calls providers and signed-in subscriptions directly. Without gateway settings, Psyche uses a sign-in that it finds on this computer. `PSYCHE_GATEWAY` keeps to one route. If you set an endpoint with `ICARUS_BASE_URL` instead, it gets OpenAI Responses or Anthropic Messages requests. |
 | **Psyche Core** | [`apps/psyche-core/`](apps/psyche-core/README.md) provides the `psyche` command. |
 | **Phoebe**, several servers | Partly built. A [hub](crates/fleet/README.md) gives programs to the workers you designate, and a [model relay](crates/model-relay/README.md) lends them your accounts. One command serves both, and one invitation is enough. Automatic placement and approvals from remote workers are planned for `0.0.2`. |
 | **Tethys** | Partly built. [`crates/channel/`](crates/channel/README.md) has the contract for messengers and mail, with adapters for [Telegram](crates/channel-telegram/README.md) and [outgoing mail](crates/channel-mail/README.md), and [`crates/backend/`](crates/backend/README.md) keeps the delivery ledger. Psyche Core connects Telegram, and `psyche mail` sends through the account in [`connections.json`](apps/psyche-core/README.md#accounts-screens-a-browser-and-the-desktop). [`crates/ingest/`](crates/ingest/README.md) reads messages in without sending, from a folder of mail or a connector program that you install. |

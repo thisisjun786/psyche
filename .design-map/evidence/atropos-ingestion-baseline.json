@@ -1,5 +1,5 @@
 {
-  "ref": "moirai-ingestion-baseline",
+  "ref": "atropos-ingestion-baseline",
   "kind": "Benchmark measurement",
   "date": "2026-12-28",
   "finding": "Per LongMemEval_S question, Moirai made 87.1 form_draw calls and 80.3 form_check calls (92.2% of chunks), 167.4 in total, using about 2-3M tokens. Chunks stop at 8 KiB or 24 utterances. Assistant text was 87.4% of the input and was extracted equally. Each claim has 11 fields including a verbatim quote. Thinking at low effort took 46.8% of Haiku output.",

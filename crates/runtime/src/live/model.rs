@@ -240,7 +240,16 @@ impl Driver {
             let cut = reduction.cut();
             self.quote(cut)?;
         }
-        self.summary = planned;
+        self.summary = match planned {
+            Some(summary) => {
+                let used = compact::prompt_tokens(self.session.items()?, &request, Some(&summary));
+                let Some(whole) = self.fold_first(summary, &request, used)? else {
+                    return Ok(());
+                };
+                Some(whole)
+            }
+            None => None,
+        };
         let Some((reduction, prompt)) = early else {
             return self.launch_model(format, request, reset, None);
         };
@@ -342,6 +351,10 @@ impl Driver {
             },
         );
         self.session.mark_request();
+        if let Some(compact::Summary::Folded(..)) = &self.summary {
+            // A part continues no earlier request, so nothing of it is cached.
+            send.breakpoint = None;
+        }
         if let Some(compact::Summary::Overflow(_, accepted)) = &self.summary {
             // The refused suffix was never accepted as a cache breakpoint.
             send.previous = Some(accepted.clone());
@@ -436,7 +449,7 @@ impl Driver {
         } else if (matches!(report.error, Some(ModelError::Fatal(_))) && !summary_outage)
             || (matches!(report.error, Some(ModelError::Later { .. }))
                 && report.answer.end.is_none()
-                && !matches!(self.summary, Some(compact::Summary::Automatic(_)))
+                && !(self.summary.as_ref()).is_some_and(compact::Summary::automatic)
                 && !self.run.can_retry())
         {
             let stop = match &report.error {

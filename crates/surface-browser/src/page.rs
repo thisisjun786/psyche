@@ -152,6 +152,12 @@ impl Page {
         &self.tab
     }
 
+    /// Whether the tab is gone, as one that a page has closed itself.
+    #[must_use]
+    pub fn is_gone(&self) -> bool {
+        self.condition.borrow().gone
+    }
+
     /// Close the tab.
     ///
     /// # Errors
@@ -161,6 +167,7 @@ impl Page {
         if !self.shared.current(&self.tab) {
             return Err(Error::Closed);
         }
+        self.link.before_close().await;
         let target = json!({"targetId": self.tab});
         self.link.wire.ask("Target.closeTarget", target).await?;
         self.link.forget(&self.tab, &self.shared);

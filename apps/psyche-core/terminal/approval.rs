@@ -130,7 +130,9 @@ impl Question {
             let mut shown = String::new();
             // Invisible joiners and unusual spaces can distinguish two file names.
             for c in printable(&part).chars() {
-                if c != '\n'
+                if c == '\t' {
+                    shown.push_str("\\t");
+                } else if c != '\n'
                     && c != ' '
                     && (c.is_whitespace() || unicode_width::UnicodeWidthChar::width(c) == Some(0))
                 {
@@ -326,7 +328,8 @@ impl Question {
             PageDown => self.offset = (before + self.page()).min(self.last()),
             Home => self.offset = 0,
             Enter => return Some(matches!(self.choice, Choice::Allow)),
-            _ => return Some(false),
+            // A slip or a letter of another keyboard layout is no answer.
+            _ => return None,
         }
         if self.offset != before {
             self.choice = Choice::Refuse;
@@ -398,6 +401,35 @@ mod tests {
         assert_eq!(q.key(Enter), None);
         q.rows(60, 8);
         assert_eq!(q.key(Enter), Some(false));
+    }
+
+    #[test]
+    fn a_key_without_a_meaning_answers_nothing() {
+        let mut q = Question::new("shell", "echo hello", QuestionReason::Permission, false);
+        q.rows(60, 8);
+        q.key(Tab);
+        // The letter on the R key of a Korean keyboard, and what a slip hits.
+        for key in [
+            Char('\u{3131}'),
+            Char('x'),
+            Char(' '),
+            End,
+            Left,
+            Delete,
+            F(5),
+        ] {
+            assert_eq!(q.key(key), None, "{key:?}");
+            assert!(q.note().is_none());
+        }
+        assert_eq!(q.key(Enter), Some(true), "the choice stays as it was");
+        assert_eq!(q.key(Esc), Some(false));
+    }
+
+    #[test]
+    fn a_tab_in_an_action_is_told_apart_from_spaces() {
+        let text = "printf a\tb";
+        let mut q = Question::new("shell", text, QuestionReason::Permission, false);
+        assert!(plain(&q.rows(60, 8)).concat().contains(r"printf a\tb"));
     }
 
     #[test]

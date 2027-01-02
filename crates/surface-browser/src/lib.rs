@@ -8,6 +8,7 @@ mod keys;
 mod launch;
 mod operate;
 mod page;
+mod profile;
 mod read;
 mod tabs;
 mod wire;

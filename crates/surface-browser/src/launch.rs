@@ -24,7 +24,8 @@ pub struct Launch {
     /// The program. Without it, [`chromium`] looks for one.
     pub program: Option<PathBuf>,
     /// The folder that keeps sign-ins and site data. Without it they are gone
-    /// once the browser closes.
+    /// once the browser closes. Everybody who launches with the same folder, also
+    /// from another process, shares one browser, which keeps the settings of its start.
     pub profile: Option<PathBuf>,
     /// Show a window.
     pub window: bool,
@@ -125,7 +126,13 @@ pub async fn start(launch: &Launch) -> Result<(Running, String), Error> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        // Others may still use one with a profile. `Link` ends it after the last of them.
+        .kill_on_drop(launch.profile.is_none());
+    // Ctrl+C in the terminal of one user must not end it for the others.
+    #[cfg(unix)]
+    if launch.profile.is_some() {
+        command.process_group(0);
+    }
     let mut child = command.spawn().map_err(failed)?;
     let Some(stderr) = child.stderr.take() else {
         return Err(Error::Refused("the browser has no error output".into()));
@@ -142,9 +149,21 @@ pub async fn start(launch: &Launch) -> Result<(Running, String), Error> {
         }
         None
     })
-    .await
-    .map_err(|_| Error::Late)?
-    .ok_or_else(|| Error::Refused(format!("the browser ended at its start: {}", said.trim())))?;
+    .await;
+    let address = match address {
+        Ok(Some(address)) => address,
+        Ok(None) => {
+            let said = said.trim();
+            return Err(Error::Refused(format!(
+                "the browser ended at its start: {said}"
+            )));
+        }
+        Err(_) => {
+            // Nobody else can know it yet.
+            child.kill().await.ok();
+            return Err(Error::Late);
+        }
+    };
     // Keep reading, or a full pipe would stop the browser.
     tokio::spawn(async move { while let Ok(Some(_)) = lines.next_segment().await {} });
     Ok((

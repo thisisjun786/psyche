@@ -64,6 +64,13 @@ const LONG: &str = r#"<!doctype html><title>Long</title><style>html { scroll-beh
   frame.onload = () => frame.contentWindow.onscroll = () =>
     framed.textContent = "Frame at " + Math.round(frame.contentWindow.scrollY)</script>"#;
 
+/// Every way a page opens another tab.
+const OPENS: &str = r#"<!doctype html><title>Opens</title>
+<a href="/order" target="_blank">Link</a>
+<a href="/order" target="_blank" rel="opener">Kept</a>
+<button onclick="window.open('/order')">Window</button>
+<button onclick="window.open('/order', '', 'noopener')">Alone</button>"#;
+
 pub async fn serve() -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -92,6 +99,7 @@ async fn answer(mut stream: TcpStream, port: u16) {
         "/form" => ("", FORM.into()),
         "/layers" => ("", LAYERS.into()),
         "/hidden" => ("", HIDDEN.replace("PORT", &port.to_string())),
+        "/opens" => ("", OPENS.into()),
         "/long" => ("", LONG.into()),
         "/tall" => (
             "",

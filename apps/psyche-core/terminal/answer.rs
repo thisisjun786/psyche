@@ -165,7 +165,7 @@ fn table(node: &Node, align: &[Alignment], columns: usize, ink: Ink) -> Vec<Line
     let count = align.len();
     let row = |(index, row): (usize, &Node)| {
         let ink = if index == 0 { Ink::Mark } else { ink };
-        let cell = |cell| inline(cell, ink).map(|text| text.replace('\n', " "));
+        let cell = |cell| inline(cell, ink).map(|text| text.replace(['\n', '\t'], " "));
         row.children.iter().map(cell).collect::<Vec<_>>()
     };
     let rows: Vec<_> = node.children.iter().enumerate().map(row).collect();

@@ -1,5 +1,5 @@
 {
-  "ref": "moirai-selective-offline",
+  "ref": "atropos-selective-offline",
   "kind": "Offline regression test",
   "date": "2026-12-28",
   "finding": "On 50 synthetic sessions (500 lines, 435 assistant), the worker issued 50 draws and zero checks. The old limits give 87 chunks. Applying the recorded 92.2% check rate estimates 167 calls. Fifty scripted single-claim replies fell from 10,180 to 4,290 bytes and from 2,950 to 1,350 o200k_base tokens with four required fields instead of eleven.",

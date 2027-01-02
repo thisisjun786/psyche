@@ -23,12 +23,12 @@ Korean is allowed only in human-facing maps and decision records under `.design-
 The names of [Brand v1.2](docs/decisions/0013-twelve-modules-three-axes-four-layers.md#the-names) are canonical: **1 Kernel · 2 Engines · 12 Modules**. Use them in new code, documents and cards.
 
 - **Pieria** is the kernel: **Core Slot**, **Icarus** (runs a session) and **Daedalus** (steps and evidence of a goal).
-- **Moirai** is the agent engine: **Clotho** (world and spaces, was Cradle), **Lachesis** (behavior and persona, was Pieria) and **Atropos** (memory, was Moirai).
-- **Gaia** is the foundation engine: **Mnemosyne** (storage), **Themis** (methods, was Larnax), **Rhea** (models, was RIYA), **Theia** (screens), **Phoebe** (several computers) and **Tethys** (messages).
+- **Moirai** is the agent engine: **Clotho** (world and spaces), **Lachesis** (behavior and persona) and **Atropos** (memory).
+- **Gaia** is the foundation engine: **Mnemosyne** (storage), **Themis** (methods), **Rhea** (models), **Theia** (screens), **Phoebe** (several computers) and **Tethys** (messages).
 
 These three only group modules. The module is the unit that is replaced, owns records and stays free of cycles. Name new packages by the [package rules](docs/decisions/0013-twelve-modules-three-axes-four-layers.md#package-names), and never create an empty one.
 
-`cradle`, `pieria`, `moirai`, `larnax` and `riya` in code, commands, settings and design map card ids mean Clotho, Lachesis, Atropos, Themis and Rhea. Stored identifiers, applied migrations, `/riya/v1/` and card ids keep them for good. The paths below are current.
+The five retired module names of [0013](docs/decisions/0013-twelve-modules-three-axes-four-layers.md#the-names) leave the code before `0.0.1`. Never add one, and add no alias, fallback or compatibility code for one. Only the groups Pieria and Moirai keep their names, and a migration that has already run keeps its text. The paths below are current.
 
 ## Find the owner (live Rust workspace)
 
@@ -116,8 +116,13 @@ The [workflow](.github/workflows/ci.yml) gives the full Checks and Toolbox comma
   A false block, false mask or needless prompt on ordinary coding or everyday input is a release-blocking defect.
 - Use the narrowest protection that covers the harm. Never refuse startup, ban a folder, disable all tools
   or block a whole tool when one path, call or value can be protected.
+- The owner added two gates beside the floor, both defaults that a product can change ([0010](docs/decisions/0010-protect-the-act-not-the-tool.md#the-data-folder-of-a-core-has-three-zones)):
+  in the data folder of a core, secret keys, cookies and raw database files are closed, ordinary settings are confirmed, and the agent's skills and memory are open.
+  Signing in, switching accounts and signing out are confirmed.
+- Never judge meaning, intent, tone, sensitivity, a correction, a promise or small talk with a list of words or phrases in code. A judge model decides by
+  written criteria, and you improve the criteria ([0010](docs/decisions/0010-protect-the-act-not-the-tool.md#no-word-list-decides-what-a-sentence-means)).
 - Automatic runtime masking is off by default. Only the owner brings back a rule.
-- Add no default spending, token, call or daily limit, subscription cutoff, model-option refusal or arbitrary time or count limit.
+- Add no default spending, token, call or daily limit, cap on messages that an agent sends first, subscription cutoff, model-option refusal or arbitrary time or count limit.
   Keep receipts and the guard against endless consecutive failures. A product switches on the gates it wants ([0010](docs/decisions/0010-protect-the-act-not-the-tool.md#no-built-in-limits-on-spending-options-or-time)).
 - The floor is three items: stop and no automatic repeat of an external act with an unknown outcome, confirmation for
   wiping a whole system and for outward acts a product names, and other people's data kept apart.

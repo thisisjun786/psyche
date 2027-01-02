@@ -32,7 +32,7 @@ Three engines change their names, and two of the old names move up to an axis.
 
 Icarus, Mnemosyne, Core Slot and Psyche Core keep their names. Larnax and RIYA kept theirs until v1.2. Package names such as `psys-behavior` describe a role, so this map leaves them alone.
 
-Until the code changes, an identifier `cradle`, `pieria` or `moirai` in a command, setting, module or stored record means the engine in the first table. Applied migrations never change, so they keep the old names for good. Records before this one also use the old names.
+The old names leave commands, settings, modules and stored records before `0.0.1`, with no compatibility code ([0013](0013-twelve-modules-three-axes-four-layers.md#the-names)). Until that change is merged, an identifier `cradle`, `pieria` or `moirai` in code means the engine in the first table. Migrations that have already run and records before this one keep the old names.
 
 ## The choice
 
@@ -77,7 +77,7 @@ What an agent promises for a clear time is booked as one of two kinds. Neither w
 
 The turn uses the same clock and the same ledger of deliveries as a reminder. It has the permissions of the conversation it runs in and no more, because a promise grants nothing. It starts once. If the program ends before the turn does, what the conversation recorded decides, and an unknown outcome is told to the person and never repeated by itself ([0004](0004-check-before-retry.md), [0010](0010-protect-the-act-not-the-tool.md)).
 
-It runs in the conversation that made the promise. If that one is closed, it starts at once in the home chat of a connected messenger, or else in the next conversation that opens. This order is a provisional default.
+It runs in the conversation that made the promise. If that one is closed, one thing decides: whether a messenger that is always on, such as Telegram, is connected. If so, the promise is kept there at once. If not, it is kept when the next conversation opens.
 
 ### Alerts from a domain
 
@@ -115,7 +115,7 @@ Clotho is a thin kernel under all of these, and **it runs no space of its own**.
 
 ### An agent's world is treated as real
 
-The agent's mood and everyday experience from real conversation carry into the life zone, and what happened there comes up in casual talk without being asked for. Work details and sensitive information do not cross.
+The agent's mood and everyday experience from real conversation carry into the life zone, and what happened there comes up in casual talk without being asked for. **The engine blocks nothing on this way by default, and no list of words decides what may cross** ([0010](0010-protect-the-act-not-the-tool.md#no-word-list-decides-what-a-sentence-means)). A core that wants to keep something out, such as work details, declares it.
 
 An event of the life zone is never raised during focused work, is never a reason to notify a person, and never touches a judgment about work, its quality or its deadline. It keeps its `fiction` mark, so it cannot be recalled as a fact about work.
 
@@ -234,7 +234,7 @@ Two parts of 0005 no longer hold: that affection, friendship, moods and tastes a
 
 | Part | Today |
 | --- | --- |
-| Names | Screens and commands use them. Code identifiers, settings and stored records partly keep the older ones |
+| Names | Screens and commands use them. Code identifiers, settings and stored records still hold older ones, which the next change removes |
 | Lachesis and Atropos | Split. [`crates/behavior/`](../../crates/behavior/README.md) owns rules, persona, mood, closeness, address and promises, and [`crates/cognition/`](../../crates/cognition/README.md) keeps memory only. `Rules` and `Voice` are separate types, and an approved rule is a record of its own |
 | What a Core declares | Built. [Psyche Core](../../apps/psyche-core/README.md#what-a-core-declaration-does) starts the engines, behavior parts, check-ins and spaces that a product declares. What a real room concludes waits in the queue of news, and Lachesis weighs when the agent tells it. `psyche space` prints all of it. A fictional room tells nothing |
 | One ledger, three views | Built. Real conversations fill the three schemas, and the file seat keeps the same views in memory. Records from earlier versions stay as they are and are read into the same rows |
@@ -242,7 +242,7 @@ Two parts of 0005 no longer hold: that affection, friendship, moods and tastes a
 | Ranks | Built within one process. Background model calls of every space wait in [one line](../../crates/runtime/src/host/line.rs), a turn of the person stops them, and delayed research takes its turn there. The memory and the judge belong to the conversation and stay outside. Nothing is ranked P2 yet, because nothing tells which change is pressing |
 | System One at the door | It drops noise from watched documents. In a [conversation](../../apps/psyche-core/README.md#spaces-beside-the-conversation) it finds what deserves several views or a what-if and opens that room in the background, leaves out evidence that does not help, ends a talk once all agree and weighs whether the conclusion is told. Without a judge nothing opens by itself. Measured with mock judges only |
 | Empty studio, `Hypothetical`, links and walls | Built. Clotho brings no space, link or limit. A core [declares them](../../crates/contract/README.md#declare-a-core), with what is always on and the model of each member. A hypothetical room answers with labelled proposals only. What an agent wrote is not learned as an outside source, one original counts once, and a stopped matter is current nowhere |
-| Spaces by talking | Built. A person opens, looks up, stops and forgets spaces in their own words with the tool `space`, and `/spaces` shows them. The coding agent follows its folder from the start, quietly, and catches up once on return. No file has to be written. An existing `cradle.json` is read as before |
+| Spaces by talking | Built. A person opens, looks up, stops and forgets spaces in their own words with the tool `space`, and `/spaces` shows them. The coding agent follows its folder from the start, quietly, and catches up once on return. No file has to be written. A village file can be imported |
 | Domain zone | Built for documents. A declared real space with the protocol `observe` [follows the folder of the conversation](../../apps/psyche-core/README.md#a-space-that-watches-your-documents), gathers what changed on a board and promotes exact words to Atropos with the document as their source. A cheap background model reads, and a delayed batch takes longer questions. Web pages and other sources are not connected |
 | Domain alerts | Built. News from a watched space waits in one queue, and Lachesis weighs when to tell it, with the rhythm and the feedback that the person gives in words |
 

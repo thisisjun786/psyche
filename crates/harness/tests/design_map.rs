@@ -422,7 +422,7 @@ fn psyches_own_map_passes_without_the_external_toolkit() {
         text
     };
     assert!(run(&["check"]).contains("OK"));
-    let brief = run(&["brief", "larnax/design-map-integration", "--agent"]);
+    let brief = run(&["brief", "themis/design-map-integration", "--agent"]);
     assert!(brief.contains("Pre-Code Gate"));
     let doc = env::temp_dir().join(format!("psyche-design-map-{}.md", std::process::id()));
     let path = doc.to_str().unwrap();
@@ -430,7 +430,7 @@ fn psyches_own_map_passes_without_the_external_toolkit() {
     run(&["check", "--check-doc", "--doc", path]);
     let summary = fs::read_to_string(&doc).unwrap();
     fs::remove_file(&doc).unwrap();
-    assert!(summary.contains("larnax/design-map-integration"));
+    assert!(summary.contains("themis/design-map-integration"));
     for (file, text) in [
         ("map.json", DesignMap::map_json as fn(&_) -> _),
         ("decisions.json", DesignMap::decisions_json),

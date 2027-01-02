@@ -134,6 +134,65 @@ impl Drop for Running {
     }
 }
 
+/// Under the result of a step whose tool could act and was only used to look.
+const LOOKED: &str = "\n\n(The calls of this step only looked. Nothing was changed.)";
+
+/// What the program said about its calls.
+#[derive(Default)]
+struct Calls {
+    /// They may have changed something, whatever the program says at its end.
+    acted: BTreeSet<String>,
+    looks: BTreeSet<String>,
+    /// Tools of external servers, by the calls that reach them.
+    named: BTreeMap<String, String>,
+    /// Calls of the tool of this step that did what they were asked.
+    done: Vec<String>,
+    /// The same for those that only looked.
+    seen: Vec<String>,
+}
+
+impl Calls {
+    /// Take in the start or the end of a call.
+    fn hear(&mut self, event: &Value, wanted: Option<&str>) {
+        let text = |name: &str| event[name].as_str().unwrap_or_default();
+        let (call, tool) = (text("call"), text("tool"));
+        if event["looks"] == true {
+            self.looks.insert(call.to_owned());
+        }
+        if let Some(name) = event["called"].as_str() {
+            self.named.insert(call.to_owned(), name.to_owned());
+        }
+        let tool = self.named.get(call).map_or(tool, String::as_str);
+        let did = event["outcome"] == "done" && Some(tool) == wanted;
+        if self.looks.contains(call) || classify(tool) == Kind::Read {
+            if did {
+                self.seen.push(call.to_owned());
+            }
+            return;
+        }
+        if event["outcome"] == "blocked" {
+            self.acted.remove(call);
+            return;
+        }
+        self.acted.insert(call.to_owned());
+        if did {
+            self.done.push(call.to_owned());
+        }
+    }
+
+    fn only_looked(&self) -> bool {
+        self.acted.is_empty() && !self.seen.is_empty()
+    }
+
+    /// The calls that show that the step happened. A look shows it only if nothing else was tried.
+    fn proof(&self) -> Option<&[String]> {
+        match self.only_looked() {
+            true => Some(&self.seen),
+            false => Some(self.done.as_slice()).filter(|done| !done.is_empty()),
+        }
+    }
+}
+
 fn words(ask: &Ask<'_>) -> String {
     let mut text = String::from(
         "You do one step of a scenario that runs without the person. Nobody reads along or \
@@ -233,13 +292,7 @@ impl Steps {
             unreachable!("all three are pipes")
         };
         let (mut answer, mut cause) = (String::new(), String::new());
-        // Calls that may have changed something, whatever the program says at its end.
-        let mut acted = BTreeSet::new();
-        let mut looked = BTreeSet::new();
-        // Tools of external servers, by the calls that reach them.
-        let mut called = BTreeMap::new();
-        // Calls of the tool of this step that did what they were asked.
-        let mut receipts = Vec::new();
+        let mut calls = Calls::default();
         let asking = async {
             // One that ended early says why by itself.
             let _ = stdin.write_all(words(ask).as_bytes()).await;
@@ -252,28 +305,7 @@ impl Steps {
                     continue;
                 };
                 match event["type"].as_str() {
-                    Some("tool_started" | "tool_ended") => {
-                        let text = |name: &str| event[name].as_str().unwrap_or_default();
-                        let (call, tool) = (text("call"), text("tool"));
-                        if event["looks"] == true {
-                            looked.insert(call.to_owned());
-                        }
-                        if let Some(name) = event["called"].as_str() {
-                            called.insert(call.to_owned(), name.to_owned());
-                        }
-                        let tool = called.get(call).map_or(tool, String::as_str);
-                        if looked.contains(call) || classify(tool) == Kind::Read {
-                            continue;
-                        }
-                        if event["outcome"] == "blocked" {
-                            acted.remove(call);
-                            continue;
-                        }
-                        acted.insert(call.to_owned());
-                        if event["outcome"] == "done" && Some(tool) == ask.tool {
-                            receipts.push(call.to_owned());
-                        }
-                    }
+                    Some("tool_started" | "tool_ended") => calls.hear(&event, ask.tool),
                     Some("done") => answer = event["answer"].as_str().unwrap_or_default().into(),
                     Some("usage") => {
                         let parts = ["plain", "read", "written", "output"];
@@ -298,16 +330,22 @@ impl Steps {
             cause.push('\n');
         }
         let cause = cause.trim();
-        let receipt = (!receipts.is_empty()).then(|| format!("{session}/{}", receipts.join(",")));
+        let proof = calls.proof();
+        let receipt = proof.map(|calls| format!("{session}/{}", calls.join(",")));
+        let acted = !calls.acted.is_empty();
+        if ask.outward && calls.only_looked() {
+            // The steps after this one and the person must not take it for an act.
+            answer += LOOKED;
+        }
         let done = |text| Ended::Done { text, receipt };
         Ok(match status.code() {
             // What the model says about an act is no proof of it.
-            Some(0) if ask.outward && receipts.is_empty() => {
+            Some(0) if ask.outward && proof.is_none() => {
                 let tool = ask.tool.unwrap_or_default();
                 let why = format!("no call of {tool} shows that it happened. It said: {answer}");
-                match acted.is_empty() {
-                    true => Ended::Failed(why),
-                    false => Ended::Unknown(why),
+                match acted {
+                    false => Ended::Failed(why),
+                    true => Ended::Unknown(why),
                 }
             }
             Some(0) => done(answer),
@@ -315,7 +353,7 @@ impl Steps {
             Some(6) if !ask.acts && !answer.is_empty() => done(answer),
             Some(7) | None => Ended::Unknown(cause.into()),
             // A new try would do it again.
-            Some(_) if ask.acts && !acted.is_empty() => Ended::Unknown(cause.into()),
+            Some(_) if ask.acts && acted => Ended::Unknown(cause.into()),
             Some(6) => Ended::Failed(format!("the step was not allowed to act. {cause}")),
             Some(_) => Ended::Failed(cause.into()),
         })
@@ -352,5 +390,42 @@ impl Probe for Trying {
                 Ended::Failed(cause) | Ended::Unknown(cause) => Err(cause),
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Calls of the browser, each with whether it only looks and how it ended.
+    fn calls(all: &[(&str, bool, &str)]) -> Calls {
+        let mut calls = Calls::default();
+        for (call, looks, outcome) in all {
+            let begun = json!({"type":"tool_started","call":call,"tool":"browser","looks":looks});
+            let over = json!({"type":"tool_ended","call":call,"tool":"browser","outcome":outcome});
+            calls.hear(&begun, Some("browser"));
+            calls.hear(&over, Some("browser"));
+        }
+        calls
+    }
+
+    #[test]
+    fn a_look_completes_a_step_that_only_looked_and_proves_no_act() {
+        let looked = calls(&[("look", true, "done")]);
+        assert!(looked.only_looked());
+        assert_eq!(looked.proof().unwrap(), ["look"]);
+
+        // A press that failed may still have done something, and the look does not show what.
+        let pressed = calls(&[("look", true, "done"), ("press", false, "failed")]);
+        assert!(!pressed.only_looked() && pressed.proof().is_none());
+        assert_eq!(pressed.acted.len(), 1);
+
+        let pressed = calls(&[("look", true, "done"), ("press", false, "done")]);
+        assert!(!pressed.only_looked());
+        assert_eq!(pressed.proof().unwrap(), ["press"]);
+
+        let nothing = calls(&[("look", true, "failed"), ("press", false, "blocked")]);
+        assert!(nothing.proof().is_none() && nothing.acted.is_empty());
     }
 }

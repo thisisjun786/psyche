@@ -1475,7 +1475,8 @@ scenarios. The list shows them with the inputs they ask for, and the agent can r
 read, so they need no try. Give a text as `INPUT=VALUE` and a text file as `INPUT=@FILE`. An official
 scenario that is an example, or that would do more than read, is listed with the reason why it does not start.
 
-A step that acts outside counts as done only with the receipt of its tool, whatever the model says. A
+A step that acts outside counts as done only with the receipt of its tool, whatever the model says. If
+it only looked at a page or screen, its result says that nothing was changed. A
 run is written down before each step. After a crash, steps that only read run again. A step that may
 have changed files waits until someone looked and starts the run again. A mail with an unknown end is
 looked up in the Sent folder, and an act outside without a receipt is repeated only if you say so.

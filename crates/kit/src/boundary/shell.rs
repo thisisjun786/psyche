@@ -80,6 +80,7 @@ impl Reader<'_> {
         let mut words: Vec<String> = Vec::new();
         let mut word: Option<String> = None;
         let mut next = Next::Argument;
+        let mut reads = false;
         let mut outer = Vec::new();
         let mut documents: Vec<String> = Vec::new();
         while let Some(&c) = text.get(at) {
@@ -177,11 +178,19 @@ impl Reader<'_> {
                             }
                         }
                         ';' | '&' | '|' | '(' | ')' | '\n' => {
-                            self.command(&words);
-                            words.clear();
+                            let pipe = c == '|' && text.get(at) != Some(&'|');
+                            // The command that reads the pipe can still come.
+                            let waits =
+                                words.is_empty() && (pipe || reads && matches!(c, '\n' | '('));
+                            if !waits {
+                                self.command(&words);
+                                words.clear();
+                            }
+                            reads = pipe || waits;
                             let chained = c == '&' && text.get(at) == Some(&'&');
                             at += usize::from(chained);
-                            if c != '|' || text.get(at) == Some(&'|') {
+                            // What a group writes goes into the pipe behind it.
+                            if !waits && !pipe && c != ')' {
                                 self.said = None;
                             }
                             if !chained && let Some(folder) = self.stayed.take() {
@@ -407,6 +416,8 @@ impl Reader<'_> {
                 let runs =
                     |a: &String| a.starts_with('-') && !a.starts_with("--") && a.contains('c');
                 let mut after = args.iter().skip_while(|a| !runs(a)).skip(1);
+                let before = self.values.clone();
+                self.assign(&set);
                 if name.rsplit('/').next() != Some("su") && only_checks(args) {
                     // It reads the script and runs none of it.
                 } else if let Some(script) = after.find(|a| !a.starts_with('-')) {
@@ -417,6 +428,7 @@ impl Reader<'_> {
                         None => self.listens = true,
                     }
                 }
+                self.values = before;
                 false
             }
             "eval" => {
@@ -575,15 +587,19 @@ fn listed(args: &[String]) -> Option<Said> {
         "-type",
         "-xdev",
     ];
-    let mut options = tests.iter().filter(|a| a.starts_with('-') || **a == "!");
+    let mut options = tests.iter().filter(|a| a.starts_with('-'));
     if !options.all(|a| all.contains(a)) {
         return None;
     }
-    // Only the first level: whole folders go with a recursive `rm`, and files alone
-    // are not everything.
-    let level = tests.contains(&"-maxdepth");
-    let folders = |pair: &[&str]| pair[0] == "-type" && !pair[1].contains('d');
-    if level && tests.windows(2).any(folders) {
+    let all_of = |kind: char| {
+        tests.iter().enumerate().all(|(at, a)| {
+            let not = at > 0 && tests[at - 1] == "!";
+            *a != "-type" || tests.get(at + 1).is_some_and(|a| a.contains(kind)) != not
+        })
+    };
+    // On the first level alone, only its folders hold everything.
+    let files = !tests.contains(&"-maxdepth") && all_of('f');
+    if !files && !all_of('d') {
         return None;
     }
     let words = match paths.is_empty() {
@@ -593,7 +609,7 @@ fn listed(args: &[String]) -> Option<Said> {
     Some(Said {
         words,
         gap: "\n",
-        files: !level,
+        files,
     })
 }
 

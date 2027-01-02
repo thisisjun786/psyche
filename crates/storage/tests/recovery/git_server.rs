@@ -476,20 +476,23 @@ async fn a_commit_that_came_over_the_network_is_not_approved_by_who_pushed_it() 
         // A pass for one repository is a member.
         let pass = at.pass("lab", Some("app"), None).await;
         let work = at.clone(&pass, "app", "work").await;
-        work.run(&["switch", "-qc", "topic"]).await;
+        work.run(&["switch", "-qc", "more"]).await;
         work.commit(&[("a", "x")], "a").await;
-        work.run(&["push", "-q", "origin", "topic"]).await;
+        work.commit(&[("c", "x")], "c").await;
+        work.run(&["push", "-q", "origin", "more"]).await;
+        // Somebody else proposes only the first of the two, with one of their own on top.
+        let all = at.pass("jo", None, None).await;
+        let person = at.clone(&all, "app", "person").await;
+        person
+            .run(&["switch", "-qc", "topic", "origin/more~1"])
+            .await;
+        let head = person.commit(&[("b", "x")], "b").await;
+        person.run(&["push", "-q", "origin", "topic"]).await;
         at.done(
             &owner,
             json!({"do": "open_pull", "repo": "app", "branch": "topic", "title": "t"}),
         )
         .await;
-        // Somebody else has the last commit, and the first one is still in the change.
-        let all = at.pass("jo", None, None).await;
-        let person = at.clone(&all, "app", "person").await;
-        person.run(&["switch", "-q", "topic"]).await;
-        let head = person.commit(&[("b", "x")], "b").await;
-        person.run(&["push", "-q", "origin", "topic"]).await;
         let review = json!({"do": "review", "repo": "app", "number": 1, "commit": head,
             "approve": true});
         let lab = Caller {

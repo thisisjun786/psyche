@@ -302,19 +302,29 @@ impl Forge {
         Ok(())
     }
 
-    /// Note who moved a branch to this commit. An owner may approve anything, so
-    /// only the others count.
+    /// Note who brought this commit and the ones before it that no branch had yet.
+    /// An owner may approve anything, so only the others count.
     pub(super) async fn pushed(
         &self,
         tx: &Transaction<'_>,
         caller: &Caller,
-        repo: &str,
+        (before, after): (&Area, &Path),
         commit: &str,
     ) -> Result<()> {
-        if !caller.owner {
-            let sql = "INSERT INTO psyche_forge.pushes VALUES ($1,$2,$3) ON CONFLICT DO NOTHING";
-            tx.execute(sql, &[&repo, &commit, &caller.name]).await?;
+        if caller.owner {
+            return Ok(());
         }
+        let had = ["for-each-ref", "--format=^%(objectname)", "refs/heads"];
+        let mut asked = git(&before.dir, &had, b"")?;
+        asked.extend_from_slice(commit.as_bytes());
+        asked.push(b'\n');
+        let new = git(after, &["rev-list", "--stdin"], &asked)?;
+        let new = String::from_utf8_lossy(&new);
+        let new: Vec<&str> = new.lines().collect();
+        let sql = "INSERT INTO psyche_forge.pushes SELECT $1, unnest($2::text[]), $3
+            ON CONFLICT DO NOTHING";
+        tx.execute(sql, &[&before.about.name, &new, &caller.name])
+            .await?;
         Ok(())
     }
 

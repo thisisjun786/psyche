@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The view of Lachesis or Clotho in PostgreSQL. It uses the reducer that a file
 //! seat uses in memory. Each engine has its own connection, schema and locks.
-use super::{Result, Session, WAIT, begin, bits, connect, db, number};
+use super::{Result, Session, WAIT, begin, bits, connect, db, number, schema_err};
 use psys_outlets::{
     BoxFuture,
     commit::Unsure,
@@ -40,10 +40,7 @@ impl PgProjection {
         let tx = begin(&mut session.client).await?;
         let projection = schema::install_projection(&tx, engine.name())
             .await
-            .map_err(|error| match error {
-                schema::Error::Database(error) => db(error),
-                error => Unsure(error.to_string()),
-            })?;
+            .map_err(schema_err)?;
         tx.commit().await.map_err(db)?;
         Ok(Self {
             config,

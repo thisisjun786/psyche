@@ -10,15 +10,18 @@ use psys_storage::{
     schema, wal,
 };
 use psys_types::{At, Json, Owner, SourceRef};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tokio::{
     sync::Mutex,
     time::{Duration, timeout},
 };
-use tokio_postgres::{Client, Config, Transaction};
+use tokio_postgres::{Client, Config, GenericClient, Row, Statement, Transaction, types::ToSql};
 
 pub mod backend;
 mod claim;
@@ -38,10 +41,112 @@ type Result<T> = std::result::Result<T, Unsure>;
 type Policy = dyn Fn(&str, &Owner, &str) -> bool + Send + Sync;
 type WithdrawalLog = dyn Fn(&str, &str, &str) -> std::io::Result<()> + Send + Sync;
 
+type Params<'a> = &'a [&'a (dyn ToSql + Sync)];
+
+/// Session-local prepared statements. Dropped atomically whenever the
+/// underlying connection is replaced or discarded.
+struct Statements(HashMap<&'static str, Statement>);
+
+impl Statements {
+    fn new() -> Self {
+        Self(HashMap::new())
+    }
+
+    async fn get(&mut self, client: &impl GenericClient, sql: &'static str) -> Result<Statement> {
+        if let Some(stmt) = self.0.get(sql) {
+            return Ok(stmt.clone());
+        }
+        let stmt = client.prepare(sql).await.map_err(db)?;
+        self.0.insert(sql, stmt.clone());
+        Ok(stmt)
+    }
+
+    async fn query(
+        &mut self,
+        client: &impl GenericClient,
+        sql: &'static str,
+        params: Params<'_>,
+    ) -> Result<Vec<Row>> {
+        let stmt = self.get(client, sql).await?;
+        client.query(&stmt, params).await.map_err(db)
+    }
+
+    async fn query_one(
+        &mut self,
+        client: &impl GenericClient,
+        sql: &'static str,
+        params: Params<'_>,
+    ) -> Result<Row> {
+        let stmt = self.get(client, sql).await?;
+        client.query_one(&stmt, params).await.map_err(db)
+    }
+
+    async fn query_opt(
+        &mut self,
+        client: &impl GenericClient,
+        sql: &'static str,
+        params: Params<'_>,
+    ) -> Result<Option<Row>> {
+        let stmt = self.get(client, sql).await?;
+        client.query_opt(&stmt, params).await.map_err(db)
+    }
+
+    async fn execute(
+        &mut self,
+        client: &impl GenericClient,
+        sql: &'static str,
+        params: Params<'_>,
+    ) -> Result<u64> {
+        let stmt = self.get(client, sql).await?;
+        client.execute(&stmt, params).await.map_err(db)
+    }
+}
+
+struct Connection {
+    session: Session,
+    statements: Statements,
+}
+
+impl Connection {
+    fn new(session: Session) -> Self {
+        Self {
+            session,
+            statements: Statements::new(),
+        }
+    }
+}
+
+/// Guards a checked-out connection so any error or mid-flight cancellation
+/// discards both the session and its prepared statements.
+struct Lease<'a> {
+    conn: tokio::sync::MutexGuard<'a, Connection>,
+    keep: bool,
+}
+
+impl Lease<'_> {
+    fn parts(&mut self) -> (&mut Session, &mut Statements) {
+        let conn = &mut *self.conn;
+        (&mut conn.session, &mut conn.statements)
+    }
+
+    fn keep(&mut self) {
+        self.keep = true;
+    }
+}
+
+impl Drop for Lease<'_> {
+    fn drop(&mut self) {
+        if !self.keep {
+            self.conn.session.discard = true;
+            self.conn.session.driver.abort();
+        }
+    }
+}
+
 /// One connection per handle. Independent handles coordinate in PostgreSQL.
 pub struct PostgresSeat {
     config: Config,
-    client: Mutex<Session>,
+    client: Mutex<Connection>,
     id: i64,
     journal: Option<Journal>,
     allows: Box<Policy>,
@@ -78,6 +183,23 @@ fn refs(list: &[SourceRef]) -> (Vec<&str>, Vec<i64>) {
         .unzip()
 }
 
+fn join_refs(ids: Vec<String>, revisions: Vec<i64>) -> Vec<SourceRef> {
+    ids.into_iter()
+        .zip(revisions)
+        .map(|(id, revision)| SourceRef {
+            id,
+            revision: number(revision),
+        })
+        .collect()
+}
+
+fn schema_err(error: schema::Error) -> Unsure {
+    match error {
+        schema::Error::Database(error) => db(error),
+        error => Unsure(error.to_string()),
+    }
+}
+
 /// How long a withdrawal waits for its checkpoint. Slower ones go on alone.
 const CHECKPOINT_WAIT: Duration = Duration::from_millis(500);
 
@@ -89,10 +211,7 @@ struct Checkpoint {
 }
 
 async fn migrate(tx: &Transaction<'_>) -> Result<()> {
-    schema::install(tx).await.map_err(|error| match error {
-        schema::Error::Database(error) => db(error),
-        error => Unsure(error.to_string()),
-    })
+    schema::install(tx).await.map_err(schema_err)
 }
 
 #[derive(Clone)]
@@ -281,7 +400,7 @@ impl PostgresSeat {
         tx.commit().await.map_err(db)?;
         Ok(Self {
             config,
-            client: Mutex::new(client),
+            client: Mutex::new(Connection::new(client)),
             id,
             journal,
             allows: Box::new(|_, _, _| true),
@@ -309,36 +428,54 @@ impl PostgresSeat {
         self
     }
 
-    async fn connection(&self) -> Result<tokio::sync::MutexGuard<'_, Session>> {
-        let mut client = timeout(WAIT, self.client.lock())
+    async fn connection(&self) -> Result<Lease<'_>> {
+        let mut conn = timeout(WAIT, self.client.lock())
             .await
             .map_err(|_| Unsure("engine storage busy".into()))?;
-        if client.discard || client.is_closed() {
+        if conn.session.discard || conn.session.is_closed() {
             let replacement = connect(&self.config).await?;
             if let Some(binding) = &self.journal
                 && binding.lookup(&replacement).await? != self.id
             {
                 return Err(Unsure("engine storage journal changed".into()));
             }
-            *client = replacement;
+            *conn = Connection::new(replacement);
         }
-        Ok(client)
+        Ok(Lease { conn, keep: false })
+    }
+
+    async fn query(&self, sql: &'static str, params: Params<'_>) -> Result<Vec<Row>> {
+        let mut lease = self.connection().await?;
+        let (session, stmts) = lease.parts();
+        let rows = stmts.query(&session.client, sql, params).await?;
+        lease.keep();
+        Ok(rows)
+    }
+
+    async fn query_opt(&self, sql: &'static str, params: Params<'_>) -> Result<Option<Row>> {
+        let mut lease = self.connection().await?;
+        let (session, stmts) = lease.parts();
+        let row = stmts.query_opt(&session.client, sql, params).await?;
+        lease.keep();
+        Ok(row)
     }
 
     // Every writer takes the same row before reading mutable state. Subsequent
     // statements see the preceding commit, even when the lock had to wait.
-    async fn writer<'a>(&self, session: &'a mut Session) -> Result<Transaction<'a>> {
-        self.lock_writer(session, WriteLock::Seat).await
+    async fn writer<'a>(
+        &self,
+        lease: &'a mut Lease<'_>,
+    ) -> Result<(Transaction<'a>, &'a mut Statements)> {
+        self.lock_writer(lease, WriteLock::Seat).await
     }
 
     async fn lock_writer<'a>(
         &self,
-        session: &'a mut Session,
+        lease: &'a mut Lease<'_>,
         lock: WriteLock,
-    ) -> Result<Transaction<'a>> {
-        // Never reuse an interrupted lock acquisition, including cancellation.
-        session.discard = true;
-        let result = timeout(WAIT, async {
+    ) -> Result<(Transaction<'a>, &'a mut Statements)> {
+        let (session, stmts) = lease.parts();
+        timeout(WAIT, async {
             let tx = begin(&mut session.client).await?;
             if let WriteLock::RecoveryThenSeat = lock {
                 // Enrollment takes ACCESS EXCLUSIVE. Wait before locking the seat,
@@ -347,21 +484,16 @@ impl PostgresSeat {
                     .await
                     .map_err(db)?;
             }
-            tx.query_one(
-                "SELECT id FROM psyche_seat.seats WHERE id=$1 FOR UPDATE",
-                &[&self.id],
-            )
-            .await
-            .map_err(db)?;
-            Ok(tx)
+            stmts
+                .query_one(
+                    &tx,
+                    "SELECT id FROM psyche_seat.seats WHERE id=$1 FOR UPDATE",
+                    &[&self.id],
+                )
+                .await?;
+            Ok((tx, stmts))
         })
         .await
-        .unwrap_or_else(|_| Err(Unsure("engine storage lock timed out".into())));
-        if result.is_err() {
-            session.driver.abort();
-        } else {
-            session.discard = false;
-        }
-        result
+        .unwrap_or_else(|_| Err(Unsure("engine storage lock timed out".into())))
     }
 }

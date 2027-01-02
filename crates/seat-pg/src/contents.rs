@@ -42,15 +42,6 @@ fn split(list: &[SourceRef]) -> (Vec<String>, Vec<i64>) {
     list.iter().map(pair).unzip()
 }
 
-fn join(ids: Vec<String>, revisions: Vec<i64>) -> Vec<SourceRef> {
-    let pairs = ids.into_iter().zip(revisions);
-    let source = |(id, revision)| SourceRef {
-        id,
-        revision: number(revision),
-    };
-    pairs.map(source).collect()
-}
-
 fn named(parts: &[String]) -> Result<Owner> {
     let owner = match parts {
         [product, person, agent] => Owner::new(product, person, agent),
@@ -93,8 +84,8 @@ impl PostgresSeat {
     /// # Errors
     /// Fails if PostgreSQL does or cannot hold a value, such as a zero character.
     pub async fn take_over(&self, contents: &Contents) -> Result<()> {
-        let mut client = self.connection().await?;
-        let tx = self.writer(&mut client).await?;
+        let mut lease = self.connection().await?;
+        let (tx, _) = self.writer(&mut lease).await?;
         for table in TABLES {
             let sql = format!("DELETE FROM psyche_seat.{table} WHERE seat=$1");
             tx.execute(&*sql, &[&self.id]).await.map_err(db)?;
@@ -103,7 +94,9 @@ impl PostgresSeat {
         if self.read_all(&tx).await? != *contents {
             return Err(Unsure("the copied engine records differ".into()));
         }
-        tx.commit().await.map_err(db)
+        tx.commit().await.map_err(db)?;
+        lease.keep();
+        Ok(())
     }
 
     /// Everything in this seat, to compare it with where it came from.
@@ -111,9 +104,12 @@ impl PostgresSeat {
     /// # Errors
     /// Fails if PostgreSQL does.
     pub async fn contents(&self) -> Result<Contents> {
-        let mut client = self.connection().await?;
-        let tx = self.writer(&mut client).await?;
-        self.read_all(&tx).await
+        let mut lease = self.connection().await?;
+        let (tx, _) = self.writer(&mut lease).await?;
+        let all = self.read_all(&tx).await?;
+        tx.rollback().await.map_err(db)?;
+        lease.keep();
+        Ok(all)
     }
 
     async fn write(&self, tx: &Transaction<'_>, contents: &Contents) -> Result<()> {
@@ -297,7 +293,7 @@ impl PostgresSeat {
                     engine: row.get(0),
                     owner: named(&row.get::<_, Vec<String>>(1))?,
                     key: StepKey(row.get(2)),
-                    basis: join(row.get(3), row.get(4)),
+                    basis: join_refs(row.get(3), row.get(4)),
                     seen: row.get::<_, Option<i64>>(5).map(number),
                 },
                 generation: number(row.get(6)),
@@ -335,7 +331,7 @@ impl PostgresSeat {
                     kind: row.get(4),
                     at: At(number(row.get(5))),
                     body: Json(row.get(6)),
-                    made_from: join(row.get(7), row.get(8)),
+                    made_from: join_refs(row.get(7), row.get(8)),
                 },
             });
         }

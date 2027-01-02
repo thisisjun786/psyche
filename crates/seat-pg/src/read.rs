@@ -2,11 +2,10 @@
 use super::*;
 use std::collections::HashSet;
 
-fn bound(n: u64) -> i64 {
-    i64::try_from(n).unwrap_or(i64::MAX)
-}
-
-fn page(n: usize) -> i64 {
+fn clamp<T>(n: T) -> i64
+where
+    i64: TryFrom<T>,
+{
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
@@ -20,44 +19,30 @@ impl RecordReader for PostgresSeat {
     ) -> BoxFuture<'a, Result<Vec<Record>>> {
         Box::pin(async move {
             let rows = self
-                .connection()
-                .await?
                 .query(
                     include_str!("read.sql"),
                     &[
                         &self.id,
                         &engine,
                         &&owner(who)[..],
-                        &bound(after),
-                        &page(limit),
+                        &clamp(after),
+                        &clamp(limit),
                     ],
                 )
-                .await
-                .map_err(db)?;
+                .await?;
             Ok(rows
                 .into_iter()
-                .map(|r| {
-                    let ids: Vec<String> = r.get(5);
-                    let revisions: Vec<i64> = r.get(6);
-                    Record {
-                        seq: number(r.get(0)),
-                        key: StepKey(r.get(1)),
-                        engine: engine.into(),
-                        owner: who.clone(),
-                        proposal: Proposal {
-                            kind: r.get(2),
-                            at: At(number(r.get(3))),
-                            body: Json(r.get(4)),
-                            made_from: ids
-                                .into_iter()
-                                .zip(revisions)
-                                .map(|(id, n)| SourceRef {
-                                    id,
-                                    revision: number(n),
-                                })
-                                .collect(),
-                        },
-                    }
+                .map(|r| Record {
+                    seq: number(r.get(0)),
+                    key: StepKey(r.get(1)),
+                    engine: engine.into(),
+                    owner: who.clone(),
+                    proposal: Proposal {
+                        kind: r.get(2),
+                        at: At(number(r.get(3))),
+                        body: Json(r.get(4)),
+                        made_from: join_refs(r.get(5), r.get(6)),
+                    },
                 })
                 .collect())
         })
@@ -72,20 +57,17 @@ impl RecordReader for PostgresSeat {
     ) -> BoxFuture<'a, Result<Vec<(u64, StepKey)>>> {
         Box::pin(async move {
             let rows = self
-                .connection()
-                .await?
                 .query(
                     include_str!("done.sql"),
                     &[
                         &self.id,
                         &engine,
                         &&owner(who)[..],
-                        &bound(after),
-                        &page(limit),
+                        &clamp(after),
+                        &clamp(limit),
                     ],
                 )
-                .await
-                .map_err(db)?;
+                .await?;
             Ok(rows
                 .iter()
                 .map(|r| (number(r.get(0)), StepKey(r.get(1))))
@@ -97,16 +79,13 @@ impl RecordReader for PostgresSeat {
         Box::pin(async move {
             let (ids, _) = refs(sources);
             let fallen: HashSet<String> = self
-                .connection()
-                .await?
                 .query(
                     "SELECT x.id FROM unnest($2::text[]) x(id) LEFT JOIN psyche_seat.sources s
-                 ON s.seat=$1 AND s.id=x.id WHERE s.fallen IS NOT NULL
-                 OR (s.id IS NULL AND x.id LIKE 'record:%')",
+                     ON s.seat=$1 AND s.id=x.id WHERE s.fallen IS NOT NULL
+                     OR (s.id IS NULL AND x.id LIKE 'record:%')",
                     &[&self.id, &ids],
                 )
-                .await
-                .map_err(db)?
+                .await?
                 .iter()
                 .map(|r| r.get(0))
                 .collect();
@@ -125,15 +104,12 @@ impl RecordReader for PostgresSeat {
     ) -> BoxFuture<'_, Result<Vec<(u64, SourceRef)>>> {
         Box::pin(async move {
             let rows = self
-                .connection()
-                .await?
                 .query(
                     "SELECT fallen,id,revision FROM psyche_seat.sources WHERE seat=$1
-                 AND fallen>$2 ORDER BY fallen LIMIT $3",
-                    &[&self.id, &bound(after), &page(limit)],
+                     AND fallen>$2 ORDER BY fallen LIMIT $3",
+                    &[&self.id, &clamp(after), &clamp(limit)],
                 )
-                .await
-                .map_err(db)?;
+                .await?;
             Ok(rows
                 .iter()
                 .map(|r| {

@@ -8,20 +8,21 @@ impl PostgresSeat {
     pub(super) async fn validate(
         &self,
         tx: &Transaction<'_>,
+        stmts: &mut Statements,
         sources: &[&SourceRef],
     ) -> Result<Option<Refusal>> {
         if sources.is_empty() {
             return Ok(None);
         }
         let ids: Vec<_> = sources.iter().map(|s| s.id.as_str()).collect();
-        let known: HashMap<String, Option<u64>> = tx
+        let known: HashMap<String, Option<u64>> = stmts
             .query(
+                tx,
                 "SELECT id, CASE WHEN fallen IS NULL THEN revision END FROM psyche_seat.sources
-             WHERE seat=$1 AND id=ANY($2)",
+                 WHERE seat=$1 AND id=ANY($2)",
                 &[&self.id, &ids],
             )
-            .await
-            .map_err(db)?
+            .await?
             .into_iter()
             .map(|row| (row.get(0), row.get::<_, Option<i64>>(1).map(number)))
             .collect();
@@ -49,6 +50,7 @@ impl PostgresSeat {
     pub(super) async fn remember(
         &self,
         tx: &Transaction<'_>,
+        stmts: &mut Statements,
         sources: &[&SourceRef],
     ) -> Result<()> {
         if sources.is_empty() {
@@ -58,68 +60,77 @@ impl PostgresSeat {
             .iter()
             .map(|s| (s.id.as_str(), bits(s.revision)))
             .unzip();
-        tx.execute(
-            "MERGE INTO psyche_seat.sources s USING
-             (SELECT DISTINCT id,revision FROM unnest($2::text[], $3::bigint[]) x(id,revision)) v
-             ON s.seat=$1 AND s.id=v.id
-             WHEN MATCHED AND s.revision<>v.revision THEN UPDATE SET revision=v.revision
-             WHEN NOT MATCHED THEN INSERT (seat,id,revision) VALUES ($1,v.id,v.revision)",
-            &[&self.id, &ids, &revisions],
-        )
-        .await
-        .map_err(db)?;
+        stmts
+            .execute(
+                tx,
+                "MERGE INTO psyche_seat.sources s USING
+                 (SELECT DISTINCT id,revision FROM unnest($2::text[], $3::bigint[]) x(id,revision)) v
+                 ON s.seat=$1 AND s.id=v.id
+                 WHEN MATCHED AND s.revision<>v.revision THEN UPDATE SET revision=v.revision
+                 WHEN NOT MATCHED THEN INSERT (seat,id,revision) VALUES ($1,v.id,v.revision)",
+                &[&self.id, &ids, &revisions],
+            )
+            .await?;
         Ok(())
     }
 
     /// Check an outside source even when its step has already finished.
     pub async fn register_source(&self, source: &SourceRef) -> Result<()> {
-        let mut client = self.connection().await?;
-        let tx = self.writer(&mut client).await?;
-        if source.id.starts_with("record:") || self.validate(&tx, &[source]).await?.is_some() {
+        let mut lease = self.connection().await?;
+        let (tx, stmts) = self.writer(&mut lease).await?;
+        if source.id.starts_with("record:") || self.validate(&tx, stmts, &[source]).await?.is_some()
+        {
+            tx.rollback().await.map_err(db)?;
+            lease.keep();
             return Err(Unsure("reserved, withdrawn or stale source".into()));
         }
-        self.remember(&tx, &[source]).await?;
-        tx.commit().await.map_err(db)
+        self.remember(&tx, stmts, &[source]).await?;
+        tx.commit().await.map_err(db)?;
+        lease.keep();
+        Ok(())
     }
 
     /// Tombstone the root and every descendant, preserving first withdrawal order.
     pub async fn withdraw(&self, id: &str) -> Result<()> {
-        let mut client = self.connection().await?;
-        let tx = self
-            .lock_writer(&mut client, WriteLock::RecoveryThenSeat)
+        let mut lease = self.connection().await?;
+        let (tx, stmts) = self
+            .lock_writer(&mut lease, WriteLock::RecoveryThenSeat)
             .await?;
         if id.starts_with("record:") {
-            if tx
+            if stmts
                 .query_opt(
+                    &tx,
                     "SELECT 1 FROM psyche_seat.sources WHERE seat=$1 AND id=$2",
                     &[&self.id, &id],
                 )
-                .await
-                .map_err(db)?
+                .await?
                 .is_none()
             {
+                tx.rollback().await.map_err(db)?;
+                lease.keep();
                 return Err(Unsure("unknown record".into()));
             }
         } else {
-            tx.execute(
-                "INSERT INTO psyche_seat.sources(seat,id,revision) SELECT $1::bigint,$2::text,0
-                 WHERE NOT EXISTS (SELECT FROM psyche_seat.sources WHERE seat=$1 AND id=$2)",
-                &[&self.id, &id],
-            )
-            .await
-            .map_err(db)?;
+            stmts
+                .execute(
+                    &tx,
+                    "INSERT INTO psyche_seat.sources(seat,id,revision) SELECT $1::bigint,$2::text,0
+                     WHERE NOT EXISTS (SELECT FROM psyche_seat.sources WHERE seat=$1 AND id=$2)",
+                    &[&self.id, &id],
+                )
+                .await?;
         }
-        self.log_withdrawal(&tx, id).await?;
-        let withdrawn: i64 = tx
-            .query_one(schema::WITHDRAW, &[&self.id, &id])
-            .await
-            .map_err(db)?
+        self.log_withdrawal(&tx, stmts, id).await?;
+        let withdrawn: i64 = stmts
+            .query_one(&tx, schema::WITHDRAW, &[&self.id, &id])
+            .await?
             .get(0);
         schema::withdraw_browser(&tx, self.id, id)
             .await
             .map_err(db)?;
         tx.commit().await.map_err(db)?;
-        drop(client);
+        lease.keep();
+        drop(lease);
         if withdrawn > 0 {
             self.shorten_wal().await;
         }
@@ -142,15 +153,20 @@ impl PostgresSeat {
         let _ = timeout(CHECKPOINT_WAIT, task).await;
     }
 
-    async fn log_withdrawal(&self, tx: &Transaction<'_>, id: &str) -> Result<()> {
-        let binding = tx
+    async fn log_withdrawal(
+        &self,
+        tx: &Transaction<'_>,
+        stmts: &mut Statements,
+        id: &str,
+    ) -> Result<()> {
+        let binding = stmts
             .query_opt(
+                tx,
                 "SELECT r.ledger::text, s.name FROM psyche_seat.recovery r
                  CROSS JOIN psyche_seat.seats s WHERE s.id=$1",
                 &[&self.id],
             )
-            .await
-            .map_err(db)?;
+            .await?;
         let Some(binding) = binding else {
             return Ok(());
         };

@@ -422,28 +422,6 @@ async fn open_session(config: &Config, name: &str) -> Result<Session, Error> {
     Ok(session)
 }
 
-/// Every step of this is in one transaction and nothing is sent from it, so an
-/// attempt may be recorded before the commit.
-struct Settling<'a>(TxStore<'a>);
-
-impl Store for Settling<'_> {
-    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Row>, Error>> {
-        self.0.get(key)
-    }
-    fn scan<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<Vec<(String, Row)>, Error>> {
-        self.0.scan(prefix)
-    }
-    fn commit(&self, changes: Vec<Change>) -> BoxFuture<'_, Result<(), Error>> {
-        self.0.commit(changes)
-    }
-    fn durable(&self) -> bool {
-        true
-    }
-    fn attempts(&self) -> Option<&dyn Attempts> {
-        self.0.attempts()
-    }
-}
-
 /// Whoever takes the mark settles the store once, and another program that opens it
 /// waits for that.
 async fn settle_restored(
@@ -459,11 +437,14 @@ async fn settle_restored(
     let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
     let ms = since.map_or(0, |time| time.as_millis());
     let now = At(u64::try_from(ms).unwrap_or(u64::MAX));
+    // Every step of this is in one transaction and nothing is sent from it, so an
+    // attempt may be recorded before the commit.
     let store = TxStore {
         attempts,
+        durable: true,
         ..TxStore::new(tx, name)
     };
-    restored.settle(&Settling(store), now).await
+    restored.settle(&store, now).await
 }
 
 impl Store for PgStore {
@@ -510,6 +491,7 @@ pub struct TxStore<'a> {
     turn: Arc<Mutex<()>>,
     name: &'a str,
     attempts: Option<&'a LedgerAttempts>,
+    durable: bool,
 }
 
 /// The chosen store and the savepoint belong to the transaction, so its stores
@@ -537,6 +519,7 @@ impl<'a> TxStore<'a> {
             turn: turn(tx),
             name,
             attempts: None,
+            durable: false,
         }
     }
 
@@ -595,7 +578,7 @@ impl Store for TxStore<'_> {
     }
 
     fn durable(&self) -> bool {
-        false
+        self.durable
     }
 
     fn attempts(&self) -> Option<&dyn Attempts> {

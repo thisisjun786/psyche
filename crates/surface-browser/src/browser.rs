@@ -29,6 +29,8 @@ pub struct Link {
     pub wire: Arc<Wire>,
     /// The tabs used here. They keep their keyboard for as long as this connection lives.
     used: Mutex<HashMap<String, Shared>>,
+    /// Every tab that was ever used here, and those that they opened.
+    mine: Mutex<HashSet<String>>,
     life: tokio::sync::Mutex<Life>,
 }
 
@@ -154,6 +156,7 @@ impl Browser {
             link: Arc::new(Link {
                 wire: Arc::new(wire),
                 used: Mutex::default(),
+                mine: Mutex::default(),
                 life: tokio::sync::Mutex::new(life),
             }),
         }
@@ -192,6 +195,7 @@ impl Browser {
             }
             let page = Page::attach(self.link.clone(), tab, shared.clone()).await?;
             self.link.used().insert(tab.into(), shared.clone());
+            self.link.mine().insert(tab.into());
             return Ok(page);
         }
     }
@@ -228,9 +232,9 @@ impl Browser {
     /// its profile may be missing.
     pub async fn close(self) -> Result<(), Error> {
         let life = std::mem::take(&mut *self.link.life.lock().await);
-        let used = self.link.used().keys().cloned().collect();
+        let mine = self.link.mine().clone();
         // Given up halfway, it still ends.
-        let ended = tokio::spawn(end(self.link.wire.clone(), life, used));
+        let ended = tokio::spawn(end(self.link.wire.clone(), life, mine));
         ended.await.unwrap_or(Err(Error::Closed))
     }
 }
@@ -253,7 +257,7 @@ async fn tabs(wire: &Wire) -> Result<Vec<Tab>, Error> {
 }
 
 /// What [`Browser::close`] does, also for one that was only dropped.
-async fn end(wire: Arc<Wire>, life: Life, used: HashSet<String>) -> Result<(), Error> {
+async fn end(wire: Arc<Wire>, life: Life, mine: HashSet<String>) -> Result<(), Error> {
     // The turn is kept until the browser has ended, so that nobody finds it meanwhile.
     let (left, running) = match life {
         Life::Free => return Ok(()),
@@ -265,7 +269,7 @@ async fn end(wire: Arc<Wire>, life: Life, used: HashSet<String>) -> Result<(), E
         } => {
             let left = seat.leave().await?;
             if !(left.last && started) {
-                return close_tabs(&wire, used).await;
+                return close_tabs(&wire, mine).await;
             }
             (Some(left), running)
         }
@@ -288,15 +292,20 @@ async fn end(wire: Arc<Wire>, life: Life, used: HashSet<String>) -> Result<(), E
     if ended { Ok(()) } else { Err(Error::Late) }
 }
 
-/// Close these tabs and those that they opened.
-async fn close_tabs(wire: &Wire, mut mine: HashSet<String>) -> Result<(), Error> {
-    let tabs = tabs(wire).await?;
+/// Add the tabs that these opened.
+fn opened(tabs: &[Tab], mine: &mut HashSet<String>) {
     // A tab can stand before the one that opened it.
     while let Some(tab) = tabs.iter().find(|tab| {
         !mine.contains(&tab.id) && tab.opener.as_ref().is_some_and(|id| mine.contains(id))
     }) {
         mine.insert(tab.id.clone());
     }
+}
+
+/// Close these tabs and those that they opened.
+async fn close_tabs(wire: &Wire, mut mine: HashSet<String>) -> Result<(), Error> {
+    let tabs = tabs(wire).await?;
+    opened(&tabs, &mut mine);
     for tab in tabs.iter().filter(|tab| mine.contains(&tab.id)) {
         let target = json!({"targetId": tab.id});
         // One may close itself meanwhile.
@@ -321,8 +330,8 @@ impl Drop for Link {
         }
         // Without a runtime the next launch finds the browser and ends it after its own use.
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            let used = self.used().keys().cloned().collect();
-            runtime.spawn(end(self.wire.clone(), life, used));
+            let mine = self.mine().clone();
+            runtime.spawn(end(self.wire.clone(), life, mine));
         }
     }
 }
@@ -330,6 +339,18 @@ impl Drop for Link {
 impl Link {
     fn used(&self) -> MutexGuard<'_, HashMap<String, Shared>> {
         self.used.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn mine(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.mine.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Once a tab has closed, nothing tells any longer what it opened.
+    pub async fn before_close(&self) {
+        // A browser that lists no tabs closes them all the same.
+        if let Ok(tabs) = tabs(&self.wire).await {
+            opened(&tabs, &mut self.mine());
+        }
     }
 
     pub fn forget(&self, tab: &str, shared: &Shared) {

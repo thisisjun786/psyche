@@ -63,6 +63,39 @@ async fn launches_with_one_profile_share_a_browser_until_the_last_one_closes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_tab_whose_opener_was_closed_still_goes_with_the_one_who_used_that() {
+    let site = site::serve().await;
+    let profile = tempfile::tempdir().unwrap();
+    let here = || chrome(Some(profile.path().into()));
+    let (Some(one), Some(two)) = (here().await, here().await) else {
+        return;
+    };
+    let before = two.tabs().await.unwrap().len();
+    let page = one.open().await.unwrap();
+    let lease = page.hands().take("Mara").unwrap();
+    let first = visit(&page, &lease, &format!("http://{site}/opens")).await;
+    page.act(&lease, &click(find(&first, "button", "Window")))
+        .await
+        .unwrap();
+    drop(lease);
+    let count = async |wanted: usize| {
+        tokio::time::timeout(SOON, async {
+            while two.tabs().await.unwrap().len() != wanted {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("not {wanted} tabs"));
+    };
+    count(before + 2).await;
+    page.close().await.unwrap();
+    count(before + 1).await;
+    one.close().await.unwrap();
+    count(before).await;
+    two.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_launch_never_gets_a_browser_that_is_ending() {
     let site = site::serve().await;
     let profile = tempfile::tempdir().unwrap();

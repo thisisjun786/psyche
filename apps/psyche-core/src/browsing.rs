@@ -300,6 +300,8 @@ impl Shared {
             }
             Request::Close { tab } => {
                 let mut open = self.open.lock().await;
+                // What it opened stays, and nothing tells of it once this one is gone.
+                let opened = open.follow(&self.held).await;
                 let page = open.page(tab.as_deref()).map_err(failed)?;
                 open.pages.pop();
                 let page = match Arc::try_unwrap(page) {
@@ -311,7 +313,11 @@ impl Shared {
                 };
                 drop(open);
                 page.close().await.map_err(failed)?;
-                json!({"closed":true})
+                let mut done = json!({"closed":true});
+                if !opened.is_empty() {
+                    done["new_tabs"] = opened.iter().map(told).collect();
+                }
+                done
             }
         };
         Ok(ActResult::Completed(done.to_string()))

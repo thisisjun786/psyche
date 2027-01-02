@@ -431,12 +431,64 @@ pub(in crate::mind) fn gathers_period(question: &str, now: Moment, offset: Optio
     let today = matches!((span.from, span.to), (Some(from), Some(to))
         if from <= now && now < to && to.0 - from.0 <= DAY);
     let lower = question.to_lowercase();
-    !today
-        || topic(question, now, offset).is_none()
-        || lower.contains(past_syllable)
-        || split(&lower)
+    let words = split(&lower);
+    let past = lower.contains(past_syllable)
+        || words
             .iter()
-            .any(|word| matches!(*word, "did" | "was" | "were") || past_verb(word))
+            .any(|word| matches!(*word, "did" | "was" | "were") || past_verb(word));
+    !today || topic(question, now, offset).is_none() || past && asks(&lower, &words)
+}
+
+/// Whether the words ask for an answer. "I was tired today" only tells.
+fn asks(lower: &str, words: &[&str]) -> bool {
+    const ENGLISH: &[&str] = &[
+        "how",
+        "list",
+        "recall",
+        "recap",
+        "remind",
+        "show",
+        "summarise",
+        "summarize",
+        "summary",
+        "tell",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "whom",
+        "whose",
+        "why",
+    ];
+    const KOREAN: &[&str] = &[
+        "뭐",
+        "뭘",
+        "무엇",
+        "무슨",
+        "언제",
+        "어디",
+        "어느",
+        "어떤",
+        "어떻",
+        "누구",
+        "누가",
+        "몇",
+        "왜",
+        "줘",
+        "주세요",
+        "알려",
+        "말해",
+        "보여",
+        "정리",
+        "요약",
+    ];
+    lower.contains(['?', '？'])
+        || words
+            .first()
+            .is_some_and(|word| matches!(*word, "did" | "was" | "were"))
+        || words.iter().any(|word| ENGLISH.contains(word))
+        || KOREAN.iter().any(|word| lower.contains(word))
 }
 
 pub(super) fn timestamp(moment: Moment, offset: Option<i32>) -> String {

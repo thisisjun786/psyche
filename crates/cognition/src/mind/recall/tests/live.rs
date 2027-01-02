@@ -215,7 +215,12 @@ fn small_talk_brings_little_and_today_alone_asks_for_no_period() {
     };
     let (items, size) = ask("오늘 하루어때");
     assert!(items <= 3 && size <= 1_500, "{items} {size}");
-    for question in ["오늘 배포 어때?", "My knee hurts today"] {
+    for question in [
+        "오늘 배포 어때?",
+        "My knee hurts today",
+        "I was so tired today",
+        "오늘 회의 때문에 피곤했어",
+    ] {
         assert!(ask(question).0 < 24, "{question}");
     }
     for question in [
@@ -223,6 +228,8 @@ fn small_talk_brings_little_and_today_alone_asks_for_no_period() {
         "오늘 배포한 거 있었어?",
         "지난주에 산 책",
         "What did I do today?",
+        "Was the deploy finished today",
+        "오늘 배포했던 일 정리해줘",
     ] {
         assert_eq!(ask(question).0, 24, "{question}");
     }

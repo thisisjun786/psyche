@@ -98,11 +98,24 @@ fn noise(text: &str) -> bool {
         const LEVELS: [&str; 7] = [
             "TRACE", "DEBUG", "INFO", "WARN", "WARNING", "ERROR", "FATAL",
         ];
-        let mut words = line.split_whitespace().take(5);
-        let counted = |word: &str| word.contains(|c: char| c.is_ascii_digit());
-        let level = |word: &str| LEVELS.contains(&word.trim_matches(|c: char| !c.is_alphabetic()));
-        // A diary has dates as well, but no level.
-        words.clone().any(counted) && words.any(level)
+        fn bare(word: &str) -> &str {
+            word.trim_matches(|c: char| !c.is_alphanumeric())
+        }
+        // A date or a clock, as in `[2027-01-02` or `10:00:01,123`.
+        fn stamp(word: &str) -> bool {
+            let word = bare(word);
+            word.starts_with(|c: char| c.is_ascii_digit())
+                && word.contains([':', '-', '/'])
+                && word.is_ascii()
+        }
+        let words: Vec<_> = line.split_whitespace().take(6).collect();
+        // A sentence can name a level and a number. It does not open with the
+        // time and the level of an entry.
+        match words.iter().position(|word| LEVELS.contains(&bare(word))) {
+            Some(0) => words.get(1).is_some_and(|word| stamp(word)),
+            Some(_) => stamp(words[0]),
+            None => false,
+        }
     }
     fn numbers(line: &str) -> bool {
         let (mut letters, mut all) = (0, 0);

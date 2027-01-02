@@ -8,7 +8,15 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+/// What a tab looks like. It stays a tab in the text, so that a copy still has it,
+/// and only [`Line::draw`] puts these cells in its place.
+pub(crate) const TAB: &str = "    ";
+
 pub(crate) fn width(s: &str) -> usize {
+    let tabs = s.matches('\t').count();
+    if tabs > 0 {
+        return tabs * TAB.len() + s.split('\t').map(width).sum::<usize>();
+    }
     static CJK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *CJK.get_or_init(|| std::env::var("PSYCHE_AMBIGUOUS_WIDTH").as_deref() == Ok("2")) {
         s.width_cjk()
@@ -17,7 +25,7 @@ pub(crate) fn width(s: &str) -> usize {
     }
 }
 
-/// Keep line feeds for layout. Show terminal controls, Unicode line separators
+/// Keep line feeds for layout and tabs, which have a width of their own. Show terminal controls, Unicode line separators
 /// and bidirectional formatting marks as visible escapes.
 pub(crate) fn printable(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -28,7 +36,7 @@ pub(crate) fn printable(s: &str) -> String {
                 | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}'
                 | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
         );
-        if (c.is_control() && c != '\n') || formatting {
+        if (c.is_control() && !matches!(c, '\n' | '\t')) || formatting {
             out.extend(c.escape_default());
         } else {
             out.push(c);
@@ -37,7 +45,8 @@ pub(crate) fn printable(s: &str) -> String {
     out
 }
 
-// A terminal control is never part of a printable row, even after Markdown decoding.
+// Apart from a tab, a terminal control is never part of a printable row, even after
+// Markdown decoding.
 pub(crate) fn clip(text: &str, cols: usize) -> String {
     let text = printable(text).replace('\n', "\\n");
     let mut used = 0;
@@ -673,10 +682,20 @@ mod tests {
     }
 
     #[test]
-    fn escapes_terminal_and_direction_controls_but_keeps_line_feeds() {
+    fn a_tab_has_a_width_and_wraps_like_any_other_character() {
+        assert_eq!(width("\ta\t"), 9);
+        assert_eq!(wrap("\t\tab", 9), ["\t\ta", "b"]);
+        assert_eq!(clip("\tab", 5), "\ta");
+        let mut editor = Editor::default();
+        editor.insert("\tab");
+        assert_eq!(layout(&editor, 20), (vec!["\tab".into()], 0, 6));
+    }
+
+    #[test]
+    fn escapes_terminal_and_direction_controls_but_keeps_line_feeds_and_tabs() {
         assert_eq!(
             printable("a\r\t\x1b[2K\x07\u{9b}\n👩‍💻"),
-            "a\\r\\t\\u{1b}[2K\\u{7}\\u{9b}\n👩‍💻"
+            "a\\r\t\\u{1b}[2K\\u{7}\\u{9b}\n👩‍💻"
         );
         for mark in [
             '\u{61c}', '\u{200e}', '\u{200f}', '\u{2028}', '\u{2029}', '\u{202a}', '\u{202e}',

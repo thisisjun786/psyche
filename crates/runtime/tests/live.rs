@@ -4,6 +4,8 @@ mod clock;
 mod common;
 #[path = "live/compact_excerpt.rs"]
 mod compact_excerpt;
+#[path = "live/compact_small.rs"]
+mod compact_small;
 #[path = "live/deferred.rs"]
 mod deferred;
 #[path = "live/instructions.rs"]

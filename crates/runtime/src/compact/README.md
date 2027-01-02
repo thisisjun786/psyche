@@ -42,6 +42,18 @@ runtime owns the session lock, the model, cancellation and durable appends.
    that text behind. `fork` selects a complete visible prefix. The record
    layer copies it to a new key with the original affinity.
 
+## A summary model that cannot read the whole
+
+If the window of the summary route is known to be too small for the prompt, or the model refuses the
+length of an automatic or requested summary, the live driver reads the front in parts that fit. Each
+answer stands before the next part. A call stays with its results, and an exchange that is too large
+alone is read as text in several parts. Every refusal halves the part. Only if no part gets through
+does the cut keep what was read so far and a short excerpt of the rest. Each part has its own receipt,
+and the cut happens once, after the last one. No summary is prepared early on such a route.
+
+A requested summary is always planned. An automatic one needs a complete answer since the last cut, or
+a message after a run that ended without one, so a message larger than the window leaves with the next.
+
 ## Preparing a summary while the conversation goes on
 
 With `Parts::early_summary` (on by default) the live driver starts the next

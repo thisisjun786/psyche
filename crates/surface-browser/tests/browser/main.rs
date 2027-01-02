@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The same acts on a real Chromium and on a light browser. Every page is local.
 mod light;
+mod shared;
 mod site;
 
 use psys_surface::{
@@ -636,6 +637,46 @@ async fn tabs_and_history_can_be_walked() {
     let never = Until::Text("never".into());
     let waited = page.wait(&never, Duration::from_millis(300)).await;
     assert_eq!(waited, Err(Error::Late));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tab_that_a_page_opened_names_the_page_it_came_from() {
+    let site = site::serve().await;
+    let Some(browser) = chrome(None).await else {
+        return;
+    };
+    let page = browser.open().await.unwrap();
+    let lease = page.hands().take("Mara").unwrap();
+    let first = visit(&page, &lease, &format!("http://{site}/opens")).await;
+    for (role, name) in [
+        ("link", "Link"),
+        ("link", "Kept"),
+        ("button", "Window"),
+        ("button", "Alone"),
+    ] {
+        let click = click(find(&first, role, name));
+        page.act(&lease, &click).await.unwrap();
+        let opened = tokio::time::timeout(SOON, async {
+            loop {
+                let tabs = browser.tabs().await.unwrap();
+                let ours = |tab: &&_| matches!(tab, psys_surface_browser::Tab { opener: Some(id), .. } if id == page.tab());
+                if let Some(tab) = tabs.iter().find(ours) {
+                    return tab.id.clone();
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        });
+        let opened = opened.await.unwrap_or_else(|_| panic!("{name}"));
+        let opened = browser.page(&opened).await.unwrap();
+        opened
+            .wait(&Until::Text("Nothing yet".into()), SOON)
+            .await
+            .unwrap();
+        assert_eq!(look(&opened).await.title, "Order", "{name}");
+        opened.close().await.unwrap();
+    }
+    drop(lease);
+    browser.close().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

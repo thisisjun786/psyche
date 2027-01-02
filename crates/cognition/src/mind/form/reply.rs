@@ -51,6 +51,10 @@ const REPORTS: &[&str] = &[
 /// Verbs of looking. What came of it is worth keeping if a tool really ran.
 const LOOKS: &[&str] = &["checked", "confirmed", "observed", "verified"];
 const LOOKS_KO: &[&str] = &["확인", "점검"];
+/// Words that name a cause. After a look into files that is a finding, and
+/// anything else said then may be a general explanation.
+const CAUSES: &[&str] = &["because", "cause", "caused", "causes", "due"];
+const CAUSES_KO: &[&str] = &["원인", "때문", "탓에", "탓이"];
 /// Verbs that tell of a remark only with the word after them.
 const REMARKS: &[(&str, &str)] = &[("added", "that"), ("pointed", "out")];
 const REPORTS_KO: &[&str] = &[
@@ -187,6 +191,12 @@ fn accepts(text: &str) -> bool {
             .first()
             .is_some_and(|word| ACCEPTS.contains(&word.as_str()))
         || ACCEPT_PHRASES.iter().any(|p| opening.starts_with(p))
+}
+
+/// Whether a sentence names the cause of something.
+fn explains(text: &str) -> bool {
+    CAUSES_KO.iter().any(|cause| text.contains(cause))
+        || words(text).iter().any(|w| CAUSES.contains(&w.as_str()))
 }
 
 /// What a sentence says that the agent did, as far as its words tell.
@@ -333,20 +343,20 @@ impl Chunk<'_> {
         if answer.is_some_and(|line| accepts(&line.text)) {
             return Ok(());
         }
-        let worked = || {
-            self.lines[..i]
-                .iter()
-                .rev()
-                .take_while(here)
-                .take_while(|line| !line.person)
-                .any(|line| line.action() && !line.lookup())
+        let before = || {
+            let lines = self.lines[..i].iter().rev();
+            lines.take_while(here).take_while(|line| !line.person)
         };
+        let worked = || before().any(|line| line.action() && !line.lookup());
+        let inspected = || before().any(crate::mind::ports::Said::inspection);
         let act = act(text, agent);
         let stands = match act {
             Act::Promised | Act::Done => true,
             Act::Reported => false,
             // What somebody else reported is no result of the agent's work.
-            Act::Looked | Act::Unknown => kind != Kind::Hearsay && worked(),
+            _ if kind == Kind::Hearsay => false,
+            Act::Looked => worked() || inspected(),
+            Act::Unknown => worked() || explains(text) && inspected(),
         };
         if stands {
             Ok(())

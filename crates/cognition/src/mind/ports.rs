@@ -44,9 +44,14 @@ pub(crate) fn lookup(speaker: &str) -> bool {
         "read",
         SHELL_LOOKUP,
     ];
+    ran(speaker, &LOOKUPS)
+}
+
+/// Whether a speaker is one of these tools.
+fn ran(speaker: &str, tools: &[&str]) -> bool {
     let named = speaker.strip_prefix(ACTION);
     let tool = named.and_then(|rest| rest.rsplit_once(':'));
-    tool.is_some_and(|(tool, _)| LOOKUPS.iter().any(|name| tool.eq_ignore_ascii_case(name)))
+    tool.is_some_and(|(tool, _)| tools.iter().any(|name| tool.eq_ignore_ascii_case(name)))
 }
 
 impl Said {
@@ -60,6 +65,12 @@ impl Said {
     #[must_use]
     pub fn lookup(&self) -> bool {
         !self.person && lookup(&self.speaker)
+    }
+
+    /// Whether a tool showed what is in files, which is how a cause is found. A
+    /// listing, a status or an earlier part of the conversation is no inquiry.
+    pub(crate) fn inspection(&self) -> bool {
+        !self.person && ran(&self.speaker, &["grep", "read", SHELL_LOOKUP])
     }
 
     /// Resolve a locally computed passage or a legacy quote only against

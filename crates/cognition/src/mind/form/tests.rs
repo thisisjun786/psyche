@@ -820,6 +820,41 @@ fn a_general_explanation_or_status_report_of_the_agent_is_no_memory() {
 }
 
 #[test]
+fn a_finding_from_files_stays_and_an_explanation_after_reading_them_does_not() {
+    let found = [
+        "The assistant confirmed that the deployment failure was caused by an expired certificate.",
+        "The deployment failed because the certificate had expired.",
+        "어시스턴트는 인증서 만료를 확인했다.",
+        "배포 실패의 원인은 만료된 인증서였다.",
+    ];
+    let general = [
+        "라케시스는 행동 규칙을 맡는다.",
+        "The assistant explained how Lachesis works.",
+    ];
+    for (tool, inquiry) in [
+        ("tool:read:Done", true),
+        ("tool:grep:Done", true),
+        ("tool:shell lookup:Done", true),
+        ("tool:ls:Done", false),
+        ("tool:engine_status:Done", false),
+    ] {
+        let rows = told(&[
+            ("local", "배포가 왜 실패했어?"),
+            (tool, "notAfter=Dec 31"),
+            ("core", "인증서가 만료돼서 실패했습니다."),
+        ]);
+        let expected = || inquiry.then_some(()).ok_or(Reason::GeneralReply);
+        for text in found {
+            assert_eq!(kept(&rows, 3, "fact", text), expected(), "{tool} {text}");
+        }
+        for text in general {
+            let dropped = kept(&rows, 3, "fact", text);
+            assert_eq!(dropped, Err(Reason::GeneralReply), "{tool} {text}");
+        }
+    }
+}
+
+#[test]
 fn work_promises_and_accepted_proposals_of_the_agent_stay() {
     let worked = told(&[
         ("local", "배포가 왜 실패했어?"),

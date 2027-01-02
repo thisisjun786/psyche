@@ -7,7 +7,7 @@ use crate::program::{Connection, Failure};
 use crate::protocol::{
     self, Event, Outcome, Request, Role, Speaker, Tally, VisibleMessage, WorkMode,
 };
-use crate::session::Input;
+use crate::session::{Halt, Input};
 use psys_kit::forget::user_source;
 use psys_model::meter::{Meter, Totals};
 use psys_outlets::budget::Task;
@@ -50,6 +50,52 @@ pub(crate) type Durable = (
     Arc<dyn psys_kit::seat::CoreSeat>,
 );
 
+/// A stop that the person asked for while the bridge still works on an earlier
+/// request. The request itself keeps its place in the queue behind that one.
+struct Halts {
+    live: Live,
+    /// The run that has to stop at once.
+    raised: tokio::sync::watch::Sender<Option<String>>,
+    /// The run whose stop has come through the queue. It needs no signal any more.
+    handled: Mutex<Option<String>>,
+}
+
+impl Halts {
+    /// `run` is absent where a person typed a stop without naming one.
+    fn raise(&self, run: Option<&str>) {
+        if let Some(now) = active(&self.live, u64::MAX)
+            && run.is_none_or(|run| run == now)
+        {
+            self.raised.send_replace(Some(now));
+        }
+    }
+
+    fn waits(&self, run: &str) -> bool {
+        self.raised.borrow().as_deref() == Some(run)
+            && self.handled.lock().expect("stopped run").as_deref() != Some(run)
+    }
+
+    fn handle(&self, run: &str) {
+        *self.handled.lock().expect("stopped run") = Some(run.into());
+    }
+
+    /// Resolves once the work that goes on now has to stop.
+    async fn raised(&self) {
+        let mut raised = self.raised.subscribe();
+        while !active(&self.live, u64::MAX).is_some_and(|run| self.waits(&run)) {
+            // The sender lives as long as `self`.
+            let _ = raised.changed().await;
+        }
+    }
+}
+
+/// Whether these words come from somebody other than the person the agent
+/// belongs to, as a forwarded message does. They are there to be read and
+/// change no rule, promise or setting.
+fn relayed(speaker: Option<&Speaker>) -> bool {
+    speaker.is_some_and(|by| !by.owner)
+}
+
 /// Owns the live writer and its event reader for one CLI invocation.
 pub struct Bridge {
     meter: Arc<Meter>,
@@ -63,6 +109,7 @@ pub struct Bridge {
     background: psys_kit::background::Background,
     advisor: Arc<psys_kit::advisor::Advisor>,
     interrupted: Option<psys_types::Cancel>,
+    halts: Arc<Halts>,
     live: Live,
     journal: Journal,
     pump: JoinHandle<()>,
@@ -364,6 +411,7 @@ impl Projection {
                 lines,
                 quiet,
             },
+            EventKind::TaskStarted { id } => Event::TaskStarted { task: id },
             EventKind::TaskEnded { id, how } => Event::TaskEnded {
                 task: id,
                 outcome: how,
@@ -808,6 +856,11 @@ impl Bridge {
             background,
             advisor,
             interrupted,
+            halts: Arc::new(Halts {
+                live: live.clone(),
+                raised: tokio::sync::watch::channel(None).0,
+                handled: Mutex::default(),
+            }),
             rt,
             live,
             journal,
@@ -830,18 +883,68 @@ impl Bridge {
         })
     }
 
+    /// Answer a request, but never let a stop wait for it. The writer takes a
+    /// message only between two steps, and the next step can be a model call.
+    async fn attend(&self, request: Request) -> Result<Vec<Event>, Error> {
+        if let Request::Stop { run, .. } = &request {
+            self.halts.handle(run);
+            return self.request(request).await;
+        }
+        let halted = async {
+            tokio::select! {
+                () = self.halts.raised() => (),
+                () = self.leaving() => (),
+            }
+        };
+        let work = self.request(request);
+        tokio::pin!(work);
+        tokio::select! {
+            biased;
+            done = &mut work => return done,
+            () = halted => (),
+        }
+        // What the writer has accepted goes ahead of the stop in its own queue.
+        // The request to stop follows and reports what may still be running.
+        let (done, _) = tokio::join!(work, self.live.stop());
+        done
+    }
+
+    /// Resolves once the person ended the program with a signal.
+    async fn leaving(&self) {
+        match &self.interrupted {
+            Some(stop) => stop.cancelled().await,
+            None => std::future::pending().await,
+        }
+    }
+
+    /// Refuse a message that would start new work after the person's stop.
+    fn goes_on(&self, run: Option<&str>) -> Result<(), Error> {
+        if self.interrupted.as_ref().is_some_and(|s| s.is_cancelled()) {
+            return Err(Error::Invalid("Psyche is stopping."));
+        }
+        match run {
+            Some(run) if self.halts.waits(run) => Err(Error::Invalid("The run was stopped.")),
+            _ => Ok(()),
+        }
+    }
+
     async fn request(&self, request: Request) -> Result<Vec<Event>, Error> {
         let id = request.id();
         Ok(vec![match request {
             Request::Prompt { text, speaker, .. } => {
-                return self.say(id, text, Delivery::Immediate, speaker).await;
+                let how = (Delivery::Immediate, None);
+                return self.say(id, text, how, speaker).await;
             }
             Request::Words {
                 text,
                 when,
                 speaker,
+                run,
                 ..
-            } => return self.say(id, text, when.into(), speaker).await,
+            } => {
+                let how = (when.into(), Some(run.as_str()));
+                return self.say(id, text, how, speaker).await;
+            }
             Request::TakeBack { message, .. } => {
                 let number = message
                     .parse()
@@ -1311,27 +1414,38 @@ impl Bridge {
         &self,
         id: u64,
         text: String,
-        delivery: Delivery,
+        (delivery, run): (Delivery, Option<&str>),
         speaker: Option<Box<Speaker>>,
     ) -> Result<Vec<Event>, Error> {
-        let (text, notice) = self
-            .exclusions
-            .input(
-                text,
-                self.forget.files.attachment_instructions(),
-                active(&self.live, u64::MAX).is_some(),
-            )
-            .map_err(Error::Invalid)?;
+        self.goes_on(run)?;
+        let relayed = relayed(speaker.as_deref());
+        let instructions = self.forget.files.attachment_instructions();
+        let joins = active(&self.live, u64::MAX).is_some();
+        let (text, notice) = match relayed {
+            // Nobody else's words instruct Core, beside a file or alone.
+            true => self.exclusions.relayed(text, joins),
+            false => self.exclusions.input(text, instructions, joins),
+        }
+        .map_err(Error::Invalid)?;
         // Cancel waiting check-ins before the message goes anywhere.
         let mut closed = None;
-        if let Some(room) = &self.contacts {
+        if let Some(room) = self.contacts.as_ref().filter(|_| !relayed) {
             // The review of the last turn may still be about to book the very
             // promise that these words call off.
             if let Some(behaving) = &self.behaving
                 && psys_behavior::promise::cancels(&text).is_some()
-                && let Err(cause) = behaving.keep_word().await
             {
-                eprintln!("psyche: cannot book what the last answer promised ({cause})");
+                let booked = tokio::select! {
+                    biased;
+                    booked = behaving.keep_word() => booked,
+                    () = self.halts.raised(), if run.is_some() => Ok(()),
+                    () = self.leaving() => Ok(()),
+                };
+                if let Err(cause) = booked {
+                    eprintln!("psyche: cannot book what the last answer promised ({cause})");
+                }
+                self.goes_on(run)
+                    .inspect_err(|_| self.exclusions.take_back(None))?;
             }
             let result = match room.room.heard(&text).await {
                 // Without check-ins there is nothing that this could cancel.
@@ -1352,6 +1466,8 @@ impl Bridge {
         {
             workflow.follow_goals(&self.live).await;
         }
+        self.goes_on(run)
+            .inspect_err(|_| self.exclusions.take_back(None))?;
         let files = std::mem::take(&mut *self.attachments.lock().expect("attached files"));
         let message = self
             .live
@@ -1430,6 +1546,9 @@ async fn hear(behaving: Option<&Behaving>, live: &Live, key: &SessionKey) -> boo
     let Entry::Words(message) = &last.item.event else {
         return false;
     };
+    if message.speaker.as_ref().is_some_and(|by| !by.owner) {
+        return false;
+    }
     // It was just said here, so it comes from no fork.
     let source = psys_kit::evidence::source(key, &last.item, &[]);
     match rules.engine.heard(&source, &message.text).await {
@@ -1551,6 +1670,11 @@ impl Connection for Bridge {
         self.live.opened_at()
     }
 
+    fn halt(&self) -> Option<Halt> {
+        let halts = self.halts.clone();
+        Some(Arc::new(move |run| halts.raise(run)))
+    }
+
     fn send(&mut self, request: Request) -> io::Result<Vec<Event>> {
         use psys_kit::forget::Resolution;
         // The message that comes with a skill passes the same checks as any
@@ -1612,7 +1736,15 @@ impl Connection for Bridge {
         };
         let id = request.id();
         let key = &self.journal.key;
+        // Somebody else's words neither ask to forget nor answer a question.
+        let owners = match &request {
+            Request::Prompt { speaker, .. } | Request::Words { speaker, .. } => {
+                !relayed(speaker.as_deref())
+            }
+            _ => true,
+        };
         let resolution = match &request {
+            _ if !owners => Ok(Resolution::Ordinary),
             Request::Prompt { text, .. } | Request::Words { text, .. }
                 if !self.forget.files.pending() =>
             {
@@ -1649,9 +1781,12 @@ impl Connection for Bridge {
                 }]);
             }
         };
+        // What Core did about an earlier message before this one goes on.
+        let mut ahead = None;
         // "Don't keep it" can arrive after the message it means, even while
         // the answer to that message is still being written.
         if let Request::Prompt { text, .. } | Request::Words { text, .. } = &request
+            && owners
             && !self.forget.files.pending()
             && psys_kit::exclusions::Exclusions::looks_back(text)
         {
@@ -1678,6 +1813,14 @@ impl Connection for Bridge {
                             id,
                             run: run.clone(),
                         }))?;
+                    }
+                    // The rest of the message is for the model. Its rule is set.
+                    if late.deliver {
+                        ahead = Some(Event::PrivacyNotice {
+                            id,
+                            scope: late.scope.into(),
+                        });
+                        return Ok(None);
                     }
                     let proposed = late.matches.last().copied();
                     if let Some(seq) = proposed {
@@ -1718,9 +1861,13 @@ impl Connection for Bridge {
                 .map_err(io::Error::other)?;
         }
 
-        match self.rt.block_on(self.request(request)) {
-            Ok(events) if self.titles.is_some() => Ok(events),
-            Ok(events) => Ok(events.into_iter().map(Event::without_cost).collect()),
+        match self.rt.block_on(self.attend(request)) {
+            Ok(events) if self.titles.is_some() => Ok(ahead.into_iter().chain(events).collect()),
+            Ok(events) => Ok(ahead
+                .into_iter()
+                .chain(events)
+                .map(Event::without_cost)
+                .collect()),
             Err(error @ (Error::Unavailable(_) | Error::Store(_))) => {
                 let module = match error {
                     Error::Unavailable(part) => part,

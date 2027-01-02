@@ -659,6 +659,62 @@ async fn polls_keep_a_lease_and_a_hub_that_was_away_gives_a_new_one() {
 }
 
 #[tokio::test]
+async fn a_hub_that_slept_does_not_start_a_running_job_again() {
+    let mut bench = Bench::new();
+    bench.hub = bench.hub.noticing_pauses();
+    let (worker, other) = (bench.machine(&[]).await, bench.machine(&[]).await);
+    bench.hub.assign(job("long")).await.unwrap();
+    let epoch = bench.take(&worker).await;
+
+    // Whoever asks first after the computer wakes, a sweep or another worker.
+    for _ in 0..2 {
+        bench.lapse();
+        bench.hub.command(Command::Sweep).await.unwrap();
+        let orders = bench.poll(&other, &[], 1).await.unwrap();
+        assert!(orders.offers.is_empty(), "started it twice: {orders:?}");
+        bench.lapse();
+        let orders = bench.poll(&other, &[], 1).await.unwrap();
+        assert!(orders.offers.is_empty(), "started it twice: {orders:?}");
+        let orders = bench.poll(&worker, &[("long", epoch)], 1).await.unwrap();
+        assert!(orders.stops.is_empty(), "ended the first run: {orders:?}");
+    }
+    assert_eq!(bench.shown("long").await, Shown::Running);
+
+    // Silence while the hub is there still ends the lease.
+    for _ in 0..10 {
+        bench.pass(10_000);
+        bench.hub.command(Command::Sweep).await.unwrap();
+    }
+    assert!(bench.take(&other).await > epoch);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_idle_hub_with_a_short_lease_does_not_take_its_own_rounds_for_pauses() {
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = SqliteLedger::open(&dir.path().join("hub.db")).unwrap();
+    let begun = tokio::time::Instant::now();
+    let clock = move || 1_000_000 + begun.elapsed().as_millis() as u64;
+    let policy = Policy {
+        lease: 10_000,
+        ..Policy::default()
+    };
+    let hub = Hub::new(Arc::new(ledger), policy);
+    let bench = Bench {
+        hub: hub.with_clock(Arc::new(clock)).noticing_pauses(),
+        time: Arc::default(),
+        _dir: dir,
+    };
+    let worker = bench.machine(&[]).await;
+    bench.hub.assign(job("left")).await.unwrap();
+    bench.take(&worker).await;
+    // Nobody but the hub itself is there.
+    let silence = std::time::Duration::from_secs(60);
+    let tended = tokio::time::timeout(silence, bench.hub.tend()).await;
+    assert!(tended.is_err());
+    assert_ne!(bench.shown("left").await, Shown::Running);
+}
+
+#[tokio::test]
 async fn an_answer_that_got_lost_is_sent_again_with_the_same_number() {
     let bench = Bench::new();
     let (a, b) = (bench.machine(&[]).await, bench.machine(&[]).await);

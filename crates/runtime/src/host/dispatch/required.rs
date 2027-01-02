@@ -93,7 +93,7 @@ impl Dispatcher {
                     std::slice::from_ref(slot),
                     input.clone(),
                     cancel,
-                    &self.clock,
+                    &self.clock(),
                 )
                 .await;
                 let Some(failure) = attempt.failures.pop() else {
@@ -129,7 +129,7 @@ impl Dispatcher {
                 reset();
             }
         }
-        let mut report = call::dispatch_if(slots, input, cancel, &self.clock, |name| {
+        let mut report = call::dispatch_if(slots, input, cancel, &self.clock(), |name| {
             self.required(name).is_none()
         })
         .await;

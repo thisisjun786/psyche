@@ -607,6 +607,7 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
         // A line-by-line view already shows the message and the `delegate` call.
         Event::Placed { .. }
         | Event::ToolProgress { .. }
+        | Event::TaskStarted { .. }
         | Event::ChildStarted { .. }
         | Event::ChildActivity { .. }
         | Event::ChildEnded { .. }

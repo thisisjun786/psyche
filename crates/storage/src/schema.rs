@@ -753,6 +753,11 @@ pub async fn install_recall(tx: &Transaction<'_>, dims: i32) -> Result<Recall, E
         tx.batch_execute(include_str!("../migrations/recall/017_korean_nouns.sql"))
             .await?;
     }
+    let bounded = "to_regprocedure('psyche_atropos.name_key(text)') IS NOT NULL";
+    if !holds(tx, bounded).await? {
+        tx.batch_execute(include_str!("../migrations/recall/018_index_limits.sql"))
+            .await?;
+    }
     // The extension can have gained `halfvec` since. The column decides.
     let shadow_type = tx
         .query_one(

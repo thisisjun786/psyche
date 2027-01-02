@@ -19,12 +19,59 @@ pub(super) fn prompt(p: &Value) -> Option<String> {
     let blocks = p["prompt"].as_array()?;
     let mut text = String::new();
     for block in blocks {
-        if block["type"] != "text" {
-            return None;
+        match block["type"].as_str()? {
+            "text" => text.push_str(block["text"].as_str()?),
+            // A mention of a file. The agent reads it with its own tools.
+            "resource_link" => text.push_str(&mention(block)?),
+            "resource" => {
+                let held = &block["resource"];
+                text.push_str(&mention(held)?);
+                if let Some(words) = held["text"].as_str() {
+                    text.push_str(&format!("\n\n{words}\n\n"));
+                }
+            }
+            _ => return None,
         }
-        text.push_str(block["text"].as_str()?);
     }
     (!text.trim().is_empty()).then_some(text)
+}
+
+/// A file as a Markdown link, with a local one under its plain path.
+fn mention(file: &Value) -> Option<String> {
+    let uri = field(file, "uri")?;
+    let path = uri
+        .strip_prefix("file://")
+        .map(|path| path.strip_prefix("localhost").unwrap_or(path))
+        .and_then(decoded);
+    let place = path.as_deref().unwrap_or(uri);
+    let last = || place.rsplit('/').find(|part| !part.is_empty());
+    let name = field(file, "name").or_else(last).unwrap_or(place);
+    let name = name.replace(['[', ']', '\r', '\n'], " ");
+    let open = place.contains(|c: char| c.is_whitespace() || matches!(c, '(' | ')'));
+    Some(match open {
+        true => format!("[{name}](<{place}>)"),
+        false => format!("[{name}]({place})"),
+    })
+}
+
+/// The text behind the percent signs of a URI.
+fn decoded(text: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let [first, tail @ ..] = rest {
+        rest = tail;
+        if *first == b'%'
+            && let [high, low, tail @ ..] = tail
+            && let (Some(high), Some(low)) =
+                ((*high as char).to_digit(16), (*low as char).to_digit(16))
+        {
+            bytes.push((high * 16 + low) as u8);
+            rest = tail;
+        } else {
+            bytes.push(*first);
+        }
+    }
+    String::from_utf8(bytes).ok()
 }
 
 pub(super) fn tools() -> Value {
@@ -240,6 +287,50 @@ impl Wire<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mentioned_file_arrives_as_a_link_in_the_words_around_it() {
+        let words = |blocks: Value| prompt(&json!({"prompt": blocks}));
+        let text = |text: &str| json!({"type":"text","text":text});
+        let link = |uri: &str, name: &str| json!({"type":"resource_link","uri":uri,"name":name});
+        for (blocks, expected) in [
+            (
+                json!([
+                    text("Read "),
+                    link("file:///work/notes.txt", "notes.txt"),
+                    text(" first.")
+                ]),
+                "Read [notes.txt](/work/notes.txt) first.",
+            ),
+            (
+                json!([link("file:///work/%EC%9E%90%EB%91%90%20%281%29.md", "plum")]),
+                "[plum](</work/\u{c790}\u{b450} (1).md>)",
+            ),
+            (
+                json!([link("https://example.com/a", " ")]),
+                "[a](https://example.com/a)",
+            ),
+            (
+                json!([{"type":"resource","resource":{"uri":"file:///a.txt","text":"pears"}}]),
+                "[a.txt](/a.txt)\n\npears\n\n",
+            ),
+            // Only the contents cannot be read here.
+            (
+                json!([{"type":"resource","resource":{"uri":"file:///a.bin","blob":"AA=="}}]),
+                "[a.bin](/a.bin)",
+            ),
+        ] {
+            assert_eq!(words(blocks.clone()).as_deref(), Some(expected), "{blocks}");
+        }
+        for blocks in [
+            json!([]),
+            json!([text(" ")]),
+            json!([text("Look"), {"type":"image","data":"AA==","mimeType":"image/png"}]),
+            json!([{"type":"resource_link","name":"notes.txt"}]),
+        ] {
+            assert_eq!(words(blocks.clone()), None, "{blocks}");
+        }
+    }
 
     #[test]
     fn uncertain_withdrawal_is_an_error_without_the_underlying_cause() {

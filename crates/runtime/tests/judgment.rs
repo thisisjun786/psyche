@@ -350,6 +350,17 @@ async fn transient_failure_charges_reported_usage_once() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_deadline_counts_from_the_wall_when_the_clocks_part() {
+    let (runner, _) = runner("vision");
+    tokio::time::advance(std::time::Duration::from_secs(86_400)).await;
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let mut request = batch(1);
+    request.questions[0].scope.deadline = At(since.unwrap().as_millis() as u64 + 3_600_000);
+    let outcomes = runner.judge(request, &Cancel::default()).await.unwrap();
+    assert_ne!(outcomes, [Err(FallbackReason::TimedOut)]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_slow_provider_gets_the_time_it_asks_for_and_its_own_budget_reason() {
     struct Slow(Result<(), Deferred>);
     impl JudgmentProvider for Slow {

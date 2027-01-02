@@ -9,6 +9,7 @@ use psys_types::Format;
 use serde_json::json;
 use std::{
     fs::{self, File},
+    io::Write,
     os::unix::process::ExitStatusExt,
     path::Path,
     process::{Command, Stdio},
@@ -105,6 +106,97 @@ fn a_turn_waiting_for_a_withdrawal_says_so_and_stops_at_once() {
         for answered in [false, true] {
             turn(format, answered);
         }
+    }
+}
+
+/// A message for the running turn waits for the same storage as the turn. The
+/// stop behind it must wait for neither, and no request may follow it.
+#[test]
+fn a_stop_overtakes_a_message_that_still_waits() {
+    for when in ["interrupt", "follow"] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let path = root.to_owned();
+        let (tx, held) = mpsc::channel();
+        let mut first = true;
+        let format = Format::Responses;
+        let gateway = Gateway::observed(vec![reply(format, None); 3], move |_| {
+            if std::mem::take(&mut first) {
+                tx.send(withdrawing(&path)).unwrap();
+            }
+            true
+        });
+        let mut rpc = Rpc::spawn(&mut command(root, &gateway, "rpc", format));
+        rpc.until("ready");
+        let run = rpc.prompt("Go.");
+        let lock = held.recv_timeout(LIMIT).unwrap();
+        told(root, 1);
+        let start = Instant::now();
+        rpc.send(json!({"type":"words","id":2,"run":run,"when":when,"text":"Use tabs."}));
+        rpc.send(json!({"type":"stop","id":3,"run":run}));
+        rpc.reaches("stopped");
+        assert!(start.elapsed() < AT_ONCE, "{when}: {:?}", start.elapsed());
+        drop(lock);
+        // Long enough for a request that the message would have started.
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(gateway.requests().len(), 1, "{when}");
+        rpc.send(json!({"type":"prompt","id":4,"text":"And now?"}));
+        assert_eq!(rpc.reaches("done")["answer"], "fresh-answer");
+        assert_eq!(gateway.requests().len(), 2, "{when}");
+        rpc.finish(0);
+    }
+}
+
+/// The same with Ctrl-C and with `/stop`, typed in the terminal.
+#[test]
+fn ctrl_c_and_a_typed_stop_overtake_a_message_that_still_waits() {
+    for typed in [true, false] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let path = root.to_owned();
+        let (tx, held) = mpsc::channel();
+        let mut first = true;
+        let format = Format::Responses;
+        let gateway = Gateway::observed(vec![reply(format, None); 3], move |_| {
+            if std::mem::take(&mut first) {
+                tx.send(withdrawing(&path)).unwrap();
+            }
+            true
+        });
+        let mut child = command(root, &gateway, "chat", format)
+            .stdin(Stdio::piped())
+            .stdout(File::create(root.join("stdout")).unwrap())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        writeln!(input, "Go.").unwrap();
+        let lock = held.recv_timeout(LIMIT).unwrap();
+        told(root, 1);
+        writeln!(input, "/interrupt Use tabs.").unwrap();
+        let start = Instant::now();
+        if typed {
+            writeln!(input, "/stop").unwrap();
+            while !fs::read_to_string(root.join("stdout"))
+                .unwrap()
+                .to_lowercase()
+                .contains("stopped")
+            {
+                assert!(start.elapsed() < AT_ONCE, "not stopped");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            drop(input);
+        } else {
+            // The message has to be on its way first.
+            std::thread::sleep(Duration::from_millis(100));
+            let pid = child.id().to_string();
+            let kill = Command::new("kill").args(["-INT", &pid]).status().unwrap();
+            assert!(kill.success());
+        }
+        let status = child.wait().unwrap();
+        assert!(start.elapsed() < AT_ONCE, "{:?}", start.elapsed());
+        assert_eq!(status.code(), Some(130), "{status}");
+        drop(lock);
+        assert_eq!(gateway.requests().len(), 1);
     }
 }
 

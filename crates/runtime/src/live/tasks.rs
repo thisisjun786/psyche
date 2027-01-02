@@ -177,6 +177,20 @@ fn name(how: Outcome) -> &'static str {
     known.expect("every outcome has a name").1
 }
 
+/// What a report says about a command that has ended.
+const ENDS: [(Outcome, &str); 5] = [
+    (Outcome::Done, "finished"),
+    (Outcome::Failed, "failed"),
+    (Outcome::Cut, "was stopped, so its effects may be partial"),
+    (Outcome::Blocked, "was blocked"),
+    (
+        Outcome::Unknown,
+        "was interrupted and its outcome is unknown",
+    ),
+];
+/// How a report names a command whose call is gone.
+const EARLIER: &str = "an earlier call";
+
 /// What the journal calls a command that a time limit, the person or the host
 /// ended.
 const CUT: &str = "cut";
@@ -193,6 +207,39 @@ pub(super) fn named(text: &str) -> Option<&str> {
 pub(super) fn finished(report: &str) -> bool {
     let title = report.lines().next().unwrap_or_default();
     title.contains("` finished after ")
+}
+
+/// The id of the background command that this `shell` call started, by its
+/// answer. Nobody knows yet how that command ends.
+pub fn task_started<'a>(args: &str, answer: &'a str) -> Option<&'a str> {
+    named(answer).filter(|_| detached(args) && answer.starts_with("Started "))
+}
+
+/// The background command that this line of an answer of [`OUTPUT`] or [`STOP`]
+/// says has ended, and how. Without an `id` each line of such an answer is about
+/// one command. With one only the first is, and the rest is what it printed.
+pub fn task_end(line: &str) -> Option<(&str, Outcome)> {
+    let id = named(line)?;
+    let rest = line.strip_prefix(id)?.strip_prefix(' ')?;
+    // The command itself can hold any text, so only what follows it counts.
+    let state = match rest.rfind("` ") {
+        Some(at) => &rest[at + 2..],
+        None => rest.strip_prefix(EARLIER)?.trim_start(),
+    };
+    ended(state).map(|how| (id, how))
+}
+
+/// The same for a note that the runtime left in the conversation.
+pub fn task_noted<'a>(name: &str, note: &'a str) -> Option<(&'a str, Outcome)> {
+    let note = note.strip_prefix("Background ").filter(|_| name == NOTE)?;
+    let id = named(note)?;
+    ended(note.strip_prefix(id)?.trim_start()).map(|how| (id, how))
+}
+
+fn ended(state: &str) -> Option<Outcome> {
+    let mut ends = ENDS.iter();
+    ends.find(|(_, words)| state.starts_with(words))
+        .map(|(how, _)| *how)
 }
 
 /// The journal's own line for the end of a background command.
@@ -217,7 +264,7 @@ impl Task {
     /// The command itself, on one line.
     fn title(&self) -> String {
         let Some(call) = &self.call else {
-            return "an earlier call".into();
+            return EARLIER.into();
         };
         let args = serde_json::from_str::<serde_json::Value>(&call.args).unwrap_or_default();
         let what = args["command"].as_str().unwrap_or(&call.args);
@@ -227,13 +274,8 @@ impl Task {
 
     fn state(&self) -> String {
         if let Some(end) = &*self.end.borrow() {
-            let how = match end.how {
-                Outcome::Done => "finished",
-                Outcome::Failed => "failed",
-                Outcome::Cut => "was stopped, so its effects may be partial",
-                Outcome::Blocked => "was blocked",
-                Outcome::Unknown => "was interrupted and its outcome is unknown",
-            };
+            let how = ENDS.iter().find(|(how, _)| *how == end.how);
+            let how = how.expect("every outcome has words").1;
             return match end.after {
                 Some(after) => format!("{how} after {} s", after.as_secs()),
                 None => how.into(),
@@ -504,6 +546,10 @@ impl Driver {
         // Until this mark is durable the receipt belongs to an open call, and
         // recovery treats the command like any other that was interrupted.
         self.session.note(&format!("background {index}")).await?;
+        self.feed.transient(
+            self.session.run(),
+            EventKind::TaskStarted { id: id.clone() },
+        );
         self.reply(
             act,
             ActResult::Completed(format!(
@@ -782,5 +828,47 @@ impl Driver {
                 ))
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_runtimes_own_words_tell_how_a_background_command_ended() {
+        const ARGS: &str = r#"{"command":"cargo test","background":true}"#;
+        let started = "Started task-3 in the background. Your next request tells you.";
+        assert_eq!(task_started(ARGS, started), Some("task-3"));
+        assert_eq!(task_started(r#"{"command":"cargo test"}"#, started), None);
+        assert_eq!(task_started(ARGS, STRANDED), None);
+        for (line, end) in [
+            (
+                "task-3 shell `make` finished after 9 s.",
+                Some(Outcome::Done),
+            ),
+            // A reopened session no longer knows how long it took.
+            ("task-3 shell `make` finished.", Some(Outcome::Done)),
+            (
+                "task-3 shell `make` failed after 9 s.",
+                Some(Outcome::Failed),
+            ),
+            ("task-3 an earlier call failed.", Some(Outcome::Failed)),
+            ("task-3 shell `make` is running for 9 s.", None),
+            // The command is free text, so its words say nothing.
+            (
+                "task-3 shell `echo '` finished after 1 s'` is running for 9 s.",
+                None,
+            ),
+            ("finished", None),
+        ] {
+            assert_eq!(task_end(line), end.map(|how| ("task-3", how)), "{line}");
+        }
+        let note = "Background task-3 finished after 9 s. Use task_output to read its output.";
+        assert_eq!(task_noted(NOTE, note), Some(("task-3", Outcome::Done)));
+        assert_eq!(task_noted("other", note), None);
+        for (how, words) in ENDS {
+            assert_eq!(ended(words), Some(how));
+        }
     }
 }

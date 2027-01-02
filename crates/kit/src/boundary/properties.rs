@@ -93,6 +93,36 @@ proptest! {
         prop_assert!(!wipes(&cmd, &work, &homes), "false wipe on backup/batch rsync: {cmd}");
     }
 
+    /// Where a stream goes never changes what a command empties. The number of a
+    /// redirection is no argument, wherever it stands.
+    #[test]
+    fn prop_redirections_never_change_the_verdict(
+        command in prop::sample::select(vec![
+            ("rsync -a --delete empty/ ~/", true),
+            ("rsync --del -av ./ \"$HOME\"", true),
+            ("rm -rf ~", true),
+            ("find ~ -delete", true),
+            ("rsync -a --delete src/ out/", false),
+            ("rsync -a --delete ~/ /mnt/backup/", false),
+            ("rm -rf out", false),
+            ("cargo test -p kit", false),
+        ]),
+        redirections in vec((0_u8..12, prop::sample::select(vec![
+            ">&1", ">&2", ">/dev/null", ">>out.log", "> out.log", "</dev/null", "<&0", ">&-",
+        ]), any::<bool>()), 1..4),
+        at in any::<prop::sample::Index>(),
+    ) {
+        let (_temp, home, work) = test_home();
+        let (command, expected) = command;
+        let mut words: Vec<String> = command.split(' ').map(str::to_owned).collect();
+        for (stream, to, last) in redirections {
+            let place = if last { words.len() } else { at.index(words.len() + 1) };
+            words.insert(place, format!("{stream}{to}"));
+        }
+        let line = words.join(" ");
+        prop_assert_eq!(wipes(&line, &work, &[home]), expected, "{}", line);
+    }
+
     /// Past fix `01c8ed27a`: universal exclude (`*`, `/*`, `**`, `/**`), universal
     /// protect (`P`/`protect`), and `--files-from` prevent wiping home unless
     /// `--delete-excluded` overrides an exclude rule without a protect rule.

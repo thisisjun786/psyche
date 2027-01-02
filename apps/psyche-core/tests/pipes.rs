@@ -11,7 +11,7 @@ const PROMPT: &str = "{\"type\":\"prompt\",\"id\":1,\"text\":\"Read the guide.\"
 fn commands(wire: &str) -> impl Iterator<Item = Input> {
     // Reserve one slot per possible line plus EOF, including an incomplete last line.
     let (tx, rx) = sync_channel(wire.lines().count() + 1);
-    read_commands(wire.as_bytes(), true, tx);
+    read_commands(wire.as_bytes(), true, tx, None);
     rx.into_iter()
 }
 

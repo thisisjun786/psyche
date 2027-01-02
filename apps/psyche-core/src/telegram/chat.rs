@@ -23,7 +23,7 @@ use crate::{
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
     sync::Arc,
 };
@@ -200,6 +200,8 @@ struct Live {
     retrying: Option<String>,
     /// The messages whose answers are said aloud, whatever the chat is set to.
     aloud: Vec<Wish>,
+    /// Commands that go on in the background. They end with the process.
+    tasks: HashSet<String>,
 }
 
 pub struct Worker {
@@ -226,6 +228,9 @@ pub struct Worker {
     /// Pictures of a group album whose words have not named the bot yet.
     early: Vec<Sent>,
     used: Instant,
+    /// The chat knows that its session does not open. Promised work tries it
+    /// again every minute, and only a message of a person gets another answer.
+    shut: bool,
 }
 
 /// Serve one conversation until the gateway closes `inbound`.
@@ -371,6 +376,7 @@ impl Worker {
             album: None,
             early: Vec::new(),
             used: Instant::now(),
+            shut: false,
         }
     }
 
@@ -487,8 +493,9 @@ impl Worker {
                 .any(Job::works)
     }
 
+    /// A command in the background is work as well, and closing would end it.
     fn idle(&self) -> bool {
-        self.live.core.is_some() && self.live.ready && !self.working()
+        self.live.core.is_some() && self.live.ready && !self.working() && self.live.tasks.is_empty()
     }
 
     /// This chat's session, assigned on first use.
@@ -502,7 +509,9 @@ impl Worker {
         fresh(&self.gateway, self.scope)
     }
 
-    fn assign(&self, route: Route) {
+    fn assign(&mut self, route: Route) {
+        // Nobody has heard yet whether this session opens.
+        self.shut = false;
         let saved = self.gateway.state().set_route(self.scope.key(), route);
         self.warn(saved);
     }
@@ -1148,6 +1157,11 @@ impl Worker {
             Life::Event(event) => *event,
             Life::Gone(cause) => return self.gone(&cause),
         };
+        match &event {
+            Event::TaskStarted { task } => _ = self.live.tasks.insert(task.clone()),
+            Event::TaskEnded { task, .. } => _ = self.live.tasks.remove(task),
+            _ => {}
+        }
         let sent = match answered(&event) {
             Some(id) => self.live.sent.take_if(|sent| sent.id == id),
             None => None,
@@ -1165,6 +1179,7 @@ impl Worker {
                     return self.say("The installed psyche speaks another protocol version.");
                 }
                 self.live.ready = true;
+                self.shut = false;
                 self.jobs.push_front((None, None, Job::Refresh));
             }
             Event::Status {
@@ -1366,6 +1381,7 @@ impl Worker {
             | Event::Models { .. }
             | Event::Placed { .. }
             | Event::ToolProgress { .. }
+            | Event::TaskStarted { .. }
             // The progress message already names the `delegate` step.
             | Event::ChildStarted { .. }
             | Event::ChildActivity { .. }
@@ -1437,13 +1453,16 @@ impl Worker {
         let opened = self.live.ready;
         let worked = self.live.run.is_some() || self.live.sent.is_some();
         // A session that cannot open would fail the same way for each job.
-        let lost = if opened {
-            0
-        } else {
-            let lost = self.drop_jobs();
+        let mut news = false;
+        if !opened {
+            let asked = self
+                .jobs
+                .iter()
+                .any(|(_, _, job)| !matches!(job, Job::Refresh | Job::Wait { works: false, .. }));
+            news = self.drop_jobs() > 0 && (asked || !self.shut);
             self.jobs.clear();
-            lost
-        };
+            self.shut |= news;
+        }
         self.live.core = None;
         self.leave(End::Now, "Closed");
         self.gateway
@@ -1454,7 +1473,7 @@ impl Worker {
                 "Psyche ended during this work: {}\n\nCheck what happened before you ask again. Your next message opens the session.",
                 visible(cause)
             ));
-        } else if lost > 0 {
+        } else if news {
             self.say(format!(
                 "The session did not open: {}\n\nNothing was sent to it. Try again, or use /new.",
                 visible(cause)
@@ -1534,6 +1553,45 @@ mod tests {
         assert_eq!(help_count, 1);
         drop(worker);
         assert!(State::open(&folder).unwrap().waiting().is_empty());
+    }
+
+    fn worker(folder: &std::path::Path) -> (Worker, UnboundedReceiver<Out>) {
+        let state = super::super::State::open(folder).unwrap();
+        let gateway = super::super::test_gateway(folder.into(), state);
+        let (_, inbound) = unbounded_channel();
+        let (out, said) = unbounded_channel();
+        let (lives, _) = unbounded_channel();
+        let worker = Worker::new(gateway, Scope::Private(1), inbound, out, lives);
+        (worker, said)
+    }
+
+    #[tokio::test]
+    async fn a_session_that_does_not_open_says_so_once_and_to_everyone_who_writes() {
+        let home = tempfile::tempdir().unwrap();
+        let (mut worker, mut said) = worker(home.path());
+        let mut fails = |worker: &mut Worker, job: Job| {
+            worker.jobs.push_back((None, None, job));
+            worker.observe(Life::Gone("no such folder".into()));
+            assert!(worker.jobs.is_empty());
+            let said = std::iter::from_fn(|| said.try_recv().ok());
+            said.filter(|out| matches!(out, Out::Say(text) if text.contains("did not open")))
+                .count()
+        };
+        // Promised work opens the chat again every minute.
+        let tries = [1, 2, 3].map(|_| fails(&mut worker, Job::Refresh));
+        assert_eq!(tries, [1, 0, 0]);
+        let written = [1, 2].map(|_| fails(&mut worker, Job::Fresh("hello".into())));
+        assert_eq!(written, [1, 1]);
+        assert_eq!(fails(&mut worker, Job::Refresh), 0);
+        // Another session, or the same one after it was open, is news again.
+        worker.assign(worker.fresh());
+        assert_eq!(fails(&mut worker, Job::Refresh), 1);
+        let ready = json!({"type":"ready","version":1,"session":"a","resumed":false});
+        worker.observe(Life::Event(Box::new(
+            serde_json::from_value(ready).unwrap(),
+        )));
+        worker.live.ready = false;
+        assert_eq!(fails(&mut worker, Job::Refresh), 1);
     }
 
     #[test]

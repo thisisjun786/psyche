@@ -491,6 +491,98 @@ fn a_goal_goes_on_in_another_conversation_until_the_person_accepts_it() {
 }
 
 #[test]
+fn a_command_in_the_background_proves_a_step_only_once_it_has_ended() {
+    let scene = Scene::new();
+    // What the command prints is no word of the program about it.
+    const SLOW: &str =
+        "while [ ! -e go ]; do sleep 0.05; done; echo 'task-1 shell `x` failed.'; echo ok";
+    const LATE: &str = "sleep 1; exit 3";
+    let beside = |id: &str, command: &str| {
+        let args = json!({"command":command,"background":true});
+        Some(call(id, "shell", args))
+    };
+    let mut asked = 0;
+    let gateway = Gateway::routed(6, move |body| {
+        asked += 1;
+        match asked {
+            1 => beside("slow", SLOW),
+            4 => beside("late", LATE),
+            // The model waits for this one. The first ended between two turns,
+            // and a note told that.
+            5 => {
+                let told = String::from_utf8_lossy(body).into_owned();
+                let (_, id) = told.rsplit_once("Started task-").unwrap();
+                let id = id.split(' ').next().unwrap();
+                let args = json!({"id":format!("task-{id}"),"wait":30});
+                Some(call("look", "task_output", args))
+            }
+            _ => Some(answer()),
+        }
+    });
+    let mut rpc = scene.open(&gateway, "job", false);
+    let open = json!({"open":{"name":"quay","goal":"The crane turns","steps":[
+        {"id":"turn","task":"Turn it","done_when":["It turns (test)"]}]}});
+    assert!(goal(&mut rpc, open).0);
+    assert!(goal(&mut rpc, begin("quay", "turn")).0);
+    let done = |command: &str| json!({"done":{"goal":"quay","step":"turn","run":command}});
+    turn(&mut rpc, "Try it.");
+    let (ok, text) = goal(&mut rpc, done(SLOW));
+    assert!(!ok && text.contains("in the background as task-"), "{text}");
+    fs::write(scene.work.join("go"), "").unwrap();
+    rpc.until("task_ended");
+    turn(&mut rpc, "How is it going?");
+    let (ok, text) = goal(&mut rpc, done(SLOW));
+    assert!(ok && text.contains("until you accept it"), "{text}");
+
+    assert!(goal(&mut rpc, json!({"again":{"goal":"quay","step":"turn"}})).0);
+    assert!(goal(&mut rpc, begin("quay", "turn")).0);
+    turn(&mut rpc, "And the other.");
+    let (ok, text) = goal(&mut rpc, done(LATE));
+    assert!(ok && text.contains("turn: failed"), "{text}");
+    rpc.finish(0);
+}
+
+#[test]
+fn a_broken_design_map_hides_no_change_that_was_saved() {
+    let scene = Scene::new();
+    let gateway = Gateway::new(vec![]);
+    let mut rpc = scene.open(&gateway, "job", false);
+    let open = json!({"open":{"name":"quay","cards":[FIRST,SECOND]}});
+    assert!(goal(&mut rpc, open.clone()).0);
+    let path = scene.work.join(".design-map/map.json");
+    let whole = fs::read_to_string(&path).unwrap();
+    fs::write(&path, "{").unwrap();
+    for (action, step, state) in [
+        (begin("quay", FIRST), FIRST, "running"),
+        (
+            json!({"skip":{"goal":"quay","step":SECOND,"reason":"not now"}}),
+            SECOND,
+            "left out: not now",
+        ),
+        (json!("status"), SECOND, "left out: not now"),
+    ] {
+        let (ok, text) = goal(&mut rpc, action);
+        assert!(ok && text.contains(&format!("{step}: {state}")), "{text}");
+        assert!(
+            text.contains("does not pass its checks") && text.contains("of unknown state"),
+            "{text}"
+        );
+    }
+    // What needs the map still waits for it, and nothing is recorded.
+    let mut other = open;
+    other["open"]["name"] = json!("desk");
+    assert!(!goal(&mut rpc, other).0);
+    assert!(!goal(&mut rpc, json!({"accept":{"goal":"quay"}})).0);
+    fs::write(&path, whole).unwrap();
+    let text = goal(&mut rpc, json!("status")).1;
+    assert!(
+        text.contains("Goal quay") && !text.contains("desk"),
+        "{text}"
+    );
+    rpc.finish(0);
+}
+
+#[test]
 fn a_child_named_after_a_running_step_gets_that_step_alone() {
     let scene = Scene::new();
     let red = format!("{FIRST}/red");

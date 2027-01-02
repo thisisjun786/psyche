@@ -20,7 +20,7 @@ pub use live::{
     Arrival, ChildBrief, ChildCarry, ChildHands, Decision, Earlier, Error, Event, EventKind,
     Events, How, Icarus, Live, Outline, Parts, Printed, Reason, Routes, SPINS, SessionSeat, Shown,
     Status, Stopped, SummaryModel, TASK_OUTPUT, TASK_STOP, WorkGuards, current_opening,
-    estimate_tokens, forget_message, task_tools,
+    estimate_tokens, forget_message, task_end, task_noted, task_started, task_tools,
 };
 
 // Both drivers ask before the reducer counts this failure. Five doublings

@@ -6,7 +6,8 @@
 //! Linux requires openat2 (5.6+). On macOS the host must isolate mounts.
 //! Both require preventing moves of open directories outside the root.
 //! Rename is atomic, but is not compare-and-swap against concurrent
-//! writers. The host serializes mutations. Replacement preserves rwx bits,
+//! writers. Nor is naming a new file where the file system cannot rename
+//! without replacing, such as ExFAT. The host serializes mutations. Replacement preserves rwx bits,
 //! not ownership, ACLs or xattrs. A killed writer can leave a staging file.
 //!
 //! `Reach::Any` drops the containment rules for a caller that already has the
@@ -76,6 +77,31 @@ fn result<T>(path: &str, action: impl FnOnce(Deadline) -> io::Result<T>) -> Resu
         return Err("path exceeds the system path limit".into());
     }
     action(Deadline::new()).map_err(|error| format!("{path}: {error}"))
+}
+
+/// The path that a caller named. A shell reads `~` as the home folder, and a
+/// model expects the same here. A file with that very name is `./~`.
+fn named_path(path: &str) -> Result<Cow<'_, str>, String> {
+    in_home(path, || {
+        std::env::home_dir().filter(|home| home.is_absolute())
+    })
+}
+
+fn in_home(
+    path: &str,
+    home: impl FnOnce() -> Option<std::path::PathBuf>,
+) -> Result<Cow<'_, str>, String> {
+    let Some(rest) = path
+        .strip_prefix('~')
+        .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+    else {
+        return Ok(path.into());
+    };
+    let home = home().and_then(|home| home.into_os_string().into_string().ok());
+    let home = home.ok_or_else(|| {
+        format!("{path}: the home folder is unknown. Give the path from / instead")
+    })?;
+    Ok(format!("{}{rest}", home.trim_end_matches('/')).into())
 }
 
 fn too_large() -> io::Error {
@@ -567,6 +593,7 @@ fn long_page(
 /// The contents of a picture, document, recording or film. Nothing for any
 /// other file, which is read as text.
 pub(crate) fn media_file(path: &str, reach: Reach) -> Result<Option<Vec<u8>>, String> {
+    let path = &*named_path(path)?;
     result(path, |deadline| {
         let (dir, name) = parent(path, false, reach)?;
         let Original { mut file, before } = open_regular(&dir, &name, libc::O_RDONLY, reach)?;
@@ -605,6 +632,7 @@ pub(crate) fn read_output(
     long: bool,
     reach: Reach,
 ) -> Result<String, String> {
+    let path = &*named_path(path)?;
     let lines = limit;
     let limit = limit.unwrap_or(DEFAULT_LIMIT);
     result(path, |deadline| {
@@ -669,6 +697,72 @@ pub(crate) fn read_output(
     })
 }
 
+/// Give a staged file its name, but never take the place of another file.
+fn rename_new(dir: &File, temp: &CStr, name: &CStr) -> io::Result<()> {
+    #[cfg(test)]
+    if let Some(code) = changes::REFUSED.get() {
+        return Err(io::Error::from_raw_os_error(code));
+    }
+    let fd = dir.as_raw_fd();
+    // SAFETY: both names are live, single components on the same fd.
+    #[cfg(target_os = "linux")]
+    let rc = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            fd,
+            temp.as_ptr(),
+            fd,
+            name.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        ) as i32
+    };
+    // SAFETY: as above.
+    #[cfg(target_os = "macos")]
+    let rc = unsafe { libc::renameatx_np(fd, temp.as_ptr(), fd, name.as_ptr(), libc::RENAME_EXCL) };
+    if rc < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Whether a file system such as ExFAT lacks an operation, rather than refuses it here.
+fn unsupported(error: &io::Error) -> bool {
+    error.raw_os_error().is_some_and(|code| {
+        [libc::EINVAL, libc::ENOSYS, libc::ENOTSUP, libc::EOPNOTSUPP].contains(&code)
+    })
+}
+
+/// Name a new file where the file system cannot rename without replacing. An
+/// empty file takes the name first, which fails if anything is there, and only
+/// that one is replaced.
+fn claim_new(dir: &File, temp: &CStr, name: &CStr, reach: Reach) -> io::Result<()> {
+    let flags = libc::O_CREAT | libc::O_EXCL | libc::O_WRONLY;
+    let claim = create(dir, name, flags, reach, 0o666)?;
+    let own = || {
+        let now = stat(dir, name)?;
+        same_file(&descriptor_stat(&claim)?, &now)?;
+        match now.st_size {
+            0 => Ok(()),
+            _ => Err(io::Error::from(io::ErrorKind::AlreadyExists)),
+        }
+    };
+    #[cfg(test)]
+    changes::after_claim();
+    // Somebody else's file that came here meanwhile stays.
+    own()?;
+    let fd = dir.as_raw_fd();
+    // SAFETY: both names are live, single components on the same fd.
+    if unsafe { libc::renameat(fd, temp.as_ptr(), fd, name.as_ptr()) } < 0 {
+        let error = io::Error::last_os_error();
+        if own().is_ok() {
+            // SAFETY: as above. This removes the empty file made here.
+            unsafe { libc::unlinkat(fd, name.as_ptr(), 0) };
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
 fn replace(
     dir: &File,
     name: &CStr,
@@ -694,7 +788,11 @@ fn replace(
             file.write_all(chunk)?;
         }
         if let Some(old) = original {
-            file.set_permissions(Permissions::from_mode(old.file.metadata()?.mode() & 0o777))?;
+            let mode = old.file.metadata()?.mode() & 0o777;
+            // ExFAT gives every file the same mode and can refuse to set one.
+            if file.metadata()?.mode() & 0o777 != mode {
+                file.set_permissions(Permissions::from_mode(mode))?;
+            }
         }
         file.sync_all()?;
         #[cfg(test)]
@@ -702,35 +800,22 @@ fn replace(
         unchanged(&descriptor_stat(&file)?, &stat(dir, &temp)?)?;
         deadline.check()?;
         let fd = dir.as_raw_fd();
-        let rc = if let Some(old) = original {
+        if let Some(old) = original {
             // A fresh fstat of the original descriptor would also see an
             // in-place save. Compare the name to the pre-read snapshot.
             unchanged(&old.before, &stat(dir, name)?)?;
             deadline.check()?;
             // SAFETY: both names are live, single components on the same fd.
-            unsafe { libc::renameat(fd, temp.as_ptr(), fd, name.as_ptr()) }
-        } else {
-            // SAFETY: same as renameat. Refuse a concurrently created target.
-            #[cfg(target_os = "linux")]
-            unsafe {
-                libc::syscall(
-                    libc::SYS_renameat2,
-                    fd,
-                    temp.as_ptr(),
-                    fd,
-                    name.as_ptr(),
-                    libc::RENAME_NOREPLACE,
-                ) as i32
+            if unsafe { libc::renameat(fd, temp.as_ptr(), fd, name.as_ptr()) } < 0 {
+                return Err(io::Error::last_os_error());
             }
-            #[cfg(target_os = "macos")]
-            unsafe {
-                libc::renameatx_np(fd, temp.as_ptr(), fd, name.as_ptr(), libc::RENAME_EXCL)
-            }
-        };
-        if rc < 0 {
-            return Err(io::Error::last_os_error());
+            return Ok(());
         }
-        Ok(())
+        // Refuse a concurrently created target.
+        match rename_new(dir, &temp, name) {
+            Err(error) if unsupported(&error) => claim_new(dir, &temp, name, reach),
+            done => done,
+        }
     };
     let outcome = update();
     if outcome.is_err() {
@@ -741,6 +826,7 @@ fn replace(
 }
 
 pub(crate) fn write_file(path: &str, content: &str, reach: Reach) -> Result<String, String> {
+    let path = &*named_path(path)?;
     result(path, |deadline| {
         if content.len() > MAX_BYTES {
             return Err(too_large());
@@ -1002,6 +1088,7 @@ pub(crate) fn edit_file(
     edits: &[(&str, &str)],
     reach: Reach,
 ) -> Result<String, String> {
+    let path = &*named_path(path)?;
     result(path, |deadline| {
         if edits.is_empty() {
             return Err(invalid("provide at least one edit"));
@@ -1229,6 +1316,7 @@ impl Output {
 }
 
 pub(crate) fn list_output(path: &str, reach: Reach) -> Result<String, String> {
+    let path = &*named_path(path)?;
     result(path, |deadline| {
         let dir = directory(&route(path, reach)?, false, reach)?;
         let mut pending = Pending::new();
@@ -1240,7 +1328,12 @@ pub(crate) fn list_output(path: &str, reach: Reach) -> Result<String, String> {
         while let Some(name) = pending.pop() {
             deadline.check()?;
             let component = CString::new(name.as_bytes()).unwrap();
-            let is_dir = stat(&dir, &component)?.st_mode & libc::S_IFMT == libc::S_IFDIR;
+            let info = match stat(&dir, &component) {
+                // Another program removed it after the folder was read.
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                other => other?,
+            };
+            let is_dir = info.st_mode & libc::S_IFMT == libc::S_IFDIR;
             if !output.row(&[&name, if is_dir { "/" } else { "" }]) {
                 break;
             }
@@ -1281,6 +1374,7 @@ pub(crate) fn search_output(
     names: bool,
     reach: Reach,
 ) -> Result<String, String> {
+    let path = &*named_path(path)?;
     result(path, |deadline| {
         let (output, pending) = walk(path, &Query::new(query, names)?, reach, deadline)?;
         Ok(output.finish(pending))
@@ -1345,6 +1439,7 @@ pub(crate) fn described(
     long: bool,
     reach: Reach,
 ) -> Result<String, String> {
+    let path = &*named_path(path)?;
     result(path, |deadline| {
         let query = pattern.map_or(Query::Any, Query::Name);
         let (output, pending) = walk(path, &query, reach, deadline)?;
@@ -1479,6 +1574,9 @@ fn walk(
             Ok(true) => {}
             Ok(false) => break,
             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => output.skipped += 1,
+            // A build or an editor can remove what the walk has just found. Only
+            // the place that the caller named has to be there.
+            Err(e) if e.kind() == io::ErrorKind::NotFound && *base != *start => {}
             Err(e) if e.kind() == io::ErrorKind::TimedOut && deadline.check().is_err() => {
                 output.timed_out = true;
                 break;
@@ -1559,8 +1657,11 @@ fn search_path(
         if any && (child.starts_with('.') || MADE.contains(&child)) {
             return Ok(());
         }
+        #[cfg(test)]
+        changes::before_child();
         let info = match stat(&dir, &CString::new(child).unwrap()) {
             Ok(info) => info,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
                 output.skipped += 1;
                 return Ok(());

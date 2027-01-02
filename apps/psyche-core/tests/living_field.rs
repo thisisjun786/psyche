@@ -567,3 +567,36 @@ fn an_open_conversation_hears_of_a_new_file_at_its_next_turn() {
 async fn postgres_an_open_conversation_hears_of_a_new_file() {
     in_postgres("field_new", a_new_file).await;
 }
+
+#[test]
+fn a_research_model_without_a_key_is_refused_before_any_words_are_kept() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path().canonicalize().unwrap();
+    product(&home);
+    let (gateway, seen) = gateway();
+    for _ in 0..2 {
+        let output = psyche(&home, &gateway)
+            .env("PSYCHE_RESEARCH_MODEL", "deep")
+            .args(["run", "--model", "fixture", "--session", "job"])
+            .arg("Water the pear tree.")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && said.contains("PSYCHE_RESEARCH_MODEL needs"),
+            "{said}"
+        );
+    }
+    assert!(of(&seen, "chat").is_empty());
+    // With the setting gone the same conversation begins as if nothing was sent.
+    let output = psyche(&home, &gateway)
+        .args(["run", "--model", "fixture", "--session", "job", "Hello."])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let told = of(&seen, "chat").concat();
+    assert!(
+        told.contains("Hello.") && !told.contains("pear tree"),
+        "{told}"
+    );
+}

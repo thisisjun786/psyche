@@ -82,7 +82,13 @@ pub fn of(dir: &Path) -> Result<Sessions, Failure> {
             let binding = seat::binding(&dir.join(seat::MARKER))?;
             // This also proves that the database is the one of this folder.
             let opened = runtime.block_on(PostgresSeat::open_journal(config.clone(), binding));
-            let opened = opened.map_err(|_| seat::foreign())?;
+            let opened = match opened {
+                Ok(opened) => opened,
+                Err(_) => {
+                    let full = runtime.block_on(database::full(&config));
+                    return Err(full.unwrap_or_else(seat::foreign));
+                }
+            };
             let journal = opened
                 .journal()
                 .ok_or_else(|| failed(StoreError::Unsure(String::new())))?;

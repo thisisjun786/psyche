@@ -12,6 +12,7 @@ use psys_storage::{
     forge::Forge,
     large_files::{LargeFiles, catalog::Catalog},
     recovery::{Backups, Error, Ledger, Plan, Role},
+    server::{FULL, is_full},
 };
 use serde::Deserialize;
 use std::{
@@ -119,11 +120,31 @@ impl Settings {
         })
     }
 
-    pub fn check_release_layout(&self) -> Result<()> {
+    pub fn check_release_layout(&self, setting: &str) -> Result<()> {
         // Rollback switches data in a single rename. An external journal
         // would keep the newer conversations attached to the older database.
         if self.session_dir()? != self.data.join("sessions") {
             return Err("update and rollback require the sessions folder at data/sessions".into());
+        }
+        if setting != database::MANAGED {
+            return Ok(());
+        }
+        // The same rename would take the managed database along, and the next start
+        // would make an empty one in its place.
+        let home = std::path::absolute(psys::config::home()?)?;
+        let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        let (data, server) = (real(&self.data), real(&home.join("postgres")));
+        // A link to the database moves with the home as well.
+        if real(&home).starts_with(&data) || server.starts_with(&data) || data.starts_with(&server)
+        {
+            return Err(format!(
+                "update and rollback replace the data folder {} as a whole, which would \
+                 move the managed database in {}. Nothing was changed. Use a data folder apart \
+                 from it that does not contain the home of Psyche",
+                self.data.display(),
+                home.join("postgres").display()
+            )
+            .into());
         }
         Ok(())
     }
@@ -333,7 +354,10 @@ pub async fn connect(config: Config) -> Result<Client> {
     let (client, driver) = config
         .connect(NoTls)
         .await
-        .map_err(|_| "cannot connect to local PostgreSQL")?;
+        .map_err(|error| match is_full(&error) {
+            true => FULL,
+            false => "cannot connect to local PostgreSQL",
+        })?;
     tokio::spawn(driver);
     Ok(client)
 }
@@ -466,30 +490,17 @@ fn tick(
     settings: &Settings,
     args: &[&str],
 ) -> std::result::Result<Exit, Failure> {
-    let scheduled = args == ["backup", "due"];
     let _lock = settings
         .lock()
         .map_err(|error| Failure::new(Exit::Failed, error.to_string()))?;
-    let warning = settings.state.join("backup-failed");
     match runtime.block_on(settings.run(args)) {
         Ok(message) => {
-            if (scheduled || args == ["backup", "run"]) && warning.try_exists()? {
-                fs::remove_file(warning)?;
-            }
             if !message.is_empty() {
                 writeln!(io::stdout(), "{message}")?;
             }
             Ok(Exit::Success)
         }
-        Err(error) => {
-            // A recurring timer still sees failure on every unsuccessful tick.
-            if scheduled
-                && let Err(e) = File::create_new(warning)
-                && e.kind() == io::ErrorKind::AlreadyExists
-            {
-                return Ok(Exit::Failed);
-            }
-            Err(Failure::new(Exit::Failed, error.to_string()))
-        }
+        // Each time, or the missing backups would go unnoticed.
+        Err(error) => Err(Failure::new(Exit::Failed, error.to_string())),
     }
 }

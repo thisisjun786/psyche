@@ -118,6 +118,7 @@ impl Rpc {
                             | "tool_started"
                             | "tool_ended"
                             | "tool_progress"
+                            | "task_started"
                             | "task_ended"
                             | "child_started"
                             | "child_activity"
@@ -126,6 +127,18 @@ impl Rpc {
                 ),
                 "waiting for {kind}, got {event}"
             );
+        }
+    }
+
+    /// Like `until`, but lets any other event pass.
+    #[allow(dead_code)]
+    pub(crate) fn reaches(&self, kind: &str) -> Value {
+        let deadline = Instant::now() + LIMIT;
+        loop {
+            let event = self.next_event(deadline);
+            if event["type"] == kind {
+                return event;
+            }
         }
     }
 

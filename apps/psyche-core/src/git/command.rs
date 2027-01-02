@@ -7,6 +7,7 @@ use crate::{
     program::Failure,
     words::{USAGE, Words, usage},
 };
+use psys_git_sync::checkout::ELSEWHERE;
 use psys_storage::forge::{
     Ask, Caller, Hub, Kind, Threshold,
     folder::{self, Source},
@@ -535,7 +536,11 @@ async fn check(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> 
             let switch = ["checkout", "--quiet", "--detach", &commit];
             git(&work, &switch).await.map_err(failed)?;
             // Standard output is this command's own answer.
-            let ended = tokio::process::Command::new(&program[0])
+            let mut check = tokio::process::Command::new(&program[0]);
+            for name in ELSEWHERE {
+                check.env_remove(name);
+            }
+            let ended = check
                 .args(&program[1..])
                 .current_dir(&work)
                 .stdin(Stdio::null())

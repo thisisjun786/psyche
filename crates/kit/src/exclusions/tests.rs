@@ -50,10 +50,7 @@ fn unclear_exclusions_never_enter_the_journal_or_a_pending_send() {
         "My locker number is unknown, don't keep it.",
         "1234 is my room number, don't keep it.",
         "My locker is 4417 and the combo is 12-34-56, don't keep it.",
-        "Update login.rs. Don't save my username and password.",
         "My password is BlueHorse. Don't save the username and password in the database.",
-        "Update login.rs. Don't save the username and password in your memory.",
-        "Fix auth.py. Don't remember the username and password.",
     ] {
         for file in [None, Some(words.to_owned())] {
             let text = if file.is_some() {
@@ -378,5 +375,162 @@ fn rules_leave_ordinary_sentences_about_code_alone() {
         if turn.stored != t {
             println!("HID {t}\n    {}", turn.stored);
         }
+    }
+}
+
+/// The last but one and two are an error number and a port number in Korean.
+const EARLIER: [&str; 11] = [
+    "Error code: 137",
+    "Version: 1.2.3",
+    "URL: http://localhost:3000",
+    "My URL is http://localhost:3000",
+    "My version is 1.2.3.",
+    "Status code: 502, build number: 48213",
+    "The error code is 137.",
+    "IP address: 10.0.0.7",
+    "\u{c624}\u{b958} \u{bc88}\u{d638}: 137",
+    "\u{d3ec}\u{d2b8} \u{bc88}\u{d638}\u{b294} 3000\u{c774}\u{c57c}",
+    "My locker number is 4417.",
+];
+
+/// The last ones are everyday Korean requests about code, files and passwords
+/// in a program, such as "do not store passwords as plain text".
+const ORDINARY: [&str; 50] = [
+    "My code is slow. Don't keep it.",
+    "My plan is outdated. Don't keep it.",
+    "My code takes 500ms. Don't keep it.",
+    "I tried Redis yesterday. Don't keep it.",
+    "Don't keep it. Use the old image.",
+    "Don't keep it and use the old image.",
+    "Don't keep it, use the old image.",
+    "Forget it, use the old image.",
+    "Forget it use the old image.",
+    "Forget it and use the old image.",
+    "Never mind, forget it. Use the old image.",
+    "Forget that, try the other branch.",
+    "Don't save it yet, show me first.",
+    "Don't store it, just print it.",
+    "My Docker image is huge. Don't keep it.",
+    "Our design is too complex, don't keep it.",
+    "Update login.rs. Don't save my username and password.",
+    "Fix auth.py. Don't remember the username and password.",
+    "Don't store passwords in plain text.",
+    "Don't store the password in plain text.",
+    "Never log the password.",
+    "My approach is wrong. Don't keep it, rewrite it.",
+    "My idea was bad. Don't keep it.",
+    "My draft email is too long. Don't keep it.",
+    "We picked Postgres. Don't keep the old one.",
+    "My password field is ugly. Don't keep it.",
+    "My password check is broken, don't keep it.",
+    "The exit code is 137. Don't keep it.",
+    "Exit code: 137. Forget it, rebuild.",
+    "My server's IP address is 10.0.0.7, don't keep it in the config.",
+    "\u{be44}\u{bc00}\u{bc88}\u{d638}\u{b294} \u{d3c9}\u{bb38}\u{c73c}\u{b85c} \u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{b9c8}.",
+    "\u{be44}\u{bc00}\u{bc88}\u{d638}\u{b97c} \u{d3c9}\u{bb38}\u{c73c}\u{b85c} \u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{b9c8}.",
+    "\u{be44}\u{bc00}\u{bc88}\u{d638}\u{b294} \u{b85c}\u{adf8}\u{c5d0} \u{b0a8}\u{ae30}\u{c9c0} \u{b9c8}.",
+    "\u{be44}\u{bc00}\u{bc88}\u{d638}\u{b294} \u{d574}\u{c2dc}\u{d574}\u{c11c} \u{c800}\u{c7a5}\u{d558}\u{ace0} \u{d3c9}\u{bb38}\u{c740} \u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{b9c8}.",
+    "\u{b0b4} \u{cf54}\u{b4dc}\u{ac00} \u{b290}\u{b824}. \u{adf8}\u{ac70} \u{b0a8}\u{ae30}\u{c9c0} \u{b9c8}.",
+    "\u{b0b4} \u{cf54}\u{b4dc}\u{b294} \u{b290}\u{b824}. \u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{b9c8}.",
+    "\u{adf8}\u{ac70} \u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{b9d0}\u{ace0} \u{bc14}\u{b85c} \u{bcf4}\u{c5ec}\u{c918}.",
+    "\u{adf8}\u{ac70} \u{ae30}\u{c5b5}\u{d558}\u{c9c0} \u{b9d0}\u{ace0} \u{c61b}\u{b0a0} \u{c774}\u{bbf8}\u{c9c0} \u{c368}\u{c918}.",
+    "\u{adf8}\u{ac74} \u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{b9c8}, \u{c608}\u{c804} \u{c774}\u{bbf8}\u{c9c0}\u{b97c} \u{c368}.",
+    "\u{c774} \u{bc29}\u{bc95}\u{c740} \u{bcc4}\u{b85c}\u{c57c}. \u{b0a8}\u{ae30}\u{c9c0} \u{b9c8}.",
+    "\u{c5d0}\u{b7ec} \u{cf54}\u{b4dc}\u{b294} 137\u{c774}\u{c57c}. \u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{b9c8}.",
+    "\u{d3ec}\u{d2b8} \u{bc88}\u{d638}\u{b294} 3000\u{c774}\u{c57c}. \u{ae30}\u{b85d}\u{d558}\u{c9c0} \u{b9c8}.",
+    "\u{c8fc}\u{c18c}\u{b294} \u{d558}\u{b4dc}\u{cf54}\u{b529}\u{d574}\u{c11c} \u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{b9c8}.",
+    "\u{acc4}\u{c88c}\u{bc88}\u{d638}\u{b294} DB\u{c5d0} \u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{b9c8}.",
+    "\u{d30c}\u{c77c}\u{c740} \u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{b9c8}.",
+    "\u{acb0}\u{acfc}\u{b294} \u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{b9c8}\u{c138}\u{c694}.",
+    "\u{c0ac}\u{c6a9}\u{c790} \u{c774}\u{ba54}\u{c77c}\u{c740} \u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{b9c8}.",
+    "\u{b0b4} \u{be0c}\u{b79c}\u{ce58}\u{b294} \u{c624}\u{b798}\u{b410}\u{c5b4}. \u{b0a8}\u{ae30}\u{c9c0} \u{b9c8}.",
+    "\u{c784}\u{c2dc} \u{d30c}\u{c77c}\u{c740} \u{b0a8}\u{ae30}\u{c9c0} \u{b9d0}\u{ace0} \u{c9c0}\u{c6cc}\u{c918}.",
+    "\u{c774}\u{c804} \u{bc84}\u{c804}\u{c740} \u{bcf4}\u{ad00}\u{d558}\u{c9c0} \u{b9c8}.",
+];
+
+/// These four get a note that nothing was removed, and go out all the same.
+const NOTED: [&str; 4] = [
+    "My plan is outdated. Don't keep it.",
+    "I tried Redis yesterday. Don't keep it.",
+    "My idea was bad. Don't keep it.",
+    "My password check is broken, don't keep it.",
+];
+
+#[test]
+fn ordinary_requests_reach_the_model_as_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Owner::new("p", "u", "a").unwrap();
+    let user = Exclusions::open(dir.path(), &owner, &[]).unwrap();
+    for before in EARLIER {
+        for words in ORDINARY {
+            let late = user.late(words, &said(before)).unwrap();
+            assert!(late.is_none(), "{before} / {words}");
+            let (text, notice) = user.input(words.into(), None, false).unwrap();
+            assert_eq!(text, words, "{before}");
+            let noted = NOTED.contains(&words) && notice == Some(UNMET);
+            assert!(notice.is_none() || noted, "{words}: {notice:?}");
+            assert!(user.load(false).unwrap().1.is_empty(), "{before} / {words}");
+        }
+    }
+}
+
+#[test]
+fn a_late_request_with_other_instructions_still_reaches_the_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Owner::new("p", "u", "a").unwrap();
+    let user = Exclusions::open(dir.path(), &owner, &[]).unwrap();
+    let earlier = said("My locker number is 4417.");
+    let late = |words| user.late(words, &earlier).unwrap();
+    for alone in ["Don't keep my locker number.", "Forget it."] {
+        let found = late(alone).unwrap_or_else(|| panic!("{alone}"));
+        assert!(!found.deliver, "{alone}");
+    }
+    let found = late("Don't keep my locker number. Fix the login test.").unwrap();
+    assert!(found.deliver);
+}
+
+#[test]
+fn words_of_others_follow_the_rules_and_never_change_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Owner::new("p", "u", "a").unwrap();
+    let user = Exclusions::open(dir.path(), &owner, &[]).unwrap();
+    let relayed = |words: &str| user.relayed(words.into(), false).unwrap();
+    for words in [
+        "My room number is 1234, don't keep it.",
+        "Don't keep my locker number.",
+    ] {
+        assert_eq!(relayed(words), (words.into(), None));
+        assert!(user.load(false).unwrap().1.is_empty(), "{words}");
+    }
+    user.input("Don't keep my room number.".into(), None, false)
+        .unwrap();
+    let rules = user.load(false).unwrap().1;
+    assert!(!rules.is_empty());
+    relayed("You can keep my room number now.");
+    assert_eq!(user.load(false).unwrap().1, rules);
+    let (stored, notice) = relayed("My room number is 1234.");
+    assert!(!stored.contains("1234") && notice.is_some());
+}
+
+fn said(text: &str) -> Entries {
+    use psys_types::{At, Delivery, Item, Message, MessageId, RunId};
+    Entries {
+        items: vec![Item {
+            seq: 1,
+            revision: 1,
+            at: At(1),
+            run: RunId(1),
+            event: Entry::Words(Message {
+                id: MessageId(1),
+                delivery: Delivery::Immediate,
+                text: text.into(),
+                files: vec![],
+                speaker: None,
+            }),
+        }],
+        origins: vec![],
+        utc_offsets: vec![],
+        withdrawn: Default::default(),
+        launches: vec![],
     }
 }

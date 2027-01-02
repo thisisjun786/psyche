@@ -160,6 +160,53 @@ fn the_last_lease_stops_the_server_unless_a_person_started_it() {
 }
 
 #[test]
+fn a_path_with_other_letters_and_dashes_is_recognized() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("집 - 홈 -D x");
+    let f = Fixture {
+        server: Server::new(&programs(), &root).unwrap(),
+        folder,
+    };
+    f.server.start().unwrap();
+    assert!(f.server.ready().unwrap());
+    let pid_file = root.join("data/postmaster.pid");
+    let before = fs::read_to_string(&pid_file).unwrap();
+    // Taken for stale, the file would be removed and a second server tried.
+    drop(f.server.lease().unwrap());
+    f.server.start().unwrap();
+    assert_eq!(fs::read_to_string(&pid_file).unwrap(), before);
+    assert!(f.server.stop().unwrap());
+    assert!(!pid_file.exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn many_conversations_fit_and_a_full_server_says_so() {
+    let f = Fixture::new();
+    f.server.start().unwrap();
+    let mut open = Vec::new();
+    // Ten for each of thirteen conversations. PostgreSQL's own limit is 100.
+    for _ in 0..130 {
+        open.push(connect(&f.server, "postgres").await);
+    }
+    f.server.create("another").await.unwrap();
+    drop(open);
+
+    // A person's own server can have any limit.
+    let db = connect(&f.server, "postgres").await;
+    db.batch_execute("CREATE ROLE guest LOGIN CONNECTION LIMIT 0")
+        .await
+        .unwrap();
+    let guest = f
+        .server
+        .connection("postgres")
+        .replace("user=psyche", "user=guest");
+    let refused = tokio_postgres::connect(&guest, NoTls).await.err().unwrap();
+    assert!(psys_storage::server::is_full(&refused));
+    let said = Error::from(refused).to_string();
+    assert!(said.contains("close a conversation"), "{said}");
+}
+
+#[test]
 fn many_first_starts_at_once_share_one_server() {
     let f = Fixture::new();
     let leases: Vec<_> = thread::scope(|scope| {

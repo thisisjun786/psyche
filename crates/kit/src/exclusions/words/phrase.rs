@@ -277,6 +277,156 @@ pub(super) fn filler(clause: &str) -> bool {
     rest.is_empty() || instructs(rest)
 }
 
+/// Whether a clause adds something to a request not to keep a detail.
+pub(super) fn further(clause: &str) -> bool {
+    let rest = connected(clause).trim_end_matches(mark);
+    if rest.is_empty() {
+        return false;
+    }
+    if let Some(tail) = ["forget it", "forget this", "forget that"]
+        .iter()
+        .find_map(|p| whole(rest, p))
+    {
+        // "Forget it use the old image" has no comma.
+        return !super::refers(tail);
+    }
+    let reason = [
+        "it",
+        "it's",
+        "its",
+        "that",
+        "that's",
+        "this",
+        "because",
+        "since",
+        "sorry",
+        "please",
+        "thanks",
+        "thank",
+        "never mind",
+        "nevermind",
+        "my mistake",
+        "my bad",
+        "i changed my mind",
+        "i shouldn't",
+        "if",
+    ];
+    !(super::refused(rest) || instructs(rest) || reason.iter().any(|p| whole(rest, p).is_some()))
+}
+
+/// What a program reports under such a name is no detail of a person: an error
+/// code, a build number or the address of a server.
+pub(super) fn technical(words: &[&str]) -> bool {
+    const KEYS: [&str; 24] = [
+        "version",
+        "url",
+        "uri",
+        "port",
+        "host",
+        "hostname",
+        "endpoint",
+        "path",
+        "status",
+        "exit",
+        "image",
+        "tag",
+        "hash",
+        "checksum",
+        "sha",
+        "commit",
+        "branch",
+        "timeout",
+        "region",
+        "environment",
+        "locale",
+        "language",
+        "framework",
+        "runtime",
+    ];
+    const ABOUT: [&str; 46] = [
+        "error", "exit", "status", "http", "https", "response", "return", "result", "signal",
+        "version", "build", "release", "port", "line", "row", "column", "page", "issue", "ticket",
+        "pr", "request", "commit", "revision", "process", "thread", "job", "task", "batch",
+        "chunk", "sequence", "serial", "ip", "ipv4", "ipv6", "mac", "memory", "base", "server",
+        "host", "source", "test", "url", "web", "language", "country", "currency",
+    ];
+    const KOREAN: [&str; 26] = [
+        "\u{c624}\u{b958}",
+        "\u{c5d0}\u{b7ec}",
+        "\u{c885}\u{b8cc}",
+        "\u{c0c1}\u{d0dc}",
+        "\u{c751}\u{b2f5}",
+        "\u{bc84}\u{c804}",
+        "\u{be4c}\u{b4dc}",
+        "\u{d3ec}\u{d2b8}",
+        "\u{c904}",
+        "\u{d589}",
+        "\u{b77c}\u{c778}",
+        "\u{c5f4}",
+        "\u{d398}\u{c774}\u{c9c0}",
+        "\u{c774}\u{c288}",
+        "\u{d2f0}\u{cf13}",
+        "\u{c694}\u{ccad}",
+        "\u{cee4}\u{bc0b}",
+        "\u{d504}\u{b85c}\u{c138}\u{c2a4}",
+        "\u{c791}\u{c5c5}",
+        "\u{c21c}\u{c11c}",
+        "\u{c544}\u{c774}\u{d53c}",
+        "\u{ba54}\u{baa8}\u{b9ac}",
+        "\u{c11c}\u{bc84}",
+        "\u{d638}\u{c2a4}\u{d2b8}",
+        "\u{c6f9}",
+        "\u{c0ac}\u{c774}\u{d2b8}",
+    ];
+    let Some((last, before)) = words.split_last() else {
+        return false;
+    };
+    // A password keeps its meaning whatever it opens.
+    if matches!(*last, "code" | "number" | "address" | "name") {
+        return before.last().is_some_and(|w| ABOUT.contains(w));
+    }
+    if KEYS.contains(last) {
+        return true;
+    }
+    let noun = ["\u{bc88}\u{d638}", "\u{c8fc}\u{c18c}", "\u{cf54}\u{b4dc}"]
+        .iter()
+        .find_map(|noun| last.strip_suffix(noun));
+    noun.is_some_and(|joined| {
+        let about = if joined.is_empty() {
+            before.last().copied().unwrap_or_default()
+        } else {
+            joined
+        };
+        KOREAN.contains(&about) || ABOUT.contains(&about)
+    })
+}
+
+/// "My code is slow" in Korean gives no value, unlike "my code is 4417".
+pub(super) fn korean_work(noun: &str) -> bool {
+    [
+        "\u{cf54}\u{b4dc}",
+        "\u{be0c}\u{b79c}\u{ce58}",
+        "\u{bc84}\u{c804}",
+        "\u{c774}\u{bbf8}\u{c9c0}",
+        "\u{c124}\u{acc4}",
+        "\u{d568}\u{c218}",
+        "\u{d14c}\u{c2a4}\u{d2b8}",
+        "\u{be4c}\u{b4dc}",
+        "\u{ad6c}\u{d604}",
+        "\u{bc29}\u{bc95}",
+        "\u{cd08}\u{c548}",
+        "\u{bb38}\u{c11c}",
+        "\u{cee4}\u{bc0b}",
+        "\u{c2a4}\u{d06c}\u{b9bd}\u{d2b8}",
+        "\u{c11c}\u{bc84}",
+        "\u{ce90}\u{c2dc}",
+        "\u{d30c}\u{c77c}",
+        "\u{acb0}\u{acfc}",
+        "\u{c0ac}\u{c6a9}\u{c790}",
+    ]
+    .contains(&noun)
+}
+
 /// Skip the words that join a name to its value. Report whether any did.
 pub(super) fn separator(lower: &str, after: usize) -> (bool, usize) {
     let start = |at: usize| at + lower[at..].len() - lower[at..].trim_start().len();
@@ -401,6 +551,12 @@ fn label_at(direct: &str, at: usize, needs_identifier: bool) -> Option<Declared>
         return None;
     }
     let last = words[words.len() - 1];
+    // "My port is 3000, don't keep it" says that the port is the detail.
+    if needs_identifier && technical(&words)
+        || korean_work(last) && !direct[from..end].contains(|c: char| c.is_ascii_digit())
+    {
+        return None;
+    }
     if (needs_identifier && !identifier(last))
         || (claims::work_word(last) || claims::work_word(words[0])) && !identifier(last)
     {

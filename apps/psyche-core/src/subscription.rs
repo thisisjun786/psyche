@@ -86,7 +86,7 @@ pub(crate) fn unusable(settings: &Subscription, lookup: Lookup) -> Option<&'stat
 
 /// What earlier requests learned that keeps every account from this model.
 pub(crate) fn obstacle(settings: &Subscription, model: &str) -> Option<&'static str> {
-    let standings = settings.standings();
+    let standings = standings(settings);
     if standings.iter().all(|account| account.needs_sign_in) {
         return Some(SIGNED_OUT);
     }
@@ -95,6 +95,51 @@ pub(crate) fn obstacle(settings: &Subscription, model: &str) -> Option<&'static 
         account.needs_sign_in || account.limits.iter().any(|(family, _)| full(family))
     };
     standings.iter().all(spent).then_some("usage limit reached")
+}
+
+/// How long a refused sign-in counts as signed out if nothing here shows that
+/// somebody signed in again. A keychain shows nothing, and a provider can refuse
+/// by mistake, so after this a request may find out.
+const REFUSED: u64 = 5 * 60_000;
+
+/// What earlier requests learned about each account, without a refusal that may
+/// be over. The official client signs in again without telling Psyche.
+fn standings(settings: &Subscription) -> Vec<psys_model::Standing> {
+    let now = psys_model::Clock::now(&crate::live::Wall).0;
+    let mut standings = settings.standings();
+    for (standing, sign_in) in standings.iter_mut().zip(&settings.sign_ins) {
+        let Some(at) = standing.refused_at.filter(|_| !sign_in.absent()) else {
+            continue;
+        };
+        let again = || signed_in_at(settings.provider, sign_in).is_some_and(|new| new > at);
+        standing.needs_sign_in = now.saturating_sub(at) < REFUSED && !again();
+    }
+    standings
+}
+
+/// When the client last wrote its sign-in, in milliseconds since 1970.
+fn signed_in_at(provider: Provider, sign_in: &SignIn) -> Option<u64> {
+    let folder = sign_in.directory.clone().or_else(|| usual(provider))?;
+    let written = |file: PathBuf| {
+        let changed = std::fs::metadata(file).ok()?.modified().ok()?;
+        let since = changed.duration_since(std::time::UNIX_EPOCH).ok()?;
+        u64::try_from(since.as_millis()).ok()
+    };
+    match provider {
+        // The client's other files change whenever it runs.
+        Provider::Claude => written(folder.join(".credentials.json")),
+        Provider::ChatGpt if sign_in.managed => None,
+        Provider::ChatGpt | Provider::Codex | Provider::Grok => written(folder.join("auth.json")),
+        // Psyche signs in by itself and then knows.
+        Provider::GrokDirect => None,
+        Provider::Antigravity => std::fs::read_dir(folder.join("antigravity-cli"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|file| antigravity_token(&file.file_name()))
+            .filter_map(|file| written(file.path()))
+            .max(),
+    }
 }
 
 /// The variable that names the official client's executable, if Psyche runs
@@ -229,7 +274,7 @@ fn opens(provider: Provider, lookup: impl Fn(&str) -> Result<Option<String>, Str
         return u64::MAX;
     };
     let model = chat_model(provider).0;
-    let accounts = settings.standings().into_iter().map(|standing| {
+    let accounts = standings(&settings).into_iter().map(|standing| {
         if standing.needs_sign_in {
             return u64::MAX;
         }
@@ -354,11 +399,12 @@ fn antigravity_signed_in(sign_in: &SignIn, lookup: Lookup) -> bool {
         .into_iter()
         .flatten()
         .flatten()
-        .any(|file| {
-            let name = file.file_name();
-            name.to_string_lossy()
-                .starts_with("antigravity-oauth-token")
-        })
+        .any(|file| antigravity_token(&file.file_name()))
+}
+
+fn antigravity_token(name: &std::ffi::OsStr) -> bool {
+    name.to_string_lossy()
+        .starts_with("antigravity-oauth-token")
 }
 
 /// Whether the client left its sign-in for the usual folder in the macOS login
@@ -381,7 +427,7 @@ pub(crate) fn standing(settings: &Subscription) -> (RouteState, Option<u64>) {
     if !installed(settings) {
         return (RouteState::NoClient, None);
     }
-    let standings = settings.standings();
+    let standings = standings(settings);
     // One free account is enough.
     let mut resets = None;
     let mut out = 0;
@@ -1395,6 +1441,59 @@ mod tests {
         // A limit that has passed no longer counts.
         home.limit(Provider::ChatGpt, "", 0);
         assert_eq!(home.gateway(None), "chatgpt-subscription");
+    }
+
+    /// The provider refused this account `ago` milliseconds ago.
+    fn refuse(settings: &Subscription, provider: Provider, ago: u64) -> u64 {
+        let now = psys_model::Clock::now(&crate::live::Wall).0;
+        let at = now - ago;
+        let folder = settings.sign_ins[0].directory.clone();
+        let mut name = Sha256::new();
+        name.update(provider.name());
+        name.update([0]);
+        if let Some(folder) = folder {
+            name.update(folder.as_os_str().as_encoded_bytes());
+        }
+        let name = base16ct::lower::encode_string(&name.finalize());
+        let state = settings.state.as_ref().unwrap();
+        std::fs::create_dir_all(state).unwrap();
+        let known = json!({"signed_out": true, "signed_out_at": at, "revision": 2});
+        std::fs::write(state.join(format!("{name}.json")), known.to_string()).unwrap();
+        assert!(settings.standings()[0].needs_sign_in);
+        at
+    }
+
+    #[test]
+    fn a_sign_in_with_the_official_client_ends_an_earlier_refusal() {
+        for (provider, variable, file) in [
+            (Provider::Claude, "CLAUDE_CONFIG_DIR", ".credentials.json"),
+            (Provider::Codex, "CODEX_HOME", "auth.json"),
+            (Provider::Grok, "GROK_HOME", "auth.json"),
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let folder = home.path().join("client");
+            std::fs::create_dir(&folder).unwrap();
+            let here = folder.to_str().unwrap();
+            let mut settings = read_for(provider, None, &[(variable, here)]).unwrap();
+            settings.state = Some(home.path().join("state"));
+            let refused = |settings| obstacle(settings, chat_model(provider).0);
+            let sign_in = |at: u64| {
+                let file = std::fs::File::create(folder.join(file)).unwrap();
+                let at = std::time::UNIX_EPOCH + std::time::Duration::from_millis(at);
+                file.set_modified(at).unwrap();
+            };
+            let at = refuse(&settings, provider, 60_000);
+            assert_eq!(refused(&settings), Some(SIGNED_OUT), "{provider:?}");
+            // The sign-in that was refused is still the same.
+            sign_in(at - 1_000);
+            assert_eq!(refused(&settings), Some(SIGNED_OUT), "{provider:?}");
+            sign_in(at + 1_000);
+            assert_eq!(refused(&settings), None, "{provider:?}");
+            // A keychain shows nothing, so a later request finds out.
+            let at = refuse(&settings, provider, REFUSED + 1_000);
+            sign_in(at - 1_000);
+            assert_eq!(refused(&settings), None, "{provider:?}");
+        }
     }
 
     #[test]

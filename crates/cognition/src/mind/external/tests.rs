@@ -377,6 +377,28 @@ fn a_memory_of_one_project_stays_in_that_project() {
     }
 }
 
+/// The title of a page can be its whole address, and an index takes only so much.
+#[test]
+fn a_title_as_long_as_an_address_names_a_memory_by_its_start() {
+    let fixture = Fixture::new();
+    let title = format!("Seen at 항구.example/{}", "배".repeat(3_000));
+    let mut first = version(1, 1, &[(MONDAY, None)], &[]);
+    first.title.clone_from(&title);
+    assert!(fixture.promote(&first));
+    let mut second = version(2, 2, &[], &[MONDAY]);
+    second.title = title.clone();
+    assert!(fixture.promote(&second));
+    let (_, view) = fixture.engine();
+    let edits = crate::mind::edit::Edits(fixture.seat.clone());
+    let claims = block(edits.list(&owner(), &*view, 0)).unwrap().claims;
+    assert_eq!(claims.len(), 2);
+    let start: String = title.chars().take(128).collect();
+    for kept in claims {
+        assert_eq!(kept.claim.about, [start.as_str()]);
+        assert!(kept.claim.text.chars().count() < 256);
+    }
+}
+
 /// The sentences that an agent put down before.
 struct Own(&'static [&'static str]);
 
@@ -470,4 +492,14 @@ fn what_an_agent_published_says_whose_words_it_has() {
         listing[0].claim.about,
         ["ferry.md (written by the agent mara)"]
     );
+    // Also if the title is too long to name a memory.
+    let f = Fixture::new();
+    let title = "배".repeat(3_000);
+    assert!(f.promote(&Version { title, ..report }));
+    let (_, view) = f.engine();
+    let edits = crate::mind::edit::Edits(f.seat.clone());
+    let listing = block(edits.list(&owner(), &*view, 0)).unwrap().claims;
+    let about = &listing[0].claim.about[0];
+    assert!(about.ends_with(" (written by the agent mara)"), "{about}");
+    assert_eq!(about.chars().count(), 128);
 }

@@ -1307,6 +1307,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "hmac",
+ "libc",
  "psys-contract",
  "regex",
  "reqwest",

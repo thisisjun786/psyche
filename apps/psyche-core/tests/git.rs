@@ -656,6 +656,45 @@ fn github(
 
 #[test]
 #[ignore = "requires a disposable local PostgreSQL with database creation rights and Git"]
+fn a_sync_inside_a_hook_leaves_the_repository_of_the_hook_alone() {
+    let here = Computer::new("hook");
+    for name in ["there.git", "mine"] {
+        fs::create_dir(here.at(name)).unwrap();
+    }
+    here.plain("there.git", &["init", "-q", "--bare"]);
+    here.plain("mine", &["init", "-q"]);
+    here.commit("mine", "own", "words");
+    let state = || {
+        let config = fs::read_to_string(here.at("mine/.git/config")).unwrap();
+        (config, here.plain("mine", &["for-each-ref"]))
+    };
+    let before = state();
+    here.git(&["create", "app"]);
+    // What Git tells the programs that a hook starts.
+    let inside = |args: &[&str]| {
+        let mut command = here.command(args);
+        command
+            .env("GIT_DIR", here.at("mine/.git"))
+            .env("GIT_COMMON_DIR", here.at("mine/.git"))
+            .env("GIT_WORK_TREE", here.at("mine"))
+            .env("GIT_INDEX_FILE", here.at("mine/.git/index"))
+            .env("GIT_PREFIX", "");
+        success(command.output().unwrap(), args)
+    };
+    inside(&["git", "link", "app", "./there.git"]);
+    assert!(inside(&["git", "sync", "app"]).starts_with("sent main"));
+    here.plain(".", &["clone", "-q", "there.git", "someone"]);
+    let theirs = here.commit("someone", "a", "1");
+    here.plain("someone", &["push", "-q"]);
+    assert!(inside(&["git", "sync", "app"]).starts_with("took in main"));
+    inside(&["git", "clone", "app", "copy"]);
+    assert_eq!(here.plain("copy", &["rev-parse", "HEAD"]), theirs);
+    assert_eq!(state(), before);
+    here.plain("mine", &["status", "--porcelain"]);
+}
+
+#[test]
+#[ignore = "requires a disposable local PostgreSQL with database creation rights and Git"]
 fn a_counterpart_elsewhere_only_gets_more_commits() {
     let mut here = Computer::new("outside");
     fs::create_dir(here.at("there.git")).unwrap();

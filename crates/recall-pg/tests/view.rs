@@ -10,6 +10,8 @@ use tokio_postgres::NoTls;
 
 #[path = "view/erasure.rs"]
 mod erasure;
+#[path = "view/extremes.rs"]
+mod extremes;
 #[path = "view/historical.rs"]
 mod historical;
 #[path = "view/peer_replay.rs"]

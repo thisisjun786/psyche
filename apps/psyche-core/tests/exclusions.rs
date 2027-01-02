@@ -82,6 +82,35 @@ fn an_unclear_exclusion_is_neither_sent_nor_recorded() {
     assert_no_file_contains(root.path(), "12-34-56");
 }
 
+/// Once, the second message set a lasting rule about "error codes" and never
+/// went out, and "yes" then deleted the first one.
+#[test]
+fn a_change_of_plan_after_an_error_report_is_ordinary_work() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let server = Gateway::new(vec![reply("OK"); 6]);
+    // The last two mean "my code is slow, do not keep it" and "do not store
+    // passwords as plain text".
+    let said = [
+        "Error code: 137",
+        "Forget it, use the old image.",
+        "yes",
+        "My code is slow. Don't keep it.",
+        "\u{b0b4} \u{cf54}\u{b4dc}\u{ac00} \u{b290}\u{b824}. \u{adf8}\u{ac70} \u{b0a8}\u{ae30}\u{c9c0} \u{b9c8}.",
+        "\u{be44}\u{bc00}\u{bc88}\u{d638}\u{b294} \u{d3c9}\u{bb38}\u{c73c}\u{b85c} \u{c800}\u{c7a5}\u{d558}\u{c9c0} \u{b9c8}.",
+    ];
+    for (n, words) in said.iter().enumerate() {
+        success(run(root, &server, "work", words));
+        let requests = server.requests();
+        assert_eq!(requests.len(), n + 1, "{words}");
+        // The model still sees every message before this one as well.
+        let sent = input(&requests[n]);
+        assert!(said[..=n].iter().all(|w| sent.contains(w)), "{sent}");
+    }
+    let kept = journal(root, "work");
+    assert!(said.iter().all(|words| kept.contains(words)), "{kept}");
+}
+
 #[test]
 fn reported_wordings_use_the_value_once_and_withhold_even_an_echo() {
     for (words, value) in [

@@ -7,11 +7,27 @@ thread_local! {
     static SAVE: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
     static BEFORE_OPEN: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
     static AFTER_ROW: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    static BEFORE_CHILD: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    static AFTER_CLAIM: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    /// How the file system refuses to rename without replacing.
+    pub(super) static REFUSED: Cell<Option<i32>> = const { Cell::new(None) };
     pub(super) static ELAPSED: Cell<u64> = const { Cell::new(0) };
 }
 
 pub(super) fn after_row() {
     if let Some(change) = AFTER_ROW.take() {
+        change();
+    }
+}
+
+pub(super) fn before_child() {
+    if let Some(change) = BEFORE_CHILD.take() {
+        change();
+    }
+}
+
+pub(super) fn after_claim() {
+    if let Some(change) = AFTER_CLAIM.take() {
         change();
     }
 }
@@ -51,6 +67,9 @@ impl Drop for Folder {
         SAVE.take();
         BEFORE_OPEN.take();
         AFTER_ROW.take();
+        BEFORE_CHILD.take();
+        AFTER_CLAIM.take();
+        REFUSED.set(None);
         ELAPSED.set(0);
         fs::remove_dir_all(&self.0).unwrap();
     }
@@ -444,4 +463,142 @@ fn find_and_grep_keep_accessible_siblings_of_a_locked_folder() {
         lines.unwrap(),
         format!("{path}:1:needle\n[Skipped 1 unreadable path]")
     );
+}
+
+/// Files that a build removes while a tool looks at their folder.
+fn three() -> (Folder, [String; 3]) {
+    let folder = Folder::new();
+    let paths = ["a.txt", "b.txt", "c.txt"].map(|leaf| folder.path(leaf));
+    for path in &paths {
+        fs::write(path, "needle").unwrap();
+    }
+    (folder, paths)
+}
+
+#[test]
+fn a_file_that_vanishes_after_the_listing_leaves_the_other_results() {
+    for names in [true, false] {
+        let (folder, [a, b, c]) = three();
+        AFTER_ROW.set(Some(Box::new(move || fs::remove_file(b).unwrap())));
+        let found = search(&folder.0, if names { ".txt" } else { "needle" }, names).unwrap();
+        let row = |path| {
+            if names {
+                path
+            } else {
+                format!("{path}:1:needle")
+            }
+        };
+        assert_eq!(found, [row(a), row(c)].join("\n"));
+    }
+    let (folder, [_, b, _]) = three();
+    AFTER_ROW.set(Some(Box::new(move || fs::remove_file(b).unwrap())));
+    assert_eq!(ls(&folder.0).unwrap(), "a.txt\nc.txt");
+}
+
+#[test]
+fn a_file_that_vanishes_between_two_looks_leaves_the_other_results() {
+    // Right before it is opened.
+    let (folder, [a, b, c]) = three();
+    BEFORE_OPEN.set(Some(Box::new(move || fs::remove_file(a).unwrap())));
+    let found = search(&folder.0, "needle", false).unwrap();
+    assert_eq!(found, format!("{b}:1:needle\n{c}:1:needle"));
+    // Right after the folder names it, in whichever order it lists its files.
+    let (folder, paths) = three();
+    BEFORE_CHILD.set(Some(Box::new(move || {
+        paths.iter().for_each(|path| fs::remove_file(path).unwrap());
+    })));
+    assert_eq!(search(&folder.0, ".txt", true).unwrap(), "");
+}
+
+#[test]
+fn a_folder_that_vanishes_is_skipped_but_a_named_place_must_exist() {
+    let (folder, [a, _, _]) = three();
+    let inner = folder.path("z");
+    fs::create_dir(&inner).unwrap();
+    AFTER_ROW.set(Some(Box::new(move || fs::remove_dir(inner).unwrap())));
+    assert!(search(&folder.0, ".txt", true).unwrap().starts_with(&a));
+    for names in [true, false] {
+        for gone in [folder.path("absent"), folder.path("absent/")] {
+            assert!(search(&gone, "needle", names).is_err());
+        }
+    }
+    assert!(ls(&folder.path("absent")).is_err());
+}
+
+#[test]
+fn a_new_file_appears_where_the_system_cannot_rename_without_replacing() {
+    for code in [libc::EINVAL, libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOSYS] {
+        let folder = Folder::new();
+        REFUSED.set(Some(code));
+        let path = folder.path("new/notes");
+        write(&path, "plums").unwrap();
+        write(&path, "pears").unwrap();
+        edit(&path, &[("pears", "figs")]).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "figs");
+        // The same mode as any new file, and nothing beside it.
+        fs::write(folder.path("plain"), "").unwrap();
+        let mode = |path: &str| fs::metadata(path).unwrap().mode();
+        assert_eq!(mode(&path), mode(&folder.path("plain")));
+        assert_eq!(ls(&folder.path("new")).unwrap(), "notes");
+    }
+    // Any other refusal is one.
+    let folder = Folder::new();
+    REFUSED.set(Some(libc::EACCES));
+    assert!(write(&folder.path("notes"), "plums").is_err());
+    assert_eq!(ls(&folder.0).unwrap(), "");
+}
+
+#[test]
+fn without_that_rename_a_file_of_another_program_still_stays() {
+    let folder = Folder::new();
+    let path = folder.path("notes");
+    REFUSED.set(Some(libc::ENOTSUP));
+    // It comes before the name is taken.
+    let theirs = path.clone();
+    SAVE.set(Some(Box::new(move || fs::write(theirs, "theirs").unwrap())));
+    assert!(write(&path, "ours").is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "theirs");
+    fs::remove_file(&path).unwrap();
+    // It is written, or put in place, right after.
+    for moved in [false, true] {
+        let (theirs, other) = (path.clone(), folder.path("other"));
+        AFTER_CLAIM.set(Some(Box::new(move || {
+            let to = if moved { &other } else { &theirs };
+            fs::write(to, "theirs").unwrap();
+            if moved {
+                fs::rename(other, theirs).unwrap();
+            }
+        })));
+        assert!(write(&path, "ours").is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "theirs");
+        assert_eq!(ls(&folder.0).unwrap(), "notes");
+        fs::remove_file(&path).unwrap();
+    }
+}
+
+#[test]
+fn a_tilde_names_the_home_folder_and_never_one_in_the_project() {
+    let home = || Some(std::path::PathBuf::from("/srv/jo"));
+    for (path, place) in [
+        ("~", "/srv/jo"),
+        ("~/", "/srv/jo/"),
+        ("~/notes/a.md", "/srv/jo/notes/a.md"),
+        // These are names like any other.
+        ("~draft", "~draft"),
+        ("~$report.docx", "~$report.docx"),
+        ("./~/a", "./~/a"),
+        ("notes/~/a", "notes/~/a"),
+        ("a~", "a~"),
+        ("/~/a", "/~/a"),
+    ] {
+        assert_eq!(in_home(path, home).unwrap(), place);
+    }
+    assert!(in_home("~/a", || None).unwrap_err().contains("home folder"));
+    // The session folder is not the home folder, so a contained tool refuses.
+    let refused = write("~/psyche-test-never-written", "x").unwrap_err();
+    assert!(
+        refused.contains("outside the session directory"),
+        "{refused}"
+    );
+    assert!(!std::path::Path::new("~").exists());
 }

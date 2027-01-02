@@ -113,13 +113,14 @@ servers, and they are not end-to-end encrypted.
 Every private chat, group and forum topic has its own session. In a group the agent
 reads each message with the sender's name and user ID, so several allowed users never
 read as one person. Memory keeps what each of them said under that name. It takes the
-words in a group as yours only if you are the only allowed user. In a group outside a
-topic, mention the bot, reply to it or write `/command@your_bot`. A message that you
+words as yours only if you are the only allowed user. With several, the agent reads that
+name in private chats too. In a group outside a topic, mention the bot, reply to it or write `/command@your_bot`. A message that you
 forward keeps the name of whoever first wrote it, and memory never takes it as
 yours. A command in it is only read. The sessions are
 ordinary ones: `psyche resume ID` continues them on the computer. `/resume ID` does
 the reverse and keeps the session's own folder. Only one program can hold a session.
-The gateway lets go of it after 10 quiet minutes, or as `--idle-minutes N` says.
+The gateway lets go of it after 10 quiet minutes, or as `--idle-minutes N` says. A command
+that runs in the background keeps the session open until it ends.
 
 After a restart, the gateway picks up messages it saved but had not started.
 It never starts a message again if work on it may already have begun.
@@ -2353,12 +2354,13 @@ Core captures the default `PSYCHE_HOME/sessions` directory together with
 the PostgreSQL seat, registered tables, published Git repositories and large
 files. It includes the conversations with their titles, which are part of the
 database snapshot, attached files, the seat binding, and do-not-keep rules.
-It skips private Git drafts, gateway settings and unrelated files. A busy
-journal, an unregistered table or a second journal binding stops capture.
+It skips private Git drafts, gateway settings and unrelated files. An open
+conversation that is still in files, an unregistered table or a second journal binding stops capture.
 Use an absolute `sessions` setting if you run with `--sessions DIR`.
 Update and rollback require the session folder at `data/sessions` so the
-database and conversations switch together. Keep managed database files
-outside the data folder and use `--sessions` for this layout.
+database and conversations switch together. They replace the `data` folder as a
+whole. With the managed database they refuse one that is or contains `PSYCHE_HOME`,
+or lies in its `postgres` folder, because that would move the database. Use `--sessions` for this layout.
 Open a conversation once before the first backup of a folder that began in files.
 That [moves it](#a-folder-that-began-in-files) into PostgreSQL.
 
@@ -2410,8 +2412,8 @@ and Git. The commands never copy the environment or the settings file.
 2. Run `psyche backup watch` in the foreground, or call `psyche backup due`
    from a timer more often than the configured interval to allow for jitter.
    Both capture immediately when no set exists. A missed
-   interval is reported on catch-up. Repeated failures report once until
-   a successful tick. The timer command still exits nonzero on every failure.
+   interval is reported on catch-up. Every failed tick says why, and the timer
+   command exits nonzero. Conversations can stay open during a backup.
    Restart the watcher after changing settings. Use `psyche backup run` to
    force a new set. Rotation checks every set before pruning.
 3. Run `psyche backup list` for IDs in time order. An ID is `set-` followed

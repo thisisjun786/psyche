@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Which project a remembered line was said in. The opening of its session
-//! records the folder, so no memory needs a copy of it and older sessions have one too.
+//! records it, so no memory needs a copy. Older sessions, and those outside of a
+//! repository, recorded the folder alone.
 use psys_cognition::mind::{
     external::Originals,
     workspace::{Workspace, WorkspaceScope, Workspaces},
@@ -32,6 +33,15 @@ pub(crate) fn scope(
         ..Folders::new(db)
     };
     Some(WorkspaceScope::new(here, Arc::new(folders)))
+}
+
+/// The project of a session as it was when the session opened. The folder may be a
+/// worktree that is gone by now, and then it no longer tells.
+fn recorded(db: &Sessions, key: &SessionKey) -> Option<Workspace> {
+    match db.project(key).ok()? {
+        Some(project) => Workspace::from_id(project),
+        None => workspace(&db.folder(key).ok()??),
+    }
 }
 
 /// The name that rules and open questions use for the same project.
@@ -85,7 +95,7 @@ impl Folders {
             return Some(folder.clone());
         }
         // An unreadable session has no known folder. Its lines stay hidden.
-        let folder = workspace(&self.db.folder(&key).ok()??)?;
+        let folder = recorded(&self.db, &key)?;
         known().insert(key, folder.clone());
         Some(folder)
     }

@@ -4,8 +4,8 @@
 //! store to another and back without copying them.
 use crate::{
     file::{pool, sync_parent, unsure},
-    files::{Leaving, Shelf, Sweep, Vault, base64, hash, is_hash, named},
-    sessions::owner_id,
+    files::{Leaving, Shelf, Sweep, Vault, base64, hash, hashes, is_hash, named},
+    sessions::{decode, owner_id},
 };
 use base64::Engine;
 use psys_outlets::{
@@ -45,6 +45,8 @@ impl Hold for Both {
 pub struct Leftovers<'a> {
     root: &'a Path,
     sweep: Sweep<'a>,
+    /// What the file journals in this folder name.
+    filed: HashSet<String>,
 }
 
 fn create(folder: &Path) -> io::Result<()> {
@@ -118,10 +120,31 @@ impl Originals {
     /// # Errors
     /// Fails with `Taken` while a message with files is being recorded.
     pub fn leftovers(&self) -> Result<Option<Leftovers<'_>>, StoreError> {
-        let sweep = self.vault.sweep()?;
-        Ok(sweep.map(|sweep| Leftovers {
+        let Some(sweep) = self.vault.sweep()? else {
+            return Ok(None);
+        };
+        // One that could not be moved to the other store stays here with its
+        // conversation. Read them before the store does, so that one which is moved
+        // meanwhile is in either.
+        let mut filed = HashSet::new();
+        let folder = self.vault.folder().parent().unwrap_or(&self.root);
+        for file in fs::read_dir(folder).map_err(unsure)? {
+            let path = file.map_err(unsure)?.path();
+            if decode(&path).is_none() {
+                continue;
+            }
+            // It can be damaged or from a newer version, so look at the bytes alone.
+            match fs::read(&path) {
+                Ok(raw) => filed.extend(hashes(&String::from_utf8_lossy(&raw))),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(unsure(e)),
+            }
+            sweep.spare_tails(&path, &mut filed)?;
+        }
+        Ok(Some(Leftovers {
             root: &self.root,
             sweep,
+            filed,
         }))
     }
 }
@@ -249,7 +272,8 @@ impl Leftovers<'_> {
         self.sweep.announce()
     }
 
-    /// Delete each original that none of the journals names. Give every journal
+    /// Delete each original that none of the journals names, here or in a file that
+    /// stays in the folder. Give every journal
     /// of the owner, as it was saved.
     ///
     /// # Errors
@@ -258,7 +282,7 @@ impl Leftovers<'_> {
         self,
         journals: impl IntoIterator<Item = (&'j SessionKey, &'j [Json])>,
     ) -> Result<(), StoreError> {
-        let mut live = HashSet::new();
+        let mut live = self.filed;
         for (key, lines) in journals {
             live.extend(named(lines)?);
             // The end of a file journal that was moved here can name one too.

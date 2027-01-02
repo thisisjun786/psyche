@@ -1,0 +1,8 @@
+{
+  "ref": "folder-moves-to-postgres",
+  "kind": "Repository tests",
+  "date": "2027-01-02",
+  "finding": "apps/psyche-core/tests/pieria/moved.rs starts the installed program without any setting. An empty home begins in the managed PostgreSQL. A home of files with a memory, a rule and a promised report moves there, a new conversation uses all three, and a backup brings them back in another home. seat/selection/tests.rs stops the move after every step, runs it again and compares every row.",
+  "takeaway": "Bind a folder only after the copied rows were read back and compared. Put the old file away last.",
+  "limit": "The model was scripted and the folders were small. Linux only. Without the PostgreSQL programs a folder stays in files."
+}

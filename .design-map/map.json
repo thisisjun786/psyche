@@ -5136,16 +5136,19 @@
         "`psyche_session`·`psyche_ingest`·`psyche_capture`를 같은 급의 PostgreSQL 스키마로 둔다. 어느 것도 다른 것 위에 있지 않다",
         "원문은 기한 없이 보관하고 지우는 일은 모델이 단순 삭제 도구로 한다(0001)",
         "`directory`와 사람이 직접 고친 자료처럼 하나뿐인 원본은 정본 계층에 둔다. 다시 만드는 뷰에만 두지 않는다",
-        "저장은 교체형 포트 뒤에 둔다. 기본은 PostgreSQL이고 DB 없는 경량 모드는 나중에 꽂는다"
+        "저장은 교체형 포트 뒤에 둔다. 기본은 PostgreSQL이고 파일만 쓰는 경량 모드는 `PSYCHE_SEAT_STORAGE=file`로 고른다",
+        "파일로 쓰던 폴더는 다음 시작에 기억·규칙·대화까지 PostgreSQL로 옮기고, 원래 파일은 `.imported`로 남긴다"
       ],
       "not_enough": [
         "세션 원문을 파일에만 두고 DB에는 요약이나 색인만 넣는 구현",
         "유일한 원본을 뷰 스키마에만 적어 복원하며 다시 만들 때 사라지는 구현",
-        "스키마만 만들고 실제 대화·수집·캡처가 쓰고 읽는 길을 잇지 않는 구현"
+        "스키마만 만들고 실제 대화·수집·캡처가 쓰고 읽는 길을 잇지 않는 구현",
+        "옮긴 내용을 대조하기 전에 완료로 표시하거나 원래 파일을 지우는 구현"
       ],
-      "current_gap": "경량 모드(DB 없이 여는 저장)는 나중에 꽂는다. 서비스별 수집기와 기본 화면 기록기는 각 카드가 정한다.",
+      "current_gap": "PostgreSQL 프로그램 없이 설치한 곳은 알림을 내고 파일에 둔다. 서비스별 수집기와 기본 화면 기록기는 각 카드가 정한다.",
       "evidence": [
-        "original-stores-wired"
+        "original-stores-wired",
+        "folder-moves-to-postgres"
       ],
       "decision_lines": [
         {
@@ -5171,7 +5174,9 @@
         "crates/outlets/",
         "crates/cognition/src/mind/external/",
         "crates/kit/src/originals.rs",
-        "crates/ingest/"
+        "crates/ingest/",
+        "crates/runtime/",
+        "crates/backend/"
       ],
       "ignore_paths": [],
       "done_when": [
@@ -5179,15 +5184,18 @@
         "수집 원문과 캡처 원문을 같은 계약으로 쓰고 읽으며 다른 사람의 자료는 나오지 않는다 (test)",
         "아트로포스의 기억에서 세 DB의 원문까지 `OriginalRef`로 거슬러 간다 (test)",
         "뷰 스키마를 모두 지우고 다시 만들어도 `directory`와 직접 고친 자료가 그대로다 (test)",
-        "백업을 복원하면 세 DB와 원장이 같은 시점으로 돌아오고 발송 장부는 되감기지 않는다 (test)"
+        "백업을 복원하면 세 DB와 원장이 같은 시점으로 돌아오고 발송 장부는 되감기지 않는다 (test)",
+        "아무 설정 없는 빈 폴더가 내장 PostgreSQL을 고르고 대화·기억·학습 자료가 그 안에 남는다 (test)",
+        "파일 폴더를 옮기다 어느 단계에서 멈춰도 다시 시작하면 빠짐과 중복 없이 끝난다 (test)",
+        "옮긴 폴더의 새 대화가 예전 기억과 규칙을 쓰고, 백업에서 복원해도 그대로다 (test)"
       ],
       "issues": [
         685
       ],
       "proof": {
-        "commit": "e9d7e4ee5d120e0dff5444b3eb5b65020485f25e",
+        "commit": "1f2885bbd656330a4a7d3ee11e3974f9cacdb6bf",
         "checked_at": "2027-01-02",
-        "evidence": "psys originals: 5 passed on PostgreSQL 18. Capture and ingest stores 28, directory 2, recovery 60 passed. Workspace 5081 passed, 211 skipped. 47 doctest suites passed."
+        "evidence": "psys on PostgreSQL 18.7: 11 seat selection and 2 moved-folder tests passed. Earlier: originals 5, capture and ingest stores 28, directory 2, recovery 60 passed."
       }
     },
     {

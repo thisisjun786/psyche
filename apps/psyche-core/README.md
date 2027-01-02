@@ -625,7 +625,8 @@ behavior parts, check-ins and spaces it runs. Psyche Core then starts exactly th
 
 What a space does follows from its `protocol`. `observe` notices which files in the folder of
 the conversation changed, by name, size and time, without opening one or asking a model.
-If the folder cannot be read, the space records `unknown` with the time of the last good look.
+If the folder or a part of it cannot be read, the space records `unknown` with the time of the last
+good look. The parts that can be read are still followed.
 It needs an agent with the `read` tool. A real one also [reads what changed](#a-space-that-watches-your-documents).
 The other protocols take questions from
 `$PSYCHE_HOME/spaces/<id>.json`, a list in the format of
@@ -1852,11 +1853,12 @@ that includes everything learned before this separation. A subfolder and a
 moved or renamed folder count as different folders. With `PSYCHE_MIND=off`
 only what you save with `scope` `personal` reaches other folders.
 
-To withdraw a message, say “Forget the message where I told you my locker
-number”, “Forget what I told you about the audition” or “Forget message 17”.
-“Forget the file note.txt” asks first. You can also use `/history` in chat and
-then `/forget 17`. Any other sentence, such as “Forget the cache” or “Forget
-it”, goes to the model like every message.
+To have something forgotten, say so in your own words, such as “Forget what I
+told you about the audition”. The model [deletes the messages](#deleting-messages),
+also those of earlier conversations. To withdraw one exact message without a model,
+say “Forget message 17”. “Forget the file note.txt” asks first. You can also use
+`/history` in chat and then `/forget 17`. “Forget the cache” or “Forget it” goes to
+the model like every message.
 See [what withdrawal covers](#what-withdrawal-covers).
 
 Atropos can also read completed conversations in the selected sessions
@@ -2201,16 +2203,14 @@ Changing a file never edits earlier instructions. Use
 
 ## What withdrawal covers
 
-Core acts only on a request that names a message, what you told it, or a file
-you supplied, and asks for nothing else. It matches words in your available
-messages in this session, or the
-recorded name of that file. It never opens the file to forget it.
+Core acts only on a request that names the number of a message in this session or a
+file you supplied, and asks for nothing else. What you said about a topic goes to the
+model, which [deletes it](#deleting-messages). Core compares the recorded name of a file
+and never opens the file to forget it.
 Use double quotes for a filename containing command words, as in
 `Forget the file "notes-and-ideas.txt"`. Match the original capitalization.
-An exact match of a topic withdraws the entire message. With multiple matches, Core
-lists the message numbers and proposes the latest one. Only an immediate
-“yes” confirms that proposal. A file, and a topic in a combined message, also require
-confirmation. A one-shot `run` withdrawal works offline without resuming pending work. No match means no deletion. In `run`, a question exits with
+A number withdraws the entire message. For a file, Core lists the messages that came with
+it and proposes the latest one. Only an immediate “yes” confirms that proposal. A one-shot `run` withdrawal works offline without resuming pending work. A number without a message deletes nothing. In `run`, a question exits with
 code 5. Resume in chat to select the message. File and pipe contents cannot
 authorize a withdrawal.
 
@@ -2548,7 +2548,8 @@ for reopening, stale receipts and preserved history.
 `/goal begin` asks for advice on the open steps of a goal and tells the agent the
 result ([placing.rs](src/live/placing.rs)). Another host can describe the work as a
 `Goal` and call [Goal::advise](src/completion/advice.rs) itself before handing it out.
-To carry out a goal over days, with its steps and evidence, use `psyche goal`.
+To carry out a goal over days, with its steps and evidence, use [`/goal`](#work-from-a-design-map) in a
+conversation. There is no command of that name outside one.
 
 Authorize descriptive step IDs, dependency edges and worker metadata for
 the judgment scope. Recipe text, file contents and destinations stay local.

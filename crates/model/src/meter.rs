@@ -49,10 +49,12 @@ struct Streak {
 #[derive(Default)]
 struct Counts {
     tasks: BTreeMap<Task, Totals>,
-    /// A judgment, one send of the spaces and one of other background work may be out at the
-    /// same time. The spaces wait for each other in a line of their own.
+    /// A judgment, one send of the spaces, one summary and one of other background work may be
+    /// out at the same time. The spaces wait for each other in a line of their own. The
+    /// conversation needs its summary to go on, so no memory work stands in its way.
     judging: bool,
     living: bool,
+    summing: bool,
     working: bool,
     streaks: BTreeMap<Task, Streak>,
     /// The sends whose late price is counted.
@@ -65,7 +67,8 @@ impl Counts {
             Task::Foreground => None,
             Task::Judgment => Some(&mut self.judging),
             Task::World => Some(&mut self.living),
-            Task::Memory | Task::Periodic | Task::Summary => Some(&mut self.working),
+            Task::Summary => Some(&mut self.summing),
+            Task::Memory | Task::Periodic => Some(&mut self.working),
         }
     }
 }

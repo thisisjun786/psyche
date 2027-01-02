@@ -143,7 +143,9 @@ fn git_without_postgresql_says_how_to_add_it() {
         let mut command = psyche(root.path(), &gateway);
         command.env("PSYCHE_POSTGRES_PROGRAMS", root.path().join("empty"));
         if let Some(setting) = setting {
-            command.env("PSYCHE_SEAT_POSTGRES", setting);
+            command
+                .env("PSYCHE_SEAT_STORAGE", "")
+                .env("PSYCHE_SEAT_POSTGRES", setting);
         }
         let output = command.args(["git", "create", "app"]).output().unwrap();
         assert_eq!(output.status.code(), Some(3), "{output:?}");

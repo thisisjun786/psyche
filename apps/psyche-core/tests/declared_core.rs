@@ -56,7 +56,9 @@ async fn a_conversation_fills_the_views_of_both_engines() {
     let (gateway, _) = gateway();
     let output = {
         let mut command = psyche(home, &gateway);
-        command.env("PSYCHE_SEAT_POSTGRES", &url);
+        command
+            .env("PSYCHE_SEAT_STORAGE", "")
+            .env("PSYCHE_SEAT_POSTGRES", &url);
         command.args(["run", "--model", "fixture", "--wait-engines"]);
         command.arg("Please call me Captain.").output().unwrap()
     };

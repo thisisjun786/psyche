@@ -61,6 +61,7 @@ impl Scene {
             support::binary()
         };
         cmd.env_clear()
+            .env("PSYCHE_SEAT_STORAGE", "file")
             .current_dir(self.root.path().join("work"))
             .env("PSYCHE_HOME", self.root.path())
             .env("ICARUS_BASE_URL", self.gateway.base_url())

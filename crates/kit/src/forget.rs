@@ -58,67 +58,13 @@ pub fn user_source(
 #[derive(Debug, PartialEq, Eq)]
 pub enum Target {
     Sequence(u64),
-    Topic(String),
     File(String),
 }
 
-fn words(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c: char| !c.is_alphanumeric() && c != '_')
-        .filter(|s| !s.is_empty())
-}
-
-/// What was said, if this names it and asks for nothing else. "Forget what I
-/// said about Redis, use Postgres" is work for the model.
-fn topic(description: &str) -> Option<Target> {
-    // Text in quotes repeats a message and can hold anything.
-    let outside: Vec<_> = description.split('"').step_by(2).collect();
-    let more = outside.iter().any(|part| {
-        part.contains([',', ';', ':', '\u{2013}', '\u{2014}'])
-            || [". ", "! ", "? ", " - "]
-                .iter()
-                .any(|end| part.contains(end))
-            || words(part).any(|word| {
-                matches!(
-                    word,
-                    "except"
-                        | "unless"
-                        | "if"
-                        | "not"
-                        | "tomorrow"
-                        | "later"
-                        | "future"
-                        | "never"
-                        | "instead"
-                        | "but"
-                        | "and"
-                        | "or"
-                )
-            })
-    });
-    let first = words(description).find(|term| relevant(term))?;
-    let vague = matches!(
-        first,
-        "it" | "that"
-            | "this"
-            | "them"
-            | "everything"
-            | "all"
-            | "something"
-            | "last"
-            | "previous"
-            | "message"
-            | "messages"
-            | "detail"
-            | "anything"
-            | "to"
-    );
-    (!more && !vague).then(|| Target::Topic(description.to_owned()))
-}
-
-/// A request to erase a message, which has to name the message, what the person
-/// said in one, or a file. Everything else goes to the model: "Forget the cache"
-/// drops an idea and "Forget it" changes the subject. The model can delete
-/// messages itself when the conversation asks for that.
+/// A request to erase one message, which has to name its number or a file. What was
+/// said about a topic goes to the model, which finds it in every conversation and
+/// deletes it with its own tools, like everything else: "Forget the cache" drops an
+/// idea and "Forget it" changes the subject.
 pub fn parse(input: &str) -> Option<Target> {
     let input = input.trim().trim_end_matches(['.', '!', '?']).trim();
     if input.is_empty() || input.contains(['\r', '\n']) {
@@ -131,33 +77,10 @@ pub fn parse(input: &str) -> Option<Target> {
         .or_else(|| text.strip_prefix("can you "))
         .unwrap_or(text);
     let text = text.strip_prefix("please ").unwrap_or(text);
-    if let Some(subject) = text
-        .strip_suffix("\u{c78a}\u{c5b4}\u{c918}")
-        .or_else(|| text.strip_suffix("\u{c78a}\u{c5b4} \u{c918}"))
-    {
-        // "the message that said X". An error message is no message of the person.
-        let subject = subject
-            .trim()
-            .trim_start_matches("\u{c544}\u{ae4c} ")
-            .trim_start_matches("\u{b0b4} ")
-            .trim_end_matches(['\u{c744}', '\u{b97c}'])
-            .strip_suffix(" \u{b9d0}\u{d55c} \u{ba54}\u{c2dc}\u{c9c0}")?;
-        return topic(subject);
-    }
     let (forgets, rest) = match text.strip_prefix("forget ") {
         Some(rest) => (true, rest),
         None => (false, text.strip_prefix("delete ")?),
     };
-    for prefix in [
-        "the message where i told you ",
-        "my message about ",
-        "what i told you ",
-        "what i said about ",
-    ] {
-        if let Some(description) = rest.strip_prefix(prefix) {
-            return topic(description);
-        }
-    }
     let number = rest.strip_prefix("the ").unwrap_or(rest);
     if let Some(number) = number.strip_prefix("message ")
         && let Ok(seq) = number.trim_start_matches('#').parse()
@@ -167,9 +90,6 @@ pub fn parse(input: &str) -> Option<Target> {
     // A program has files and messages to delete as well.
     if !forgets {
         return None;
-    }
-    if let Some(description) = rest.strip_prefix("the message about ") {
-        return topic(description);
     }
     // Only the command prefix is ASCII and case-insensitive. Look up the
     // original spelling, even when lowercasing changes the name's byte length.
@@ -184,42 +104,6 @@ pub fn parse(input: &str) -> Option<Target> {
         None => name,
     };
     (!name.is_empty() && !name.contains('"')).then(|| Target::File(name.to_owned()))
-}
-
-fn relevant(term: &str) -> bool {
-    !matches!(term, "my" | "the" | "at" | "a" | "about")
-}
-
-fn describes(description: &str, text: &str) -> bool {
-    let lower = text.to_lowercase();
-    let mut terms: Vec<_> = words(description).filter(|term| relevant(term)).collect();
-    if terms.is_empty() || terms.len() > 24 {
-        return false;
-    }
-    // Word boundaries prevent "lock" from selecting "locker". A Korean
-    // particle may follow the last noun without a space.
-    for word in words(&lower) {
-        terms.retain(|term| {
-            word != *term
-                && !word.strip_prefix(term).is_some_and(|tail| {
-                    matches!(
-                        tail,
-                        "\u{b294}"
-                            | "\u{c740}"
-                            | "\u{ac00}"
-                            | "\u{c774}"
-                            | "\u{b97c}"
-                            | "\u{c744}"
-                            | "\u{c5d0}"
-                            | "\u{c57c}"
-                    )
-                })
-        });
-        if terms.is_empty() {
-            return true;
-        }
-    }
-    false
 }
 
 #[derive(Default)]
@@ -286,15 +170,11 @@ impl Requests {
         let entries = read()?;
         let mut matches = Vec::new();
         for item in &entries.items {
-            let Entry::Words(message) = &item.event else {
-                continue;
-            };
-            if entries.withdrawn.contains(&item.seq) {
+            if !matches!(item.event, Entry::Words(_)) || entries.withdrawn.contains(&item.seq) {
                 continue;
             }
             if match &target {
                 Target::Sequence(seq) => *seq == item.seq,
-                Target::Topic(terms) => describes(terms, &message.text),
                 Target::File(name) => self.files.matches(item.seq, name),
             } {
                 matches.push(item.seq);
@@ -309,10 +189,7 @@ impl Requests {
         let proposed = matches.last().copied();
         if let Some(seq) = proposed {
             let source = user_source(key, &entries, seq)?;
-            if matches.len() == 1
-                && !file
-                && (matches!(target, Target::Sequence(_)) || !self.files.combined(seq))
-            {
+            if !file {
                 return Ok(Resolution::Withdraw(seq));
             }
             self.proposed = Some((seq, source));
@@ -382,14 +259,6 @@ mod tests {
         for (phrase, target) in [
             ("Forget message 17.", Target::Sequence(17)),
             ("Please delete the message #4", Target::Sequence(4)),
-            (
-                "Forget the message about my gate code.",
-                Target::Topic("my gate code".into()),
-            ),
-            (
-                r#"Forget what I told you "Tea, and cake.""#,
-                Target::Topic(r#""tea, and cake.""#.into()),
-            ),
             ("forget the file Plan.PDF", Target::File("Plan.PDF".into())),
             (
                 r#"Forget file "this and that.txt"."#,
@@ -400,31 +269,23 @@ mod tests {
         }
     }
 
+    /// The example of decision 0001: the model deletes what was said about a topic.
     #[test]
-    fn descriptions_match_whole_words_in_person_messages() {
-        for (instruction, message) in [
-            (
-                "Forget the message where I told you my gym locker code.",
-                "My gym locker code is 5422.",
-            ),
-            (
-                "Please delete what I told you about the wifi password at my cabin.",
-                "The cabin wifi password was changed.",
-            ),
-            (
-                "\u{c544}\u{ae4c} \u{c790}\u{c804}\u{ac70} \u{c790}\u{bb3c}\u{c1e0} \u{bc88}\u{d638} \u{b9d0}\u{d55c} \u{ba54}\u{c2dc}\u{c9c0} \u{c78a}\u{c5b4}\u{c918}.",
-                "\u{b0b4} \u{c790}\u{c804}\u{ac70} \u{c790}\u{bb3c}\u{c1e0} \u{bc88}\u{d638}\u{b294} 4422\u{c57c}.",
-            ),
-            (
-                "Forget what I told you about the audition.",
-                "I failed the audition.",
-            ),
+    fn what_was_said_about_a_topic_is_for_the_model() {
+        for phrase in [
+            "Forget what I told you about the audition.",
+            "Please delete what I told you about the wifi password at my cabin.",
+            "Forget what I said about Redis.",
+            "Could you forget the message about my gate code?",
+            "Delete my message about the gate code.",
+            "Forget the message where I told you my gym locker code.",
+            r#"Forget what I told you "Tea, and cake.""#,
+            // "Forget the message where I said the bicycle lock number."
+            "\u{c544}\u{ae4c} \u{c790}\u{c804}\u{ac70} \u{c790}\u{bb3c}\u{c1e0} \u{bc88}\u{d638} \u{b9d0}\u{d55c} \u{ba54}\u{c2dc}\u{c9c0} \u{c78a}\u{c5b4}\u{c918}.",
+            // "Forget what I said about the audition."
+            "\u{c624}\u{b514}\u{c158} \u{c598}\u{ae30} \u{c78a}\u{c5b4}\u{c918}.",
         ] {
-            let Some(Target::Topic(description)) = parse(instruction) else {
-                panic!("{instruction}")
-            };
-            assert!(describes(&description, message));
+            assert_eq!(parse(phrase), None, "{phrase}");
         }
-        assert!(!describes("locker", "My lockers are green."));
     }
 }

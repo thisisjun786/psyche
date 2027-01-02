@@ -134,6 +134,7 @@ impl Installation {
         command
             .env("PATH", env::var_os("PATH").unwrap())
             .env("PSYCHE_HOME", self.root().join("home"))
+            .env("PSYCHE_SEAT_STORAGE", "")
             .env("PSYCHE_SEAT_POSTGRES", "managed")
             .env("PSYCHE_RECOVERY", self.root().join("recovery.json"))
             .args(args);

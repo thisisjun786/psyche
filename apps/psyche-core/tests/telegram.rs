@@ -643,6 +643,24 @@ fn a_new_session_leaves_the_old_run_and_its_late_answer_behind() {
     psyche.stop();
 }
 
+/// Nobody who writes to the bot sees the stderr of the computer it runs on.
+#[test]
+fn a_folder_that_stays_in_files_says_so_in_the_chat() {
+    let root = tempfile::tempdir().unwrap();
+    let telegram = Telegram::new();
+    let model = model(|_| says("finished"));
+    let child = command(root.path(), &telegram, &model)
+        .env("PSYCHE_SEAT_STORAGE", "")
+        .args(["--allow-user", &OWNER.to_string()])
+        .spawn()
+        .unwrap();
+    let psyche = Psyche { child };
+    telegram.write(OWNER, &private(), "hello");
+    let (after, _) = telegram.text(0, "has no PostgreSQL");
+    telegram.text(after, "finished");
+    psyche.stop();
+}
+
 #[test]
 fn without_speech_a_voice_request_opens_the_same_door_as_text() {
     let root = tempfile::tempdir().unwrap();

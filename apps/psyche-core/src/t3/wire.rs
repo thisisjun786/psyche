@@ -190,7 +190,7 @@ impl Wire<'_> {
                     Some(seq) => format!(
                         "Matching messages {matches:?}. Forget only message {seq} in full, including attachments? Reply yes or no, or send 'Forget message N' with a matching number."
                     ),
-                    None => "Nothing was removed. Specify a topic or send 'Forget message N' with a message number.".to_owned(),
+                    None => "Nothing was removed. Send 'Forget message N' with the number of one of your messages.".to_owned(),
                 };
                 (
                     text,

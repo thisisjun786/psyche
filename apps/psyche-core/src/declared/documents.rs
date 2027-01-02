@@ -85,8 +85,10 @@ fn words(kind: &str, text: &str) -> String {
         // A mark counts only with a space behind it. `-5` is a number.
         while let Some((mark, rest)) = line.split_once(char::is_whitespace) {
             let number = mark.strip_suffix(['.', ')']).unwrap_or_default();
-            let counts =
-                (1..=3).contains(&number.len()) && number.bytes().all(|b| b.is_ascii_digit());
+            // In `3. 15. Meeting` the numbers are a date, so a number never counts before another.
+            let counts = (1..=3).contains(&number.len())
+                && number.bytes().all(|b| b.is_ascii_digit())
+                && !rest.trim_start().starts_with(|c: char| c.is_ascii_digit());
             if !counts && !mark.chars().all(marks) {
                 break;
             }
@@ -270,7 +272,7 @@ impl Place {
         let may = |name: &str| self.exclusions.receipt(name.into()).as_deref() == Some(name);
         let settled =
             |time: u128| time <= self.since || u128::from(now.0).saturating_sub(time) >= SETTLED_MS;
-        let files = folder::list(&self.root).ok()?.into_iter();
+        let files = folder::list(&self.root).ok()?.files.into_iter();
         let files = files.filter(|(name, _)| KINDS.contains(&&*kind(name)) && may(name));
         let files = files.take(MOST);
         Some(files.filter(|(_, (_, time))| settled(*time)).collect())
@@ -313,9 +315,10 @@ impl Documents {
 
 impl Materials for Documents {
     fn place(&self) -> String {
-        // Versions were once those of the whole text, and later lost the signs of plain text.
+        // Versions were once those of the whole text, later lost the signs of plain text and
+        // then the dates that begin a line.
         // Under a name of its own the folder begins anew with these, and nothing looks changed.
-        format!("{}/signs", self.at.name)
+        format!("{}/dates", self.at.name)
     }
 
     fn versions(&self, now: At) -> BoxFuture<'_, Result<Option<Versions>, WorkerError>> {
@@ -514,6 +517,17 @@ mod tests {
             ("org", "- 5", "5", false),
             ("txt", "\u{2022} Milk", "Milk", true),
             ("md", "+ Milk", "- Milk", true),
+            (
+                "md",
+                "3. 15. \u{d68c}\u{c758}",
+                "3. 22. \u{d68c}\u{c758}",
+                false,
+            ),
+            ("md", "- 3. 15. Ferry", "- 4. 15. Ferry", false),
+            ("txt", "3. 15. Ferry", "3. 22. Ferry", false),
+            ("txt", "3. 15 Ferry", "4. 15 Ferry", false),
+            ("md", "3. Ferry", "4. Ferry", true),
+            ("md", "2. 2027 was good", "3. 2027 was good", false),
             ("txt", "Stars: **", "Stars: ***", false),
             ("txt", "Hotel\n***", "Hotel\n****", false),
             ("txt", "*a*", "a", false),

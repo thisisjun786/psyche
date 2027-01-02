@@ -80,8 +80,9 @@ PSYCHE_EMBED_CACHE="$cache" cargo test --release --locked -p psys-embed -- --inc
 ## Published figures
 
 Each model link gives its license and files. Sizes sum the ONNX weights
-and `tokenizer.json` in decimal MB before cache sharing. The code's MIT
-license is separate from each model license.
+and `tokenizer.json` in decimal MB before cache sharing. The code of this
+package is AGPL-3.0-only or under a commercial license
+([0009](../../docs/decisions/0009-agpl-dual-license-and-cla.md)). Each model keeps the license below.
 
 | Model | License | MB | Published score | Source |
 | --- | --- | ---: | ---: | --- |

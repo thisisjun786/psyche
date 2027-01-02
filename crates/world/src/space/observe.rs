@@ -29,6 +29,9 @@ pub enum Look {
     /// It could not be seen, with the reason in a few words. Nobody knows whether anything
     /// changed.
     Unknown(String),
+    /// Only a part could be seen, with the reason in a few words. The state holds what was
+    /// last seen of the rest, so nothing there counts as a change.
+    Partly(Sight, String),
 }
 
 /// What a core lets a space watch.
@@ -64,7 +67,10 @@ impl Fold for Noticed {
         // A board writes into the same stream and says nothing about the surroundings.
         if let Some(sight) = body["sight"].as_str() {
             self.last = Some(sight.into());
-            (self.blind, self.ok) = (false, Some(record.proposal.at));
+            self.blind = body["unseen"].is_string();
+            if !self.blind {
+                self.ok = Some(record.proposal.at);
+            }
         }
         if let Some(watch) = body["watch"].as_str() {
             self.blind = watch == "unknown";
@@ -120,25 +126,26 @@ impl Observer {
         if let Some(last) = &seen.state.last {
             self.around.recorded(last);
         }
-        let sight = match self.around.look(now).await? {
-            Look::Seen(sight) => Some(sight),
-            Look::Nothing => None,
+        let (sight, unseen) = match self.around.look(now).await? {
+            Look::Seen(sight) => (Some(sight), None),
+            Look::Nothing => (None, None),
             // Once is enough, however long it lasts.
             Look::Unknown(_) if seen.state.blind => return Ok(None),
-            Look::Unknown(why) => {
+            Look::Partly(sight, why) if seen.state.blind => (Some(sight), Some(why)),
+            Look::Unknown(why) | Look::Partly(_, why) => {
                 let here = *self.ok.lock().unwrap_or_else(PoisonError::into_inner);
                 let body = json!({"watch":"unknown","why":why,
                     "last_ok_at":here.max(seen.state.ok).map(|at| at.0)});
                 return self.say(&seen, "space_watch", body, vec![], now).map(Some);
             }
         };
-        *self.ok.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
+        if unseen.is_none() {
+            *self.ok.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
+        }
         let again = || {
             let body = json!({"watch":"ok","last_ok_at":now.0});
-            let said = seen
-                .state
-                .blind
-                .then(|| self.say(&seen, "space_watch", body, vec![], now));
+            let sees = seen.state.blind && unseen.is_none();
+            let said = sees.then(|| self.say(&seen, "space_watch", body, vec![], now));
             said.transpose()
         };
         let Some(sight) = sight else {
@@ -150,13 +157,16 @@ impl Observer {
             return again();
         }
         let stands = self.space.withdrawal() == Withdrawal::Keep;
-        let body = if stands && !sight.sources.is_empty() {
+        let mut body = if stands && !sight.sources.is_empty() {
             // The event outlives what was seen, so it only names it.
             let ids: Vec<_> = sight.sources.iter().map(|source| &source.id).collect();
             json!({"sight":sight.id,"basis":ids})
         } else {
             json!({"sight":sight.id,"text":sight.text})
         };
+        if let Some(why) = &unseen {
+            body["unseen"] = json!(why);
+        }
         self.say(&seen, "space_change", body, sight.sources, now)
             .map(Some)
     }

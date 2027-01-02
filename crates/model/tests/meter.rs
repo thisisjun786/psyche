@@ -104,12 +104,25 @@ fn the_spaces_and_other_background_work_never_wait_for_each_other() {
     let meter = Arc::new(Meter::default());
     let space = meter.begin(Task::World).unwrap();
     let memory = meter.begin(Task::Memory).unwrap();
-    for task in [Task::World, Task::Memory, Task::Periodic, Task::Summary] {
+    for task in [Task::World, Task::Memory, Task::Periodic] {
         assert_eq!(meter.begin(task).err(), Some(Deferred::Busy));
     }
     drop(space);
     assert!(meter.begin(Task::World).is_ok());
     drop(memory);
+    assert!(meter.begin(Task::Periodic).is_ok());
+}
+
+/// A long conversation cannot go on without its summary.
+#[test]
+fn a_summary_never_waits_for_memory_and_memory_never_for_a_summary() {
+    let meter = Arc::new(Meter::default());
+    let memory = meter.begin(Task::Memory).unwrap();
+    let summary = meter.begin(Task::Summary).unwrap();
+    assert_eq!(meter.begin(Task::Summary).err(), Some(Deferred::Busy));
+    drop(memory);
+    assert!(meter.begin(Task::Periodic).is_ok());
+    drop(summary);
     assert!(meter.begin(Task::Summary).is_ok());
 }
 
@@ -144,6 +157,7 @@ fn racing_senders_get_exactly_one_place_each() {
         Task::World,
         Task::Periodic,
         Task::Summary,
+        Task::Summary,
         Task::Judgment,
         Task::Judgment,
     ];
@@ -159,19 +173,20 @@ fn racing_senders_get_exactly_one_place_each() {
         // Keep every permit until all competitors have tried.
         calls.map(|call| call.join().unwrap())
     });
-    let mut admitted = [0; 3];
+    let mut admitted = [0; 4];
     for (task, result) in tasks.into_iter().zip(&winners) {
         match result {
             Ok(_) => {
                 let slot = match task {
                     Task::World => 0,
                     Task::Judgment => 1,
-                    _ => 2,
+                    Task::Summary => 2,
+                    _ => 3,
                 };
                 admitted[slot] += 1;
             }
             Err(reason) => assert_eq!(*reason, Deferred::Busy),
         }
     }
-    assert_eq!(admitted, [1, 1, 1]);
+    assert_eq!(admitted, [1; 4]);
 }

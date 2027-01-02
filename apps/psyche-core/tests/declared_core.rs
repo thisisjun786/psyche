@@ -690,6 +690,8 @@ fn what_is_always_on_takes_up_new_questions_and_runs_the_village() {
         "cast":[person("mara"), person("reed")],"places":[{"id":"pier","name":"The pier"}]});
     fs::write(home.join("cradle.json"), village.to_string()).unwrap();
 
+    // It rests while the runner begins, and starts again while that runs.
+    assert!(told(home, &gateway, &["space", "stop", "desk"]).0);
     let mut command = psyche(home, &gateway);
     command.env("PSYCHE_MODEL", "fixture");
     let _runner = Runner(command.args(["space", "run"]).spawn().unwrap());
@@ -714,6 +716,9 @@ fn what_is_always_on_takes_up_new_questions_and_runs_the_village() {
         &json!([{"id":"move","question":"Do we leave?",
             "evidence":[{"id":"contract","text":FEE},{"id":"load","text":LOAD}]}]),
     );
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert_eq!(count(&seen, "space_opinion"), 0);
+    assert!(told(home, &gateway, &["space", "start", "desk"]).0);
     until("nobody took up the question", &|| {
         count(&seen, "space_opinion") == 2
     });

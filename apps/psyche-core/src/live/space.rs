@@ -9,7 +9,7 @@ use crate::{
     declared::{
         self,
         pictures::Pictures,
-        spaces::{Ground, check},
+        spaces::{Ground, check, hold},
         standing::Standing,
     },
     pieria::Product,
@@ -405,9 +405,9 @@ fn run(
         let declared = |space: &&psys_contract::core::Space| {
             space.id == declared::VILLAGE && space.run == always
         };
-        if !spaces.iter().any(|space| declared(&space)) {
+        let Some(declared) = spaces.iter().find(declared) else {
             return Ok(None);
-        }
+        };
         let talks = JournalTalks {
             db: db.clone(),
             key: crate::index::session(&product.owner, "world"),
@@ -444,8 +444,12 @@ fn run(
         }
         let engine = engine
             .with_meetings(tiers.profile(CallKind::WorldMeeting))
-            .with_memories(memories);
-        Ok(Some((owner, engine)))
+            .with_memories(memories)
+            .with_profiles(models.of(declared::VILLAGE))
+            .map_err(|cause| {
+                Failure::new(Exit::Config, format!("the space village: {}", cause.0))
+            })?;
+        Ok(Some((declared, owner, engine)))
     };
     let begin = || {
         let mut background =
@@ -470,10 +474,13 @@ fn run(
             wake: Arc::downgrade(&background.wake),
         };
         rt.block_on(ground.attach(&mut kernel, &spaces, Wall.now()))?;
-        if let Some((owner, engine)) = village()? {
+        if let Some((declared, owner, engine)) = village()? {
+            let stream = owner.clone();
             let space = crate::clotho::space().with_running(world::Running::AlwaysOn);
             let attached = engine.attach(&mut kernel, space, true, owner, shift);
-            attached.map_err(|cause| Failure::new(Exit::Session, cause.0))?;
+            attached
+                .and_then(|()| hold(&mut kernel, declared, tiers.receipts.clone(), stream))
+                .map_err(|cause| Failure::new(Exit::Session, cause.0))?;
         }
         for space in kernel.unattended() {
             let (owner, of) = (space.owner().clone(), space.space());

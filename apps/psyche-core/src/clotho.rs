@@ -544,6 +544,17 @@ pub(crate) fn space() -> Space {
 }
 
 impl Engine {
+    /// The models of single characters. The story of a plan is told by one model.
+    pub fn with_profiles(
+        self,
+        profiles: BTreeMap<String, CallProfile>,
+    ) -> Result<Self, WorkerError> {
+        Ok(match self {
+            Self::Living(living) => Self::Living(Box::new(living.with_profiles(profiles)?)),
+            planned => planned,
+        })
+    }
+
     /// Lets the village run in this kernel, if it is on.
     pub fn attach(
         self,

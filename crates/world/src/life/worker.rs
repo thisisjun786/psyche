@@ -65,6 +65,7 @@ pub struct Living {
     voices: Voicing,
     guest: Option<Arc<dyn Guest>>,
     meetings: Option<CallProfile>,
+    profiles: BTreeMap<AgentId, CallProfile>,
     stream: Stream<Book>,
     chosen: Mutex<Option<Chosen>>,
 }
@@ -126,6 +127,7 @@ impl Living {
             voices: Voicing::default(),
             guest: None,
             meetings: None,
+            profiles: BTreeMap::new(),
             chosen: Mutex::new(None),
         })
     }
@@ -155,6 +157,23 @@ impl Living {
     pub fn with_meetings(mut self, profile: CallProfile) -> Self {
         self.meetings = Some(profile);
         self
+    }
+
+    /// The model of single characters, by ID, for whatever each of them is asked alone. What is
+    /// told of several at once keeps the other settings.
+    ///
+    /// # Errors
+    /// Refuses a model for someone who does not live here.
+    pub fn with_profiles(
+        mut self,
+        profiles: BTreeMap<AgentId, CallProfile>,
+    ) -> Result<Self, WorkerError> {
+        let here = |id: &AgentId| self.setting.cast.iter().any(|one| one.id == *id);
+        if let Some(id) = profiles.keys().find(|id| !here(id)) {
+            return Err(WorkerError(format!("a model for {id}, who is not here")));
+        }
+        self.profiles = profiles;
+        Ok(self)
     }
 
     /// Lets characters marked `outside` call on others. Without it their open meeting waits
@@ -457,6 +476,13 @@ impl Living {
             crate::patience::meeting(&mut runs.first, profile);
             for run in &mut runs.others {
                 crate::patience::meeting(run, profile);
+            }
+        }
+        for run in std::iter::once(&mut *runs.first).chain(&mut runs.others) {
+            let who = run.lane.0.strip_prefix(run.label.as_str());
+            let who = who.and_then(|who| who.strip_prefix('/'));
+            if let Some(profile) = who.and_then(|who| self.profiles.get(who)) {
+                crate::patience::own(run, profile);
             }
         }
         *self.chosen.lock().map_err(lost)? = Some(Chosen {

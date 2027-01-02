@@ -67,10 +67,20 @@ pub(super) fn start(
             mind.map(|engine| Arc::new(Recollection::new(engine, key.owner.clone(), shift)));
         let engine = engine
             .with_meetings(tiers.profile(CallKind::WorldMeeting))
-            .with_memories(memories);
+            .with_memories(memories)
+            .with_profiles(members.of(crate::declared::VILLAGE))
+            .map_err(|cause| unset(format!("the space village: {}", cause.0)))?;
         // Its events are fiction, whatever a plan or a resident says.
         let on = base.settings.village_on;
-        let attached = engine.attach(&mut kernel, space(), on, owner, shift);
+        let stream = owner.clone();
+        let mut attached = engine.attach(&mut kernel, space(), on, owner, shift);
+        let mut declared = base.settings.spaces.iter();
+        if let Some(village) = declared.find(|one| one.id == crate::declared::VILLAGE) {
+            let receipts = tiers.receipts.clone();
+            attached = attached.and_then(|()| {
+                crate::declared::spaces::hold(&mut kernel, village, receipts, stream)
+            });
+        }
         attached.map_err(|_| Failure::new(Exit::Session, Module::CRADLE.cause()))?;
     }
     let told = Arc::new(Notify::new());

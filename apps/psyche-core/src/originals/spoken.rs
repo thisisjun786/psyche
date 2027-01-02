@@ -159,13 +159,16 @@ type Read = Option<(Instant, At, Owner, Arc<Vec<Own>>)>;
 
 pub(crate) struct Spoken {
     sessions: Sessions,
+    /// Everybody of the product. They write into the same folders.
+    agents: Vec<String>,
     last: Arc<Mutex<Read>>,
 }
 
 impl Spoken {
-    pub fn new(sessions: Sessions) -> Self {
+    pub fn new(sessions: Sessions, agents: Vec<String>) -> Self {
         Self {
             sessions,
+            agents,
             last: Arc::default(),
         }
     }
@@ -179,6 +182,9 @@ impl OwnWords for Spoken {
     ) -> BoxFuture<'a, Result<HashSet<String>, Unsure>> {
         let (sessions, last) = (self.sessions.clone(), self.last.clone());
         let (owner, version) = (owner.clone(), version.clone());
+        let others = self.agents.iter().filter(|id| *id != owner.agent());
+        let others = others.filter_map(|id| Owner::new(owner.product(), owner.person(), id));
+        let everyone: Vec<_> = std::iter::once(owner.clone()).chain(others).collect();
         let read = move || {
             let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
             let fresh = last.as_ref().filter(|(since, until, of, _)| {
@@ -189,10 +195,12 @@ impl OwnWords for Spoken {
             }
             let (since, until) = (Instant::now(), psys_model::Clock::now(&crate::live::Wall));
             let mut all = vec![];
-            for key in sessions
-                .keys(&owner)
-                .map_err(|_| Unsure("cannot read the conversations".into()))?
-            {
+            let mut keys = vec![];
+            for one in &everyone {
+                let found = sessions.keys(one);
+                keys.extend(found.map_err(|_| Unsure("cannot read the conversations".into()))?);
+            }
+            for key in keys {
                 // A damaged conversation must not hold up the memory of everything else.
                 let Ok(trace) = sessions.trace(&key) else {
                     continue;
@@ -367,6 +375,53 @@ mod tests {
             ];
             let found = among(&own(&items), &version(SourceKind::Document, 9));
             assert_eq!(!found.is_empty(), wrote, "{how:?}");
+        }
+    }
+
+    /// Mara looks at what Reed wrote in a conversation of their own.
+    #[tokio::test]
+    async fn what_another_agent_of_the_product_wrote_is_not_the_persons_either() {
+        use psys_types::{Answer, RunId, SessionKey};
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Sessions::at(dir.path());
+        let of = |agent: &str| Owner::new("harbor", "local", agent).unwrap();
+        let key = SessionKey {
+            owner: of("reed"),
+            name: "talk".into(),
+        };
+        let file = sessions.create(&key).unwrap();
+        let gate = crate::hands::gate();
+        let session = psys_session_journal::Session::open(key.clone(), RunId(1), &gate, file);
+        let mut session = session.await.unwrap();
+        let args = json!({"path":"notes/plan.md","content":MAY}).to_string();
+        let call = Block::Call {
+            item_id: None,
+            id: "a".into(),
+            tool: "write".into(),
+            args: psys_types::Json(args),
+        };
+        let answer = Entry::Answer {
+            request: 1,
+            attempt: 1,
+            answer: Answer {
+                blocks: vec![call],
+                end: None,
+                native_stop: None,
+            },
+        };
+        let Entry::Opened(mut opening) = crate::live::talks::opening(&key) else {
+            unreachable!()
+        };
+        opening.grant.folder = "/gone/harbor".into();
+        let lines = vec![Entry::Opened(opening), answer];
+        session.record_batch(lines).await.unwrap();
+        let version = version(SourceKind::Document, u64::MAX);
+        for (agents, known) in [(vec![], false), (vec!["mara".into(), "reed".into()], true)] {
+            let spoken = Spoken::new(sessions.clone(), agents);
+            let found = OwnWords::among(&spoken, &of("mara"), &version)
+                .await
+                .unwrap();
+            assert_eq!(found.contains(MAY), known);
         }
     }
 

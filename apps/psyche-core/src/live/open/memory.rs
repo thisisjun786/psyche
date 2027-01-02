@@ -49,7 +49,8 @@ pub(super) fn open(
         || settings.field_on
         || settings.declared.as_ref().is_some_and(watches);
     let originals = outside.then(|| {
-        let spoken = Arc::new(crate::originals::spoken::Spoken::new(db.clone()));
+        let members = ask.product.members();
+        let spoken = Arc::new(crate::originals::spoken::Spoken::new(db.clone(), members));
         Arc::new(Originals::new(seat.clone()).with_own_words(spoken))
     });
     let talks: Arc<dyn Past> = Arc::new(db.clone());

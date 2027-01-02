@@ -16,6 +16,7 @@ use psys_contract::core::{Link, Space};
 use psys_kit::exclusions::Exclusions;
 use psys_outlets::{
     At, Owner,
+    canon::Ending,
     commit::Commit,
     run::{CallProfile, WorkerError},
 };
@@ -99,11 +100,15 @@ impl Ground<'_> {
             let owner = owner(id, self.home)?;
             let known = Standing::read(self.seat.as_ref(), &owner).await;
             let known = known.map_err(|cause| config(format!("the space {id}: {}", cause.0)))?;
-            if known.ended.is_some() {
-                all.ended.push(id.clone());
-                continue;
+            match known.ended {
+                Some((_, Ending::Forgotten)) => {
+                    all.ended.push(id.clone());
+                    continue;
+                }
+                // It rests behind its gate, and only the person starts it again.
+                Some((_, Ending::Stopped)) => all.ended.push(id.clone()),
+                None => open(self.seat.as_ref(), declared, &owner, now).await?,
             }
-            open(self.seat.as_ref(), declared, &owner, now).await?;
             if id == VILLAGE {
                 continue;
             }
@@ -194,11 +199,8 @@ impl Ground<'_> {
                 self.attach_one(kernel, space, owner, room)
             };
             attached.map_err(refused)?;
-            if let Some(limit) = declared.limit {
-                let stream = super::owner(id, self.home)?;
-                let allowed = Allowed::new(limit, self.receipts.clone(), stream);
-                kernel.allow(id, Arc::new(allowed)).map_err(refused)?;
-            }
+            let stream = super::owner(id, self.home)?;
+            hold(kernel, declared, self.receipts.clone(), stream).map_err(refused)?;
             all.running += 1;
         }
         Ok(all)
@@ -240,12 +242,11 @@ impl Ground<'_> {
         let own = Questions::new(&self.files, id, self.home.clone(), members);
         let mut linked = Linked::new(id, Arc::new(own));
         for link in self.links.iter().filter(|link| link.to == *id) {
-            // What one that has ended handed on stands no more. One that is off only rests.
-            if ended.contains(&link.from) {
-                linked = linked.from(&link.from, &link.asks, Arc::new(Nothing));
-            }
             if let Some(source) = sources.get(link.from.as_str()) {
                 linked = linked.from(source.space.id(), &link.asks, source.upstream.clone());
+            } else if ended.contains(&link.from) {
+                // What a forgotten one handed on stands no more. One that is off only rests.
+                linked = linked.from(&link.from, &link.asks, Arc::new(Nothing));
             }
         }
         Arc::new(linked)
@@ -264,7 +265,29 @@ impl Ground<'_> {
         let living =
             crate::clotho::life(&self.files, space, stream, seat, &self.profile, self.cast);
         let living = living.map_err(|why| config(format!("the space {}: {why}", space.id())))?;
-        Ok(living.map(|living| living.with_meetings(self.meetings.clone())))
+        let Some(living) = living else {
+            return Ok(None);
+        };
+        let living = living.with_meetings(self.meetings.clone());
+        let living = living.with_profiles(self.models.of(space.id()));
+        let refused = |why: WorkerError| config(format!("the space {}: {}", space.id(), why.0));
+        living.map(Some).map_err(refused)
+    }
+}
+
+/// Holds back a space by the limit that the product gave it, if any.
+pub(crate) fn hold(
+    kernel: &mut Kernel,
+    declared: &Space,
+    receipts: Arc<FileReceipts>,
+    stream: Owner,
+) -> Result<(), WorkerError> {
+    match declared.limit {
+        Some(limit) => kernel.allow(
+            &declared.id,
+            Arc::new(Allowed::new(limit, receipts, stream)),
+        ),
+        None => Ok(()),
     }
 }
 

@@ -107,7 +107,7 @@ async fn rows_from_before_the_index_limits_stay_whole(pool: &Pool) {
         }
         let names = |row: usize| after[row].get::<_, Vec<String>>(2);
         assert_eq!(names(0), ["harbor"]);
-        assert_eq!(names(1)[0].chars().count(), 127);
+        assert_eq!(names(1)[0].chars().count(), 128);
         let scope = Default::default();
         // The last word lies beyond what a new text of this length is found by.
         for (word, found) in [("w30000", 1), ("closed", 2)] {

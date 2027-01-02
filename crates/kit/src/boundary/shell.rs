@@ -607,7 +607,6 @@ fn emptied(args: &[String]) -> Option<&str> {
         "--include-from",
         "--filter",
         "--log-file",
-        "--backup-dir",
         "--link-dest",
         "--compare-dest",
         "--copy-dest",
@@ -647,8 +646,13 @@ fn emptied(args: &[String]) -> Option<&str> {
             // Nothing goes in a rehearsal, and with whole paths each source has its own place.
             "--dry-run" | "--list-only" | "--relative" => return None,
             // A list names what this is about, and a backup keeps what goes.
-            "--files-from" | "--backup" => return None,
-            word if word.starts_with("--files-from=") => return None,
+            "--files-from" | "--backup" | "--backup-dir" | "--only-write-batch" => return None,
+            word if ["--files-from=", "--backup-dir=", "--only-write-batch="]
+                .iter()
+                .any(|option| word.starts_with(option)) =>
+            {
+                return None;
+            }
             "--del" | "--delete" | "--delete-before" | "--delete-during" | "--delete-delay"
             | "--delete-after" => deletes = true,
             "--delete-excluded" => (deletes, excluded_too) = (true, true),

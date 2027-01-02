@@ -229,6 +229,8 @@ fn narrower_deletes_and_quoted_wipes_run_without_a_question() {
         "rsync -a --delete --filter='P *' dotfiles/ ~",
         "rsync -a --delete --files-from=list dotfiles/ ~",
         "rsync -ab --delete dotfiles/ ~",
+        "rsync -a --delete --backup-dir=/tmp/saved dotfiles/ ~",
+        "rsync -a --delete --backup-dir /tmp/saved dotfiles/ ~",
         "rsync -a --delete backup/ box:~/",
         "rsync -a --delete -e ssh box:~/ out/",
         "rsync -aR --delete src/ ~",

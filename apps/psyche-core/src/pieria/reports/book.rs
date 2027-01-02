@@ -75,7 +75,11 @@ impl Book {
         if let Some(stamp) = self.files.stamp() {
             return Some(stamp);
         }
-        let changes = fs::metadata(self.changes()).ok()?;
+        // A restored folder has its rows in PostgreSQL and no note of a change yet.
+        // Its binding stands in, so that a gateway looks once.
+        let noted = fs::metadata(self.changes());
+        let changes = noted.or_else(|_| fs::metadata(self.sessions.join(seat::MARKER)));
+        let changes = changes.ok()?;
         Some((changes.modified().ok()?, changes.len()))
     }
 
@@ -192,5 +196,26 @@ impl Store for Book {
 
     fn attempts(&self) -> Option<&dyn Attempts> {
         self.attempts.as_deref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_restored_folder_is_looked_at_before_anything_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let book = Book::at(dir.path(), "reports-a");
+        assert_eq!(book.stamp(), None, "files without a promise");
+        let binding = psys_ledger_pg::Journal {
+            id: "id".into(),
+            token: "token".into(),
+        };
+        seat::publish(dir.path(), &binding).unwrap();
+        let restored = book.stamp();
+        assert!(restored.is_some());
+        book.touch().unwrap();
+        assert_ne!(book.stamp(), restored);
     }
 }

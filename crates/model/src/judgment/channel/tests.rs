@@ -103,6 +103,7 @@ fn questions() -> Vec<JudgmentQuestion> {
             deadline: At(u64::MAX),
         },
         prompt: format!("Question {index}?"),
+        inputs: vec![],
         primitive,
         min_confidence: 0.7,
         depends_on: None,

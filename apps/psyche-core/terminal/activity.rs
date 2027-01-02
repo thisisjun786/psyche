@@ -75,6 +75,7 @@ fn phrase(tool: &str, about: Option<&str>) -> String {
         ("web_search" | "web_fetch", None) => "Searching the web".into(),
         ("delegate", _) => "Starting an agent".into(),
         ("engine_status", _) => "Checking the engines".into(),
+        ("tool_help", _) => "Reading about a tool".into(),
         ("product_guide", _) => "Reading the manual".into(),
         ("work_list", _) => "Tracking the work".into(),
         ("task_output", _) => "Checking background work".into(),

@@ -222,6 +222,7 @@ impl Goal {
                 id: questions.len() as u64,
                 scope: scope.clone(),
                 prompt,
+                inputs: vec![],
                 primitive,
                 min_confidence: MIN_CONFIDENCE,
                 depends_on: None,

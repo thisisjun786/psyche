@@ -133,11 +133,12 @@ impl FailoverJudge {
     /// question alone. The answers are in the order of `asked`. `None` if the
     /// service does not answer all of them within `within`. The usual judge is
     /// not asked, so the caller goes on in its own way. Each answer has the
-    /// name of the model that gave it.
+    /// name of the model that gave it. Each of `asked` is a prompt, its inputs and
+    /// the form of its answer.
     pub async fn batch_judge(
         &self,
         (owner, visibility): (&Owner, &str),
-        asked: &[(String, Primitive)],
+        asked: &[(String, Vec<Input>, Primitive)],
         within: Duration,
         standing: &SourceCheck<'_>,
         cancel: &Cancel,
@@ -156,10 +157,11 @@ impl FailoverJudge {
         for batch in asked.chunks(JEV_QUESTIONS) {
             let questions: Vec<_> = (0..)
                 .zip(batch)
-                .map(|(id, (prompt, primitive))| JudgmentQuestion {
+                .map(|(id, (prompt, inputs, primitive))| JudgmentQuestion {
                     id,
                     scope: scope.clone(),
                     prompt: prompt.clone(),
+                    inputs: inputs.clone(),
                     primitive: primitive.clone(),
                     min_confidence: 0.0,
                     depends_on: None,
@@ -334,23 +336,26 @@ fn tokens(questions: &[JudgmentQuestion]) -> usize {
         let plain = text.bytes().filter(u8::is_ascii).count();
         plain.div_ceil(2) + 2 * (text.chars().count() - plain)
     };
+    let shared = SharedInputs::of(questions);
     let each = |question: &JudgmentQuestion| {
+        let words = shared.question(question);
         40 + match &question.primitive {
             Primitive::Choice { options } => {
-                text(&question.prompt) + options.iter().map(|o| 8 + text(o)).sum::<usize>()
+                text(&words) + options.iter().map(|o| 8 + text(o)).sum::<usize>()
             }
-            Primitive::Score { grades } => text(&question.prompt) + 8 * grades.len(),
-            Primitive::Noul => text(&question.prompt),
+            Primitive::Score { grades } => text(&words) + 8 * grades.len(),
+            Primitive::Noul => text(&words),
             // The prompt repeats the picture, which travels on its own.
             Primitive::Box { images } => {
-                let words = images.iter().fold(question.prompt.clone(), |words, image| {
-                    words.replace(image, "")
-                });
+                let words = images
+                    .iter()
+                    .fold(words, |words, image| words.replace(image, ""));
                 text(&words)
             }
         }
     };
-    questions.iter().map(each).sum()
+    let before = shared.inputs().map_or(0, |inputs: String| text(&inputs));
+    before + questions.iter().map(each).sum::<usize>()
 }
 
 fn suits_jev((kind, data): (&str, &str)) -> bool {

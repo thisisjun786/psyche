@@ -2,6 +2,7 @@
 //! Bind the CLI's session tools to the worker installed beside `psyche`.
 use crate::{cli::Exit, program::Failure};
 use psys_kit::hands::Unbound;
+use psys_kit::tool_help::Rare;
 pub(crate) use psys_kit::{
     boundary::Workspace,
     hands::{classify, external_gate, gate, reversible, worker_tool},
@@ -46,6 +47,59 @@ fn own() -> [Tool; 5] {
         crate::directory::tool(),
         psys_kit::provider_auth::tool(),
     ]
+}
+
+/// The tools that most conversations never use. A new session opens with these
+/// lines and reads the rest with `tool_help`. The ones that nearly every piece
+/// of work uses, and those of an engine or a connected program, open in full.
+pub(crate) fn rare() -> Vec<Rare> {
+    [
+        (
+            psys_runtime::delegate_tool(),
+            "Give a named child a task, such as a search, an isolated fix or a review, and get its \
+             summary back. It cannot delegate or ask for approval. Pass the session of a finished \
+             child as resume to follow up with it. With background you keep working meanwhile.",
+        ),
+        (
+            psys_kit::work_list::tool(),
+            "Track the parts of a request that takes several separate steps, while you do them. \
+             Each call replaces the whole list. Update it when a part is checked and before your \
+             final answer.",
+        ),
+        (
+            psys_kit::look_back::tool(),
+            "Find with query, or read with seq, the exact text of earlier parts of this \
+             conversation that a summary replaced, and of tool results that were shortened.",
+        ),
+        (
+            psys_kit::look_back::delete::tool(),
+            "Delete messages and tool results for good when the person asks you to forget or remove \
+             something they said. First find them, then delete by session and seq only what belongs \
+             to the request.",
+        ),
+        (
+            crate::directory::tool(),
+            "Find which accounts belong to one person, team or organization, or propose a link \
+             when there is evidence for it. The person confirms it.",
+        ),
+        (
+            psys_kit::provider_auth::tool(),
+            "Show with status which AI providers the person is signed in to. Change that only when \
+             the person asks. Never ask for or accept a password, key or token.",
+        ),
+        (
+            crate::guide::manual().tool(),
+            "Look up how Psyche, the program you run in, works before you state its commands, \
+             settings or limits, or help to set it up. Start with search.",
+        ),
+        (
+            psys_kit::scenario::tool(),
+            "Make something the person wants done again and again, and run it without them. Call \
+             list first. Show the person what try found before you turn it on.",
+        ),
+    ]
+    .map(|(tool, brief)| Rare { tool, brief })
+    .into()
 }
 
 impl Reach {

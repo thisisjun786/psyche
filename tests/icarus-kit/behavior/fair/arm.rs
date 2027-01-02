@@ -181,7 +181,7 @@ impl JudgmentOutlet for Bench {
         request: JudgmentBatchRequest,
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Result<Vec<JudgmentOutcome>, JudgmentError>> {
-        let prompts = request.questions.iter().map(|q| q.prompt.clone());
+        let prompts = request.questions.iter().map(JudgmentQuestion::text);
         self.asked.lock().unwrap().extend(prompts);
         self.runner.judge(request, cancel)
     }
@@ -211,6 +211,7 @@ pub async fn judge(
         id: id as u64,
         scope: scope.clone(),
         prompt,
+        inputs: vec![],
         primitive,
         min_confidence: 0.0,
         depends_on: None,

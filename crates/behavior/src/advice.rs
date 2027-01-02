@@ -256,6 +256,7 @@ impl<'a> Turn<'a> {
                 id: index as u64,
                 scope: scope.clone(),
                 prompt: format!("{question} {inputs}"),
+                inputs: vec![],
                 primitive: primitive.clone(),
                 min_confidence: self.min_confidence,
                 depends_on: None,

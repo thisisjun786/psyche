@@ -9,8 +9,9 @@ pub(super) fn encode(
     questions: &[JudgmentQuestion],
     body: &mut Body,
 ) -> Result<(), Unsent> {
+    let shared = SharedInputs::of(questions);
     let question = |(index, q): (usize, &JudgmentQuestion)| {
-        let (name, instructions) = (name(index), &q.prompt);
+        let (name, instructions) = (name(index), shared.question(q));
         Ok(match &q.primitive {
             Primitive::Noul => {
                 json!({"type":"predicate","name":name,"instructions":instructions})
@@ -30,7 +31,8 @@ pub(super) fn encode(
         })
     };
     let rows: Result<Vec<_>, _> = questions.iter().enumerate().map(question).collect();
-    let request = json!({"model":model,"input":STATE,"questions":rows?});
+    let input = shared.inputs().unwrap_or_else(|| STATE.into());
+    let request = json!({"model":model,"input":input,"questions":rows?});
     serde_json::to_writer(body, &request).map_err(|_| Unsent::Invalid)
 }
 

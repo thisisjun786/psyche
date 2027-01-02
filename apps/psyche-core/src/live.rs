@@ -1292,6 +1292,10 @@ impl Backend for App {
                 if product.code_mode {
                     psys_kit::code_mode::offer(&mut opening, psys_kit::code_mode::program_tool);
                 }
+                // A product that names its tools wants each of them at hand.
+                if product.agent.tools.is_none() {
+                    psys_kit::tool_help::shorten(&mut opening, &hands::rare());
+                }
             }
             known_tools(&folder.child_allow, &opening, &external)?;
             Ok::<_, Failure>((opening, (calls, plan), behavior, worker, (kits, kit)))
@@ -1665,6 +1669,7 @@ impl Backend for App {
         let worker = delete::wrap(worker, db.clone(), key.clone(), Some(refresh));
         let worker = crate::directory::wrap(worker, seat.clone(), key.owner.clone());
         let worker = psys_kit::guide::wrap(worker, crate::guide::manual());
+        let worker = psys_kit::tool_help::wrap(worker, hands::rare());
         let hands = list.wrap(worker);
         // The engines start later. The tool finds them once they have.
         let status = Arc::new(crate::status::Status::default());

@@ -31,6 +31,7 @@ impl Stage<'_> {
                     id: index as u64,
                     scope: self.scope.clone(),
                     prompt,
+                    inputs: vec![],
                     primitive,
                     min_confidence: self.min_confidence,
                     depends_on: None,

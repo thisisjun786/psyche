@@ -169,7 +169,7 @@ impl Witness {
             "about": question.scope.visibility_scope, "needed": question.min_confidence,
             "asked_model": question.scope.model_path, "by": by,
         });
-        let mut prompt = question.prompt.clone();
+        let mut prompt = question.text();
         if let Primitive::Box { images } = &question.primitive {
             // A picture written out as text teaches nothing and takes megabytes.
             for image in images.iter().filter(|image| image.starts_with("data:")) {
@@ -766,6 +766,7 @@ impl Judge {
             id,
             scope: scope.clone(),
             prompt,
+            inputs: vec![],
             primitive,
             // A stand-in for a dedicated judge has to be surer still.
             min_confidence: sure,
@@ -951,6 +952,7 @@ mod tests {
                 deadline,
             },
             prompt: "Does it fit now?".into(),
+            inputs: vec![],
             primitive: Primitive::Noul,
             min_confidence: CONFIDENCE,
             depends_on: None,

@@ -42,8 +42,8 @@ impl DecisionProtocol {
     }
 }
 
-/// Both forms want a text to judge apart from the questions. Every prompt
-/// already carries its own inputs.
+/// Both forms want a text to judge apart from the questions. The inputs that
+/// questions share go there. Without any, every prompt carries its own.
 const STATE: &str = "Each question contains everything needed to answer it.";
 
 pub(super) struct Body {
@@ -103,6 +103,7 @@ pub(super) fn encode(
         .iter()
         .map(|q| {
             q.prompt.len()
+                + q.inputs.iter().map(|input| input.text.len()).sum::<usize>()
                 + match &q.primitive {
                     Primitive::Choice { options } => options.iter().map(String::len).sum(),
                     Primitive::Box { images } => images.iter().map(String::len).sum(),
@@ -228,6 +229,68 @@ fn share(value: &Value) -> Option<f32> {
 fn fitting(question: &JudgmentQuestion, answer: Judgment) -> Option<(u64, Judgment)> {
     let fits = answer == Judgment::Refused || answer.confidence(&question.primitive).is_some();
     fits.then_some((question.id, answer))
+}
+
+#[cfg(test)]
+#[test]
+fn both_forms_send_a_shared_input_once_and_nothing_else_changes() {
+    use psys_outlets::{At, Owner};
+    let passage = "The red gate is locked. ".repeat(20);
+    let question = |id: u64, inputs: &[&str]| JudgmentQuestion {
+        id,
+        scope: JudgmentScope {
+            owner: Owner::new("a", "b", "c").unwrap(),
+            visibility_scope: "x".into(),
+            reference_timestamp: At(1),
+            source_revision: 1,
+            model_path: "m".into(),
+            deadline: At(1),
+        },
+        prompt: format!("Axis {id}?"),
+        inputs: inputs
+            .iter()
+            .map(|text| Input {
+                label: "Passage",
+                text: (*text).into(),
+            })
+            .collect(),
+        primitive: Primitive::Noul,
+        min_confidence: 0.0,
+        depends_on: None,
+    };
+    for (protocol, state, ask) in [
+        (
+            DecisionProtocol::SystemOne,
+            "/state",
+            "/questions/q1/instructions",
+        ),
+        (
+            DecisionProtocol::OpenAi,
+            "/input",
+            "/questions/1/instructions",
+        ),
+    ] {
+        let send = |questions: &[JudgmentQuestion]| -> Value {
+            let Ok(sent) = encode(protocol, "m", questions, &[]) else {
+                panic!("{protocol:?}")
+            };
+            serde_json::from_str(&sent.body).unwrap()
+        };
+        let text = |body: &Value, at| body.pointer(at).unwrap().as_str().unwrap().to_owned();
+        let shared = send(&[question(1, &[&passage]), question(2, &[&passage])]);
+        assert_eq!(shared.to_string().matches(&passage).count(), 1);
+        assert!(text(&shared, state).ends_with(&format!("\n<input_1>: {passage:?}")));
+        assert_eq!(text(&shared, ask), "Axis 2? Passage: <input_1>");
+        // Nothing is shared here, so the request is the one of the whole words.
+        let apart = [question(1, &["a"]), question(2, &[&passage])];
+        let whole = apart.clone().map(|one| JudgmentQuestion {
+            prompt: one.text(),
+            inputs: vec![],
+            ..one
+        });
+        assert_eq!(send(&apart), send(&whole));
+        assert_eq!(text(&send(&apart), state), STATE);
+    }
 }
 
 #[cfg(test)]

@@ -22,6 +22,7 @@ fn question(id: u64) -> JudgmentQuestion {
             deadline: At(u64::MAX),
         },
         prompt: "Is this relevant?".into(),
+        inputs: vec![],
         primitive: Primitive::Noul,
         min_confidence: 0.7,
         depends_on: None,

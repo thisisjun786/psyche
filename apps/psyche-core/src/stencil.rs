@@ -272,9 +272,12 @@ impl Reranker {
         sources: &[SourceRef],
         within: Duration,
     ) -> Option<Vec<RecallScore>> {
-        let prompts = passages.iter().filter_map(|one| axes(q.question, one));
+        let question = Arc::from(q.question);
+        let prompts = passages.iter().filter_map(|one| axes(&question, one));
         let prompts = prompts.flat_map(|all| all.into_iter().take(count));
-        let asked: Vec<_> = prompts.map(|p| (p, Primitive::Noul)).collect();
+        let asked: Vec<_> = prompts
+            .map(|(p, inputs)| (p, inputs, Primitive::Noul))
+            .collect();
         if asked.is_empty() {
             return None;
         }

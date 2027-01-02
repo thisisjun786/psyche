@@ -42,6 +42,10 @@ pub(super) fn key(model: &str, questions: &[JudgmentQuestion]) -> Key {
     }
     for question in questions {
         part(&question.prompt);
+        for input in &question.inputs {
+            part(input.label);
+            part(&input.text);
+        }
         part(&format!("{:?}", question.primitive));
     }
     digest.finalize().into()
@@ -94,6 +98,7 @@ mod tests {
                 deadline: At(1),
             },
             prompt: prompt.into(),
+            inputs: vec![],
             primitive: Primitive::Noul,
             min_confidence: 0.0,
             depends_on: None,

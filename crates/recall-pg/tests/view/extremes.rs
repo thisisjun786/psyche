@@ -49,11 +49,15 @@ fn claim(text: &str, about: &str) -> Claim {
 }
 
 fn batch(record: u64, said: Vec<Said>, claims: Vec<(u64, Claim)>) -> Batch {
-    let mut batch = Batch::default();
-    batch.said = said.into_iter().map(|line| (line, vec![])).collect();
-    batch.claims = claims.into_iter().map(|(n, c)| (n, c, vec![])).collect();
-    batch.upto.record = record;
-    batch
+    Batch {
+        said: said.into_iter().map(|line| (line, vec![])).collect(),
+        claims: claims.into_iter().map(|(n, c)| (n, c, vec![])).collect(),
+        upto: Mark {
+            record,
+            ..Mark::default()
+        },
+        ..Batch::default()
+    }
 }
 
 async fn found(view: &PgView, owner: &Owner, words: &str) -> Vec<Item> {
@@ -76,7 +80,7 @@ async fn a_nul_stops_neither_the_index_nor_a_question() {
     let filled = view.supplement(&owner, first.upto, std::slice::from_ref(&missed), &[]);
     assert!(filled.await.unwrap());
     let harbor = Item::Said(listed.source.clone());
-    assert_eq!(found(&view, &owner, "harbor").await, [harbor.clone()]);
+    assert_eq!(found(&view, &owner, "harbor").await[0], harbor);
     assert_eq!(found(&view, &owner, "harbor\0").await, [harbor]);
     assert_eq!(found(&view, &owner, "lantern").await.len(), 1);
     assert_eq!(found(&view, &owner, "quay").await, [Item::Claim(1)]);

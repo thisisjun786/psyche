@@ -4,9 +4,7 @@
 //! - Differential oracle verifying batched `PostgresSeat` equivalence against a pure-Rust
 //!   reference model across randomized batches, edge patterns, refusals, streaks, and withdrawals.
 //! - Concurrency, cancellation, disconnect/re-prepare, and TOCTOU self-attacks.
-mod common;
-
-use common::{client, config, name};
+use crate::common::{client, config, name};
 use psys_backend::{
     Error as BackendError, Restored,
     channel::{Outbound, Place},

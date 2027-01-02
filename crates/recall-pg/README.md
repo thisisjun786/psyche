@@ -4,7 +4,7 @@
 The tables belong to [Mnemosyne](../storage/README.md). Migration numbers below
 are those in [the recall folder](../storage/migrations/recall).
 
-Pass a `deadpool_postgres::Pool` and the embedding dimension to
+Pass a pool from [`psys_storage::pg::pool`](../storage/src/pg.rs) and the embedding dimension to
 `PgView::new(pool, dims).await`. Each owner has one embedding model.
 The first connection needs permission to create the `psyche_atropos` schema
 and the `vector` extension in `public` if absent. An existing installation

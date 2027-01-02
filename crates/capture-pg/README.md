@@ -5,7 +5,7 @@
 tables belong to [Mnemosyne](../storage/README.md) and stand in the schema
 `psyche_capture`, from [the capture folder](../storage/migrations/capture).
 
-Pass a `deadpool_postgres::Pool`, the owner and the large-file store to
+Pass a pool from [`psys_storage::pg::pool`](../storage/src/pg.rs), the owner and the large-file store to
 `PgCapture::open`. It installs the tables, so open it only once the person has turned
 capture on. The login of the pool owns the tables. A store is bound to one product
 and one person, and every agent of that person reads the same originals.

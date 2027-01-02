@@ -342,11 +342,43 @@ const VECTORS_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
 pub(crate) struct Wall;
 impl Clock for Wall {
     fn now(&self) -> At {
-        At(SystemTime::now()
+        let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
-            .as_millis() as u64)
+            .as_millis() as u64;
+        #[cfg(debug_assertions)]
+        let now = now.saturating_add(skipped());
+        At(now)
     }
+}
+
+impl Wall {
+    /// Sleep on this clock.
+    pub async fn sleep(&self, ms: u64) {
+        #[cfg(debug_assertions)]
+        if SKIP.is_some() {
+            let end = self.now().0.saturating_add(ms);
+            while self.now().0 < end {
+                tokio::time::sleep(std::time::Duration::from_millis(50.min(ms))).await;
+            }
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+    }
+}
+
+/// A file with the milliseconds that a test has let pass at once. It can write another
+/// number while the program runs. A release build has no such setting.
+#[cfg(debug_assertions)]
+static SKIP: std::sync::LazyLock<Option<std::ffi::OsString>> =
+    std::sync::LazyLock::new(|| std::env::var_os("PSYCHE_TEST_SKIP"));
+
+#[cfg(debug_assertions)]
+fn skipped() -> u64 {
+    let text = SKIP
+        .as_ref()
+        .and_then(|file| std::fs::read_to_string(file).ok());
+    text.and_then(|text| text.trim().parse().ok()).unwrap_or(0)
 }
 
 // Reading the opening and passing the same descriptor to Icarus keeps the

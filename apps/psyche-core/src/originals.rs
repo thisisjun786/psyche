@@ -9,7 +9,6 @@ use crate::{
     pieria::Product,
     program::Failure,
 };
-use deadpool_postgres::{Manager, Pool};
 use psys_capture::{Kind, Recorder, Store as _};
 use psys_capture_pg::PgCapture;
 use psys_cognition::mind::external::{
@@ -29,18 +28,21 @@ use psys_outlets::{
     run::WorkerError,
 };
 use psys_session_journal::Sessions;
-use psys_storage::large_files::LargeFiles;
+use psys_storage::{
+    large_files::LargeFiles,
+    pg::{self, Config},
+};
 use psys_types::FileRef;
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 use std::{
-    fs::File,
+    fs::{File, TryLockError},
     io::Write,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
 use tokio::sync::watch;
-use tokio_postgres::{Config, NoTls};
 
 pub(crate) mod agent;
 
@@ -50,6 +52,10 @@ const USAGE: &str = "expected originals [status], originals collect or originals
 const PAGE: u32 = 50;
 /// The conversation that collects holds this.
 const TURN: &str = "originals.lock";
+/// How often a conversation looks whether the one that collects has ended.
+const TURNS: Duration = Duration::from_secs(5);
+/// How often a round looks whether another one of the same account has ended.
+const ROUNDS: Duration = Duration::from_millis(200);
 
 /// Where the stores are: the database of the engine records and its large files.
 #[derive(Clone)]
@@ -103,10 +109,7 @@ impl Stores {
             ));
         };
         // Each store takes its turns on connections of its own. They open when used.
-        let pool = || {
-            let pool = Pool::builder(Manager::new(config.clone(), NoTls)).max_size(4);
-            pool.build().map_err(failed)
-        };
+        let pool = || pg::pool(config, 4).map_err(failed);
         let ingest = match &connections.ingest {
             Some(_) => {
                 let store = PgIngest::open(pool()?, &holder(owner), files.clone()).await;
@@ -433,8 +436,19 @@ impl Feed {
         }
     }
 
-    /// Everything that is there now.
-    async fn read(&self) -> Result<u64, String> {
+    /// What everybody locks who reads this.
+    fn lock(&self, device: &str, sessions: &Path) -> PathBuf {
+        let name = Sha256::digest(self.name(device).to_string());
+        sessions.join(format!(
+            "originals-{}.lock",
+            base16ct::HexDisplay(&name[..8])
+        ))
+    }
+
+    /// Everything that is there now. One conversation or command at a time reads
+    /// it. `busy` is called if another one has to finish first.
+    async fn read(&self, lock: &Path, busy: impl FnOnce()) -> Result<u64, String> {
+        let _round = hold(lock, ROUNDS, busy).await?;
         self.settle().await?;
         let mut all = 0;
         loop {
@@ -447,11 +461,39 @@ impl Feed {
     }
 }
 
+/// Takes the lock, or `None` if somebody else has it. A lock that cannot be made is
+/// an error and no reason to go on without it.
+fn take(path: &Path) -> Result<Option<File>, String> {
+    let failed = |error| format!("cannot lock {}: {error}", path.display());
+    let mut options = File::options();
+    options.create(true).truncate(false).write(true);
+    let file = options.open(path).map_err(failed)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(failed(error)),
+    }
+}
+
+/// Waits while somebody else has the lock, after one call of `busy`.
+async fn hold(path: &Path, pause: Duration, busy: impl FnOnce()) -> Result<File, String> {
+    let mut busy = Some(busy);
+    loop {
+        if let Some(file) = take(path)? {
+            return Ok(file);
+        }
+        if let Some(busy) = busy.take() {
+            busy();
+        }
+        tokio::time::sleep(pause).await;
+    }
+}
+
 /// Reads the accounts and the device of the settings, as long as a conversation is open.
 pub(crate) struct Collector {
     feeds: Vec<(Feed, Duration)>,
     device: String,
-    turn: PathBuf,
+    sessions: PathBuf,
 }
 
 impl Collector {
@@ -496,7 +538,7 @@ impl Collector {
         Ok((!feeds.is_empty()).then(|| Self {
             feeds,
             device,
-            turn: sessions.join(TURN),
+            sessions: sessions.into(),
         }))
     }
 
@@ -514,10 +556,11 @@ impl Collector {
                 let feeds = self.feeds.iter().map(|(feed, every)| {
                     let wake = &wake;
                     let name = feed.name(&self.device);
+                    let lock = feed.lock(&self.device, &self.sessions);
                     async move {
                         let mut told = None;
                         loop {
-                            match feed.read().await {
+                            match feed.read(&lock, || {}).await {
                                 Ok(added) => {
                                     told = None;
                                     if added > 0
@@ -548,18 +591,22 @@ impl Collector {
         }
     }
 
-    /// Waits while another conversation collects.
-    async fn turn(&self) -> Option<File> {
-        let options = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&self.turn);
-        let file = options.ok()?;
-        while file.try_lock().is_err() {
-            tokio::time::sleep(Duration::from_secs(5)).await;
+    /// Waits while another conversation collects. Without a lock nothing is read,
+    /// and the person hears why once.
+    async fn turn(&self) -> File {
+        let path = self.sessions.join(TURN);
+        let mut told = None;
+        loop {
+            match hold(&path, TURNS, || {}).await {
+                Ok(file) => return file,
+                Err(cause) if told.as_ref() != Some(&cause) => {
+                    crate::report()(&format!("no originals are read now ({cause})"));
+                    told = Some(cause);
+                }
+                Err(_) => {}
+            }
+            tokio::time::sleep(TURNS).await;
         }
-        Some(file)
     }
 }
 
@@ -632,7 +679,11 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
                 for (feed, _) in collector.iter().flat_map(|all| &all.feeds) {
                     let device = collector.as_ref().map_or("", |all| &all.device);
                     let mut line = feed.name(device);
-                    match feed.read().await {
+                    let busy = || {
+                        let name = feed.name(device);
+                        eprintln!("psyche: {name} is being read by another conversation or command; waiting for it");
+                    };
+                    match feed.read(&feed.lock(device, &dir), busy).await {
                         Ok(added) => line["added"] = json!(added),
                         Err(cause) => {
                             line["error"] = json!(cause);
@@ -682,4 +733,37 @@ async fn status(connections: &Connections, stores: &Stores) -> Result<Vec<Value>
             "latest":latest.map(|one| time(one.span.from))}));
     }
     Ok(lines)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+
+    #[tokio::test]
+    async fn a_lock_says_whether_it_is_taken_or_cannot_be_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(TURN);
+        let held = take(&path).unwrap().expect("a free lock");
+        assert!(take(&path).unwrap().is_none());
+
+        // The next one waits, is told once, and goes on when the first is done.
+        let told = AtomicU32::new(0);
+        let busy = || {
+            told.fetch_add(1, SeqCst);
+        };
+        let mut next = std::pin::pin!(hold(&path, Duration::from_millis(5), busy));
+        let early = tokio::time::timeout(Duration::from_millis(50), &mut next).await;
+        assert!(early.is_err());
+        drop(held);
+        let held = next.await.unwrap();
+        assert_eq!(told.load(SeqCst), 1);
+        drop(held);
+
+        let missing = dir.path().join("no folder").join(TURN);
+        let cause = take(&missing).unwrap_err();
+        assert!(cause.contains("cannot lock"), "{cause}");
+        let cause = hold(&missing, ROUNDS, || panic!("nobody has it")).await;
+        assert!(cause.is_err());
+    }
 }

@@ -82,8 +82,11 @@ pub enum Ended {
     Finished { ok: bool, result: Value },
     /// There is no result, and nothing of the run is left.
     Terminated(Exit),
-    /// Something may still be running. The worker asks [`Runner::recover`]
-    /// again until this is settled, and the job stays as it is until then.
+    /// Something may still be running, or nobody here can tell. The worker
+    /// writes the reason down and asks [`Runner::recover`] again until this is
+    /// settled or a person says that nothing is left, with [`Decision::Ended`]
+    /// at the hub or [`crate::spool::check`] here. The run keeps its slot until
+    /// then.
     Unconfirmed(String),
 }
 
@@ -113,6 +116,10 @@ struct Shared {
     link: Arc<dyn Link>,
     /// There is something to deliver.
     filled: Notify,
+    /// A person settled a run that the runner could not.
+    checked: Notify,
+    /// The worker is about to return and waits for no person any more.
+    leaving: watch::Sender<bool>,
     pace: Pace,
 }
 
@@ -271,9 +278,11 @@ impl Task {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quit {
     /// The person ended it. Its runs have ended and their reports are in the
-    /// spool, if not at the hub.
+    /// spool, if not at the hub. A run that the runner could not confirm as
+    /// ended stays in the spool, and the next worker looks again.
     Asked,
-    /// The hub no longer accepts this machine. Its runs have ended.
+    /// The hub no longer accepts this machine. Its runs have ended, with the
+    /// same exception.
     Removed(Refusal),
 }
 
@@ -336,6 +345,8 @@ impl Worker {
                 spool,
                 link,
                 filled: Notify::new(),
+                checked: Notify::new(),
+                leaving: watch::Sender::new(false),
                 pace,
             }),
             runner,
@@ -401,6 +412,14 @@ impl Worker {
             match answer {
                 Ok(orders) => {
                     pause = self.shared.pace.pause;
+                    for (job, epoch) in &orders.ended {
+                        // If the disk refuses, the hub says it again.
+                        if self.shared.spool.checked(job, *epoch).is_ok() {
+                            self.shared.checked.notify_waiters();
+                        } else {
+                            after = Instant::now() + pause;
+                        }
+                    }
                     for run in &orders.stops {
                         if let Some(stop) = running.get(run) {
                             stop.send_replace(true);
@@ -462,6 +481,7 @@ impl Worker {
         for stop in running.values() {
             stop.send_replace(true);
         }
+        self.shared.leaving.send_replace(true);
         while runs.join_next().await.is_some() {}
         deliveries.shutdown().await;
         if why == Quit::Asked {
@@ -486,8 +506,11 @@ impl Worker {
             .map(|left| {
                 let run = (left.job, left.epoch);
                 let stopping = running.get(&run).is_none_or(|stop| *stop.borrow());
+                // Nobody has to look any more once it ended or was checked.
+                let open = !left.ended && !left.checked;
                 Held {
                     ending: left.ended || stopping,
+                    unconfirmed: left.unconfirmed.filter(|_| open),
                     job: run.0,
                     epoch: run.1,
                 }
@@ -556,15 +579,27 @@ async fn clear(shared: &Shared, runner: &dyn Runner) -> bool {
     };
     let mut ended = true;
     for stray in strays {
-        ended &= !matches!(runner.recover(stray).await, Ended::Unconfirmed(_));
+        if stray.checked {
+            continue;
+        }
+        if let Ended::Unconfirmed(why) = runner.recover(stray.clone()).await {
+            ended = false;
+            let _ = shared.spool.doubt(&stray, true, &why);
+        }
     }
     ended && shared.spool.cleared().is_ok()
 }
 
+/// Ask the runner until the run has ended for certain or a person says so. It
+/// gives up only when the worker leaves, and the spool keeps the run.
 async fn recover(shared: &Shared, runner: &dyn Runner, run: &Run) {
     let mut pause = shared.pace.pause;
+    let mut leaving = shared.leaving.subscribe();
     let mut told = false;
     loop {
+        let checked = shared.checked.notified();
+        tokio::pin!(checked);
+        checked.as_mut().enable();
         // Read again, because the runner may have written a trace since.
         let left = shared.spool.held().ok().and_then(|held| {
             held.into_iter()
@@ -572,12 +607,18 @@ async fn recover(shared: &Shared, runner: &dyn Runner, run: &Run) {
         });
         if let Some(left) = left {
             let ended = left.ended || {
-                let ended = runner.recover(left).await;
-                if let Ended::Unconfirmed(why) = &ended
-                    && !std::mem::replace(&mut told, true)
-                {
-                    let body = Body::Progress(json!({"unconfirmed": why}));
-                    let _ = shared.push(&run.0, run.1, &body);
+                let ended = if left.checked {
+                    Ended::Terminated(Exit::note("a person found that nothing of it is left"))
+                } else {
+                    runner.recover(left.clone()).await
+                };
+                if let Ended::Unconfirmed(why) = &ended {
+                    // Before the report, which must not say more than the disk.
+                    let _ = shared.spool.doubt(&left, false, why);
+                    if !std::mem::replace(&mut told, true) {
+                        let body = Body::Progress(json!({"unconfirmed": why}));
+                        let _ = shared.push(&run.0, run.1, &body);
+                    }
                 }
                 finish(shared, run, ended).await
             };
@@ -585,7 +626,11 @@ async fn recover(shared: &Shared, runner: &dyn Runner, run: &Run) {
                 return;
             }
         }
-        sleep(pause).await;
+        tokio::select! {
+            () = sleep(pause) => {}
+            () = &mut checked => {}
+            _ = leaving.wait_for(|leaving| *leaving) => return,
+        }
         pause = (pause * 2).min(shared.pace.patience);
     }
 }

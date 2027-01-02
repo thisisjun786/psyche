@@ -30,11 +30,14 @@ MODULES = {
     "Themis": {"method"},
     "Rhea": {"model", "embed"},
     "Theia": {"surface", "capture"},
-    "Phoebe": {"fleet"},
+    "Phoebe": {"fleet-ledger"},
     "Tethys": {"channel", "ingest"},
 }
 # Built one by one beside the assemblies that leave a module out.
-ALONE = ["tools", "pg", "surface-browser", "pack-coding", "pack-general", "full"]
+ALONE = ["tools", "pg", "fleet-ledger", "surface-browser", "pack-coding", "pack-general", "full"]
+# What a core must not get with a part that does without it.
+LIGHT = {"fleet-ledger": {"axum", "libsqlite3-sys", "rcgen", "reqwest", "rusqlite", "rustls"},
+         "fleet-pg": {"libsqlite3-sys", "rcgen", "rusqlite"}}
 # Features that stand for several others.
 GROUPS = {"default", "full", "pg"}
 
@@ -88,7 +91,7 @@ def check_names(package: dict) -> list[str]:
     for module, parts in MODULES.items():
         for name in sorted(parts - features.keys()):
             errors.append(f"{module} has no feature {name}.")
-    owned = set().union(*MODULES.values()) | {"tools", "git-sync", "connector-runner"}
+    owned = set().union(*MODULES.values()) | {"tools", "git-sync", "connector-runner", "host"}
     for name in sorted(features.keys() - GROUPS):
         if not closure(features, {name}) & owned:
             errors.append(f"{name}: say in MODULES which module it belongs to.")
@@ -104,10 +107,13 @@ def check_tree(root: Path, features: dict[str, list[str]], title: str, names: se
                             cwd=root, capture_output=True, text=True)
     if result.returncode:
         return [f"{title}: {result.stderr.strip()}"]
-    found = {line.split()[0] for line in result.stdout.splitlines() if line.startswith("psys-")}
+    every = {line.split()[0] for line in result.stdout.splitlines() if line}
+    found = {name for name in every if name.startswith("psys-")}
     wanted = linked(features, names)
+    heavy = LIGHT.get(next(iter(names)), set()) & every if len(names) == 1 else set()
     return [f"{title}: {name} is linked and no feature asked for it." for name in sorted(found - wanted)] + [
-        f"{title}: {name} is missing." for name in sorted(wanted - found)]
+        f"{title}: {name} is missing." for name in sorted(wanted - found)] + [
+        f"{title}: {name} is linked, and this part does without it." for name in sorted(heavy)]
 
 
 def build(root: Path, title: str, names: set[str]) -> list[str]:

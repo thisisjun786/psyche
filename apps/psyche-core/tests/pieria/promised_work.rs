@@ -5,8 +5,10 @@ use super::*;
 const PROMISED: &str = "1분 뒤에 빌드 결과를 확인해서 알려드리겠습니다.";
 const REMINDER: &str = "1분 뒤에 빌드 결과를 확인하시라고 알려드리겠습니다.";
 const DUE: &str = "A promise of yours is due now";
-/// Longer than the promises above take.
+/// Longer than the promises above take on a real clock.
 const SOON: Duration = Duration::from_secs(80);
+/// More than the minute they are made for, in the milliseconds that [`Work::skip`] takes.
+const MINUTE: u64 = 62_000;
 const LIMIT: Duration = Duration::from_secs(20);
 
 fn says(text: &str) -> Reply {
@@ -77,7 +79,19 @@ impl Work {
     fn open(&self, session: &str) -> Rpc {
         let mut command = command_to(self.root.path(), &self.gateway.base_url());
         command.env("PSYCHE_HOME", self.root.path().join("home"));
+        command.env("PSYCHE_TEST_SKIP", self.root.path().join("skip"));
         Rpc::open(command, session)
+    }
+
+    /// Moves the clock of every conversation here, also of one that is open.
+    fn skip(&self, ms: u64) {
+        let new = self.root.path().join("skip.new");
+        std::fs::write(&new, ms.to_string()).unwrap();
+        std::fs::rename(new, self.root.path().join("skip")).unwrap();
+        // A release build has only the real clock.
+        if !cfg!(debug_assertions) {
+            std::thread::sleep(Duration::from_millis(ms));
+        }
     }
 
     /// A conversation in which the agent has just promised it.
@@ -113,6 +127,7 @@ fn started(rpc: &mut Rpc, limit: Duration) -> Option<Value> {
     rpc.until(|e| e["type"] == "promise_started", limit)
 }
 
+/// The one test that waits for the real minute. The others move the clock.
 #[test]
 fn promised_work_starts_one_turn_that_looks_and_reports() {
     let desk = Work::new(agent(PROMISED, look));
@@ -159,8 +174,9 @@ fn promised_work_starts_one_turn_that_looks_and_reports() {
 fn a_reminder_is_passed_on_and_starts_no_turn() {
     let desk = Work::new(agent(REMINDER, look));
     let (mut rpc, _) = desk.promised();
+    desk.skip(MINUTE);
     let report = rpc
-        .until(|e| e["type"] == "report", SOON)
+        .until(|e| e["type"] == "report", LIMIT)
         .expect("a report");
     assert!(
         report["text"].as_str().unwrap().contains("빌드 결과"),
@@ -177,7 +193,9 @@ fn work_called_off_in_words_starts_nothing() {
     let (mut rpc, _) = desk.promised();
     rpc.say("Cancel that");
     assert_eq!(rpc.ask(json!({"type":"contacts"}))["promised"], 0);
-    assert!(started(&mut rpc, Duration::from_secs(65)).is_none());
+    // In the tests around this one a turn starts at once after this.
+    desk.skip(MINUTE);
+    assert!(started(&mut rpc, Duration::from_secs(5)).is_none());
     assert_eq!(desk.worked(), 0);
     rpc.close();
 }
@@ -187,8 +205,8 @@ fn the_next_conversation_does_the_work_of_a_closed_one() {
     let desk = Work::new(agent(PROMISED, look));
     let (rpc, _) = desk.promised();
     rpc.close();
-    std::thread::sleep(Duration::from_secs(62));
     assert_eq!(desk.worked(), 0);
+    desk.skip(MINUTE);
     // Two open at once, and one of them does it.
     let (mut one, mut two) = (desk.open("one"), desk.open("two"));
     let mut found = 0;
@@ -220,7 +238,8 @@ fn cut_off(then: &str) -> (Work, Rpc) {
         )
     }));
     let (mut rpc, _) = desk.promised();
-    assert!(started(&mut rpc, SOON).is_some());
+    desk.skip(MINUTE);
+    assert!(started(&mut rpc, LIMIT).is_some());
     let sent = desk.root.path().join("work/sent.txt");
     let end = Instant::now() + LIMIT;
     while !sent.exists() {

@@ -21,6 +21,10 @@ pub mod journals;
 mod originals;
 mod past;
 mod pieces;
+#[cfg(test)]
+#[allow(dead_code, reason = "every place for journals shares these")]
+#[path = "../tests/support/store.rs"]
+mod store;
 pub use past::visible;
 pub mod publication;
 mod sessions;

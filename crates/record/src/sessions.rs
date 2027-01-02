@@ -3,12 +3,15 @@ use crate::{
     Journals, SessionStore, StoreError,
     file::{folder, unsure},
     files::{Shelf, Vault, hex, unique},
+    past::Want,
     validate,
 };
 use psys_outlets::store::Library;
 use psys_types::*;
 mod clear;
 mod overview;
+#[cfg(test)]
+mod probe;
 mod shown;
 mod whole;
 pub(crate) use clear::cleared;
@@ -232,32 +235,27 @@ impl Sessions {
         Ok(self.journal(key)?.items)
     }
 
-    // Unlike entries(), these projections need no cross-session withdrawal
-    // lookup. A withdrawal changes evidence, not what was already delivered.
-    fn conversations(
-        &self,
-        owner: &Owner,
-    ) -> Result<impl Iterator<Item = (SessionKey, crate::Validated, u64)>, StoreError> {
-        Ok(self.keys(owner)?.into_iter().filter_map(|key| {
-            let journal = self.journal(&key).ok()?;
-            if matches!(journal.items.first().map(|i| &i.event), Some(Entry::Opened(o)) if o.parent.is_some())
-            {
-                return None;
-            }
-            let through = journal.origins.last().map_or(0, |(seq, _)| *seq);
-            Some((key, journal, through))
-        }))
-    }
-
     /// Trusted delivery history, including private notes and their original
     /// sources. Skip delegated tasks, damaged sessions and inherited copies.
     pub fn delivered_notes(&self, owner: &Owner, plugs: &[&str]) -> Result<Vec<Note>, StoreError> {
+        // A withdrawal changes evidence, not what was already delivered, so this
+        // and `exchanges` look for none.
         let mut notes = Vec::new();
-        for (_, journal, through) in self.conversations(owner)? {
-            for item in journal.items.into_iter().filter(|item| item.seq > through) {
-                if let Entry::Note(name, note) = item.event
-                    && plugs.contains(&name.as_str())
-                {
+        for (key, outline) in self.outlined(owner, |_| Want::Outline)? {
+            let through = outline.origins.last().map_or(0, |(seq, _)| *seq);
+            let wanted = |item: &Item| match &item.event {
+                Entry::Note(name, _) => item.seq > through && plugs.contains(&name.as_str()),
+                _ => false,
+            };
+            // An outline has the names of notes without their words.
+            if outline.delegated || !outline.items.iter().any(wanted) {
+                continue;
+            }
+            let Ok(items) = self.items(&key) else {
+                continue;
+            };
+            for item in items.into_iter().filter(wanted) {
+                if let Entry::Note(_, note) = item.event {
                     notes.push(note);
                 }
             }
@@ -279,11 +277,15 @@ impl Sessions {
 
     fn exchanges(&self, owner: &Owner, world_only: bool) -> Result<Vec<(String, At)>, StoreError> {
         let mut ended = Vec::new();
-        for (key, journal, through) in self.conversations(owner)? {
+        for (key, journal) in self.outlined(owner, |_| Want::Outline)? {
+            if journal.delegated {
+                continue;
+            }
+            let through = journal.origins.last().map_or(0, |(seq, _)| *seq);
             let session = crate::identity(&key);
             let mut words = std::collections::HashSet::new();
             let mut finished = std::collections::HashSet::new();
-            for item in journal.items {
+            for item in &journal.items {
                 match item.event {
                     Entry::Words(_)
                         if !world_only || journal.world_runs.get(&item.run) == Some(&true) =>

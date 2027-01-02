@@ -1,89 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A deletion reports success only when no copy holds the words.
 use super::*;
-use crate::{
-    file::folder::Folder,
-    journals::{Copying, Editing, Edition, Journals, SessionStore},
-};
+use crate::sessions::probe::{Probe, Step};
 use proptest::prelude::*;
-use psys_outlets::{BoxFuture, store::Library};
 use psys_types::{Answer, How, Stop};
-use std::{
-    io,
-    sync::atomic::{AtomicUsize, Ordering::Relaxed},
-};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-#[allow(dead_code, reason = "every place for journals shares these")]
-#[path = "../../../tests/support/store.rs"]
-mod store;
-use store::{OLD, create, exchange, key};
-
-/// Files whose read or change number `fails` breaks once, as a disk or a
-/// connection can.
-struct Shaky {
-    files: Folder,
-    count: AtomicUsize,
-    fails: AtomicUsize,
-}
-
-impl Shaky {
-    fn step(&self) -> Result<(), StoreError> {
-        match self.count.fetch_add(1, Relaxed) == self.fails.load(Relaxed) {
-            true => Err(StoreError::Unsure("not now".into())),
-            false => Ok(()),
-        }
-    }
-}
-
-impl Journals for Shaky {
-    fn list(&self, owner: &Owner) -> Result<Vec<(String, Option<Edition>)>, StoreError> {
-        self.step()?;
-        self.files.list(owner)
-    }
-    fn lines(&self, key: &SessionKey) -> Result<Vec<Json>, StoreError> {
-        self.step()?;
-        self.files.lines(key)
-    }
-    fn first(&self, key: &SessionKey) -> Result<Option<Json>, StoreError> {
-        self.step()?;
-        self.files.first(key)
-    }
-    fn title(&self, key: &SessionKey) -> Result<Option<String>, StoreError> {
-        self.files.title(key)
-    }
-    fn set_title(&self, key: &SessionKey, title: &str) -> io::Result<()> {
-        self.files.set_title(key, title)
-    }
-    fn create(
-        &self,
-        key: &SessionKey,
-        library: Option<&Arc<dyn Library>>,
-    ) -> io::Result<SessionStore> {
-        self.files.create(key, library)
-    }
-    fn resume(
-        &self,
-        key: &SessionKey,
-        library: Option<&Arc<dyn Library>>,
-    ) -> io::Result<SessionStore> {
-        self.files.resume(key, library)
-    }
-    fn held(&self, key: &SessionKey) -> io::Result<bool> {
-        self.files.held(key)
-    }
-    fn fork<'a>(
-        &'a self,
-        from: &'a SessionKey,
-        to: &'a SessionKey,
-        copy: Copying,
-    ) -> BoxFuture<'a, Result<(), StoreError>> {
-        self.files.fork(from, to, copy)
-    }
-    fn edit(&self, key: &SessionKey, change: Editing) -> Result<usize, StoreError> {
-        self.step()?;
-        self.files.edit(key, change)
-    }
-}
+use crate::store::{self, OLD, create, exchange, key};
 
 fn holders(root: &std::path::Path) -> usize {
     let mut found = 0;
@@ -151,12 +74,16 @@ proptest! {
         let run = tokio::runtime::Builder::new_current_thread().build().unwrap();
         for fails in 0.. {
             let dir = tempfile::tempdir().unwrap();
-            let journals = Arc::new(Shaky {
-                files: Folder::new(dir.path().to_owned()),
-                count: AtomicUsize::new(0),
-                fails: AtomicUsize::new(usize::MAX),
+            // The access of this number breaks once, as a disk or a connection can.
+            let steps = Arc::new([AtomicUsize::new(0), AtomicUsize::new(usize::MAX)]);
+            let counted = steps.clone();
+            let journals = Probe::new(dir.path(), move |_| {
+                match counted[0].fetch_add(1, Relaxed) == counted[1].load(Relaxed) {
+                    true => Err(StoreError::Unsure("not now".into())),
+                    false => Ok(()),
+                }
             });
-            let db = Sessions::with_journals(dir.path(), journals.clone());
+            let db = Sessions::with_journals(dir.path(), journals);
             let mut names = vec!["main".to_owned()];
             let (ask, answer) = run.block_on(async {
                 let mut session = create(&db, key("main")).await;
@@ -181,8 +108,8 @@ proptest! {
                 std::fs::write(path, "broken\nlines\n").unwrap();
             }
             let asked = key(&names[from.index(names.len())]);
-            journals.count.store(0, Relaxed);
-            journals.fails.store(fails, Relaxed);
+            steps[0].store(0, Relaxed);
+            steps[1].store(fails, Relaxed);
             match db.clear(&asked, &[ask, answer]) {
                 Ok(cleared) => {
                     prop_assert_eq!(cleared, [ask, answer]);
@@ -195,10 +122,133 @@ proptest! {
                     prop_assert_eq!(holders(dir.path()), 0);
                 }
             }
-            if journals.count.load(Relaxed) <= fails {
+            if steps[0].load(Relaxed) <= fails {
                 break;
             }
         }
+    }
+
+    /// Whoever asks for a deletion hears of every conversation that could still
+    /// hold the words, and a list marks each one that nobody can read.
+    #[test]
+    fn a_conversation_that_cannot_be_read_is_always_reported(
+        states in prop::collection::vec(0u8..3, 1..6),
+    ) {
+        let run = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let name = |at: usize| format!("talk{at}");
+        let away: Arc<Mutex<HashSet<String>>> = Arc::default();
+        let hidden = away.clone();
+        let journals = Probe::new(dir.path(), move |step| match step {
+            Step::First(key) | Step::Lines(key) if hidden.lock().unwrap().contains(&key.name) => {
+                Err(StoreError::Unsure("not now".into()))
+            }
+            _ => Ok(()),
+        });
+        let db = Sessions::with_journals(dir.path(), journals);
+        let (ask, answer) = run.block_on(async {
+            let mut session = create(&db, key("main")).await;
+            let said = exchange(&mut session, OLD, "It is violet.", None).await;
+            for at in 0..states.len() {
+                quote(&db, &name(at), said.0).await;
+            }
+            said
+        });
+        let mut unread = BTreeSet::new();
+        for (at, state) in states.iter().enumerate() {
+            match state {
+                1 => drop(away.lock().unwrap().insert(name(at))),
+                2 => {
+                    let path = crate::file::folder::path(dir.path(), &key(&name(at)));
+                    std::fs::write(path, "broken\nlines\n").unwrap();
+                }
+                _ => continue,
+            }
+            unread.insert(name(at));
+        }
+        let damaged = |info: SessionInfo| info.damaged.then_some(info.key.name);
+        let listed = db.list(&store::owner()).unwrap().into_iter().filter_map(damaged);
+        prop_assert_eq!(listed.collect::<BTreeSet<_>>(), unread.clone());
+        let shown = db.overview(&store::owner()).unwrap().into_iter();
+        let shown = shown.filter_map(|one| damaged(one.info)).collect::<BTreeSet<_>>();
+        prop_assert_eq!(shown, unread);
+        let asked = db.clear(&key("main"), &[ask, answer]);
+        if states.contains(&1) {
+            prop_assert_eq!(asked, Err(StoreError::Unsure("not now".into())));
+            away.lock().unwrap().clear();
+        } else {
+            prop_assert_eq!(asked, Ok(vec![ask, answer]));
+        }
+        prop_assert_eq!(db.clear(&key("main"), &[ask, answer]), Ok(vec![ask, answer]));
+        prop_assert_eq!(holders(dir.path()), 0);
+    }
+
+    /// Any parts, deleted in any order and any number of times, end as if they
+    /// went at once, and no number that a memory names goes missing.
+    #[test]
+    fn a_repeated_deletion_of_any_answer_changes_nothing_more(
+        answers in prop::collection::vec(prop::collection::vec(0u8..5, 1..5), 1..4),
+        asked in prop::collection::vec(any::<prop::sample::Index>(), 0..5),
+    ) {
+        let run = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let [at_once, bit_by_bit] = dirs.each_ref().map(|dir| Sessions::at(dir.path()));
+        let main = key("main");
+        let mut seqs = vec![];
+        for db in [&at_once, &bit_by_bit] {
+            seqs = run.block_on(async {
+                let mut session = create(db, main.clone()).await;
+                let mut seqs = vec![];
+                for (n, kinds) in answers.iter().enumerate() {
+                    let answer = Answer {
+                        blocks: kinds.iter().map(|kind| part(*kind)).collect(),
+                        end: Some(Stop::Done),
+                        native_stop: None,
+                    };
+                    let entry = Entry::Answer { request: n as u64, attempt: 1, answer };
+                    seqs.push(session.record_at(At(5), entry).await.unwrap().seq);
+                }
+                seqs
+            });
+        }
+        let parts = |db: &Sessions| -> Vec<usize> {
+            let items = db.trace(&main).unwrap().items.into_iter();
+            items.filter_map(|item| match item.event {
+                Entry::Answer { answer, .. } => Some(answer.blocks.len()),
+                _ => None,
+            }).collect()
+        };
+        let before = parts(&at_once);
+        at_once.clear(&main, &seqs).unwrap();
+        for one in asked {
+            let seq = seqs[one.index(seqs.len())];
+            prop_assert_eq!(bit_by_bit.clear(&main, &[seq]), Ok(vec![seq]));
+        }
+        for _ in 0..2 {
+            prop_assert_eq!(bit_by_bit.clear(&main, &seqs), Ok(seqs.clone()));
+            prop_assert_eq!(bit_by_bit.recorded(&main), at_once.recorded(&main));
+        }
+        for (before, after) in before.into_iter().zip(parts(&bit_by_bit)) {
+            prop_assert!(after >= before, "{} parts became {}", before, after);
+        }
+    }
+}
+
+/// A block that shows one line, none, or several.
+fn part(kind: u8) -> Block {
+    let raw = match kind {
+        0 => return Block::Text("violet".into()),
+        1 => serde_json::json!({"type":"reasoning"}),
+        lines => {
+            let line = serde_json::json!({"type":"output_text","text":"violet"});
+            let content = vec![line; usize::from(lines) - 1];
+            serde_json::json!({"type":"message","role":"assistant","content":content})
+        }
+    };
+    Block::Opaque {
+        provider: psys_types::Format::Responses.name().into(),
+        model: "fixture".into(),
+        raw: Json(raw.to_string()),
     }
 }
 

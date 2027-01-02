@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Which lines exist and which are lost depends on every journal of the owner, but never on
 //! the words in them. Keep each journal without its words until its file changes.
-use super::visible;
+use super::{visible, withdrawals};
 use crate::{Sessions, journals::Edition};
 use psys_outlets::store::StoreError;
 use psys_types::*;
@@ -10,12 +10,14 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-/// What `Past` needs of one journal.
+/// What other readings of this owner need of one journal.
 #[derive(Clone)]
-pub(super) struct Journal {
+pub(crate) struct Journal {
     /// Sequence of the last item, which an outline may have dropped.
     pub last: Option<u64>,
     pub delegated: bool,
+    pub fallen: HashSet<SourceRef>,
+    pub world_runs: HashMap<RunId, bool>,
     pub offsets: Vec<Option<i32>>,
     pub origins: Vec<(u64, String)>,
     pub items: Vec<Item>,
@@ -27,6 +29,8 @@ impl From<crate::Validated> for Journal {
         Self {
             last: journal.items.last().map(|i| i.seq),
             delegated: matches!(first, Some(Entry::Opened(o)) if o.parent.is_some()),
+            fallen: withdrawals(&journal.items),
+            world_runs: journal.world_runs,
             offsets: journal.offsets,
             origins: journal.origins,
             items: journal.items,
@@ -97,7 +101,15 @@ impl Journal {
     }
 }
 
-type Kept = HashMap<String, (Edition, Arc<Journal>)>;
+/// `None` for a damaged journal, which stays so until it changes.
+type Kept = HashMap<String, (Edition, Option<Arc<Journal>>)>;
+
+/// How much of a journal a reader asks for.
+pub(crate) enum Want {
+    Nothing,
+    Outline,
+    Full,
+}
 
 /// Shared by clones of one `Sessions`.
 #[derive(Clone, Default)]
@@ -120,17 +132,17 @@ impl Outlines {
 
     #[cfg(test)]
     pub(super) fn get(&self, key: &SessionKey) -> Option<Arc<Journal>> {
-        Some(self.of(&key.owner).remove(&key.name)?.1)
+        self.of(&key.owner).remove(&key.name)?.1
     }
 }
 
 impl Sessions {
-    /// The owner's readable journals, in full where `full` asks for it and as outlines
-    /// elsewhere. A damaged journal is left out.
-    pub(super) fn outlined(
+    /// The owner's readable journals, each as `want` asks for it. A damaged journal is
+    /// left out. Unchanged journals are not read again, except in full.
+    pub(crate) fn outlined(
         &self,
         owner: &Owner,
-        full: impl Fn(&SessionKey) -> bool,
+        want: impl Fn(&SessionKey) -> Want,
     ) -> Result<Vec<(SessionKey, Arc<Journal>)>, StoreError> {
         let mut known = self.outlines.of(owner);
         let mut kept = Kept::new();
@@ -146,25 +158,30 @@ impl Sessions {
                 .remove(&key.name)
                 .filter(|(old, _)| Some(old) == stamp.as_ref())
                 .map(|(_, outline)| outline);
-            let (journal, outline) = match old {
-                Some(outline) if !full(&key) => (outline.clone(), outline),
-                old => {
-                    let Ok(journal) = self.journal(&key).map(Journal::from) else {
-                        continue;
-                    };
-                    if full(&key) {
-                        let outline = old.unwrap_or_else(|| Arc::new(journal.clone().outline()));
-                        (Arc::new(journal), outline)
-                    } else {
-                        let outline = Arc::new(journal.outline());
+            let (journal, outline) = match (want(&key), old) {
+                (Want::Nothing, None) => continue,
+                (Want::Nothing, Some(outline)) => (None, outline),
+                (Want::Outline, Some(outline)) => (outline.clone(), outline),
+                (Want::Full, Some(None)) => (None, None),
+                (want, old) => match self.journal(&key).map(Journal::from) {
+                    Ok(journal) if matches!(want, Want::Full) => {
+                        let outline =
+                            old.unwrap_or_else(|| Some(Arc::new(journal.clone().outline())));
+                        (Some(Arc::new(journal)), outline)
+                    }
+                    Ok(journal) => {
+                        let outline = Some(Arc::new(journal.outline()));
                         (outline.clone(), outline)
                     }
-                }
+                    Err(StoreError::Damaged { .. } | StoreError::Newer { .. }) => (None, None),
+                    // The next attempt can succeed.
+                    Err(_) => continue,
+                },
             };
             if let Some(stamp) = stamp {
                 kept.insert(key.name.clone(), (stamp, outline));
             }
-            journals.push((key, journal));
+            journals.extend(journal.map(|journal| (key, journal)));
         }
         self.outlines.keep(owner, kept);
         Ok(journals)
@@ -187,7 +204,7 @@ impl Sessions {
         wanted: &HashMap<String, HashSet<u64>>,
     ) -> Result<HashMap<(String, u64), u64>, StoreError> {
         let mut revisions = HashMap::new();
-        for (key, journal) in self.outlined(owner, |_| false)? {
+        for (key, journal) in self.outlined(owner, |_| Want::Outline)? {
             let Some(wanted) = wanted.get(&key.name) else {
                 continue;
             };

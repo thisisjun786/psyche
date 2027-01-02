@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Stage 2 asks the installed `psyche` command. Icarus runs the session,
+//! Stage 2 asks Psyche Core, in a process of its own for each run. Icarus runs the session,
 //! Pieria instructs, Moirai learns in the background and recalls. The same
 //! questions go to the default memory and to the worker it replaced.
 use super::*;
@@ -136,10 +136,10 @@ impl Home {
         Ok(())
     }
 
-    fn command(&self, psyche: &Path, session: &str, engines: &str, wait: bool) -> Command {
-        let mut command = Command::new(psyche);
+    fn command(&self, program: &Path, session: &str, engines: &str, wait: bool) -> Command {
+        let mut command = Command::new(program);
         command
-            .arg("--evaluation-at-ms")
+            .arg(crate::dated::FLAG)
             .arg(NOW.0.to_string())
             .args(["run", "--model", MODEL])
             .args(["--effort", EFFORT, "--session", session])
@@ -162,14 +162,8 @@ impl Home {
 
     /// The key goes into the environment of this child process only.
     fn run(&self, session: &str, engines: &str, wait: bool, words: &str) -> Result<String, String> {
-        let exe = std::env::current_exe().map_err(text)?;
-        let psyche = exe
-            .parent()
-            .and_then(Path::parent)
-            .map(|dir| dir.join("psyche"))
-            .filter(|path| path.exists())
-            .ok_or("build the psyche command first")?;
-        let mut command = self.command(&psyche, session, engines, wait);
+        let program = std::env::current_exe().map_err(text)?;
+        let mut command = self.command(&program, session, engines, wait);
         let key = settings_key().map_err(|_| "check the Experiential key in the OMP settings")?;
         command.env("ICARUS_API_KEY", key);
         let output = command.arg(words).output().map_err(text)?;
@@ -525,13 +519,13 @@ mod tests {
     fn both_workers_ask_in_the_fixture_month() {
         for worker in [Worker::Mind, Worker::Legacy] {
             let home = Home::new(worker).unwrap();
-            let command = home.command(Path::new("psyche"), "ask", "pieria,moirai", false);
-            assert_eq!(command.get_program(), "psyche");
+            let command = home.command(Path::new("memory-eval"), "ask", "pieria,moirai", false);
+            assert_eq!(command.get_program(), "memory-eval");
             // Only starting the command loads the key.
             assert!(command.get_envs().all(|(name, _)| name != "ICARUS_API_KEY"));
             let args: Vec<_> = command.get_args().collect();
             let run = args.iter().position(|arg| *arg == "run").unwrap();
-            assert_eq!(args[run - 2], "--evaluation-at-ms");
+            assert_eq!(args[run - 2], crate::dated::FLAG);
             assert_eq!(args[run - 1], "1751155200000");
         }
     }

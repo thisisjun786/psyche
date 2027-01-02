@@ -2539,6 +2539,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "psys-evaluation"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "psys",
+ "psys-cognition",
+ "psys-mock-gateway",
+ "psys-model",
+ "psys-outlets",
+ "psys-permission",
+ "psys-runtime",
+ "psys-session-journal",
+ "psys-types",
+ "serde",
+ "serde_json",
+ "serde_norway",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "psys-fleet"
 version = "0.0.1-alpha.1"
 dependencies = [

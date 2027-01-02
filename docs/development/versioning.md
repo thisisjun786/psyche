@@ -83,7 +83,7 @@ An alpha skips the comparison and takes the next number. In a clean checkout of 
 every archive, then print the order in which to upload them:
 
 ```sh
-cargo package --locked --workspace --exclude psys-second-core --exclude psys-mock-gateway
+cargo package --locked --workspace --exclude psys-second-core --exclude psys-mock-gateway --exclude psys-evaluation
 python3 scripts/ci/check_packages.py --order
 ```
 

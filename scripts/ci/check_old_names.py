@@ -318,7 +318,9 @@ def package_errors(root: Path, text: str) -> list[str]:
         owners = sorted(
             labels.get(engine["id"], engine["id"].capitalize())
             for engine in engines
-            if any(path.startswith(f"{folder}/") for path in engine["live_paths"])
+            # An owned folder may hold a package of its own.
+            if any(path.startswith(f"{folder}/") or path.endswith("/") and f"{folder}/".startswith(path)
+                   for path in engine["live_paths"])
         )
         if not owners:
             errors.append(f"{MODULES}: no engine or core owns {folder}")

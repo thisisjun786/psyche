@@ -83,7 +83,7 @@ fn example_is_available() {
 ])
 def test_the_second_core_has_to_pass_without_the_application(tmp_path, source, passes):
     root = _tree(tmp_path / "repo", {
-        "Cargo.toml": '[workspace]\nmembers = ["crates/second-core", "crates/other"]\nresolver = "3"\n',
+        "Cargo.toml": '[workspace]\nmembers = ["crates/second-core", "crates/other", "apps/core", "apps/core/evaluation"]\nresolver = "3"\n',
         "rust-toolchain.toml": (REPO / "rust-toolchain.toml").read_bytes(),
         "crates/second-core/Cargo.toml": '[package]\nname = "psys-second-core"\nversion = "0.1.0"\nlicense = "AGPL-3.0-only"\n',
         "crates/second-core/src/lib.rs": OURS + source,

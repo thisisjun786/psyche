@@ -390,8 +390,7 @@ impl Courier {
             Some(_) => ledger.caught_up(id, now).await.map_err(failed)?,
             None if !send => return Ok(Attempt::Later(now.0)),
             None => {
-                let mut letter = Mail::letter(target.address());
-                letter.silent = !promise.notify;
+                let letter = Mail::letter(target.address());
                 ledger.enqueue(id, &letter, now).await.map_err(failed)?
             }
         };

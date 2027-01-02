@@ -7,7 +7,7 @@ use psys_behavior::notices::{News, Notices};
 use psys_cognition::mind::external::{Fact, Originals, Version};
 use psys_kit::seat::CoreSeat;
 use psys_model::Clock as _;
-use psys_outlets::{Cancel, Owner, canon::Reality, run::WorkerError};
+use psys_outlets::{BoxFuture, Cancel, Owner, canon::Reality, run::WorkerError};
 use psys_world::space::{
     board::{Pinned, Reader, root},
     research::Research,
@@ -169,42 +169,141 @@ impl Field {
 
     /// Runs beside a conversation until that ends. What fails is tried again later and never
     /// reaches the conversation.
-    pub async fn run(self, mut wakes: watch::Receiver<()>, cancel: Cancel) {
-        let mut reported = false;
-        loop {
-            let (watching, longer) = tokio::join!(self.pass(), async {
-                let Some(research) = &self.research else {
-                    return Ok(None);
-                };
-                let now = crate::live::Wall.now();
-                let next = research.advance(now, &cancel).await?;
-                Ok::<_, WorkerError>(next.map(|at| at.0.saturating_sub(now.0)))
-            });
-            let error = watching.err().or(longer.as_ref().err().cloned());
-            if let Some(WorkerError(cause)) = &error
-                && !std::mem::replace(&mut reported, true)
-            {
-                crate::report()(&format!(
-                    "the space {} waits with what it found ({cause})",
-                    self.space
-                ));
+    pub async fn run(self, wakes: watch::Receiver<()>, cancel: Cancel) {
+        let pass = || -> BoxFuture<'_, _> { Box::pin(self.pass()) };
+        let cancelled = &cancel;
+        let longer = self.research.as_ref().map(|research| {
+            move || -> BoxFuture<'_, _> {
+                Box::pin(async move {
+                    let now = crate::live::Wall.now();
+                    let next = research.advance(now, cancelled).await?;
+                    Ok(next.map(|at| Duration::from_millis(at.0.saturating_sub(now.0))))
+                })
             }
-            reported &= error.is_some();
-            let next = longer.ok().flatten().map(Duration::from_millis);
-            let rest = next.unwrap_or(LOOK).clamp(Duration::from_secs(1), LOOK);
+        });
+        let report = |cause: &str| {
+            crate::report()(&format!(
+                "the space {} waits with what it found ({cause})",
+                self.space
+            ));
+        };
+        beside(pass, longer, &self.landed, wakes, &cancel, report).await;
+    }
+}
+
+/// Goes over the board again and again, and beside that as far with the longer looks as it can
+/// now. A provider may take a minute to answer, and what lands on the board meanwhile does not
+/// wait for it.
+async fn beside<'a>(
+    pass: impl Fn() -> BoxFuture<'a, Result<(), WorkerError>>,
+    longer: Option<impl Fn() -> BoxFuture<'a, Result<Option<Duration>, WorkerError>>>,
+    landed: &Notify,
+    wakes: watch::Receiver<()>,
+    cancel: &Cancel,
+    report: impl Fn(&str),
+) {
+    // What landed may ask for a longer look, and an answer to one is news for the board. A pass
+    // after an answer asks for no look, or the two would wake each other for ever.
+    let (asked, answered) = (Notify::new(), Notify::new());
+    let tell = |error: Option<WorkerError>, reported: &mut bool| {
+        if let Some(WorkerError(cause)) = &error
+            && !std::mem::replace(reported, true)
+        {
+            report(cause);
+        }
+        *reported &= error.is_some();
+    };
+    let watching = async {
+        let (mut wakes, mut reported) = (wakes.clone(), false);
+        loop {
+            tell(pass().await.err(), &mut reported);
             tokio::select! {
                 () = cancel.cancelled() => return,
-                () = self.landed.notified() => {}
+                () = landed.notified() => asked.notify_one(),
+                () = answered.notified() => {}
                 woken = wakes.changed() => if woken.is_err() { return },
-                () = tokio::time::sleep(rest) => {}
+                () = tokio::time::sleep(LOOK) => {}
             }
         }
-    }
+    };
+    let looking = async {
+        let Some(longer) = longer else {
+            return;
+        };
+        let (mut wakes, mut reported) = (wakes.clone(), false);
+        loop {
+            let next = longer().await;
+            answered.notify_one();
+            tell(next.as_ref().err().cloned(), &mut reported);
+            let rest = next.ok().flatten().unwrap_or(LOOK);
+            tokio::select! {
+                () = cancel.cancelled() => return,
+                () = asked.notified() => {}
+                woken = wakes.changed() => if woken.is_err() { return },
+                () = tokio::time::sleep(rest.clamp(Duration::from_secs(1), LOOK)) => {}
+            }
+        }
+    };
+    tokio::join!(watching, looking);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::pieces;
+    use super::*;
+    use tokio::time::Instant;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_provider_that_takes_a_minute_holds_back_nothing_that_lands_meanwhile() {
+        const SLOW: Duration = Duration::from_secs(63);
+        let begun = Instant::now();
+        let (passes, looks) = (Mutex::new(vec![]), Mutex::new(vec![]));
+        let pass = || -> BoxFuture<'_, _> {
+            passes.lock().unwrap().push(begun.elapsed().as_secs());
+            Box::pin(async { Ok(()) })
+        };
+        let longer = || -> BoxFuture<'_, _> {
+            looks.lock().unwrap().push(begun.elapsed().as_secs());
+            Box::pin(async {
+                tokio::time::sleep(SLOW).await;
+                Ok(Some(Duration::from_secs(3_600)))
+            })
+        };
+        let (landed, cancel) = (Notify::new(), Cancel::default());
+        let (_wake, wakes) = watch::channel(());
+        let changes = async {
+            for _ in 0..2 {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                landed.notify_one();
+            }
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            cancel.cancel();
+        };
+        let run = beside(pass, Some(longer), &landed, wakes, &cancel, |why| {
+            panic!("{why}")
+        });
+        tokio::join!(run, changes);
+        // Each change is taken as it lands, and the answer of the look once it is there.
+        assert_eq!(*passes.lock().unwrap(), [0, 5, 10, 63]);
+        // What landed during the look is looked at right after it, and only once.
+        assert_eq!(*looks.lock().unwrap(), [0, 63]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failure_is_said_once_until_it_is_over_and_the_end_ends_both() {
+        let said = Mutex::new(0);
+        type Longer = fn() -> BoxFuture<'static, Result<Option<Duration>, WorkerError>>;
+        let fails = || -> BoxFuture<'_, _> { Box::pin(async { Err(WorkerError("away".into())) }) };
+        let (wake, wakes) = watch::channel(());
+        let (landed, cancel) = (Notify::new(), Cancel::default());
+        let report = |_: &str| *said.lock().unwrap() += 1;
+        let run = beside(fails, None::<Longer>, &landed, wakes, &cancel, report);
+        let end = async {
+            tokio::time::sleep(LOOK * 3).await;
+            drop(wake);
+        };
+        tokio::join!(run, end);
+        assert_eq!(*said.lock().unwrap(), 1);
+    }
 
     #[test]
     fn an_answer_brings_the_gist_whose_place_it_takes() {

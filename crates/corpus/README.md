@@ -30,7 +30,7 @@ Most of the collection comes from records that exist anyway:
 | Ledger | `seat::Stream::finished` | What Atropos, Lachesis and Clotho decided, also to stay silent, to doubt or to drop a candidate |
 | Receipts of engine calls | `seat::Stream::asked` | The calls made for those decisions |
 | Judgments | `psys_kit::judgments::Witness` | Every question put to a judge with its prompt, answer, route and model, and what it was made from. No record has them otherwise |
-| Models of recall | `Witness::tell`, called by Psyche Core | Each embedding with its model, count and size, and each ranking with the question, the candidates and their scores |
+| Models of recall | `Witness::tell`, called by Psyche Core | Each embedding with its model, count and size, and each ranking with the candidates, their scores and the address of the question |
 
 The reader of a record goes on after the last number that the store has, so a
 restart leaves nothing out and adds nothing twice. Only what passes through the queue
@@ -52,6 +52,10 @@ journal, so it hands over no second step for them.
 - A model call, a judgment, an embedding and a ranking always name a `route` and a `model`.
   A record that lacks one gets `unrecorded`, such as a model that the host handed over
   without saying how it is reached.
+- The question of a ranking is what a person said, so `journal::question` names it by its
+  session and hash. An export finds its words in the conversation, and leaves the ranking out
+  once nobody says them there any more. An older collection has a copy of the question, and
+  `Originals::question` checks that one in the same way.
 - A ranking has the references `query`, `candidate` for each document in order, and
   `made_from`. Its body has `scores` in the same order, and `chosen` with places in that
   order if the asker says which ones it used.

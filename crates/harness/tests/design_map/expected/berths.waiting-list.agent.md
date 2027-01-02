@@ -50,3 +50,4 @@ Requests live in a paper book.
 
 - [ ] A freed berth goes to the first fitting boat (test)
 - [ ] A restart keeps the order (test)
+- [ ] The rules of the list hang at the desk (file)

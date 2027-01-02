@@ -51,6 +51,8 @@ impl Attempt {
                 sent_ms: clock.now().0,
                 ended_ms: 0,
                 outcome: Outcome::Cancelled,
+                status: None,
+                error: None,
             },
             prompt: None,
             clock,

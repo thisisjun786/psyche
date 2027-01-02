@@ -114,7 +114,7 @@ impl Contacts {
         let expired = room
             .recent
             .front()
-            .is_some_and(|t| now.0 - t.0 >= self.limits.window_ms.get());
+            .is_some_and(|t| now.0.saturating_sub(t.0) >= self.limits.window_ms.get());
         (room.recent.len() < self.limits.cap || expired).then_some(room)
     }
 
@@ -135,10 +135,13 @@ impl Contacts {
         let Some(room) = self.rooms.get(&key(owner)) else {
             return Some(At(0));
         };
-        let spaced = room.recent.back().map_or(0, |t| t.0 + room.gap);
+        let spaced = room
+            .recent
+            .back()
+            .map_or(0, |t| t.0.saturating_add(room.gap));
         let full = room.recent.len() >= self.limits.cap;
         let freed = room.recent.front().filter(|_| full);
-        let freed = freed.map_or(0, |t| t.0 + self.limits.window_ms.get());
+        let freed = freed.map_or(0, |t| t.0.saturating_add(self.limits.window_ms.get()));
         (room.preference == Preference::Open).then_some(At(spaced.max(freed)))
     }
 

@@ -177,6 +177,24 @@ async fn every_failure_ends_at_once_and_leaves_the_service_alone() {
         let book = book.lock().unwrap();
         assert_eq!(book.len(), 1);
         assert_ne!(book[0].outcome, Outcome::Completed, "{name}");
+        // The receipt tells why, and holds nothing of the key or the texts.
+        let (status, why) = match name {
+            "401" => (Some(401), "The provider refused the account"),
+            "403" => (Some(403), "The provider refused the account"),
+            "404" => (Some(404), "The provider refused the request"),
+            "429" => (Some(429), "The provider is not available"),
+            "500" => (Some(500), "The provider is not available"),
+            "gone" => (None, "The connection broke"),
+            "slow" => (None, "The provider did not answer in time"),
+            "another model" => (Some(200), "A different model answered"),
+            _ => (Some(200), "The provider returned an invalid answer"),
+        };
+        let receipt = &book[0];
+        assert_eq!(
+            (receipt.status, receipt.error.as_deref()),
+            (status, Some(why)),
+            "{name}"
+        );
     }
 }
 
@@ -674,6 +692,7 @@ fn a_session_finds_by_remote_meaning_and_goes_on_without_it() {
             (&json!("embed"), &json!("opengateway"))
         );
         assert_eq!(send["outcome"], "completed");
+        assert!(send.get("status").is_none() && send.get("error").is_none());
         assert!(send["input_tokens"].as_u64().is_some(), "{send}");
     }
 
@@ -697,6 +716,7 @@ fn a_session_finds_by_remote_meaning_and_goes_on_without_it() {
     let all = receipts(home.path());
     assert_eq!(all.len(), before + 1);
     assert_eq!(all[before]["outcome"], "failed");
+    assert!(all[before]["status"].is_u64() && all[before]["error"].is_string());
 
     // So does a key that others can read, which is never sent.
     let file = home.path().join(".config/psyche/opengateway.key");

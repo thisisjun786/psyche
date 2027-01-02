@@ -323,7 +323,10 @@ async fn a_goal_goes_on_in_another_session_and_stays_open_until_the_core_accepts
             findings: step
                 .criteria
                 .iter()
-                .map(|c| c.tested(true, "run 3"))
+                .map(|c| match c.proof {
+                    psys_outlets::envelope::Proof::File => c.file(Some(b"rules")),
+                    _ => c.tested(true, "run 3"),
+                })
                 .collect(),
             said: None,
         };

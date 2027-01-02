@@ -44,6 +44,13 @@ pub trait Originals: Send + Sync {
     fn prompt<'a>(&'a self, _episode: &'a Episode, _call: &'a Step) -> BoxFuture<'a, Found> {
         Box::pin(async { Found::Here })
     }
+
+    /// Whether somebody still says these words in the conversation of this episode. An older
+    /// collection copied the question of a ranking, and the copy must not outlive the line.
+    /// [`Found::Gone`] leaves the ranking out, and any other answer takes the copy.
+    fn question<'a>(&'a self, _episode: &'a Episode, _words: &'a str) -> BoxFuture<'a, Found> {
+        Box::pin(async { Found::Here })
+    }
 }
 
 /// What to take. The default is the work of people, agents and engines in real
@@ -361,7 +368,7 @@ impl Export {
             } else if gone.contains(&step.address) {
                 Err(Reason::Gone)
             } else {
-                words(&step, originals).await
+                words(&seen.episode, &step, originals).await
             };
             match words {
                 Ok(words) => steps.push(Told { step, words }),
@@ -461,10 +468,20 @@ async fn front(episode: &Episode, call: &Step, originals: &dyn Originals) -> Fro
     }
 }
 
-async fn words(step: &Step, originals: &dyn Originals) -> Result<Vec<Option<String>>, Reason> {
+async fn words(
+    episode: &Episode,
+    step: &Step,
+    originals: &dyn Originals,
+) -> Result<Vec<Option<String>>, Reason> {
     let mut words = Vec::with_capacity(step.refs.len());
     for reference in &step.refs {
         words.push(match &reference.target {
+            Target::Text(text) if step.kind == StepKind::Ranking && reference.role == "query" => {
+                match originals.question(episode, text).await {
+                    Found::Gone => return Err(Reason::Gone),
+                    _ => Some(text.clone()),
+                }
+            }
             Target::Text(text) => Some(text.clone()),
             Target::Original(store, source) => match originals.find(*store, source).await {
                 Found::Text(text) => Some(text),

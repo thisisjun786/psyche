@@ -25,6 +25,7 @@ use std::{
 const MONDAY: &str = "The ferry to Lemnos leaves on Monday.";
 const TUESDAY: &str = "The ferry to Lemnos leaves on Tuesday.";
 const PLAN: &str = "notes/ferry.md";
+const FERRY: &str = "When does the ferry to Lemnos leave?";
 /// Names the database of a home that keeps its records in PostgreSQL.
 const DATABASE: &str = "database";
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -69,6 +70,33 @@ fn judgment(body: &Value) -> Value {
         .collect()
 }
 
+/// Answers the question about the ferry as a model does: from the memories beside it, each with
+/// the place that the memory names. Anything else is done.
+fn chat(body: &Value) -> String {
+    let input = body["input"].as_array().unwrap().iter();
+    let words = input.filter_map(|one| one["content"].as_array()).flatten();
+    let words: Vec<_> = words.filter_map(|one| one["text"].as_str()).collect();
+    if !words.contains(&FERRY) {
+        return "DONE".into();
+    }
+    let notes = words
+        .iter()
+        .filter_map(|text| serde_json::from_str::<Value>(text).ok());
+    let memories = notes.filter_map(|note| note["memory_data"].as_array().cloned());
+    let told = memories.flatten().filter_map(|one| {
+        let said = one["hearsay"].as_str().or(one["text"].as_str())?;
+        let day = ["Monday", "Tuesday"]
+            .into_iter()
+            .find(|day| said.contains(day))?;
+        Some(format!("On {day}, says {}.", one["origin"].as_str()?))
+    });
+    let told: Vec<_> = told.collect();
+    match told.is_empty() {
+        true => "Nobody told me.".into(),
+        false => told.join(" "),
+    }
+}
+
 fn gateway() -> (MockGateway, Seen) {
     let seen = Seen::default();
     let log = seen.clone();
@@ -76,7 +104,7 @@ fn gateway() -> (MockGateway, Seen) {
         let body = &request.body;
         let name = body["text"]["format"]["name"].as_str().unwrap_or("chat");
         let reply = match name {
-            "chat" => "DONE".to_owned(),
+            "chat" => chat(body),
             "space_grasp" => grasp(body).to_string(),
             "judgment" => judgment(body).to_string(),
             "news" => json!({"say":format!("The ferry plan moved, see {PLAN}.")}).to_string(),
@@ -179,7 +207,7 @@ impl Open {
     }
 
     /// Reads events until one fits, and keeps what the agent said by itself.
-    fn until(&mut self, what: &str, fits: impl Fn(&Value) -> bool) {
+    fn until(&mut self, what: &str, fits: impl Fn(&Value) -> bool) -> Value {
         let end = Instant::now() + PATIENCE;
         loop {
             let left = end.saturating_duration_since(Instant::now());
@@ -189,16 +217,18 @@ impl Open {
                 self.told.push(event["text"].as_str().unwrap().into());
             }
             if fits(&event) {
-                return;
+                return event;
             }
         }
     }
 
-    fn say(&mut self, text: &str) {
+    /// Says it and returns the answer that the person gets.
+    fn say(&mut self, text: &str) -> String {
         self.asked += 1;
         let line = json!({"type":"prompt","id":self.asked,"text":text});
         writeln!(self.stdin.as_mut().unwrap(), "{line}").unwrap();
-        self.until("an answer", |event| event["type"] == "done");
+        let done = self.until("an answer", |event| event["type"] == "done");
+        done["answer"].as_str().unwrap().into()
     }
 
     /// The state of the engines, as `/debug` shows it.
@@ -251,12 +281,13 @@ fn wait(what: &str, done: impl Fn() -> bool) {
     }
 }
 
-/// What the model hears when somebody asks about the ferry in a new session.
-fn asks(home: &Path, gateway: &MockGateway, seen: &Seen, session: &str) -> String {
+/// What the model hears when somebody asks about the ferry in a new session, and what the
+/// person is then told.
+fn asks(home: &Path, gateway: &MockGateway, seen: &Seen, session: &str) -> (String, String) {
     let mut open = Open::new(home, gateway, session);
-    open.say("When does the ferry to Lemnos leave?");
+    let answer = open.say(FERRY);
     open.close();
-    of(seen, "chat").pop().unwrap()
+    (of(seen, "chat").pop().unwrap(), answer)
 }
 
 #[test]
@@ -323,12 +354,14 @@ fn a_changed_document(home: &Path) {
     assert_eq!(of(&seen, "space_grasp").len(), 2);
 
     // The words of the document come back in another session, with the document as their source.
-    let heard = asks(home, &gateway, &seen, "second");
+    let (heard, answer) = asks(home, &gateway, &seen, "second");
     assert!(heard.contains(MONDAY) && heard.contains(PLAN), "{heard}");
     assert!(
         !heard.contains("When the ferry leaves."),
         "nobody's digest: {heard}"
     );
+    // The place reaches the person too, so they can look it up.
+    assert_eq!(answer, format!("On Monday, says {PLAN}."));
 
     // A change is history. The new day holds and the old one is known as the old one.
     write(home, &format!("# Ferry\n{TUESDAY}\n"), 10);
@@ -337,8 +370,9 @@ fn a_changed_document(home: &Path) {
     wait("the second look", || has("space_grasp", 3));
     open.hear();
     open.close();
-    let heard = asks(home, &gateway, &seen, "fourth");
+    let (heard, answer) = asks(home, &gateway, &seen, "fourth");
     assert!(heard.contains(TUESDAY), "{heard}");
+    assert_eq!(answer, format!("On Tuesday, says {PLAN}."));
 
     // Forgetting takes the board, the memory and the news along, and nothing reads it again.
     let forget = ["space", "forget", "watch", PLAN];
@@ -349,7 +383,8 @@ fn a_changed_document(home: &Path) {
         left.iter().all(|one| !one.to_string().contains("Lemnos")),
         "{left:?}"
     );
-    let heard = asks(home, &gateway, &seen, "fifth");
+    let (heard, answer) = asks(home, &gateway, &seen, "fifth");
+    assert_eq!(answer, "Nobody told me.");
     assert!(
         !heard.contains(MONDAY) && !heard.contains(TUESDAY),
         "{heard}"

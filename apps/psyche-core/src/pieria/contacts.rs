@@ -189,14 +189,13 @@ fn event(notice: Notice) -> Event {
             agent,
             due_ms,
             text,
-            notify,
             ..
         }) => Event::Report {
             promise,
             agent,
             due_ms,
             text,
-            notify,
+            notify: true,
         },
         Notice::Dropped {
             agent,

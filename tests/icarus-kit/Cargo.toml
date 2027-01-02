@@ -36,3 +36,5 @@ path = "behavior/openings.rs"
 [[example]]
 name = "lachesis"
 path = "behavior/lachesis.rs"
+# The graders of its cases have tests of their own.
+test = true

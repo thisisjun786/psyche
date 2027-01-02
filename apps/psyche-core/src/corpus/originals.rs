@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The words behind the addresses of the collection, from the conversations and
 //! the ledger of one folder.
+use psys_cognition::mind::recall;
 use psys_corpus::{
     export::{Found, Originals},
-    journal::{self, Sender, key_of},
+    hex,
+    journal::{self, Sender, asked_in, key_of},
+    sha256,
 };
 use psys_outlets::{
     BoxFuture,
@@ -40,6 +43,8 @@ pub(crate) struct Conversation {
     /// What a source names, with its revision.
     words: HashMap<String, (u64, Found)>,
     files: HashMap<String, bool>,
+    /// Where each question to the memory was asked, by the hash of its words.
+    asked: HashMap<String, Vec<String>>,
     /// As recorded, for the requests that were made from them.
     items: Vec<Item>,
 }
@@ -74,12 +79,17 @@ fn read(sessions: &Sessions, key: &SessionKey) -> Conversation {
         return Conversation::default();
     };
     let (mut words, mut held) = (HashMap::new(), HashMap::new());
+    let mut asked = HashMap::<_, Vec<_>>::new();
     for (item, part, text) in told(&trace.items) {
         let source = trace.source(item, part);
         let found = match text == WITHDRAWN {
             true => Found::Gone,
             false => Found::Text(text),
         };
+        if let (Entry::Words(_), Found::Text(text)) = (&item.event, &found) {
+            let question = hex(&sha256(recall::asked(text).as_bytes()));
+            asked.entry(question).or_default().push(source.id.clone());
+        }
         words.insert(source.id, (source.revision, found));
     }
     for item in &trace.items {
@@ -90,7 +100,20 @@ fn read(sessions: &Sessions, key: &SessionKey) -> Conversation {
     Conversation {
         words,
         files: held,
+        asked,
         items,
+    }
+}
+
+impl Conversation {
+    /// The question with this hash, as long as a line that asks it still stands.
+    fn question(&self, hash: &str) -> Found {
+        let lines = self.asked.get(hash).into_iter().flatten();
+        let mut found = lines.filter_map(|id| match &self.words.get(id)?.1 {
+            Found::Text(text) => Some(Found::Text(recall::asked(text))),
+            _ => None,
+        });
+        found.next().unwrap_or(Found::Gone)
     }
 }
 
@@ -133,6 +156,9 @@ impl Folder {
         let Some(id) = own.and_then(|rest| rest.strip_prefix('/')) else {
             return Found::Gone;
         };
+        if let Some((key, hash)) = asked_in(id) {
+            return self.conversation(&key).await.question(hash);
+        }
         if let Some(key) = key_of(id) {
             let conversation = self.conversation(&key).await;
             return match conversation.words.get(id) {
@@ -170,6 +196,18 @@ impl Originals for Folder {
                 Original::File => self.file(&source.id),
                 _ => self.words(source).await,
             }
+        })
+    }
+
+    fn question<'a>(&'a self, episode: &'a Episode, words: &'a str) -> BoxFuture<'a, Found> {
+        Box::pin(async move {
+            // A replay repeats the question of the conversation at its root.
+            let Some(name) = journal::name_of(&self.seat, &episode.lineage.root) else {
+                return Found::Here;
+            };
+            let key = crate::index::session(&episode.owner, &name);
+            let hash = hex(&sha256(words.as_bytes()));
+            self.conversation(&key).await.question(&hash)
         })
     }
 

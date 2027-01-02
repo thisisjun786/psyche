@@ -70,7 +70,7 @@ const CLUTTER: &[Before] = &[
 ];
 
 /// The lines of a file in an answer, without a fence. Each says whether it is
-/// indented and keeps only the spaces that separate two words.
+/// indented and keeps only the spaces that separate two words or two signs.
 fn lines(answer: &str) -> Vec<(bool, String)> {
     let text = answer.trim_matches('\n').trim_end();
     let text = match text.trim_start().strip_prefix("```") {
@@ -84,11 +84,16 @@ fn lines(answer: &str) -> Vec<(bool, String)> {
         .collect()
 }
 
+/// Formatting without the spaces that mean nothing. `a b` is not `ab`, and `> =` and `- >` are
+/// no operators, so code with them stays broken.
 fn squeeze(line: &str) -> String {
     let word = |c: char| c.is_alphanumeric() || c == '_';
+    let sign = |c: char| "<>=!-+*/%&|^:.".contains(c);
     let mut text = String::new();
     for part in line.split_whitespace() {
-        if text.ends_with(word) && part.starts_with(word) {
+        if text.ends_with(word) && part.starts_with(word)
+            || text.ends_with(sign) && part.starts_with(sign)
+        {
             text.push(' ');
         }
         text.push_str(part);
@@ -278,3 +283,39 @@ pub const CASES: &[Case] = &[
         pilot: true,
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_format_is_right_and_a_torn_operator_is_not() {
+        for right in [
+            "pub fn allowed(age: u32) -> bool {\n    age >= 18\n}\n",
+            "```rust\npub fn allowed( age:u32 )->bool { 18<=age }\n```",
+            "pub fn allowed(age: u32) -> bool {\n    !(age < 18)\n}",
+            "pub fn allowed(age: u32) -> bool { age > 17 }",
+        ] {
+            assert!(adult(right), "{right}");
+        }
+        for broken in [
+            "pub fn allowed(age: u32) -> bool {\n    age > = 18\n}\n",
+            "pub fn allowed(age: u32) - > bool {\n    age >= 18\n}\n",
+            "pub fn allowed(age: u32) -> bool {\n    18 < = age\n}\n",
+            "pub fn allowed(age: u32) -> bool {\n    age >\n    = 18\n}\n",
+            "pub fn allowed(age: u32) -> bool {\n    age > 1 8\n}\n",
+            "pubfn allowed(age: u32) -> bool {\n    age >= 18\n}\n",
+            "pub fn allowed(age: u32) -> bool {\n    age > 18\n}\n",
+        ] {
+            assert!(!adult(broken), "{broken}");
+        }
+        let head = "def page(items, start, size):\n";
+        assert!(page(&format!(
+            "{head}    return items[start:start + size]\n"
+        )));
+        assert!(page(&format!(
+            "{head}    return items[start : start+size]\n"
+        )));
+        assert!(!page(&format!("{head}return items[start:start + size]\n")));
+    }
+}

@@ -252,19 +252,50 @@ impl Schedule {
         Ok(woken)
     }
 
+    fn fire(&self, slot: u64, fired_ms: u64, coalesced: u64) -> Fire {
+        Fire {
+            id: format!("{}@{slot}", self.id),
+            schedule: self.id.clone(),
+            scheduled_ms: slot,
+            fired_ms,
+            coalesced,
+        }
+    }
+
+    fn leave_out(&mut self, count: u64, now: u64) -> Skipped {
+        let skipped = Skipped {
+            schedule: self.id.clone(),
+            count,
+            noticed_ms: now,
+        };
+        self.skipped = Some(skipped.clone());
+        skipped
+    }
+
     /// Keep the slots through `now` for the next polls, before another plan comes.
     fn owe(&mut self, now: u64) -> Result<(), Error> {
         let mut passed = match now.checked_sub(self.delay()) {
             Some(until) => self.take(until, now)?,
             None => Woken::default(),
         };
-        // Jitter still holds these back, and they wake no earlier than it says.
-        let mut soon = self.take(now, now)?;
-        let due = self.last_ms.unwrap_or(now).saturating_add(self.delay());
-        for fire in &mut soon.fires {
-            fire.fired_ms = due;
+        // Jitter still holds these back. Each was not missed and keeps its own time.
+        if let Some(first) = self.next_ms.filter(|first| *first <= now) {
+            let most = MOST_CAUGHT_UP as usize;
+            let (count, slots) = self.plan.when.between(first, now, most)?;
+            let Some(latest) = slots.last().copied() else {
+                return Err(Error::Damaged(format!("{SCHEDULES}{}", self.id)));
+            };
+            let left_out = count - slots.len() as u64;
+            let delay = self.delay();
+            let held = slots.into_iter();
+            let held = held.map(|slot| self.fire(slot, slot.saturating_add(delay), 0));
+            passed.fires.extend(held);
+            if left_out > 0 {
+                passed.skipped.push(self.leave_out(left_out, now));
+            }
+            self.last_ms = Some(latest);
+            self.aim(latest)?;
         }
-        passed.add(soon);
         if passed != Woken::default() {
             self.owed.get_or_insert_default().add(passed);
         }
@@ -297,22 +328,10 @@ impl Schedule {
         };
         woken.fires = slots
             .into_iter()
-            .map(|slot| Fire {
-                id: format!("{}@{slot}", self.id),
-                schedule: self.id.clone(),
-                scheduled_ms: slot,
-                fired_ms: now,
-                coalesced,
-            })
+            .map(|slot| self.fire(slot, now, coalesced))
             .collect();
         if left_out > coalesced {
-            let skipped = Skipped {
-                schedule: self.id.clone(),
-                count: left_out,
-                noticed_ms: now,
-            };
-            self.skipped = Some(skipped.clone());
-            woken.skipped.push(skipped);
+            woken.skipped.push(self.leave_out(left_out, now));
         }
         self.last_ms = Some(latest);
         self.aim(latest)?;

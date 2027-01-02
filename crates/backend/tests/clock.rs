@@ -398,6 +398,49 @@ async fn a_new_plan_wakes_nothing_before_the_jitter_of_the_old_one() {
 }
 
 #[tokio::test]
+async fn each_slot_that_jitter_holds_back_keeps_its_own_time_under_a_new_plan() {
+    let misfires = [
+        Misfire::Skip,
+        Misfire::CoalesceOne,
+        Misfire::CatchUp { most: 2 },
+    ];
+    for misfire in misfires {
+        // The delay is longer than the interval and than the grace of a minute.
+        let old = Plan {
+            jitter_ms: 6 * HOUR,
+            ..Plan::new(every(10 * MINUTE), misfire)
+        };
+        let mut wakes = Vec::new();
+        for replaced in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = open(dir.path());
+            let clock = Clock::new(&store);
+            clock.put("same", old.clone(), At(START)).await.unwrap();
+            let due = clock.next_wake().await.unwrap().unwrap().0;
+            let now = At(due - 5 * MINUTE);
+            assert!(now.0 > START + HOUR, "this ID has a long delay");
+            if replaced {
+                let new = Plan::new(every(DAY), Misfire::Skip);
+                clock.put("same", new, now).await.unwrap();
+            }
+            let mut own = Vec::new();
+            while let Some(next) = clock.next_wake().await.unwrap() {
+                let woken = clock.poll(next).await.unwrap();
+                assert_eq!(woken.skipped, []);
+                let mut fires = woken.fires.into_iter();
+                let Some(fire) = fires.find(|fire| fire.scheduled_ms <= now.0) else {
+                    break;
+                };
+                own.push((fire.scheduled_ms, fire.fired_ms));
+            }
+            assert!(own.len() > 6);
+            wakes.push(own);
+        }
+        assert_eq!(wakes[0], wakes[1], "{misfire:?}");
+    }
+}
+
+#[tokio::test]
 async fn what_a_new_plan_owes_waits_for_a_pause_and_ends_with_a_cancel() {
     let dir = tempfile::tempdir().unwrap();
     let store = open(dir.path());

@@ -190,7 +190,7 @@ fn a_summary_a_full_request_and_the_end_of_a_conversation_do_not_wait() {
         let What::Said { text, .. } = &mut turn.lines[0].what else {
             panic!("the person speaks first")
         };
-        text.push_str(&" Count the jars again.".repeat(900));
+        text.push_str(&" Count the jars again.".repeat(800));
         (turn, cut)
     };
     let engine = worker(&store, (1..=4).map(long).collect(), true);

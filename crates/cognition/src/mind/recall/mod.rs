@@ -37,6 +37,7 @@ pub use usage::{Habits, RankAudit, RankReason, Selection, Usage, UsageLedger};
 
 pub use conformance::assert_view;
 pub use evidence::{Trace, trace};
+pub(in crate::mind) use hints::gathers_period;
 pub use hints::{Hints, hints};
 pub use limits::Limits;
 pub use memory::MemoryView;

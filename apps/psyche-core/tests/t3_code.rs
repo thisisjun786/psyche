@@ -92,6 +92,7 @@ impl Site {
             .arg("t3")
             .args(args)
             .env("PSYCHE_HOME", self.at("home"))
+            .env("PSYCHE_POSTGRES_PROGRAMS", "")
             .env("T3CODE_HOME", "/nowhere")
             .env("PIDS", self.at("pids"))
             .env("SEEN", self.at("seen"))

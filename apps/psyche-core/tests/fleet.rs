@@ -23,6 +23,7 @@ fn psyche(home: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_psyche"));
     command
         .env("PSYCHE_HOME", home)
+        .env("PSYCHE_POSTGRES_PROGRAMS", "")
         .env("ICARUS_API_KEY", "never-in-a-job")
         .env("ORDINARY", "kept");
     command

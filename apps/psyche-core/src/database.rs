@@ -77,6 +77,8 @@ fn failed(error: impl std::fmt::Display) -> Failure {
 /// How a person gets the managed server, or another one.
 pub const WAYS: &str = "do one of these:
   - Install Psyche from an archive that includes PostgreSQL.
+  - Install PostgreSQL 18 and pgvector with Homebrew, or postgresql-18 and
+    postgresql-18-pgvector on Linux.
   - Set PSYCHE_POSTGRES_PROGRAMS to a folder with bin/postgres, bin/initdb and bin/pg_ctl.
   - Set PSYCHE_SEAT_POSTGRES to the address of a PostgreSQL server that runs on this computer.";
 
@@ -113,17 +115,65 @@ pub fn bound() -> Result<bool, Failure> {
     Ok(crate::seat::connected(&home.join("sessions")))
 }
 
-/// The folder of the managed server's programs. It is `postgres` next to the
-/// installed executable unless a setting names another one. Programs that
-/// happen to be on PATH are never used.
+/// Where Homebrew and the packages of Debian and Ubuntu install PostgreSQL 18, each
+/// with the folder that its extensions go to.
+const STANDARD: &[(&str, &str)] = if cfg!(target_os = "macos") {
+    &[
+        (
+            "/opt/homebrew/opt/postgresql@18",
+            "/opt/homebrew/share/postgresql@18/extension",
+        ),
+        (
+            "/usr/local/opt/postgresql@18",
+            "/usr/local/share/postgresql@18/extension",
+        ),
+    ]
+} else {
+    &[(
+        "/usr/lib/postgresql/18",
+        "/usr/share/postgresql/18/extension",
+    )]
+};
+
+/// Whether this PostgreSQL can hold what Psyche keeps. Without pgvector its
+/// migrations fail, so such an installation is no better than none.
+fn complete(folder: &Path, extensions: &Path) -> bool {
+    let file = |path: PathBuf| path.is_file();
+    ["postgres", "initdb", "pg_ctl"]
+        .iter()
+        .all(|name| file(folder.join("bin").join(name)))
+        && ["vector", "btree_gist"]
+            .iter()
+            .all(|name| file(extensions.join(format!("{name}.control"))))
+}
+
+/// The folder of the managed server's programs. A setting names it. Otherwise it is
+/// `postgres` next to the installed executable or, if nothing is there, a
+/// PostgreSQL 18 in its usual place. An empty setting leaves that one out.
+/// Programs that happen to be on PATH are never used.
 pub fn programs(installed: &Path) -> Result<PathBuf, Failure> {
-    match env::var_os(PROGRAMS).filter(|path| !path.is_empty()) {
-        Some(path) => Ok(path.into()),
-        None => Ok(installed
-            .parent()
-            .ok_or_else(|| Failure::new(Exit::Config, format!("set {PROGRAMS}")))?
-            .join("postgres")),
+    found(installed, env::var_os(PROGRAMS), STANDARD)
+}
+
+fn found(
+    installed: &Path,
+    named: Option<OsString>,
+    standard: &[(&str, &str)],
+) -> Result<PathBuf, Failure> {
+    let search = named.is_none();
+    if let Some(path) = named.filter(|path| !path.is_empty()) {
+        return Ok(path.into());
     }
+    let beside = installed
+        .parent()
+        .ok_or_else(|| Failure::new(Exit::Config, format!("set {PROGRAMS}")))?
+        .join("postgres");
+    let usual = standard
+        .iter()
+        .map(|(folder, extensions)| (Path::new(folder), Path::new(extensions)))
+        .find(|(folder, extensions)| complete(folder, extensions))
+        .filter(|_| search && !beside.join("bin/initdb").is_file());
+    Ok(usual.map_or(beside, |(folder, _)| folder.into()))
 }
 
 /// Whether the person asked for files instead of a database.
@@ -250,6 +300,43 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_usual_postgresql_is_used_only_if_it_is_complete_and_nothing_is_named() {
+        let root = tempfile::tempdir().unwrap();
+        let put = |path: &str| {
+            let path = root.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        };
+        let text = |path: &str| root.path().join(path).to_str().unwrap().to_owned();
+        let installed = root.path().join("app/psyche");
+        let beside = root.path().join("app/postgres");
+        let usual = root.path().join("18");
+        let (folder, extensions) = (text("18"), text("share"));
+        let absent = text("absent");
+        let standard = [(&*absent, &*absent), (&*folder, &*extensions)];
+        let programs = |named: Option<&str>| {
+            let found = found(&installed, named.map(Into::into), &standard);
+            found.unwrap_or_else(|failure| panic!("{}", failure.1))
+        };
+        for file in [
+            "18/bin/postgres",
+            "18/bin/initdb",
+            "18/bin/pg_ctl",
+            "share/btree_gist.control",
+            "share/vector.control",
+        ] {
+            assert_eq!(programs(None), beside, "before {file}");
+            put(file);
+        }
+        assert_eq!(programs(None), usual);
+        assert_eq!(programs(Some("")), beside);
+        assert_eq!(programs(Some("/named")), Path::new("/named"));
+        // What came with this version goes first.
+        put("app/postgres/bin/initdb");
+        assert_eq!(programs(None), beside);
+    }
 
     #[tokio::test]
     async fn a_neighbour_keeps_everything_but_the_name() {

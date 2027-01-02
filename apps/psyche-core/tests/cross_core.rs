@@ -117,6 +117,7 @@ impl Store {
         let mut command = Command::new(std::env::current_exe().unwrap());
         command
             .env_clear()
+            .env("PSYCHE_POSTGRES_PROGRAMS", "")
             .env(JOB, serde_json::to_string(&job).unwrap())
             .env("ICARUS_BASE_URL", gateway.base_url())
             .env("ICARUS_API_KEY", "fixture-only")

@@ -22,8 +22,6 @@ type Source = (
 const SOURCES: &[Source] = &[
     ("setup", "install, sign in and start",
         None, &["Psyche Core", "First conversation with the live runtime"]),
-    ("commands", "every command, option and exit code of psyche",
-        Some(crate::cli::HELP), &[]),
     ("sessions", "resume, fork, attach files, allow tools ahead",
         None, &["Sessions, files and grants"]),
     ("approvals", "what runs without a question, and sign-ins",
@@ -94,6 +92,38 @@ const SOURCES: &[Source] = &[
         None, &["Asking the advisory room"]),
 ];
 
+/// The help of all commands is too long for one answer. Each part has its topic, its
+/// line in the contents and the words it begins with.
+#[rustfmt::skip]
+const COMMANDS: &[(&str, &str, &str)] = &[
+    ("commands", "every command of psyche", "Psyche Core\n"),
+    ("commands/settings", "where things are kept, and PSYCHE_ settings",
+        "Psyche keeps everything in"),
+    ("commands/options", "options and input of chat, run and rpc", "OPTIONS for chat, run"),
+    ("commands/more", "world, advise, directory, mail, scenario, doctor", "Move the world without"),
+    ("commands/run", "run without questions, forced ends, exit codes", "Run only:\n"),
+];
+
+fn commands() -> impl Iterator<Item = Topic> {
+    let at = |words: &str| {
+        let found = crate::cli::HELP.find(words);
+        found.unwrap_or_else(|| panic!("the help of psyche has no {words:?}"))
+    };
+    COMMANDS
+        .iter()
+        .enumerate()
+        .map(move |(n, &(name, about, words))| {
+            let end = COMMANDS
+                .get(n + 1)
+                .map_or(crate::cli::HELP.len(), |next| at(next.2));
+            Topic {
+                name,
+                about,
+                text: crate::cli::HELP[at(words)..end].trim_end().to_owned(),
+            }
+        })
+}
+
 /// The manual of the running version.
 ///
 /// # Panics
@@ -120,22 +150,30 @@ pub fn manual() -> Arc<Manual> {
             version: env!("CARGO_PKG_VERSION"),
             beyond: "This manual does not know the current state. In a conversation, \
                 engine_status reads it.",
-            topics: topics.collect(),
+            topics: commands().chain(topics).collect(),
         })
     });
     MANUAL.clone()
 }
 
-/// Run `psyche guide [TOPIC]`.
+/// Run `psyche guide [TOPIC]` or `psyche guide --search WORDS`.
 ///
 /// # Errors
 /// Fails for an unknown topic or if the text cannot be written.
 pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
     let usage = |why: String| Failure::new(Exit::Usage, why);
     let topic = match args {
+        [_, search, words @ ..] if search == "--search" && !words.is_empty() => {
+            write!(out, "{}", manual().search(&words.join(" ")))?;
+            return Ok(Exit::Success);
+        }
         [_] => None,
         [_, topic] => Some(topic.as_str()),
-        _ => return Err(usage("use psyche guide [TOPIC]".into())),
+        _ => {
+            return Err(usage(
+                "use psyche guide [TOPIC] or psyche guide --search WORDS".into(),
+            ));
+        }
     };
     write!(out, "{}", manual().page(topic).map_err(usage)?)?;
     Ok(Exit::Success)

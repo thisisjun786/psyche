@@ -215,7 +215,7 @@ fn one_oversized_utterance_resumes_at_utf8_boundaries_after_a_revision() {
     let dir = Scratch::new();
     let seat = Arc::new(Seat::open(&dir.0));
     block(seat.start(NAME)).unwrap();
-    let text = "🧭\n\"".repeat(20_000);
+    let text = "🧭\n\"".repeat(9_000);
     let mut talks = [talk(1, vec![(By::Person, text.clone())])];
     let mut restored = String::new();
     for n in 0..5 {
@@ -359,7 +359,7 @@ fn a_flat_partial_receipt_survives_the_first_compaction() {
     let dir = Scratch::new();
     let seat = Arc::new(Seat::open(&dir.0));
     block(seat.start(NAME)).unwrap();
-    let large = "🧭".repeat(20_000);
+    let large = "🧭".repeat(10_000);
     let session = talk(
         1,
         vec![(By::Person, large.clone()), (By::Person, "tail".into())],

@@ -461,7 +461,8 @@ fn a_running_conversation_can_have_a_smaller_note_than_an_opening() {
         worker(&seat, &talk, ExtractSourceFilter::None, "alpha")
             .with_recall_limits(usize::MAX, limits)
     };
-    assert!(size(&engine()) > 24_000);
+    assert!(size(&engine().with_heard_chars(usize::MAX)) > 24_000);
+    assert!((4_000..=6_000).contains(&size(&engine())));
     let small = size(&engine().with_heard_chars(12_000));
     assert!((9_000..=12_000).contains(&small), "{small}");
 }

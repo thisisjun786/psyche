@@ -65,6 +65,7 @@ pub fn binary() -> Command {
     // tests/coding.rs covers the defaults of both.
     command
         .env_clear()
+        .env("PSYCHE_POSTGRES_PROGRAMS", "")
         .env("PSYCHE_PRESET", "companion")
         .env("PSYCHE_APPROVALS", "every");
     command

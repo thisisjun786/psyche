@@ -392,7 +392,8 @@ impl Engine {
                             && chunk
                                 .fragment
                                 .as_ref()
-                                .is_none_or(|r| r.start == draw.partial.unwrap_or(0))
+                                // An earlier version can have cut it elsewhere.
+                                .is_none_or(|r| r.contains(&draw.partial.unwrap_or(0)))
                     })
                     .ok_or_else(|| error("missing redraw"))?;
                 if let Some(end) = draw.partial {

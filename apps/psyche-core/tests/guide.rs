@@ -182,13 +182,72 @@ fn every_topic_has_a_name_of_its_own_and_fits_one_answer() {
     for name in names {
         let page = manual.page(Some(name)).unwrap();
         assert!(page.starts_with(&format!("{first}: {name}\n")), "{name}");
-        // The help of all commands is the one exception.
         assert!(
-            name == "commands" || page.len() <= TOPIC_BYTES,
+            page.len() <= TOPIC_BYTES,
             "split {name}, which has {} bytes",
             page.len()
         );
     }
+}
+
+#[test]
+fn the_parts_of_the_command_help_are_all_of_it() {
+    let manual = manual();
+    let parts = manual
+        .topics
+        .iter()
+        .filter(|topic| topic.name.split('/').next() == Some("commands"))
+        .map(|topic| topic.text.as_str());
+    let help = support::binary().arg("--help").output().unwrap();
+    let help = String::from_utf8(help.stdout).unwrap();
+    let lines = |text: &str| {
+        let lines = text.lines().filter(|line| !line.trim().is_empty());
+        lines.map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        lines(&parts.collect::<Vec<_>>().join("\n")),
+        lines(&help),
+        "a part of the help is in no topic"
+    );
+}
+
+#[test]
+fn one_search_finds_the_part_that_answers_a_question() {
+    let manual = manual();
+    for (question, topic, answer) in [
+        (
+            "limit memory characters per message",
+            "models",
+            "PSYCHE_RECALL_CHARS",
+        ),
+        ("How do I go back after an update?", "", "psyche rollback"),
+        ("exit codes", "commands/run", "130 stopped"),
+        ("plan mode", "", "--mode default|plan"),
+        ("quiet hours", "memory/contacts", "uiet hours"),
+        ("phone telegram voice message", "telegram", "oice"),
+        ("install PostgreSQL pgvector", "memory/storage", "pgvector"),
+        ("fork a session", "", "psyche fork"),
+    ] {
+        let found = manual.search(question);
+        assert!(found.contains(answer), "{question}: {found}");
+        assert!(found.contains(&format!("[{topic}")), "{question}: {found}");
+        assert!(
+            found.len() <= TOPIC_BYTES / 2 + 300,
+            "{question}: {}",
+            found.len()
+        );
+    }
+    let none = manual.search("zyzzyva");
+    assert!(none.contains("Nothing matches") && none.contains("fleet/setup"));
+    let shown = support::binary()
+        .args(["guide", "--search", "exit", "codes"])
+        .output()
+        .unwrap();
+    assert!(shown.status.success());
+    assert_eq!(
+        String::from_utf8(shown.stdout).unwrap(),
+        manual.search("exit codes")
+    );
 }
 
 fn reply(item: &Value) -> String {
@@ -210,6 +269,7 @@ fn the_tool_answers_in_plan_mode_and_leaves_the_instructions_and_tools_alone() {
         look("a", &json!({})),
         look("b", &json!({"topic":"fleet"})),
         look("c", &json!({"topic":"commands"})),
+        look("d", &json!({"search":"attach a computer"})),
         reply(&json!({"type":"message","role":"assistant",
             "content":[{"type":"output_text","text":"Start the hub first"}]})),
     ]);
@@ -226,7 +286,7 @@ fn the_tool_answers_in_plan_mode_and_leaves_the_instructions_and_tools_alone() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     let requests = gateway.requests();
-    assert_eq!(requests.len(), 4);
+    assert_eq!(requests.len(), 5);
     for later in &requests[1..] {
         assert_eq!(later["tools"], requests[0]["tools"]);
         assert_eq!(later["instructions"], requests[0]["instructions"]);
@@ -244,14 +304,19 @@ fn the_tool_answers_in_plan_mode_and_leaves_the_instructions_and_tools_alone() {
     assert!(size <= 600, "{size}");
 
     // The model reads what `psyche guide` prints, whole.
-    let outputs: Vec<_> = requests[3]["input"]
+    let outputs: Vec<_> = requests[4]["input"]
         .as_array()
         .unwrap()
         .iter()
         .filter(|item| item["type"] == "function_call_output")
         .map(|item| item["output"].as_str().unwrap())
         .collect();
-    let printed = [&["guide"][..], &["guide", "fleet"], &["guide", "commands"]];
+    let printed = [
+        &["guide"][..],
+        &["guide", "fleet"],
+        &["guide", "commands"],
+        &["guide", "--search", "attach a computer"],
+    ];
     assert_eq!(outputs.len(), printed.len());
     for (output, args) in outputs.iter().zip(printed) {
         let shown = support::binary().args(args).output().unwrap();

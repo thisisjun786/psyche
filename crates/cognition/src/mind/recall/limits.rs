@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! How one note divides its space, and how a long original is shortened.
 use super::wording;
-use crate::mind::claim::Quote;
+use crate::mind::{claim::Quote, idle::chat};
 use std::{collections::BTreeSet, ops::Range};
 
 /// Shares of one note, in Unicode scalars. [`super::Query::chars`] bounds the
@@ -51,14 +51,28 @@ const WIDE: usize = 24;
 /// Entries of a live note for the shortest question, and for each of its parts.
 const NARROW: usize = 8;
 const EACH: usize = 2;
+/// Entries of a live note for small talk, and how long each may be.
+const LIGHT: usize = 3;
+const LIGHT_CHARS: usize = 300;
 /// What one of the agent's own replies may take of a live note.
 const REPLY: usize = 400;
 
 impl Limits {
     /// The limits of a note that a message brings along unasked. A short message
     /// matches dozens of lines by one word, and each long reply among them would
-    /// cost more than all the rest. What the host set stays.
-    pub(in crate::mind) fn live(mut self, question: &str, agent: &str, period: bool) -> Self {
+    /// cost more than all the rest. What the host set stays. `names` are those of the
+    /// participants, the agent first.
+    pub(in crate::mind) fn live(mut self, question: &str, names: &[&str], period: bool) -> Self {
+        if chat(question, names) {
+            self.items.get_or_insert(LIGHT);
+            self.reply_chars.get_or_insert(LIGHT_CHARS);
+            self.full_chars = self.full_chars.min(LIGHT_CHARS);
+            self.person_chars = self.person_chars.min(LIGHT_CHARS);
+            self.preview_chars = self.preview_chars.min(LIGHT_CHARS);
+            self.zoom_sessions = 0;
+            return self;
+        }
+        let agent = names.first().copied().unwrap_or_default();
         let wide = period || wording::gathers(question, agent);
         let parts = wording::subjects(question).len();
         self.items.get_or_insert(if wide {

@@ -289,10 +289,7 @@ impl Driver {
             attempt,
             // A retry still has a preceding attempt for accounting, but
             // cannot use itself as the previous distinct cache breakpoint.
-            previous: items.iter().rev().find_map(|i| match &i.event {
-                Entry::Used(r) if !r.rejected && !r.beside() => Some((**r).clone()),
-                _ => None,
-            }),
+            previous: psys_outlets::usage::preceding(items).cloned(),
             breakpoint: if reset.is_none() {
                 psys_outlets::replay::previous(items, self.session.run(), number).cloned()
             } else {

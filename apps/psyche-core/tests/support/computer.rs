@@ -81,6 +81,7 @@ impl Computer {
     pub fn ready(&self, command: &mut Command) {
         command
             .env_clear()
+            .env("PSYCHE_POSTGRES_PROGRAMS", "")
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("HOME", self.root.path())
             .env("PSYCHE_HOME", self.at("home"))

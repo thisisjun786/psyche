@@ -420,6 +420,25 @@ pub(super) fn local_hints(question: &str, now: Moment, offset: Option<i32>) -> H
     Hints { names, time }
 }
 
+/// Whether the answer is spread over the period that the question names. A word
+/// such as "today" in a remark about the present names none, as in "My knee
+/// hurts today", but "what did I do today?" does.
+pub(in crate::mind) fn gathers_period(question: &str, now: Moment, offset: Option<i32>) -> bool {
+    const DAY: i64 = 86_400_000;
+    let Some(span) = local_hints(question, now, offset).time else {
+        return false;
+    };
+    let today = matches!((span.from, span.to), (Some(from), Some(to))
+        if from <= now && now < to && to.0 - from.0 <= DAY);
+    let lower = question.to_lowercase();
+    !today
+        || topic(question, now, offset).is_none()
+        || lower.contains(past_syllable)
+        || split(&lower)
+            .iter()
+            .any(|word| matches!(*word, "did" | "was" | "were") || past_verb(word))
+}
+
 pub(super) fn timestamp(moment: Moment, offset: Option<i32>) -> String {
     calendar::render(moment.local(offset), offset)
 }

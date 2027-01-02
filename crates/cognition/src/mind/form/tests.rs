@@ -285,7 +285,7 @@ fn changes_are_events_and_never_directly_replace_an_old_claim() {
 #[test]
 fn background_is_citable_once_and_available_to_independent_later_chunks() {
     let mut rows = lines(&["turn"; 26]);
-    rows[23].text = "x".repeat(60_000);
+    rows[23].text = "x".repeat(58_000);
     rows[0].speaker.clear();
     rows[0].person = false;
     rows[0].text = "Mia is Leo's aunt".into();
@@ -949,4 +949,75 @@ fn somebody_with_the_name_of_the_agent_is_not_the_agent() {
     assert!(!row.misattributed(&owner, names));
     row.claim.other = false;
     assert!(row.misattributed(&owner, names));
+}
+
+#[test]
+fn a_full_batch_keeps_the_limit_in_dense_text_too() {
+    // Tokens of a model that splits a syllable in two and a number into pairs.
+    let dense = |text: &str| -> usize {
+        let quarters = |c: char| match c {
+            c if c.is_ascii_alphabetic() || c == ' ' => 1,
+            c if c.is_ascii() => 2,
+            _ => 8,
+        };
+        text.chars().map(quarters).sum::<usize>() / 4
+    };
+    let owner = Owner::new("one", "two", "three").unwrap();
+    for text in [
+        "내일 오전에 회의실을 예약하기로 했다. ".repeat(20),
+        "明日の予定を確認しました。".repeat(20),
+        "a1b2-c3d4 9,812.55 word; ".repeat(20),
+        "{\"key\": [1, 2, 3]}\n".repeat(20),
+        "Plain words of an ordinary report. ".repeat(20),
+    ] {
+        let rows = lines(&vec![text.as_str(); 200]);
+        let all = chunks(&rows, 0, false);
+        let read: usize = all.iter().map(|chunk| chunk.new.len()).sum();
+        assert_eq!(read, rows.len());
+        for chunk in &all {
+            let run = chunk.request(&model(&owner));
+            let fixed = (run.instructions.len() + run.shape.schema.0.len()) / 4;
+            let sent = fixed + dense(&run.input);
+            assert!(sent <= batch::TOKENS, "{sent}: {}", &text[..30]);
+        }
+        // And it is no smaller than it has to be.
+        let run = all[0].request(&model(&owner));
+        assert!(dense(&run.input) > batch::TOKENS / 2, "{}", &text[..30]);
+    }
+    // One long line is read in parts of the same size.
+    let long = lines(&[&"가".repeat(40_000)]);
+    let parts = chunks(&long, 0, false);
+    assert!(parts.len() > 4);
+    assert_eq!(
+        parts.last().unwrap().fragment.as_ref().unwrap().end,
+        120_000
+    );
+}
+
+#[test]
+fn only_a_long_paste_of_nothing_but_logs_and_numbers_is_left_out() {
+    let log = "2027-01-02T10:00:01Z INFO server: request 812 done\n".repeat(40);
+    let hex = "00000010: 7f45 4c46 0201 0100 0000 | 0.12, 99\n".repeat(40);
+    let diary = "2027-01-02 10:00 점심은 민지와 함께 먹었다\n".repeat(40);
+    let table = format!("month,rent\n{}", "2027-01,812000\n".repeat(100));
+    let code = "    let total = add(first, 2);\n    }\n".repeat(40);
+    let lens = Lens::new(ExtractSourceFilter::default(), "Pip");
+    let shown = |text: &str| lens.shows(&lines(&[text])[0]);
+    assert!(!shown(&log) && !shown(&hex) && !shown(&format!("{log}\n{hex}")));
+    for text in [
+        "8123",
+        "192.168.0.7",
+        &log[..200],
+        &format!("The server stopped here:\n{log}"),
+        &diary,
+        &table,
+        &code,
+    ] {
+        assert!(shown(text), "{}", &text[..text.len().min(40)]);
+    }
+    // Such a batch is settled without a request, and nothing else changes.
+    let rows = lines(&[&log, &hex]);
+    let chunks = grouped_chunks(&rows, 0, false, &[], &lens);
+    assert!(chunks.iter().all(|chunk| !chunk.has_shown()));
+    assert!(Lens::new(ExtractSourceFilter::All, "Pip").shows(&rows[0]));
 }

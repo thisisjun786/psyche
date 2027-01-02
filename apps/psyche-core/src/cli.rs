@@ -61,7 +61,8 @@ Usage:
   psyche update CANDIDATE SHA256        Back up, rehearse recovery, replace this executable or
                                        unpacked archive and migrate the database
   psyche rollback                       Go back to the version and data before the update
-  psyche guide [TOPIC]                  Show how this version of Psyche works, or its topics
+  psyche guide [TOPIC]                  Show how this version of Psyche works, or its topics.
+                                       --search WORDS shows only the parts about them
   psyche -h, --help                     Show this help, also after a command
   psyche -V, --version                  Show the version
 
@@ -76,9 +77,12 @@ Give work to other computers (psyche fleet --help tells more):
   psyche worker join URL | psyche worker run
                                        Join a hub and work for it
 
-Psyche keeps everything in the PostgreSQL database that it runs itself. Set
-PSYCHE_SEAT_POSTGRES to the address of a local server to use that one instead, or
-PSYCHE_SEAT_STORAGE=file to keep a new folder in files without a database.
+Psyche keeps everything in the PostgreSQL database that it runs itself. Its programs
+are those that PSYCHE_POSTGRES_PROGRAMS names, a folder postgres next to this program,
+or a PostgreSQL 18 with pgvector installed by Homebrew or a Linux package. Without any
+of them everything stays in files. Set PSYCHE_SEAT_POSTGRES to the address of a local
+server to use that one instead, or PSYCHE_SEAT_STORAGE=file to keep a new folder in
+files without a database.
 Maintenance requires PSYCHE_RECOVERY. See the recovery guide in the Core README.
 Live commands use a ChatGPT or Claude sign-in found on this computer. To choose
 another model service, set ICARUS_BASE_URL and ICARUS_API_KEY. PSYCHE_GATEWAY=RIYA takes

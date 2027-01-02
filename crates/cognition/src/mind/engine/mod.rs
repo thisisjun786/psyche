@@ -222,7 +222,7 @@ impl Engine {
             short_facts: None,
             workspace: None,
             recall_chars: Heard::MAX_CHARS,
-            heard_chars: Heard::MAX_CHARS,
+            heard_chars: Self::HEARD_CHARS,
             recall_limits: super::recall::Limits::default(),
             usage: None,
             dreamer: None,

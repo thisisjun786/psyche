@@ -755,6 +755,7 @@ fn nothing_appears_before_somebody_asks_for_it() {
         let mut command = Command::new(env!("CARGO_BIN_EXE_psyche"));
         command
             .env_clear()
+            .env("PSYCHE_POSTGRES_PROGRAMS", "")
             .env("PSYCHE_HOME", root.path().join("home"))
             .args(args);
         command.output().unwrap()

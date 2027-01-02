@@ -20,7 +20,10 @@ use crate::mind::{
     claim::{Claim, Kind, Moment, Quote, Ref, number},
     idle::idle,
     ports::{Embed, EmbeddingSpace, Judge, Mark, Use, View},
-    recall::{Limits, Path, Query, RankAudit, Status, Withdrawals, hints, or_spare, recall, until},
+    recall::{
+        Limits, Path, Query, RankAudit, Status, Withdrawals, gathers_period, or_spare, recall,
+        until,
+    },
 };
 use crate::moirai::Correction;
 use psys_outlets::{
@@ -114,8 +117,14 @@ impl Engine {
         self
     }
 
-    /// Bound what one message of a running conversation adds. An opening keeps
-    /// its own size, and a direct search is not affected.
+    /// What one message of a running conversation adds at most, unless the host
+    /// chooses. Every note stays in the conversation, so its size counts again on
+    /// each request.
+    pub const HEARD_CHARS: usize = 6_000;
+
+    /// Bound what one message of a running conversation adds, in place of
+    /// [`Self::HEARD_CHARS`]. An opening keeps its own size, and a direct search is
+    /// not affected.
     pub fn with_heard_chars(mut self, chars: usize) -> Self {
         self.heard_chars = chars.min(Heard::MAX_CHARS);
         self
@@ -404,8 +413,9 @@ impl Engine {
                         query.person_label = self.person_label(owner);
                         query.usage = habits.as_ref().map(|habits| &habits.usage);
                         query.chars = chars;
-                        let period = hints(&i.words, query.now).time.is_some();
-                        query.limits = self.recall_limits.live(&i.words, owner.agent(), period);
+                        let period = gathers_period(&i.words, query.now, query.utc_offset_min);
+                        let names = [owner.agent(), owner.person(), query.person_label];
+                        query.limits = self.recall_limits.live(&i.words, &names, period);
                         query.cancel = cx.cancel.clone();
                         query.seat = Some(&seat);
                         let typed = self

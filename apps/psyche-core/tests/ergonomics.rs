@@ -284,7 +284,7 @@ fn a_home_folder_starts_and_keeps_its_worker_and_records() {
         answer(),
     ]);
     let mut command = Command::new(bin.join("psyche"));
-    command.env_clear();
+    command.env_clear().env("PSYCHE_POSTGRES_PROGRAMS", "");
     configure(&mut command, &home, &home, &gateway);
     let ended = unasked(Rpc::spawn(command.args(["rpc", "--session", "job"])));
     for id in ["list", "save", "check"] {

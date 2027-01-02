@@ -130,6 +130,7 @@ impl Rpc {
     }
 
     /// Like `until`, but lets any other event pass.
+    #[allow(dead_code)]
     pub(crate) fn reaches(&self, kind: &str) -> Value {
         let deadline = Instant::now() + LIMIT;
         loop {

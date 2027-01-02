@@ -27,7 +27,7 @@ const BACKUP: At = At(1_000);
 const RESTORE: At = At(10_500);
 
 #[tokio::test]
-async fn a_restored_store_sends_and_wakes_nothing_twice() {
+async fn a_restored_store_sends_nothing_twice_and_wakes_as_its_schedules_say() {
     let dir = tempfile::tempdir().unwrap();
     let store = FileStore::open(dir.path()).unwrap();
     let ledger = Deliveries::new(&store);
@@ -72,7 +72,15 @@ async fn a_restored_store_sends_and_wakes_nothing_twice() {
         let again = ledger.claim(&delivery.id, At(u64::MAX)).await;
         assert_eq!(again, Err(Error::CheckFirst));
     }
-    assert!(clock.poll(RESTORE).await.unwrap().fires.is_empty());
+    // Nothing polled since the backup, so the misfire rule decides about what passed.
+    let woken = clock.poll(RESTORE).await.unwrap();
+    let slots: Vec<_> = woken.fires.iter().map(|fire| fire.scheduled_ms).collect();
+    assert_eq!(
+        slots,
+        [2, 3, 4, 5, 6, 7, 8, 9, 10].map(|second| second * 1_000)
+    );
+    assert!(woken.fires.iter().all(|fire| fire.schedule == "tide"));
+    assert_eq!(clock.unfinished().await.unwrap(), woken.fires);
     assert_eq!(clock.next_wake().await.unwrap(), Some(At(11_000)));
 }
 
@@ -121,16 +129,118 @@ async fn an_approval_from_before_the_restore_still_stands() {
 }
 
 #[tokio::test]
+async fn schedules_come_back_exactly_as_the_backup_has_them() {
+    let store = Rows::default();
+    let clock = Clock::new(&store);
+    let once = Plan::new(When::Once { at_ms: 5_000 }, Misfire::CoalesceOne);
+    let missed = |misfire| {
+        let (every_ms, from_ms) = (1_000, 0);
+        Plan {
+            grace_ms: 0,
+            ..Plan::new(When::Every { every_ms, from_ms }, misfire)
+        }
+    };
+    clock
+        .put("handed", missed(Misfire::CoalesceOne), At(0))
+        .await
+        .unwrap();
+    let handed = clock.poll(BACKUP).await.unwrap().fires;
+    assert_eq!(handed.len(), 1);
+    clock.put("once", once, BACKUP).await.unwrap();
+    clock
+        .put("skips", missed(Misfire::Skip), BACKUP)
+        .await
+        .unwrap();
+    clock
+        .put("joins", missed(Misfire::CoalesceOne), BACKUP)
+        .await
+        .unwrap();
+    let backup = store.rows.lock().unwrap().clone();
+
+    Restored.settle(&store, RESTORE).await.unwrap();
+
+    assert_eq!(*store.rows.lock().unwrap(), backup);
+    assert_eq!(clock.unfinished().await.unwrap(), handed);
+    let woken = clock.poll(RESTORE).await.unwrap();
+    let fires = |id: &str| {
+        let own = woken.fires.iter().filter(|fire| fire.schedule == id);
+        own.map(|fire| (fire.scheduled_ms, fire.coalesced))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(fires("once"), [(5_000, 0)]);
+    assert_eq!(fires("joins"), [(10_000, 9)]);
+    assert_eq!(fires("skips"), []);
+    assert_eq!((woken.skipped.len(), woken.skipped[0].count), (1, 10));
+}
+
+#[tokio::test]
+async fn an_id_from_after_the_backup_never_names_another_message() {
+    let store = Rows::default();
+    let post = Arc::new(Post::default());
+    let mut channels = Channels::default();
+    channels.add_sender(post.clone()).unwrap();
+    let ledger = Deliveries::new(&store);
+    let first = Outbound::text(place(), "Low tide at six");
+    let other = Outbound::text(place(), "High tide at noon");
+    ledger.enqueue("tide", &first, BACKUP).await.unwrap();
+    channels.deliver(&store, "tide", &|| BACKUP).await.unwrap();
+
+    // The backup is from before the message.
+    store.rows.lock().unwrap().clear();
+    let reused = ledger.enqueue("tide", &other, RESTORE).await;
+    assert_eq!(reused, Err(Error::ReusedId));
+    assert!(ledger.get("tide").await.unwrap().is_none());
+    // The same message has arrived already.
+    ledger.enqueue("tide", &first, RESTORE).await.unwrap();
+    let sent = channels.deliver(&store, "tide", &|| RESTORE).await.unwrap();
+    assert_eq!(sent.state, State::Delivered(receipt("tide")));
+    assert_eq!(post.count("tide"), 1);
+
+    // It was recorded while nobody could read the ledger, so it ends unsent.
+    store.rows.lock().unwrap().clear();
+    store.outside.closed.store(true, Ordering::SeqCst);
+    ledger.enqueue("tide", &other, RESTORE).await.unwrap();
+    let waits = channels.deliver(&store, "tide", &|| RESTORE).await;
+    assert!(matches!(waits, Err(Error::Ledger(_))));
+    store.outside.closed.store(false, Ordering::SeqCst);
+    let ended = channels.deliver(&store, "tide", &|| RESTORE).await.unwrap();
+    assert!(matches!(ended.state, State::Altered { .. }), "{ended:?}");
+    assert_eq!(
+        ledger.arrived("tide", RESTORE).await.unwrap(),
+        Some(receipt("tide"))
+    );
+    assert_eq!(post.count("tide"), 1);
+    // One that was withdrawn does not take over the receipt of the other one.
+    store.rows.lock().unwrap().clear();
+    store.outside.closed.store(true, Ordering::SeqCst);
+    ledger.enqueue("tide", &other, RESTORE).await.unwrap();
+    ledger.cancel("tide", RESTORE).await.unwrap();
+    store.outside.closed.store(false, Ordering::SeqCst);
+    let ended = ledger.caught_up("tide", RESTORE).await.unwrap();
+    assert_eq!(ended.state, State::Cancelled);
+
+    // Another program names the ID between the look and the sending.
+    *store.outside.rival.lock().unwrap() = Some("0".repeat(64));
+    ledger.enqueue("ebb", &first, RESTORE).await.unwrap();
+    let refused = channels.deliver(&store, "ebb", &|| RESTORE).await;
+    assert!(matches!(refused, Err(Error::Ledger(_))), "{refused:?}");
+    let ended = channels.deliver(&store, "ebb", &|| RESTORE).await.unwrap();
+    assert!(matches!(ended.state, State::Altered { .. }), "{ended:?}");
+    assert_eq!(post.count("ebb"), 0);
+}
+
+#[tokio::test]
 async fn a_damaged_row_stops_the_settling_under_its_own_name() {
     let dir = tempfile::tempdir().unwrap();
     let store = FileStore::open(dir.path()).unwrap();
-    let key = "clock/schedule/tide".to_owned();
+    let key = "delivery/item/tide".to_owned();
     let damaged = Change {
         key: key.clone(),
         expect: 0,
         body: Some("{".into()),
     };
-    store.commit(vec![damaged]).await.unwrap();
+    let open = Change::put("delivery/open/tide".into(), 0, &()).unwrap();
+    store.commit(vec![damaged, open]).await.unwrap();
     let settled = Restored.settle(&store, RESTORE).await;
     assert_eq!(settled, Err(RowError::Damaged(key)));
 }
@@ -141,6 +251,9 @@ type Kept = BTreeMap<String, BTreeMap<u32, Stage>>;
 #[derive(Default)]
 struct Outside {
     attempts: Mutex<Kept>,
+    contents: Mutex<BTreeMap<String, String>>,
+    /// What another program names an ID right before this one does.
+    rival: Mutex<Option<String>>,
     closed: AtomicBool,
 }
 
@@ -167,6 +280,23 @@ fn last(all: Option<&BTreeMap<u32, Stage>>) -> Option<Standing> {
 impl Attempts for Outside {
     fn standing<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<Standing>, Unsure>> {
         Box::pin(async move { Ok(last(self.open()?.get(id))) })
+    }
+    fn content<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<String>, Unsure>> {
+        Box::pin(async move {
+            drop(self.open()?);
+            Ok(self.contents.lock().unwrap().get(id).cloned())
+        })
+    }
+    fn name<'a>(&'a self, id: &'a str, content: &'a str) -> BoxFuture<'a, Result<(), Unsure>> {
+        Box::pin(async move {
+            drop(self.open()?);
+            let mut contents = self.contents.lock().unwrap();
+            if let Some(rival) = self.rival.lock().unwrap().take() {
+                contents.entry(id.into()).or_insert(rival);
+            }
+            contents.entry(id.into()).or_insert(content.into());
+            Ok(())
+        })
     }
     fn begin<'a>(&'a self, id: &'a str, attempt: u32) -> BoxFuture<'a, Result<(), Unsure>> {
         Box::pin(async move {
@@ -380,7 +510,7 @@ fn no_restore_at_any_moment_sends_a_message_twice() {
                     post.answers.store(answer, Ordering::SeqCst);
                     post.looks.store(below(3) == 0, Ordering::SeqCst);
                     let before = post.asked(id);
-                    let _ = once(channels.deliver(&store, id, now));
+                    let _ = once(channels.deliver(&store, id, &|| now));
                     if post.asked(id) > before {
                         let until = refused.get(id).copied().unwrap_or(0);
                         assert!(
@@ -436,12 +566,18 @@ async fn the_ledger_outside_knows_what_a_backup_does_not() {
         ledger.enqueue(id, &message, BACKUP).await.unwrap();
     }
     post.answers.store(REFUSES_ONCE, Ordering::SeqCst);
-    channels.deliver(&store, "refused", BACKUP).await.unwrap();
+    channels
+        .deliver(&store, "refused", &|| BACKUP)
+        .await
+        .unwrap();
     let backup = store.rows.lock().unwrap().clone();
     post.answers.store(0, Ordering::SeqCst);
-    channels.deliver(&store, "before", BACKUP).await.unwrap();
+    channels
+        .deliver(&store, "before", &|| BACKUP)
+        .await
+        .unwrap();
     ledger.enqueue("after", &message, BACKUP).await.unwrap();
-    channels.deliver(&store, "after", BACKUP).await.unwrap();
+    channels.deliver(&store, "after", &|| BACKUP).await.unwrap();
     // This one stops between its record and the messenger.
     ledger.enqueue("stopped", &message, BACKUP).await.unwrap();
     ledger.claim("stopped", BACKUP).await.unwrap();
@@ -452,14 +588,20 @@ async fn the_ledger_outside_knows_what_a_backup_does_not() {
     assert_eq!(state("before").await, State::Delivered(receipt("before")));
     // It certainly did not arrive, so it may go out now.
     assert!(matches!(state("refused").await, State::Failed { .. }));
-    channels.deliver(&store, "refused", RESTORE).await.unwrap();
+    channels
+        .deliver(&store, "refused", &|| RESTORE)
+        .await
+        .unwrap();
     // No attempt at this one ever began, so nobody has to look for it.
     assert_eq!(state("waiting").await, State::Planned);
-    channels.deliver(&store, "waiting", RESTORE).await.unwrap();
+    channels
+        .deliver(&store, "waiting", &|| RESTORE)
+        .await
+        .unwrap();
     // The product's restored journal asks for these again.
     for id in ["after", "stopped"] {
         ledger.enqueue(id, &message, RESTORE).await.unwrap();
-        channels.deliver(&store, id, RESTORE).await.unwrap();
+        channels.deliver(&store, id, &|| RESTORE).await.unwrap();
     }
     assert_eq!(state("after").await, State::Delivered(receipt("after")));
     assert!(matches!(state("stopped").await, State::Uncertain { .. }));
@@ -492,7 +634,7 @@ async fn each_end_of_a_send_holds_after_a_backup_from_before_it() {
         let full = store.rows.lock().unwrap().clone();
         for (id, answer) in sends {
             post.answers.store(answer, Ordering::SeqCst);
-            channels.deliver(&store, id, BACKUP).await.unwrap();
+            channels.deliver(&store, id, &|| BACKUP).await.unwrap();
         }
 
         *store.rows.lock().unwrap() = if known { full } else { empty };
@@ -503,7 +645,7 @@ async fn each_end_of_a_send_holds_after_a_backup_from_before_it() {
         // However often somebody looks, the time to try again stays where it was.
         for now in [RESTORE, At(RESTORE.0 + 9_000), At(due - 1)] {
             for (id, _) in sends {
-                let sent = channels.deliver(&store, id, now).await;
+                let sent = channels.deliver(&store, id, &|| now).await;
                 match id {
                     "busy" => assert_eq!(sent, Err(Error::NotYet(due))),
                     _ => drop(sent.unwrap()),
@@ -526,7 +668,7 @@ async fn each_end_of_a_send_holds_after_a_backup_from_before_it() {
         let told = ledger.notices().await.unwrap();
         let keys: Vec<_> = told.iter().map(|notice| notice.key.as_str()).collect();
         assert_eq!(keys, ["refused#failed", "sent#confirmed"]);
-        let busy = channels.deliver(&store, "busy", At(due)).await.unwrap();
+        let busy = channels.deliver(&store, "busy", &|| At(due)).await.unwrap();
         assert_eq!(
             (busy.state, busy.attempts),
             (State::Delivered(receipt("busy")), 2)
@@ -546,7 +688,7 @@ async fn a_refusal_that_only_the_ledger_has_is_no_unknown_outcome() {
         let refused = Stage::Failed { retry_ms };
         store.outside.record("a", 1, refused).await.unwrap();
         ledger.recover(RESTORE).await.unwrap();
-        let sent = channels.deliver(&store, "a", RESTORE).await;
+        let sent = channels.deliver(&store, "a", &|| RESTORE).await;
         let state = ledger.get("a").await.unwrap().unwrap().state;
         assert!(matches!(state, State::Failed { retry_ms: own, .. } if own == retry_ms));
         match retry_ms {
@@ -565,7 +707,7 @@ async fn a_ledger_that_cannot_be_read_sends_nothing_and_says_so() {
     ledger.enqueue("a", &message, BACKUP).await.unwrap();
     store.outside.closed.store(true, Ordering::SeqCst);
     for _ in 0..2 {
-        let sent = channels.deliver(&store, "a", BACKUP).await;
+        let sent = channels.deliver(&store, "a", &|| BACKUP).await;
         assert_eq!(sent, Err(Error::Ledger("unknown format".into())));
     }
     assert_eq!(post.count("a"), 0);
@@ -573,7 +715,7 @@ async fn a_ledger_that_cannot_be_read_sends_nothing_and_says_so() {
     let waiting = ledger.get("a").await.unwrap().unwrap();
     assert_eq!((waiting.state, waiting.attempts), (State::Planned, 0));
     store.outside.closed.store(false, Ordering::SeqCst);
-    channels.deliver(&store, "a", BACKUP).await.unwrap();
+    channels.deliver(&store, "a", &|| BACKUP).await.unwrap();
     assert_eq!(post.count("a"), 1);
 }
 
@@ -585,7 +727,7 @@ async fn a_receipt_that_came_after_the_backup_corrects_an_end_in_it() {
     post.answers.store(1, Ordering::SeqCst);
     for id in ["given up", "cancelled", "silent"] {
         ledger.enqueue(id, &message, BACKUP).await.unwrap();
-        channels.deliver(&store, id, BACKUP).await.unwrap();
+        channels.deliver(&store, id, &|| BACKUP).await.unwrap();
     }
     ledger.give_up("given up", BACKUP).await.unwrap();
     ledger.give_up("silent", BACKUP).await.unwrap();
@@ -610,7 +752,10 @@ async fn a_receipt_that_came_after_the_backup_corrects_an_end_in_it() {
 
     // Also without the settling, as soon as somebody wants to deliver it.
     *store.rows.lock().unwrap() = backup;
-    let sent = channels.deliver(&store, "given up", RESTORE).await.unwrap();
+    let sent = channels
+        .deliver(&store, "given up", &|| RESTORE)
+        .await
+        .unwrap();
     assert_eq!(sent.state, State::Delivered(receipt("given up")));
     assert_eq!(post.count("given up"), 1);
 }

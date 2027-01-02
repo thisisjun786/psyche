@@ -352,6 +352,63 @@ fn the_standard_git_lfs_client_leaves_three_lines_and_gets_its_files_back() {
     }
 }
 
+/// A conversation in a folder that somebody chose uses the files of the same home.
+#[test]
+#[ignore = "requires a disposable local PostgreSQL with database creation rights and Git"]
+fn a_file_in_git_and_in_any_session_folder_stands_in_one_place() {
+    let here = Computer::new("one_place");
+    let mut plan = film(8);
+    // A picture costs few tokens, so nothing is summarized here.
+    plan[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+    here.git(&["create", "app"]);
+    here.git(&["clone", "app", "work"]);
+    here.commit("work", "plan.png", &plan);
+    here.git(&["push", "work"]);
+    let done = json!({"type":"response.completed","response":{"output":[
+        {"type":"message","role":"assistant","content":[{"type":"output_text","text":"DONE"}]}
+    ]}});
+    let gateway = Gateway::new(vec![format!("data: {done}\n\n"); 8]);
+    let run = |sessions: &str, rest: &[&str]| {
+        let args = ["run", "--model", "gpt-6.2-sol", "--session", "case"];
+        let mut command = here.command(&args);
+        command
+            .env("PSYCHE_ENGINES", "moirai")
+            .env("PSYCHE_FORMAT", "openai-responses")
+            .env("ICARUS_BASE_URL", gateway.base_url())
+            .env("ICARUS_API_KEY", "local")
+            .args(["--sessions", here.at(sessions).to_str().unwrap()])
+            .args(rest);
+        success(command.output().unwrap(), rest);
+    };
+    let kept = |folder: &str| match fs::read_dir(here.at(folder).join("files")) {
+        Ok(files) => files.count(),
+        Err(_) => 0,
+    };
+    let reads = || {
+        let requests = gateway.requests();
+        let chat = requests.iter().rfind(|request| request["input"].is_array());
+        chat.unwrap()["input"]
+            .to_string()
+            .contains("data:image/png;base64,")
+    };
+    for sessions in ["talks", "other/sessions"] {
+        run(sessions, &["--file", "work/plan.png", "Read it."]);
+        assert!(reads(), "{sessions}");
+    }
+    assert_eq!((kept("home"), kept("talks"), kept("other")), (1, 0, 0));
+
+    // An earlier version kept it beside the conversations.
+    let name = named(&plan).to_string();
+    fs::create_dir_all(here.at("talks/files")).unwrap();
+    let (now, before) = (here.at("home/files"), here.at("talks/files"));
+    fs::rename(now.join(&name), before.join(&name)).unwrap();
+    run("talks", &["And now?"]);
+    assert!(reads(), "the file came along");
+    assert_eq!((kept("home"), kept("talks")), (1, 0));
+    here.git(&["clone", "app", "again"]);
+    assert_eq!(here.holds("again/plan.png"), named(&plan));
+}
+
 /// A hub and another computer that works for it.
 fn fleet(here: &Computer) -> (Running, Running) {
     let hub = here.start(&["fleet", "serve", "--no-local", "--listen", "127.0.0.1:0"]);

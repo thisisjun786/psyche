@@ -149,7 +149,7 @@ async fn one_id_is_one_message() {
     let channels = channels(&post);
     for _ in 0..3 {
         queued(&store, "report-1").await;
-        let sent = channels.deliver(&store, "report-1", NOW).await.unwrap();
+        let sent = channels.deliver(&store, "report-1", &|| NOW).await.unwrap();
         assert_eq!(sent.state, State::Delivered(receipt("report-1")));
         assert_eq!(sent.message, None, "the ledger keeps no second copy");
     }
@@ -175,7 +175,7 @@ async fn a_crash_while_sending_is_looked_up_before_any_retry() {
         {
             let store = FileStore::open(dir.path()).unwrap();
             queued(&store, "a").await;
-            let sending = channels.deliver(&store, "a", NOW);
+            let sending = channels.deliver(&store, "a", &|| NOW);
             let cut = std::time::Duration::from_millis(20);
             let _ = tokio::time::timeout(cut, sending).await;
         }
@@ -186,7 +186,7 @@ async fn a_crash_while_sending_is_looked_up_before_any_retry() {
         assert_eq!(ledger.claim("a", NOW).await, Err(Error::CheckFirst));
 
         post.turn(Line::Good);
-        let done = channels.deliver(&store, "a", NOW).await.unwrap();
+        let done = channels.deliver(&store, "a", &|| NOW).await.unwrap();
         assert_eq!(done.state, State::Delivered(receipt("a")));
         assert_eq!(post.count(), 1);
         assert_eq!(done.attempts, if arrived { 1 } else { 2 });
@@ -203,7 +203,7 @@ async fn nobody_can_tell_so_a_person_decides() {
     for id in ["a", "b"] {
         queued(&store, id).await;
         for _ in 0..3 {
-            let sent = channels.deliver(&store, id, NOW).await.unwrap();
+            let sent = channels.deliver(&store, id, &|| NOW).await.unwrap();
             assert!(matches!(sent.state, State::Uncertain { .. }));
         }
     }
@@ -211,7 +211,7 @@ async fn nobody_can_tell_so_a_person_decides() {
     ledger.give_up("a", NOW).await.unwrap();
     ledger.accept_duplicate("b", NOW).await.unwrap();
     post.turn(Line::Good);
-    channels.deliver(&store, "b", NOW).await.unwrap();
+    channels.deliver(&store, "b", &|| NOW).await.unwrap();
     assert_eq!(post.count(), 3);
     assert_eq!(ledger.open().await.unwrap(), []);
     // Neither shortcut exists for a delivery with a known result.
@@ -237,11 +237,11 @@ async fn a_refusal_waits_or_ends() {
     let post = Post::new(Line::Busy, true);
     let channels = channels(&post);
     queued(&store, "a").await;
-    channels.deliver(&store, "a", NOW).await.unwrap();
-    let early = channels.deliver(&store, "a", At(NOW.0 + 499)).await;
+    channels.deliver(&store, "a", &|| NOW).await.unwrap();
+    let early = channels.deliver(&store, "a", &|| At(NOW.0 + 499)).await;
     assert_eq!(early, Err(Error::NotYet(1_500)));
     post.turn(Line::Refuses);
-    let end = channels.deliver(&store, "a", At(1_500)).await.unwrap();
+    let end = channels.deliver(&store, "a", &|| At(1_500)).await.unwrap();
     assert!(matches!(end.state, State::Failed { retry_ms: None, .. }));
     let ledger = Deliveries::new(&store);
     assert_eq!(ledger.claim("a", At(9_999)).await, Err(Error::Finished));
@@ -249,10 +249,10 @@ async fn a_refusal_waits_or_ends() {
     assert_eq!(notice.end, Err("no such room".into()));
 
     // An ID is free again only after the journal has the end.
-    ledger.forget(At(u64::MAX)).await.unwrap();
+    ledger.forget(At(u64::MAX), |_| true).await.unwrap();
     assert!(ledger.get("a").await.unwrap().is_some());
     ledger.noted(&notice).await.unwrap();
-    ledger.forget(At(u64::MAX)).await.unwrap();
+    ledger.forget(At(u64::MAX), |_| true).await.unwrap();
     assert!(ledger.get("a").await.unwrap().is_none());
 }
 
@@ -266,7 +266,7 @@ async fn only_one_sender_gets_the_attempt() {
     let tasks: Vec<_> = (0..8)
         .map(|_| {
             let (store, channels) = (store.clone(), channels.clone());
-            tokio::spawn(async move { channels.deliver(store.as_ref(), "a", NOW).await })
+            tokio::spawn(async move { channels.deliver(store.as_ref(), "a", &|| NOW).await })
         })
         .collect();
     for task in tasks {
@@ -334,7 +334,7 @@ async fn messages_come_in_once_stay_in_their_topic_and_pass_the_filter() {
             .enqueue(&id, &answer, NOW)
             .await
             .unwrap();
-        channels.deliver(&store, &id, NOW).await.unwrap();
+        channels.deliver(&store, &id, &|| NOW).await.unwrap();
         channel::handled(&store, "post", &message.id).await.unwrap();
     }
     assert_eq!(
@@ -374,7 +374,7 @@ async fn messages_come_in_once_stay_in_their_topic_and_pass_the_filter() {
         .enqueue("lost", &lost, NOW)
         .await
         .unwrap();
-    let missing = channels.deliver(&store, "lost", NOW).await;
+    let missing = channels.deliver(&store, "lost", &|| NOW).await;
     assert_eq!(missing, Err(Error::NoChannel("mail".into())));
 }
 
@@ -515,11 +515,11 @@ async fn the_ledger_joins_the_products_own_transaction() {
     let product = Product::open(&path);
     // A crash would take back an attempt recorded in an open transaction.
     product.run("BEGIN IMMEDIATE");
-    let early = channels.deliver(&product, "goal-7", NOW).await;
+    let early = channels.deliver(&product, "goal-7", &|| NOW).await;
     assert_eq!(early, Err(Error::NotDurable));
     assert_eq!(post.count(), 0);
     product.run("ROLLBACK");
-    channels.deliver(&product, "goal-7", NOW).await.unwrap();
+    channels.deliver(&product, "goal-7", &|| NOW).await.unwrap();
     for end in ["ROLLBACK", "COMMIT"] {
         product.run("BEGIN IMMEDIATE");
         let ledger = Deliveries::new(&product);
@@ -564,7 +564,7 @@ async fn an_inbox_of_receipts_survives_a_crash_after_every_step() {
                 step().then_some(())?;
                 ledger.enqueue("goal-7", &message, NOW).await.unwrap();
                 step().then_some(())?;
-                let done = channels.deliver(&store, "goal-7", NOW).await.unwrap();
+                let done = channels.deliver(&store, "goal-7", &|| NOW).await.unwrap();
                 assert!(matches!(done.state, State::Delivered(_)));
                 step().then_some(())?;
                 for notice in ledger.notices().await.unwrap() {
@@ -637,4 +637,63 @@ async fn a_late_reply_does_not_set_the_cursor_back() {
     assert_eq!(tokio::join!(pull(), pull()), (Ok(0), Ok(2)));
     pull().await.unwrap();
     assert_eq!(*post.0.lock().unwrap(), [None, None, Some("2".into())]);
+}
+
+/// A messenger that takes its time to say that it is busy.
+struct Slow(Arc<Mutex<u64>>);
+
+impl Sends for Slow {
+    fn name(&self) -> &str {
+        "post"
+    }
+    fn send<'a>(&'a self, _: &'a str, _: &'a Outbound) -> BoxFuture<'a, Sent> {
+        Box::pin(async {
+            *self.0.lock().unwrap() += 45_000;
+            Sent::Refused {
+                reason: "too many requests".into(),
+                retry_after_ms: Some(60_000),
+            }
+        })
+    }
+    fn look_up<'a>(&'a self, _: &'a str, _: &'a Outbound) -> BoxFuture<'a, Found> {
+        Box::pin(async { Found::Unknown })
+    }
+}
+
+#[tokio::test]
+async fn a_wait_that_a_channel_asks_for_starts_with_its_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = FileStore::open(dir.path()).unwrap();
+    let time = Arc::new(Mutex::new(NOW.0));
+    let mut channels = Channels::default();
+    channels.add_sender(Arc::new(Slow(time.clone()))).unwrap();
+    queued(&store, "a").await;
+    let clock = || At(*time.lock().unwrap());
+    let sent = channels.deliver(&store, "a", &clock).await.unwrap();
+    let due = NOW.0 + 45_000 + 60_000;
+    assert!(
+        matches!(sent.state, State::Failed { retry_ms: Some(at), .. } if at == due),
+        "{sent:?}"
+    );
+    assert_eq!(sent.changed_ms, NOW.0 + 45_000);
+    let early = channels.deliver(&store, "a", &|| At(due - 1)).await;
+    assert_eq!(early, Err(Error::NotYet(due)));
+}
+
+#[tokio::test]
+async fn forgetting_takes_only_the_ids_that_it_is_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = FileStore::open(dir.path()).unwrap();
+    let ledger = Deliveries::new(&store);
+    for id in ["report-1", "mail-1"] {
+        queued(&store, id).await;
+        ledger.cancel(id, NOW).await.unwrap();
+    }
+    for notice in ledger.notices().await.unwrap() {
+        ledger.noted(&notice).await.unwrap();
+    }
+    let reports = |id: &str| id.starts_with("report-");
+    ledger.forget(At(u64::MAX), reports).await.unwrap();
+    assert!(ledger.get("report-1").await.unwrap().is_none());
+    assert!(ledger.get("mail-1").await.unwrap().is_some());
 }

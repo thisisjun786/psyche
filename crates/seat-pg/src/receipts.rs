@@ -58,6 +58,12 @@ impl LedgerAttempts {
         format!("delivery/{}:{}/{id}", self.store.len(), self.store)
     }
 
+    /// Where the ledger keeps what this ID names. It is the proof of an entry that is
+    /// no delivery, so that earlier versions read the ledger as before. Stored too.
+    fn content_key(&self, id: &str) -> String {
+        format!("content/{}:{}/{id}", self.store.len(), self.store)
+    }
+
     /// Another program holds the ledger for moments, or for the whole of a restore.
     async fn patient<T>(&self, work: impl Fn(&Ledger) -> Result<T, Error>) -> Result<T, Unsure> {
         for _ in 0..40 {
@@ -85,6 +91,25 @@ impl Attempts for LedgerAttempts {
                     recovery::Stage::Failed { retry_ms } => Stage::Failed { retry_ms },
                 },
             }))
+        })
+    }
+
+    fn content<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<String>, Unsure>> {
+        Box::pin(async move {
+            let key = self.content_key(id);
+            let found = self.patient(|log| log.standing(&key)).await?;
+            Ok(found.and_then(|(_, stage)| match stage {
+                recovery::Stage::Delivered(content) => Some(content),
+                _ => None,
+            }))
+        })
+    }
+
+    fn name<'a>(&'a self, id: &'a str, content: &'a str) -> BoxFuture<'a, Result<(), Unsure>> {
+        Box::pin(async move {
+            let key = self.content_key(id);
+            let named = recovery::Stage::Delivered(content.into());
+            self.patient(|log| log.record(&key, 1, named.clone())).await
         })
     }
 

@@ -64,8 +64,8 @@ pub(super) async fn fill(
 }
 
 impl Driver {
-    /// Refuse files that the next request could not carry, before anything is
-    /// saved or recorded.
+    /// Refuse files that no request could carry, before anything is saved or
+    /// recorded. Earlier files make room for them in the next request.
     pub(super) fn check_files(&self, new: &[Attachment]) -> Result<(), Error> {
         if new.is_empty() {
             return Ok(());
@@ -74,9 +74,7 @@ impl Driver {
             return Err(Error::Files(KEEPS_NONE.into()));
         }
         let (model, reads) = self.reads()?;
-        reads
-            .check(&model, &unsaved(new), size(&self.carried(reads)?))
-            .map_err(Error::Files)
+        reads.check(&model, &unsaved(new)).map_err(Error::Files)
     }
 
     /// The current model and what it takes.

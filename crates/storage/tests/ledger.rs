@@ -340,6 +340,45 @@ fn first_enrollment_can_resume_only_before_any_event() {
     assert!(Ledger::create_tracked(&dir.0, &checkpoint).is_err());
 }
 
+#[test]
+fn a_first_line_that_was_cut_short_is_written_again_and_nothing_else_is() {
+    let made = Temp::new();
+    Ledger::create(&made.0).unwrap();
+    let header = fs::read(made.0.join("recovery.log")).unwrap();
+    assert_eq!(fs::read_dir(&made.0).unwrap().count(), 2, "no leftovers");
+    for end in [0, 1, 18, 19, 20, header.len() - 1] {
+        let (dir, host) = (Temp::new(), Temp::new());
+        let (file, checkpoint) = (dir.0.join("recovery.log"), host.0.join("checkpoint"));
+        fs::write(&file, &header[..end]).unwrap();
+        let log = Ledger::create_tracked(&dir.0, &checkpoint).unwrap();
+        log.begin("mail", 1).unwrap();
+        let log = Ledger::open_tracked(&dir.0, &checkpoint).unwrap();
+        assert_eq!(log.standing("mail").unwrap(), Some((1, Stage::Dispatching)));
+    }
+
+    // Anything that an event or another program could have left stays as it is.
+    let other = [&header[..19], b"not an id"].concat();
+    let long = [&header[..], b"event"].concat();
+    for (text, witness) in [
+        (&other, false),
+        (&long, false),
+        (&header[..9].to_vec(), true),
+    ] {
+        let (dir, host) = (Temp::new(), Temp::new());
+        let file = dir.0.join("recovery.log");
+        fs::write(&file, text).unwrap();
+        if witness {
+            fs::write(dir.0.join("recovery.head"), [0; 32]).unwrap();
+        }
+        let made = Ledger::create_tracked(&dir.0, &host.0.join("checkpoint"));
+        assert!(matches!(made, Err(Error::Ledger)), "{made:?}");
+        assert_eq!(&fs::read(&file).unwrap(), text);
+    }
+    // A log that is there is never replaced by a new one.
+    assert!(Ledger::create(&made.0).is_err());
+    assert_eq!(fs::read(made.0.join("recovery.log")).unwrap(), header);
+}
+
 /// The act may succeed, fail, or take the whole program down. Whatever happens
 /// around it, a key reaches the outside at most once.
 #[test]

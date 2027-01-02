@@ -241,7 +241,7 @@ proptest! {
                     let before = arrived();
                     *post.line.lock().unwrap() = line;
                     *disk.fault.lock().unwrap() = fault;
-                    let _ = until_it_hangs(channels.deliver(&disk, IDS[id], At(now)));
+                    let _ = until_it_hangs(channels.deliver(&disk, IDS[id], &|| At(now)));
                     *disk.fault.lock().unwrap() = None;
                     if let Some(delivery) = run(ledger.get(IDS[id])).unwrap()
                         && arrived() == before

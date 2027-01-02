@@ -100,22 +100,24 @@ impl Reads {
         Ok(())
     }
 
-    /// Why new files cannot join a conversation that already carries `held`
-    /// bytes. The text is for the person who added them.
+    /// Why new files cannot join a conversation. Files of earlier messages are no
+    /// reason: [`admit`] lets the newest stay in a request. The text is for the
+    /// person who added them.
     ///
     /// # Errors
     /// Names the file, the reason and what would read it.
-    pub fn check(&self, model: &str, new: &[FileRef], held: u64) -> Result<(), String> {
-        self.fit(model, new, held).map_err(|misfit| match misfit {
+    pub fn check(&self, model: &str, new: &[FileRef]) -> Result<(), String> {
+        self.fit(model, new, 0).map_err(|misfit| match misfit {
             Misfit::Unreadable(why, readers) => format!("{why} Nothing was sent. {readers}"),
             Misfit::TooLarge(why) => format!("{why} Nothing was sent."),
             Misfit::Full(why) => {
-                format!("{why} Nothing was sent. Start a new session or send a smaller file.")
+                format!("{why} Nothing was sent. Send fewer or smaller files at once.")
             }
         })
     }
 
-    /// The same for files that a tool returns. The text is for the model.
+    /// The same for files that a tool returns to a conversation that already carries
+    /// `held` bytes, which have to stay beside them. The text is for the model.
     ///
     /// # Errors
     /// Names the file, the reason and what would read it.
@@ -151,8 +153,13 @@ impl Reads {
             .iter()
             .fold(held, |sum, file| sum.saturating_add(file.size));
         if size > self.bytes {
+            let whose = if held == 0 {
+                "These files"
+            } else {
+                "The files of this conversation"
+            };
             return Err(Misfit::Full(format!(
-                "The files of this conversation would come to {} MiB, and a request to {model} holds {} MiB.",
+                "{whose} would come to {} MiB, and a request to {model} holds {} MiB.",
                 size.div_ceil(1 << 20),
                 self.bytes >> 20
             )));
@@ -446,16 +453,18 @@ mod tests {
             image: 7 << 20,
             ..Reads::of(&["image/png", "application/pdf"])
         };
-        let check = |file, held| reads.check("claude-x", &[file], held);
-        assert_eq!(check(file("a.pdf", "application/pdf", 45 << 20), 0), Ok(()));
-        let why = check(file("a.pdf", "application/pdf", 45 << 20), 1).unwrap_err();
+        let check = |file| reads.check("claude-x", &[file]);
+        let full = file("a.pdf", "application/pdf", 45 << 20);
+        assert_eq!(check(full.clone()), Ok(()));
+        let more = [full, file("b.pdf", "application/pdf", 1)];
+        let why = reads.check("claude-x", &more).unwrap_err();
         assert!(why.contains("46 MiB") && why.contains("45 MiB"), "{why}");
-        let why = check(file("a.wav", "audio/wav", 1), 0).unwrap_err();
+        let why = check(file("a.wav", "audio/wav", 1)).unwrap_err();
         assert!(
             why.contains("a.wav · audio") && why.contains("Gemini"),
             "{why}"
         );
-        let why = check(file("a.png", "image/png", 8 << 20), 0).unwrap_err();
+        let why = check(file("a.png", "image/png", 8 << 20)).unwrap_err();
         assert!(why.contains("at most 7 MiB"), "{why}");
     }
 
@@ -545,15 +554,18 @@ mod tests {
                 prop_assert_eq!(matches!(block, Block::Media { .. }), kept.contains(&at));
             }
 
-            // What the person may add is exactly what then stays beside it.
+            // What the person may add always stays, whatever came before it. What a
+            // tool may add is exactly what stays beside the files before it.
             if let Some((new, held)) = files.split_last() {
+                let new = std::slice::from_ref(new);
+                prop_assert_eq!(reads.check("m", new).is_ok(), kept.contains(&held.len()));
                 let size: u64 = files[..held.len()]
                     .iter()
                     .enumerate()
                     .filter(|(at, _)| kept.contains(at))
                     .map(|(_, file)| file.size)
                     .sum();
-                let fits = reads.check("m", std::slice::from_ref(new), size).is_ok();
+                let fits = reads.check_returned("m", new, size).is_ok();
                 prop_assert_eq!(fits, kept.contains(&held.len()));
             }
             // A second pass over the same request changes nothing.

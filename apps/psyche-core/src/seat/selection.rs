@@ -438,7 +438,8 @@ async fn postgres(
         config: config.clone(),
         files: files.clone(),
     };
-    let library = crate::files::originals(config.clone(), &journal.id, files, scheduled).await?;
+    let library =
+        crate::files::originals(config.clone(), &journal.id, files, dir, scheduled).await?;
     let (folder, name, address, held) = (
         dir.to_owned(),
         journal.id.clone(),

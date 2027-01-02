@@ -141,7 +141,11 @@ mod tests {
         let ledger = Deliveries::new(&store);
         let mut state = ledger.enqueue("a", message, At(1)).await.unwrap().state;
         for _ in 0..times {
-            state = channels.deliver(&store, "a", At(1)).await.unwrap().state;
+            state = channels
+                .deliver(&store, "a", &|| At(1))
+                .await
+                .unwrap()
+                .state;
         }
         state
     }

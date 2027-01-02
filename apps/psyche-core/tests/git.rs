@@ -8,7 +8,6 @@ mod large;
 #[path = "stop_work/rpc.rs"]
 #[expect(dead_code)]
 mod rpc;
-#[expect(dead_code)]
 mod support;
 
 use computer::{Computer, Learned, Seen, success};

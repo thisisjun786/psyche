@@ -231,13 +231,51 @@ async fn a_signed_address_moves_one_object_in_one_direction() {
     // head of the answer is out, so the request itself may be what fails.
     let path = dir.path().join("files").join(object.sha256.to_string());
     fs::write(&path, &wrong).unwrap();
+    // Its size is right, and no part of it goes out either.
+    for range in ["bytes=0-", "bytes=0-0", "bytes=-5"] {
+        let part = ranged(range, None).await;
+        assert_eq!(part.status(), StatusCode::INTERNAL_SERVER_ERROR, "{range}");
+    }
     let broken = match http.get(down.url.clone()).send().await {
         Ok(answer) => answer.bytes().await.is_err(),
         Err(_) => true,
     };
     assert!(broken);
+    // Nothing remembers the damage once the file is right again.
+    fs::write(&path, &bytes).unwrap();
+    let part = ranged("bytes=3-9", None).await;
+    assert_eq!(part.bytes().await.unwrap(), bytes[3..10]);
     fs::write(&path, b"short").unwrap();
     assert!(get(&down.url).await.status().is_server_error());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cleanup_goes_on_when_uploads_vanish_under_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(LargeFiles::built_in(dir.path().to_owned()));
+    let partial = dir.path().join("partial");
+    fs::create_dir(&partial).unwrap();
+    let days = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 24 * 3600);
+    for round in 0..5 {
+        for name in 0..1_000 {
+            let file = fs::File::create(partial.join(name.to_string())).unwrap();
+            file.set_modified(days).unwrap();
+        }
+        fs::write(partial.join("running"), b"film").unwrap();
+        // Each removes what the others have listed.
+        let clearing: Vec<_> = (0..4)
+            .map(|_| {
+                let store = Arc::clone(&store);
+                tokio::spawn(async move { store.clear_abandoned().await })
+            })
+            .collect();
+        for one in clearing {
+            let cleared = one.await.unwrap();
+            assert!(cleared.is_ok(), "{round}: {cleared:?}");
+        }
+        let left: Vec<_> = fs::read_dir(&partial).unwrap().collect();
+        assert_eq!(left.len(), 1, "{round}");
+    }
 }
 
 #[tokio::test]

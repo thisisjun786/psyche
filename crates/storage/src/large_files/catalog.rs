@@ -113,6 +113,75 @@ fn hash(text: &str) -> Sha256 {
 }
 
 impl Catalog {
+    /// Copy what the store lacks from `former`, where an earlier version kept it. With
+    /// `own` nobody else uses `former`, so everything in it moves. Otherwise only
+    /// what somebody here holds is copied.
+    ///
+    /// # Errors
+    /// A store or the database does not answer, or an object in `former` is damaged.
+    /// That one stays there, and the others are copied all the same.
+    pub async fn bring(&self, former: &LargeFiles, own: bool) -> Result<()> {
+        let there = former.list(Bucket::Files).await?;
+        let there: Vec<_> = there
+            .iter()
+            .filter_map(|object| Some((object.key.parse::<Sha256>().ok()?, object.size)))
+            .collect();
+        let names: Vec<_> = there.iter().map(|(sha256, _)| sha256.to_string()).collect();
+        if names.is_empty() {
+            return Ok(());
+        }
+        // Nobody removes an object from the store before all of them are in.
+        let mut db = connect(&self.config).await?;
+        let tx = db.transaction().await?;
+        gate(&tx, false).await?;
+        let sql = "SELECT DISTINCT sha256 FROM psyche_files.objects
+             WHERE bucket='files' AND sha256=ANY($1)";
+        let recorded: HashSet<_> = tx
+            .query(sql, &[&names])
+            .await?
+            .iter()
+            .map(|row| hash(row.get(0)))
+            .collect();
+        let coming = there.iter().map(|(sha256, _)| *sha256);
+        let _using = self.files.using_all(coming).await;
+        let mut damaged = Ok(());
+        for (sha256, size) in there {
+            if !own && !recorded.contains(&sha256) {
+                continue;
+            }
+            let copied = match self.files.holds(Bucket::Files, &sha256, size).await {
+                // Only the size was compared, and the other copy is about to go.
+                Ok(true) if own => {
+                    let mut nowhere = tokio::io::sink();
+                    let read = self
+                        .files
+                        .read_into(Bucket::Files, &sha256, size, &mut nowhere);
+                    read.await
+                }
+                Ok(true) => Ok(()),
+                Ok(false) => former.copy(Bucket::Files, &sha256, size, &self.files).await,
+                // One of the two is damaged. Both stay for whoever looks at them.
+                Err(LargeFilesError::SizeMismatch) => Err(StoreError::Differs(sha256)),
+                Err(error) => Err(error.into()),
+            };
+            match copied {
+                Ok(()) => {}
+                // Another program was faster.
+                Err(StoreError::Missing(_)) => continue,
+                Err(error @ StoreError::Differs(_)) => {
+                    damaged = Err(error.into());
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            }
+            if own {
+                former.delete(Bucket::Files, &sha256.to_string()).await?;
+            }
+        }
+        tx.commit().await?;
+        damaged
+    }
+
     /// Connect to a local database and bring its tables up to this version.
     ///
     /// # Errors

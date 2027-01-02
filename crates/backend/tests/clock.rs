@@ -313,3 +313,177 @@ async fn plans_that_cannot_work_are_refused() {
     assert!(blank.await.is_err());
     assert_eq!(clock.schedules().await.unwrap(), []);
 }
+
+/// What a day of sleep leaves, and the same after a change of plan right at the end.
+#[tokio::test]
+async fn a_new_plan_first_deals_with_what_the_old_one_missed() {
+    let now = At(START + DAY + MINUTE / 2);
+    let new = Plan::new(daily("30 12 * * *", "UTC"), Misfire::Skip);
+    let midday = START + DAY + 12 * HOUR + 30 * MINUTE;
+    for when in [every(6 * HOUR), daily("0 0,6,12,18 * * *", "UTC")] {
+        for misfire in [
+            Misfire::CoalesceOne,
+            Misfire::Skip,
+            Misfire::CatchUp { most: 2 },
+        ] {
+            let plan = Plan::new(when.clone(), misfire);
+            let dir = tempfile::tempdir().unwrap();
+            let store = open(dir.path());
+            let clock = Clock::new(&store);
+            clock.put("same", plan.clone(), At(START)).await.unwrap();
+            clock.put("new", plan.clone(), At(START)).await.unwrap();
+            clock.put("new", new.clone(), now).await.unwrap();
+            // Another program declares its plan, and the first one stops.
+            clock.put("new", new.clone(), now).await.unwrap();
+            drop(store);
+
+            let store = open(dir.path());
+            let clock = Clock::new(&store);
+            assert!(clock.next_wake().await.unwrap().unwrap() <= now);
+            let later = At(now.0 + 5);
+            let woken = clock.poll(later).await.unwrap();
+            let of = |id: &str| {
+                let fires = woken.fires.iter().filter(|fire| fire.schedule == id);
+                let fires: Vec<_> = fires
+                    .map(|fire| (fire.scheduled_ms, fire.fired_ms, fire.coalesced))
+                    .collect();
+                let skipped = woken.skipped.iter().filter(|left| left.schedule == id);
+                (fires, skipped.map(|left| left.count).sum::<u64>())
+            };
+            assert_eq!(of("new"), of("same"), "{plan:?}");
+            let (fires, skipped) = of("new");
+            let all = fires.len() as u64 + skipped + fires.iter().map(|fire| fire.2).sum::<u64>();
+            assert_eq!(all, 5, "{plan:?}");
+            assert_eq!(clock.unfinished().await.unwrap().len(), woken.fires.len());
+
+            // It is over, and the new plan goes on from there.
+            assert_eq!(clock.poll(later).await.unwrap(), Woken::default());
+            clock.cancel("same").await.unwrap();
+            assert_eq!(clock.next_wake().await.unwrap(), Some(At(midday)));
+            assert_eq!(slots(&clock.poll(At(midday)).await.unwrap()), [midday]);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_new_plan_wakes_nothing_before_the_jitter_of_the_old_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    let clock = Clock::new(&store);
+    let old = Plan {
+        jitter_ms: 50 * MINUTE,
+        ..Plan::new(every(HOUR), Misfire::CatchUp { most: 5 })
+    };
+    clock.put("same", old.clone(), At(START)).await.unwrap();
+    let first = clock.next_wake().await.unwrap().unwrap().0;
+    clock.poll(At(first)).await.unwrap();
+    let due = clock.next_wake().await.unwrap().unwrap().0;
+    let slot = due - due % HOUR;
+    assert!(due > slot + 1, "this ID has a delay");
+
+    clock.cancel("same").await.unwrap();
+    // The ID decides the delay, so another store starts over with the same one.
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    let clock = Clock::new(&store);
+    clock.put("same", old, At(START)).await.unwrap();
+    clock.poll(At(first)).await.unwrap();
+    let new = Plan::new(every(DAY), Misfire::Skip);
+    clock.put("same", new, At(slot + 1)).await.unwrap();
+    assert_eq!(clock.next_wake().await.unwrap(), Some(At(due)));
+    let early = clock.poll(At(due - 1)).await.unwrap();
+    assert_eq!(early, Woken::default());
+    assert_eq!(slots(&clock.poll(At(due)).await.unwrap()), [slot]);
+    assert_eq!(clock.poll(At(due)).await.unwrap(), Woken::default());
+}
+
+#[tokio::test]
+async fn each_slot_that_jitter_holds_back_keeps_its_own_time_under_a_new_plan() {
+    let misfires = [
+        Misfire::Skip,
+        Misfire::CoalesceOne,
+        Misfire::CatchUp { most: 2 },
+    ];
+    for misfire in misfires {
+        // The delay is longer than the interval and than the grace of a minute.
+        let old = Plan {
+            jitter_ms: 6 * HOUR,
+            ..Plan::new(every(10 * MINUTE), misfire)
+        };
+        let mut wakes = Vec::new();
+        for replaced in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = open(dir.path());
+            let clock = Clock::new(&store);
+            clock.put("same", old.clone(), At(START)).await.unwrap();
+            let due = clock.next_wake().await.unwrap().unwrap().0;
+            let now = At(due - 5 * MINUTE);
+            assert!(now.0 > START + HOUR, "this ID has a long delay");
+            if replaced {
+                let new = Plan::new(every(DAY), Misfire::Skip);
+                clock.put("same", new, now).await.unwrap();
+            }
+            let mut own = Vec::new();
+            while let Some(next) = clock.next_wake().await.unwrap() {
+                let woken = clock.poll(next).await.unwrap();
+                assert_eq!(woken.skipped, []);
+                let mut fires = woken.fires.into_iter();
+                let Some(fire) = fires.find(|fire| fire.scheduled_ms <= now.0) else {
+                    break;
+                };
+                own.push((fire.scheduled_ms, fire.fired_ms));
+            }
+            assert!(own.len() > 6);
+            wakes.push(own);
+        }
+        assert_eq!(wakes[0], wakes[1], "{misfire:?}");
+    }
+}
+
+#[tokio::test]
+async fn what_a_new_plan_owes_waits_for_a_pause_and_ends_with_a_cancel() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    let clock = Clock::new(&store);
+    let now = At(START + DAY);
+    let old = Plan::new(every(HOUR), Misfire::CoalesceOne);
+    // The new plan has no slot left, and what the old one missed still comes.
+    let over = Plan::new(When::Once { at_ms: START }, Misfire::Skip);
+    for id in ["paused", "cancelled", "over"] {
+        clock.put(id, old.clone(), At(START)).await.unwrap();
+        clock.put(id, over.clone(), now).await.unwrap();
+    }
+    clock.cancel("cancelled").await.unwrap();
+    clock.pause("paused").await.unwrap();
+    let ended = clock.poll(now).await.unwrap();
+    let ids: Vec<_> = ended.fires.iter().map(|fire| &*fire.id).collect();
+    let last = format!("@{}", now.0);
+    assert_eq!(ids, [format!("over{last}")]);
+    assert_eq!(clock.next_wake().await.unwrap(), None);
+    clock.resume("paused", now).await.unwrap();
+    let resumed = clock.poll(now).await.unwrap();
+    assert_eq!(resumed.fires[0].id, format!("paused{last}"));
+
+    // A single time that changes is moved, and wakes only then.
+    let at = |at_ms| Plan::new(When::Once { at_ms }, Misfire::CoalesceOne);
+    clock
+        .put("call", at(START + HOUR), At(START))
+        .await
+        .unwrap();
+    clock.put("call", at(now.0 + HOUR), now).await.unwrap();
+    assert_eq!(clock.poll(now).await.unwrap(), Woken::default());
+    let moved = clock.poll(At(now.0 + HOUR)).await.unwrap();
+    assert_eq!(slots(&moved), [now.0 + HOUR]);
+
+    // Nothing wakes during a pause.
+    clock.put("rest", old.clone(), At(START)).await.unwrap();
+    clock
+        .put("rest", Plan::new(every(DAY), Misfire::Skip), now)
+        .await
+        .unwrap();
+    clock.pause("rest").await.unwrap();
+    assert_eq!(clock.next_wake().await.unwrap(), None);
+    assert_eq!(clock.poll(now).await.unwrap(), Woken::default());
+    clock.resume("rest", now).await.unwrap();
+    assert_eq!(slots(&clock.poll(now).await.unwrap()), [now.0]);
+}

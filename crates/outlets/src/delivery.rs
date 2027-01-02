@@ -108,6 +108,12 @@ pub trait Attempts: Send + Sync {
     /// `None` if the ledger knows no attempt. A delivery that arrived stays so,
     /// whatever later attempts did.
     fn standing<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<Standing>, Unsure>>;
+    /// The content that [`Self::name`] recorded first for this ID. `None` if there is
+    /// none, such as for entries from before the ledger kept this.
+    fn content<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<String>, Unsure>>;
+    /// Record before the first attempt which content the ID names. `content` is a
+    /// SHA-256 in lowercase hex. The first one stays, and nothing judges it here.
+    fn name<'a>(&'a self, id: &'a str, content: &'a str) -> BoxFuture<'a, Result<(), Unsure>>;
     /// Record that an attempt goes out now, before it does. Refuses unless the
     /// earlier ones permit a retry or [`Stage::Planned`] allows this one.
     fn begin<'a>(&'a self, id: &'a str, attempt: u32) -> BoxFuture<'a, Result<(), Unsure>>;

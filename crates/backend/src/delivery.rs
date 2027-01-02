@@ -24,7 +24,9 @@
 //! The rows are then older than what was sent. A store that has an
 //! [attempt ledger](psys_outlets::delivery::Attempts) keeps each attempt there
 //! too, before it goes out. Before a delivery is sent its row is brought up to that
-//! ledger, which no restore takes back.
+//! ledger, which no restore takes back. The ledger also keeps the SHA-256 of what an
+//! ID names, so that an ID from after the backup cannot name another message and
+//! pass for delivered.
 use crate::{Error, OPEN, channel::Outbound};
 pub use psys_channel::{Found, Receipt, Sent};
 use psys_outlets::{
@@ -140,6 +142,12 @@ fn unrecorded(error: Unsure) -> Error {
     Error::Ledger(error.0)
 }
 
+/// Whether the ledger has this ID for another message than the one with `digest`.
+async fn names_another(ledger: &dyn Attempts, id: &str, digest: &str) -> Result<bool, Unsure> {
+    let first = ledger.content(id).await?;
+    Ok(first.is_some_and(|first| first != digest))
+}
+
 #[derive(Clone, Copy)]
 pub struct Deliveries<'a> {
     store: &'a dyn Store,
@@ -155,8 +163,8 @@ impl<'a> Deliveries<'a> {
     /// returns the delivery that exists.
     ///
     /// # Errors
-    /// Refuses an ID that already names another message, and a message that
-    /// contradicts itself.
+    /// Refuses an ID that already names another message, also if only the ledger of
+    /// attempts knows that one, and a message that contradicts itself.
     pub async fn enqueue(&self, id: &str, message: &Outbound, now: At) -> Result<Delivery, Error> {
         named(id)?;
         message.check()?;
@@ -168,6 +176,13 @@ impl<'a> Deliveries<'a> {
                 } else {
                     Err(Error::ReusedId)
                 };
+            }
+            // If the ledger cannot be read now, [`Self::caught_up`] asks it again
+            // before anything is sent.
+            if let Some(ledger) = self.store.attempts()
+                && let Ok(true) = names_another(ledger, id, &digest).await
+            {
+                return Err(Error::ReusedId);
             }
             let delivery = Delivery {
                 id: id.into(),
@@ -286,6 +301,8 @@ impl<'a> Deliveries<'a> {
     /// older, because a restored backup or a journal from one brought it back, or
     /// because the program ended between the two. [`Self::claim`] starts with this.
     /// Ask it first as well before you end a delivery so that another takes its place.
+    /// If the ledger has the ID for another message, this one ends as
+    /// [`State::Altered`], unsent.
     ///
     /// # Errors
     /// Fails if there is no such delivery, or the store or the ledger cannot be read.
@@ -300,6 +317,10 @@ impl<'a> Deliveries<'a> {
             };
             if delivery.state.unproved_end() {
                 // Nothing is sent from here, so an unreadable ledger changes nothing.
+                // Neither does the proof of another message.
+                if !matches!(names_another(ledger, id, &delivery.digest).await, Ok(false)) {
+                    return Ok(delivery);
+                }
                 let standing = ledger.standing(id).await.ok().flatten();
                 let Some(Standing {
                     attempt,
@@ -315,6 +336,12 @@ impl<'a> Deliveries<'a> {
             // Whoever sends it right now records the end.
             if !delivery.state.open() || delivery.state == State::Dispatching {
                 return Ok(delivery);
+            }
+            let another = names_another(ledger, id, &delivery.digest).await;
+            if another.map_err(unrecorded)? {
+                let reason = "this ID already named another message".into();
+                delivery.state = State::Altered { reason };
+                return self.save(version, true, delivery, now).await;
             }
             let Some(standing) = ledger.standing(id).await.map_err(unrecorded)? else {
                 return Ok(delivery);
@@ -366,7 +393,7 @@ impl<'a> Deliveries<'a> {
         self.caught_up(id, now).await?;
         let delivery = self.take(id, now).await?;
         if let Some(ledger) = self.store.attempts()
-            && let Err(error) = Self::begin(ledger, id, delivery.attempts).await
+            && let Err(error) = Self::begin(ledger, &delivery).await
         {
             // Nothing went out. If this fails too, the attempt counts as unknown.
             let _ = self.put_back(id, delivery.attempts, now).await;
@@ -381,7 +408,15 @@ impl<'a> Deliveries<'a> {
         })
     }
 
-    async fn begin(ledger: &dyn Attempts, id: &str, attempt: u32) -> Result<(), Unsure> {
+    async fn begin(ledger: &dyn Attempts, delivery: &Delivery) -> Result<(), Unsure> {
+        let (id, attempt) = (&*delivery.id, delivery.attempts);
+        if ledger.content(id).await?.is_none() {
+            ledger.name(id, &delivery.digest).await?;
+        }
+        // Somebody else can have named it since it was last looked at.
+        if names_another(ledger, id, &delivery.digest).await? {
+            return Err(Unsure("this ID already names another message".into()));
+        }
         // The row was free to go. Somebody decided that about an earlier attempt
         // whose end the ledger does not know.
         let open = |stage: &Stage| matches!(stage, Stage::Dispatching | Stage::Uncertain);
@@ -730,20 +765,23 @@ impl<'a> Deliveries<'a> {
         Ok(again!(RowError, once())?)
     }
 
-    /// Drop deliveries that ended before `before` and are in the journal. Their
-    /// IDs are then free, so keep them for as long as the product might repeat one.
+    /// Drop deliveries that ended before `before` and are in the journal, if `of`
+    /// accepts their ID. Parts of a product that share a store each drop only their
+    /// own. The IDs are then free, so keep them for as long as the product might
+    /// repeat one.
     /// An ID that arrived or was refused for good according to a ledger of attempts
     /// is never free again.
     ///
     /// # Errors
     /// Fails if the store does.
-    pub async fn forget(&self, before: At) -> Result<(), Error> {
+    pub async fn forget(&self, before: At, of: impl Fn(&str) -> bool + Sync) -> Result<(), Error> {
         let once = async || {
             let mut changes = Vec::new();
             for (key, version, delivery) in list::<Delivery>(self.store, ITEMS).await? {
                 let notice = format!("{NOTICES}{}", delivery.id);
                 if !delivery.state.open()
                     && delivery.changed_ms < before.0
+                    && of(&delivery.id)
                     && self.store.get(&notice).await?.is_none()
                 {
                     changes.push(Change::remove(key, version));

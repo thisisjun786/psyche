@@ -223,7 +223,7 @@ impl Ledger {
     }
 
     async fn deliver(&self, now: u64) -> State {
-        let done = self.channels.deliver(&self.store, "a", At(now)).await;
+        let done = self.channels.deliver(&self.store, "a", &|| At(now)).await;
         done.unwrap().state
     }
 }

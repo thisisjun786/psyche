@@ -117,7 +117,7 @@ async fn measure(before: u32) -> Result<()> {
         let id = format!("new-{n}");
         let start = Instant::now();
         Deliveries::new(&store).enqueue(&id, &message, NOW).await?;
-        let sent = channels.deliver(&store, &id, NOW).await?;
+        let sent = channels.deliver(&store, &id, &|| NOW).await?;
         took.push(start.elapsed());
         assert!(matches!(sent.state, State::Delivered(_)), "{sent:?}");
     }

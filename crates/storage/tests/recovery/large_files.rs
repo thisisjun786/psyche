@@ -524,3 +524,52 @@ async fn files_and_merges_on_the_git_server_hold_the_large_files_they_point_to()
     })
     .await;
 }
+
+#[tokio::test]
+async fn files_from_an_earlier_place_come_in_and_a_shared_place_keeps_its_own() {
+    databases(|db, _, dir| async move {
+        for own in [true, false] {
+            let place = |name: &str| dir.0.join(format!("{name}-{own}"));
+            let (root, old) = (place("new"), place("old"));
+            let holder = holder(Kind::Conversation, "ann", "folder");
+            let before = catalog(&db, &old).await;
+            let film = add(&before, holder, b"film").await;
+            let both = add(&before, holder, b"both").await;
+            let former = LargeFiles::built_in(old.clone());
+            let mut stranger = pieces(b"stranger"[..].into());
+            former.add(Bucket::Files, &mut stranger).await.unwrap();
+
+            let now = catalog(&db, &root).await;
+            add(&now, holder, b"both").await;
+            assert!(read(&now, "ann", &film).await.is_err());
+            for _ in 0..2 {
+                now.bring(&former, own).await.unwrap();
+                for (sha256, bytes) in [(&film, b"film"), (&both, b"both")] {
+                    assert_eq!(read(&now, "ann", sha256).await.unwrap(), bytes);
+                }
+                // Nobody here holds the last one, and somebody else may.
+                let expected = if own { (3, 0) } else { (2, 3) };
+                assert_eq!((kept(&root), kept(&old)), expected);
+            }
+
+            // A damaged one stays where it is, and the others come all the same.
+            let lost = add(&before, holder, b"lost").await;
+            let last = add(&before, holder, b"last").await;
+            fs::write(old.join("files").join(lost.to_string()), b"tsol").unwrap();
+            let brought = now.bring(&former, own).await;
+            assert!(matches!(
+                brought,
+                Err(CatalogError::Bytes(StoreError::Differs(_)))
+            ));
+            assert_eq!(read(&now, "ann", &last).await.unwrap(), b"last");
+            assert!(old.join("files").join(lost.to_string()).exists());
+
+            // A damaged copy of the same size here does not cost the good one there.
+            let good = add(&before, holder, b"good").await;
+            fs::write(root.join("files").join(good.to_string()), b"doog").unwrap();
+            assert!(now.bring(&former, own).await.is_err());
+            assert_eq!(read(&before, "ann", &good).await.unwrap(), b"good");
+        }
+    })
+    .await;
+}

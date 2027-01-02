@@ -114,6 +114,8 @@ struct Shared {
     cut_next: Mutex<Option<&'static str>>,
     /// What happens to the next reports. Without an entry they arrive.
     fates: Mutex<Vec<Fate>>,
+    /// Runs when the next report has arrived, before its sender hears of it.
+    arrived: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The content behind each file ID.
     files: Mutex<std::collections::HashMap<String, Vec<u8>>>,
 }
@@ -260,6 +262,9 @@ impl Shared {
             let mut fates = self.fates.lock().unwrap();
             let fate = (!fates.is_empty()).then(|| fates.remove(0));
             drop(fates);
+            if let Some(arrived) = self.arrived.lock().unwrap().take() {
+                arrived();
+            }
             match fate {
                 None => {}
                 Some(Fate::Cut) => return (CUT, Value::Null),

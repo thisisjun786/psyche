@@ -141,7 +141,7 @@ it, so the first `open` of each store on a restored database hands the rows to t
 - What was still to be sent becomes `Uncertain`, unless the recovery ledger below can
   tell. `Channels::deliver` then looks for it first, and if the provider cannot tell, a
   person decides.
-- Schedules go on with their next slot. A single time that passed follows its misfire rule.
+- Schedules come back as they were. Slots that passed since the backup follow their misfire rule.
 - Approvals come back as they were, open or given. Nobody is asked again.
 
 Open the store before the first `TxStore` on a restored database.

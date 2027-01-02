@@ -52,7 +52,7 @@ pub async fn tick(
     }
     let mut arrived = Vec::new();
     for waiting in ledger.open().await? {
-        match channels.deliver(store, &waiting.id, now).await {
+        match channels.deliver(store, &waiting.id, &|| now).await {
             Ok(sent) if matches!(sent.state, State::Delivered(_)) => arrived.push(waiting.id),
             // One that has to wait holds up no other.
             Ok(_) | Err(Error::NotYet(_)) => {}

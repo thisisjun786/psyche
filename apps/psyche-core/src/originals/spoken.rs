@@ -109,12 +109,14 @@ fn own(items: &[Item]) -> Vec<Own> {
                     into: Into::default(),
                     words: plain(text),
                 }),
-                // What failed or was not allowed put nothing anywhere.
+                // What was not allowed put nothing anywhere, nor did a tool that failed. A command
+                // may have written something before a later part of it failed.
                 Block::Call { id, tool, args, .. }
-                    if !matches!(
-                        ended.get(&(item.run, id.as_str())),
-                        Some(How::Failed | How::Blocked)
-                    ) =>
+                    if !match ended.get(&(item.run, id.as_str())) {
+                        Some(How::Blocked) => true,
+                        Some(How::Failed) => tool != "shell",
+                        _ => false,
+                    } =>
                 {
                     all.extend(put(tool, &args.0).map(|(into, words)| Own {
                         at: item.at,
@@ -332,20 +334,24 @@ mod tests {
             run: RunId(1),
             event,
         };
-        let args = json!({"path":"notes/plan.md","content":MAY}).to_string();
-        let call = Block::Call {
-            item_id: None,
-            id: "a".into(),
-            tool: "write".into(),
-            args: psys_types::Json(args),
-        };
-        for (how, wrote) in [
-            (How::Done, true),
-            (How::Cut, true),
-            (How::Unknown, true),
-            (How::Failed, false),
-            (How::Blocked, false),
+        let whole = json!({"path":"notes/plan.md","content":MAY});
+        // Its first part is done by the time the second one fails.
+        let parts = json!({"command":format!("echo '{MAY}' > notes/plan.md; false")});
+        for (tool, args, how, wrote) in [
+            ("write", &whole, How::Done, true),
+            ("write", &whole, How::Cut, true),
+            ("write", &whole, How::Unknown, true),
+            ("write", &whole, How::Failed, false),
+            ("write", &whole, How::Blocked, false),
+            ("shell", &parts, How::Failed, true),
+            ("shell", &parts, How::Blocked, false),
         ] {
+            let call = Block::Call {
+                item_id: None,
+                id: "a".into(),
+                tool: tool.into(),
+                args: psys_types::Json(args.to_string()),
+            };
             let items = [
                 item(
                     1,
@@ -353,7 +359,7 @@ mod tests {
                         request: 1,
                         attempt: 1,
                         answer: Answer {
-                            blocks: vec![call.clone()],
+                            blocks: vec![call],
                             end: None,
                             native_stop: None,
                         },
@@ -374,7 +380,7 @@ mod tests {
                 ),
             ];
             let found = among(&own(&items), &version(SourceKind::Document, 9));
-            assert_eq!(!found.is_empty(), wrote, "{how:?}");
+            assert_eq!(!found.is_empty(), wrote, "{tool} {how:?}");
         }
     }
 

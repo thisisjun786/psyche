@@ -976,7 +976,7 @@ pub(super) fn mixed(text: &str) -> bool {
             .fold(sentence, |text, join| text.replace(join, ", "));
         sentence
             .split([',', '\u{ff0c}', ';', '\u{2014}', '\u{2013}', '(', ')', ':'])
-            .any(|clause| phrase::further(clause))
+            .any(phrase::further)
     })
 }
 

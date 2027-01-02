@@ -578,11 +578,11 @@ fn without_that_rename_a_file_of_another_program_still_stays() {
 
 #[test]
 fn a_tilde_names_the_home_folder_and_never_one_in_the_project() {
-    let home = || Some(std::path::PathBuf::from("/home/jo"));
+    let home = || Some(std::path::PathBuf::from("/srv/jo"));
     for (path, place) in [
-        ("~", "/home/jo"),
-        ("~/", "/home/jo/"),
-        ("~/notes/a.md", "/home/jo/notes/a.md"),
+        ("~", "/srv/jo"),
+        ("~/", "/srv/jo/"),
+        ("~/notes/a.md", "/srv/jo/notes/a.md"),
         // These are names like any other.
         ("~draft", "~draft"),
         ("~$report.docx", "~$report.docx"),

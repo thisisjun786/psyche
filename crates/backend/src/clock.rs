@@ -96,7 +96,8 @@ pub struct Schedule {
     /// The latest slots that were left out.
     pub skipped: Option<Skipped>,
     /// What had passed under an earlier plan when it was replaced. The next poll
-    /// hands it out.
+    /// hands it out, or a later one what jitter still holds back. `fired_ms` of a
+    /// fire is the earliest time for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owed: Option<Woken>,
 }
@@ -229,15 +230,45 @@ impl Schedule {
     fn advance(&mut self, now: u64) -> Result<Woken, Error> {
         let mut woken = Woken::default();
         if self.owed().is_some() {
-            woken = self.owed.take().unwrap_or_default();
+            let owed = self.owed.take().unwrap_or_default();
+            let (ready, later) = owed
+                .fires
+                .into_iter()
+                .partition(|fire| fire.fired_ms <= now);
+            (woken.fires, woken.skipped) = (ready, owed.skipped);
             for fire in &mut woken.fires {
                 fire.fired_ms = now;
+            }
+            if !Vec::is_empty(&later) {
+                self.owed = Some(Woken {
+                    fires: later,
+                    skipped: Vec::new(),
+                });
             }
         }
         if self.due_ms().is_some_and(|due| due <= now) {
             woken.add(self.take(now - self.delay(), now)?);
         }
         Ok(woken)
+    }
+
+    /// Keep the slots through `now` for the next polls, before another plan comes.
+    fn owe(&mut self, now: u64) -> Result<(), Error> {
+        let mut passed = match now.checked_sub(self.delay()) {
+            Some(until) => self.take(until, now)?,
+            None => Woken::default(),
+        };
+        // Jitter still holds these back, and they wake no earlier than it says.
+        let mut soon = self.take(now, now)?;
+        let due = self.last_ms.unwrap_or(now).saturating_add(self.delay());
+        for fire in &mut soon.fires {
+            fire.fired_ms = due;
+        }
+        passed.add(soon);
+        if passed != Woken::default() {
+            self.owed.get_or_insert_default().add(passed);
+        }
+        Ok(())
     }
 
     /// Take the slots through `until` by the misfire rule of the plan.
@@ -349,10 +380,7 @@ impl<'a> Clock<'a> {
         };
         if schedule.standing == Standing::Active && !matches!(schedule.plan.when, When::Once { .. })
         {
-            let passed = schedule.take(now.0, now.0)?;
-            if passed != Woken::default() {
-                schedule.owed.get_or_insert_default().add(passed);
-            }
+            schedule.owe(now.0)?;
         }
         schedule.plan = plan.clone();
         if schedule.standing == Standing::Ended {

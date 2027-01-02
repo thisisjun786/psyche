@@ -413,6 +413,10 @@ impl<'a> Deliveries<'a> {
         if ledger.content(id).await?.is_none() {
             ledger.name(id, &delivery.digest).await?;
         }
+        // Somebody else can have named it since it was last looked at.
+        if names_another(ledger, id, &delivery.digest).await? {
+            return Err(Unsure("this ID already names another message".into()));
+        }
         // The row was free to go. Somebody decided that about an earlier attempt
         // whose end the ledger does not know.
         let open = |stage: &Stage| matches!(stage, Stage::Dispatching | Stage::Uncertain);

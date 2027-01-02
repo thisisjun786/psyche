@@ -218,6 +218,15 @@ async fn an_id_from_after_the_backup_never_names_another_message() {
     store.outside.closed.store(false, Ordering::SeqCst);
     let ended = ledger.caught_up("tide", RESTORE).await.unwrap();
     assert_eq!(ended.state, State::Cancelled);
+
+    // Another program names the ID between the look and the sending.
+    *store.outside.rival.lock().unwrap() = Some("0".repeat(64));
+    ledger.enqueue("ebb", &first, RESTORE).await.unwrap();
+    let refused = channels.deliver(&store, "ebb", &|| RESTORE).await;
+    assert!(matches!(refused, Err(Error::Ledger(_))), "{refused:?}");
+    let ended = channels.deliver(&store, "ebb", &|| RESTORE).await.unwrap();
+    assert!(matches!(ended.state, State::Altered { .. }), "{ended:?}");
+    assert_eq!(post.count("ebb"), 0);
 }
 
 #[tokio::test]
@@ -243,6 +252,8 @@ type Kept = BTreeMap<String, BTreeMap<u32, Stage>>;
 struct Outside {
     attempts: Mutex<Kept>,
     contents: Mutex<BTreeMap<String, String>>,
+    /// What another program names an ID right before this one does.
+    rival: Mutex<Option<String>>,
     closed: AtomicBool,
 }
 
@@ -280,6 +291,9 @@ impl Attempts for Outside {
         Box::pin(async move {
             drop(self.open()?);
             let mut contents = self.contents.lock().unwrap();
+            if let Some(rival) = self.rival.lock().unwrap().take() {
+                contents.entry(id.into()).or_insert(rival);
+            }
             contents.entry(id.into()).or_insert(content.into());
             Ok(())
         })

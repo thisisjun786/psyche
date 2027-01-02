@@ -366,6 +366,38 @@ async fn a_new_plan_first_deals_with_what_the_old_one_missed() {
 }
 
 #[tokio::test]
+async fn a_new_plan_wakes_nothing_before_the_jitter_of_the_old_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    let clock = Clock::new(&store);
+    let old = Plan {
+        jitter_ms: 50 * MINUTE,
+        ..Plan::new(every(HOUR), Misfire::CatchUp { most: 5 })
+    };
+    clock.put("same", old.clone(), At(START)).await.unwrap();
+    let first = clock.next_wake().await.unwrap().unwrap().0;
+    clock.poll(At(first)).await.unwrap();
+    let due = clock.next_wake().await.unwrap().unwrap().0;
+    let slot = due - due % HOUR;
+    assert!(due > slot + 1, "this ID has a delay");
+
+    clock.cancel("same").await.unwrap();
+    // The ID decides the delay, so another store starts over with the same one.
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    let clock = Clock::new(&store);
+    clock.put("same", old, At(START)).await.unwrap();
+    clock.poll(At(first)).await.unwrap();
+    let new = Plan::new(every(DAY), Misfire::Skip);
+    clock.put("same", new, At(slot + 1)).await.unwrap();
+    assert_eq!(clock.next_wake().await.unwrap(), Some(At(due)));
+    let early = clock.poll(At(due - 1)).await.unwrap();
+    assert_eq!(early, Woken::default());
+    assert_eq!(slots(&clock.poll(At(due)).await.unwrap()), [slot]);
+    assert_eq!(clock.poll(At(due)).await.unwrap(), Woken::default());
+}
+
+#[tokio::test]
 async fn what_a_new_plan_owes_waits_for_a_pause_and_ends_with_a_cancel() {
     let dir = tempfile::tempdir().unwrap();
     let store = open(dir.path());

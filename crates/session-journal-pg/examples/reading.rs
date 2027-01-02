@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Needs `PSYCHE_RECOVERY_TEST_URL` like the other tests:
-//! `cargo test --release -p psys-session-journal-pg --test reading -- --ignored --nocapture`
+//! A measurement. It makes a database of its own on the server of
+//! `PSYCHE_RECOVERY_TEST_URL`, like the tests:
+//! `cargo run --release -p psys-session-journal-pg --example reading`
 #![cfg(unix)]
 #[path = "../../record/tests/support/reading.rs"]
 mod reading;
@@ -10,9 +11,8 @@ mod store;
 use psys_session_journal_pg::PgJournals;
 use tokio_postgres::{Config, NoTls};
 
-#[tokio::test]
-#[ignore = "a measurement, run it alone in a release build"]
-async fn one_conversation_beside_many_rows() {
+#[tokio::main]
+async fn main() {
     let url = std::env::var("PSYCHE_RECOVERY_TEST_URL").expect("disposable PostgreSQL 18");
     let mut config: Config = url.parse().unwrap();
     let (admin, driver) = config.connect(NoTls).await.unwrap();

@@ -270,6 +270,8 @@ impl JudgmentRunner {
             _ = self.clock.until(limit) => return Ok(vec![Err(FallbackReason::TimedOut);chunk.len()]),
         };
         attempt.receipt.usage = response.usage;
+        let provenance = response.provenance;
+        attempt.receipt.provenance = response.answers.is_ok().then_some(provenance);
         let answers = match response.answers {
             Err(ProviderError::GatewayOutage) => {
                 self.outage.cancel();
@@ -284,7 +286,7 @@ impl JudgmentRunner {
                 vec![Err(FallbackReason::UnsupportedPrimitive); chunk.len()]
             }
             Err(ProviderError::Transient) => vec![Err(FallbackReason::Transient); chunk.len()],
-            Ok(answers) => reconcile(chunk, answers),
+            Ok(answers) => reconcile(chunk, answers, provenance),
         };
         self.check(scope, cancel)?;
         if self.clock.now() >= limit {
@@ -317,7 +319,11 @@ impl JudgmentOutlet for JudgmentRunner {
     }
 }
 
-fn reconcile(chunk: &[JudgmentQuestion], answers: Vec<(u64, Judgment)>) -> Vec<JudgmentOutcome> {
+fn reconcile(
+    chunk: &[JudgmentQuestion],
+    answers: Vec<(u64, Judgment)>,
+    provenance: Provenance,
+) -> Vec<JudgmentOutcome> {
     let invalid = || vec![Err(FallbackReason::InvalidResponse); chunk.len()];
     if answers.len() != chunk.len() {
         return invalid();
@@ -336,7 +342,7 @@ fn reconcile(chunk: &[JudgmentQuestion], answers: Vec<(u64, Judgment)>) -> Vec<J
             let confidence = answer
                 .confidence(&q.primitive)
                 .ok_or(FallbackReason::InvalidResponse)?;
-            if confidence < q.min_confidence {
+            if confidence < provenance.required(q.min_confidence) {
                 return Err(FallbackReason::LowConfidence);
             }
             Ok(answer)
@@ -370,6 +376,7 @@ impl<'a> Attempt<'a> {
                 question_ids: questions.iter().map(|q| q.id).collect(),
                 outcomes: Err(JudgmentError::Cancelled),
                 usage: None,
+                provenance: None,
             },
         }
     }

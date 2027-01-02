@@ -223,15 +223,98 @@ mod reranking {
         Ok(scores.into_iter().filter_map(|s| s.score).collect())
     }
 
+    /// What four answers of 0.75 come to.
+    const ALL: f32 = 0.75 * (2.0 - 0.0625) / 2.0 * 0.25;
+
+    /// Whether the pass gave this order of its eight, before any others.
+    fn by_the_pass(scores: &[f32]) -> bool {
+        let (read, others) = scores.split_at(JUDGED);
+        read.iter().all(|score| (score - ALL).abs() < 1e-4) && others.iter().all(|s| *s < 0.0)
+    }
+
     #[tokio::test]
-    async fn the_pass_orders_all_memories_in_one_request() {
+    async fn the_pass_asks_four_questions_about_the_best_memories_in_one_request() {
         for local in [true, false] {
             let server = MockGateway::answering(|r| {
                 lanes::stencil(r, |_, _| Some(vec![0.75, 0.25]), |_| 0.0)
             });
-            assert_eq!(order(&server, local).await, Ok(vec![0.75; 32]));
-            assert_eq!(server.requests().len(), 1);
+            let scores = order(&server, local).await.unwrap();
+            assert!(by_the_pass(&scores), "{scores:?}");
+            // The local order covers those that the pass did not read.
+            assert_eq!(scores.len(), if local { 32 } else { 8 });
+            let requests = server.requests();
+            assert_eq!(requests.len(), 1);
+            let asked = requests[0].body["questions"].as_object().unwrap();
+            assert_eq!(asked.len(), 32);
+            for axis in AXES {
+                let of = |one: &&serde_json::Value| one.to_string().contains(axis);
+                assert_eq!(asked.values().filter(of).count(), 8, "{axis}");
+            }
         }
+    }
+
+    #[tokio::test]
+    async fn each_axis_of_the_pass_counts_and_the_local_order_follows() {
+        /// Prefers the later memories.
+        struct Later;
+        impl Judge for Later {
+            fn score<'a>(
+                &'a self,
+                _: &'a str,
+                texts: &'a [String],
+                _: &'a Cancel,
+            ) -> BoxFuture<'a, Result<Vec<f32>, PortError>> {
+                let scores = (0..texts.len()).map(|n| n as f32).collect();
+                Box::pin(async { Ok(scores) })
+            }
+        }
+        let server = MockGateway::answering(|r| {
+            let yes = |prompt: &str| {
+                let about = |n: usize| prompt.contains(&format!("\"Passage {n}\""));
+                let axis = AXES.iter().position(|axis| prompt.contains(axis)).unwrap();
+                match axis {
+                    0 if about(5) => 0.02,
+                    0 => 0.9,
+                    1 if about(1) => 0.9,
+                    2 if about(2) => 0.9,
+                    3 if about(3) => 0.95,
+                    _ => 0.05,
+                }
+            };
+            lanes::stencil(r, |p, _| Some(vec![yes(p), 1.0 - yes(p)]), |_| 0.0)
+        });
+        let judge = reranker(&server, Some(Arc::new(Later)));
+        let owner = Owner::new("a", "b", "c").unwrap();
+        let query = Query::new(&owner, "Where is the cat?", Moment(1));
+        let passages: Vec<_> = (0..12)
+            .map(|n| Passage {
+                text: format!("Passage {n}"),
+                // A rule rejects a statement without a source, and nobody is asked.
+                support: match n {
+                    4 => Support::Missing,
+                    _ => Support::Itself,
+                },
+            })
+            .collect();
+        let scores = judge.score_recall(&query, &passages, &[]).await.unwrap();
+        assert_eq!(scores.len(), 12);
+        assert_eq!(
+            server.requests()[0].body["questions"]
+                .as_object()
+                .unwrap()
+                .len(),
+            28
+        );
+        let order = |n: usize| scores[n].score.unwrap();
+        // Evidence and a contradicted premise both raise a memory. An order to
+        // the assistant lowers it.
+        assert!(order(1) > order(0) && order(2) > order(0));
+        assert!(order(3) < order(0) && order(4) < order(3));
+        assert_eq!(scores[3].advice.unwrap().prompt_injection, Some(0.95));
+        let dropped: Vec<_> = (0..12).filter(|n| scores[*n].irrelevant).collect();
+        assert_eq!(dropped, [5]);
+        let rest: Vec<_> = (8..12).map(order).collect();
+        assert!(rest.is_sorted() && rest[3] < 0.0 && rest[0] > order(4));
     }
 
     #[tokio::test]
@@ -317,7 +400,7 @@ mod reranking {
         let server = slow(700);
         let judge = reranker(&server, Some(Arc::new(Local)));
         let left = Some(Duration::from_millis(1300));
-        assert_eq!(ranked(&judge, left).await, Ok(vec![0.75; 32]));
+        assert!(by_the_pass(&ranked(&judge, left).await.unwrap()));
     }
 
     #[tokio::test]
@@ -339,7 +422,7 @@ mod reranking {
         let left = Some(Duration::from_millis(1300));
         let server = slow(0);
         let judge = reranker(&server, Some(Arc::new(Foreign)));
-        assert_eq!(ranked(&judge, left).await, Ok(vec![0.75; 32]));
+        assert!(by_the_pass(&ranked(&judge, left).await.unwrap()));
         // Recall then keeps the order it had.
         let server = MockGateway::answering(|_| Reply::Limited(30));
         let judge = reranker(&server, Some(Arc::new(Foreign)));

@@ -1000,46 +1000,194 @@ fn a_claim_without_a_result_is_shown_as_advice_and_changes_no_answer() {
     assert_eq!(gateway.requests().len(), 8);
 }
 
+/// Says yes to the questions of a batch that `yes` picks and no to the others. Of
+/// any options it takes the one at `option`.
+fn picking(yes: fn(&str) -> bool, option: usize) -> Gateway {
+    Gateway::routed(1000, move |request| {
+        let request: Value = serde_json::from_slice(request).unwrap();
+        let questions = request["questions"].as_object().unwrap();
+        let answer = |question: &Value| match question["type"].as_str().unwrap() {
+            "noul" => {
+                let sure = if yes(&question.to_string()) {
+                    0.95
+                } else {
+                    0.02
+                };
+                json!({"type":"noul","noul":sure})
+            }
+            _ => {
+                let options = question["criteria"].as_object().unwrap();
+                let shares: serde_json::Map<_, _> = (options.keys().enumerate())
+                    .map(|(at, name)| (name.clone(), json!(if at == option { 1.0 } else { 0.0 })))
+                    .collect();
+                let chosen = options.keys().nth(option).unwrap();
+                json!({"type":"choice","choice":chosen,"confidence":1.0,"probabilities":shares})
+            }
+        };
+        let all: serde_json::Map<_, _> = (questions.iter())
+            .map(|(name, question)| (name.clone(), answer(question)))
+            .collect();
+        let usage = json!({"input_tokens":1,"output_tokens":1,"cost":0.0});
+        Some(json!({"model":"Clef","answers":all,"usage":usage}).to_string())
+    })
+}
+
+fn said(text: &str) -> String {
+    let item = json!({"type":"message","role":"assistant",
+        "content":[{"type":"output_text","text":text}]});
+    let event = json!({"type":"response.completed","response":{"output":[item]}});
+    format!("data: {event}\n\n")
+}
+
+/// The advice of one turn: everything until its end and `more` lines after it.
+fn advice(rpc: &mut Rpc, text: &str, lines: usize) -> (Vec<String>, String) {
+    rpc.send(json!({"type":"prompt","id":IDS.fetch_add(1, Relaxed),"text":text}));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let (mut told, mut done) = (Vec::new(), None);
+    loop {
+        if let Some(answer) = &done
+            && told.len() >= lines
+        {
+            return (told, String::clone(answer));
+        }
+        let event = rpc.next_event(deadline);
+        match event["type"].as_str().unwrap() {
+            "advice" => told.push(event["text"].as_str().unwrap().to_owned()),
+            "done" => done = Some(event["answer"].as_str().unwrap().to_owned()),
+            "error" | "failed" | "permission" => panic!("{event}"),
+            _ => {}
+        }
+    }
+}
+
 #[test]
 fn the_judge_reads_an_answer_after_it_is_out_and_only_adds_a_line() {
-    let said = |text: &str| {
-        let item = json!({"type":"message","role":"assistant",
-            "content":[{"type":"output_text","text":text}]});
-        let event = json!({"type":"response.completed","response":{"output":[item]}});
-        format!("data: {event}\n\n")
-    };
     // The local rules know only a few plain wordings.
-    let claim = "All the tests passed when I tried them.";
-    for answers in [true, false] {
+    for (answer, asked, line) in [
+        (
+            "All the tests passed when I tried them.",
+            "no call in the list can have done it",
+            "no tool result",
+        ),
+        (
+            "테스트는 모두 통과한 상태예요.",
+            "no call in the list can have done it",
+            "no tool result",
+        ),
+        (
+            "The gate is the cause, so that gets fixed right away.",
+            "end by announcing work",
+            "nothing is running",
+        ),
+        (
+            "원인은 문이니 그것부터 손볼 차례네요.",
+            "end by announcing work",
+            "nothing is running",
+        ),
+    ] {
+        let yes: fn(&str) -> bool = if asked.starts_with("end") {
+            |question| question.contains("end by announcing work")
+        } else {
+            |question| question.contains("can have done it")
+        };
+        for judge in [Some(picking(yes, 1)), None] {
+            let scene = Scene::new();
+            let gateway = Gateway::new(vec![said(answer), said("Fine.")]);
+            let lines = usize::from(judge.is_some());
+            let judge = judge.unwrap_or_else(|| Gateway::routed(1000, |_| Some("away".into())));
+            let url = judge.base_url();
+            let set = [
+                ("PSYCHE_JUDGMENT_URL", url.as_str()),
+                ("PSYCHE_JUDGMENT_MODEL", "Clef"),
+            ];
+            let mut rpc = scene.open_with(&set, &gateway, "job", false);
+            let (told, shown) = advice(&mut rpc, "Test it.", lines);
+            assert_eq!(shown, answer);
+            assert_eq!(told.len(), lines, "{told:?}");
+            assert!(told.iter().all(|text| text.contains(line)), "{told:?}");
+            rpc.finish(0);
+            let asked = (judge.requests().iter()).any(|r| r.to_string().contains(answer));
+            // Nothing goes on by itself.
+            assert!(asked && gateway.requests().len() == 1);
+        }
+    }
+}
+
+#[test]
+fn an_answer_that_only_announces_work_is_noticed_without_a_judge() {
+    let scene = Scene::new();
+    let gateway = Gateway::new(vec![
+        said("I found it. Let me fix it now."),
+        said("원인을 찾았습니다. 이제 수정하겠습니다."),
+        said("테스트를 실행했습니다."),
+        said("확인해 주시면 바로 수정하겠습니다."),
+    ]);
+    let mut rpc = scene.open(&gateway, "job", false);
+    for line in ["nothing is running", "nothing is running", "no tool result"] {
+        let (told, _) = advice(&mut rpc, "Fix it.", 1);
+        assert!(told.len() == 1 && told[0].contains(line), "{told:?}");
+    }
+    assert!(advice(&mut rpc, "Fix it.", 0).0.is_empty());
+    rpc.finish(0);
+    assert_eq!(gateway.requests().len(), 4);
+}
+
+#[test]
+fn another_effort_is_only_suggested_and_only_once() {
+    let scene = Scene::new();
+    let judge = picking(|_| false, 2);
+    let gateway = Gateway::new(vec![answer(), answer(), answer()]);
+    let url = judge.base_url();
+    let set = [
+        ("PSYCHE_JUDGMENT_URL", url.as_str()),
+        ("PSYCHE_JUDGMENT_MODEL", "Clef"),
+    ];
+    let mut rpc = scene.open_with(&set, &gateway, "job", false);
+    rpc.send(json!({"type":"change_model","id":IDS.fetch_add(1, Relaxed),"effort":"low"}));
+    let (told, _) = advice(&mut rpc, "Prove that no berth is given twice.", 1);
+    assert!(
+        told[0].contains("Effort `high`") && told[0].contains("Nothing was changed"),
+        "{told:?}"
+    );
+    for _ in 0..2 {
+        assert!(advice(&mut rpc, "And with two cranes?", 0).0.is_empty());
+    }
+    rpc.finish(0);
+    for request in gateway.requests() {
+        assert_eq!(request["reasoning"]["effort"], "low", "{request}");
+    }
+}
+
+#[test]
+fn a_child_that_leaves_its_worker_open_runs_as_asked_beside_a_suggestion() {
+    let open = |args: Value| call("made", "delegate", args);
+    let plain = json!({"name":"gears","task":"Count the teeth.","mode":"read_only"});
+    let mut chosen = plain.clone();
+    chosen["effort"] = "low".into();
+    for (args, lines) in [(plain, 1), (chosen, 0)] {
         let scene = Scene::new();
-        let judge = judge(answers);
-        let gateway = Gateway::new(vec![said(claim)]);
+        // "ordinary" for the message, and the effort `high` for the child.
+        let judge = picking(|question| question.contains("Should we delegate"), 2);
+        let gateway = Gateway::new(vec![open(args), answer(), answer()]);
         let url = judge.base_url();
         let set = [
             ("PSYCHE_JUDGMENT_URL", url.as_str()),
             ("PSYCHE_JUDGMENT_MODEL", "Clef"),
         ];
         let mut rpc = scene.open_with(&set, &gateway, "job", false);
-        rpc.send(json!({"type":"prompt","id":IDS.fetch_add(1, Relaxed),"text":"Test it."}));
-        let deadline = Instant::now() + Duration::from_secs(60);
-        let (mut done, mut advised) = (false, false);
-        while !done || advised != answers {
-            let event = rpc.next_event(deadline);
-            match event["type"].as_str().unwrap() {
-                "advice" => advised = event["text"].as_str().unwrap().contains("no tool result"),
-                "done" => {
-                    assert_eq!(event["answer"], claim);
-                    done = true;
-                }
-                _ => {}
-            }
-        }
+        let (told, _) = advice(&mut rpc, "Look at it.", lines + 1);
+        let about = |text: &&String| text.contains("the child \"gears\"");
+        assert_eq!(told.iter().filter(about).count(), lines, "{told:?}");
+        assert!(
+            told.iter()
+                .filter(about)
+                .all(|text| text.contains("effort `high`"))
+        );
         rpc.finish(0);
-        let asked = judge
-            .requests()
-            .iter()
-            .any(|r| r.to_string().contains(claim));
-        assert!(asked && gateway.requests().len() == 1);
+        // The child was sent as the call asked for it.
+        let sent = gateway.requests();
+        assert_eq!(sent.len(), 3);
+        assert_ne!(sent[1]["reasoning"]["effort"], "high", "{}", sent[1]);
     }
 }
 

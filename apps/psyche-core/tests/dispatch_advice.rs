@@ -186,6 +186,7 @@ impl JudgmentProvider for Script {
                 _ => (),
             }
             JudgmentResponse {
+                provenance: Default::default(),
                 answers: if self.0 == "outage" {
                     Err(ProviderError::GatewayOutage)
                 } else {

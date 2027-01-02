@@ -2169,6 +2169,35 @@ impl Habits {
         Ok(Rules::new(notes))
     }
 
+    /// The rules that the person approved and that hold here, in their own words,
+    /// for whoever looks at an answer that is already out. What was only said,
+    /// proposed or noticed is left out. A note cites the approval, so it falls
+    /// with it.
+    pub async fn approved(&self) -> Result<Vec<Note>, String> {
+        let book = self.settled().await?;
+        let Some((_, place)) = &book.case else {
+            return Ok(vec![]);
+        };
+        let mut said = BTreeSet::new();
+        let mut notes = Vec::new();
+        for rule in book.rules() {
+            let own = book.words(rule).is_some_and(|words| words.version > 0);
+            let holds = || {
+                book.evaluate(&self.key, self.repetitions, place, rule)
+                    .apply
+            };
+            let change = book.wording(rule);
+            if own && holds() && said.insert(wording::key(change)) {
+                notes.push(Note {
+                    text: change.into(),
+                    from: book.cited(rule).collect(),
+                    seen: Seen::ModelOnly,
+                });
+            }
+        }
+        Ok(notes)
+    }
+
     /// How the agent was asked to speak. No work reads it.
     pub async fn voice(&self) -> Result<Voice, String> {
         self.notes(true).await.map(Voice::new)

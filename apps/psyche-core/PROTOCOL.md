@@ -218,10 +218,12 @@ nothing to summarize, the message is answered as usual. `Shorten`, or a turn tha
 stops before the summary is done, withdraws the request.
 
 `advice` tells the person that something in the run deserves a second look: an answer
-that claims work no tool result shows, a call that fails again unchanged, a turn that
+that claims work no tool result shows, that only announces work or that breaks a rule
+the person approved, a call that fails again unchanged, a turn that
 ended early, or a summary over an action with an unknown outcome. Rules on this computer
 write it, and a [dedicated judge](../../crates/model/README.md#dedicated-judgments) or OMP Pass also reads each
-answer, so a line can follow `done`. A one-shot run waits up to two seconds for it and
+answer, so a line can follow `done`. With such a judge, a line can also suggest another effort for
+messages like this one, or another role or effort for children like the one that just started. A one-shot run waits up to two seconds for it and
 shows it on stderr. It holds back no call, changes no answer and needs no reply. It is not
 stored, so `Replay` leaves it out.
 

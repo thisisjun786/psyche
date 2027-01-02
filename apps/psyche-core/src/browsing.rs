@@ -4,7 +4,7 @@
 use crate::{connections::Browser as Settings, live::Wall};
 use psys_capture::{Batch, Kind as Seen, Original, Span, Store as _};
 use psys_capture_pg::PgCapture;
-use psys_kit::{browser::TOOL, served::Serves};
+use psys_kit::{browser::TOOL, judgments::Judge, served::Serves};
 use psys_model::Clock as _;
 use psys_outlets::{BoxFuture, Cancel, original::OriginalRef, store::Files as _};
 use psys_session_journal::tools::Effect;
@@ -21,6 +21,8 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{Mutex, watch};
+
+mod hint;
 
 /// What one look returns, unless the model asks for another amount.
 const ELEMENTS: usize = 400;
@@ -40,6 +42,7 @@ enum Request {
         elements: Option<usize>,
         text: Option<usize>,
         picture: Option<Shot>,
+        seek: Option<String>,
     },
     Act {
         tab: Option<String>,
@@ -95,6 +98,8 @@ struct Shared {
     /// Who holds the keyboard.
     agent: String,
     capture: Option<Arc<PgCapture>>,
+    /// Points at the element that a look seeks.
+    judge: Option<Judge>,
     open: Mutex<Open>,
     count: AtomicU64,
 }
@@ -104,12 +109,18 @@ struct Shared {
 pub(crate) struct Desk(Option<Arc<Shared>>);
 
 impl Desk {
-    pub fn new(settings: Option<Settings>, agent: String, capture: Option<Arc<PgCapture>>) -> Self {
+    pub fn new(
+        settings: Option<Settings>,
+        agent: String,
+        capture: Option<Arc<PgCapture>>,
+        judge: Option<Judge>,
+    ) -> Self {
         Self(settings.map(|settings| {
             Arc::new(Shared {
                 settings,
                 agent,
                 capture,
+                judge,
                 open: Mutex::default(),
                 count: AtomicU64::new(0),
             })
@@ -175,7 +186,7 @@ impl Shared {
         Browser::launch(&launch).await
     }
 
-    async fn answer(&self, request: Request) -> Result<ActResult, ActResult> {
+    async fn answer(&self, request: Request, cancel: &Cancel) -> Result<ActResult, ActResult> {
         let done = match request {
             Request::Tabs => {
                 let open = self.open.lock().await;
@@ -216,6 +227,7 @@ impl Shared {
                 elements,
                 text,
                 picture,
+                seek,
             } => {
                 let page = self
                     .open
@@ -230,7 +242,14 @@ impl Shared {
                     picture,
                 };
                 let look = page.look(&want).await.map_err(failed)?;
-                return Ok(self.seen(&page, look).await);
+                let hint = match (&self.judge, seek.filter(|seek| !seek.trim().is_empty())) {
+                    (Some(judge), Some(seek)) => {
+                        let view = picture == Some(Shot::View);
+                        hint::find(judge, &seek, &look, view, cancel).await
+                    }
+                    _ => vec![],
+                };
+                return Ok(self.seen(&page, look, hint).await);
             }
             Request::Act { tab, act } => {
                 let page = self
@@ -285,7 +304,12 @@ impl Shared {
     }
 
     /// The answer to a look, which stands in the store `capture` too.
-    async fn seen(&self, page: &Page, mut look: Look) -> ActResult {
+    async fn seen(
+        &self,
+        page: &Page,
+        mut look: Look,
+        hint: Vec<(&'static str, Value)>,
+    ) -> ActResult {
         let picture = look.picture.take().map(|picture| {
             let end = picture.mime.rsplit('/').next().unwrap_or("png");
             Attachment {
@@ -297,6 +321,9 @@ impl Shared {
         let mut answer = json!({"tab":page.tab(),"address":look.address,"title":look.title,
             "text":look.text,"view":look.view,"dialog":look.dialog,
             "completeness":look.completeness});
+        for (name, value) in hint {
+            answer[name] = value;
+        }
         let lines = look.elements.iter().map(|one| {
             let mut line = json!({"id":one.id.0,"role":one.role,"name":one.name,"depth":one.depth});
             if let Some(value) = &one.value {
@@ -378,7 +405,10 @@ impl Serves for Desk {
             let Some(shared) = shared else {
                 return ActResult::Failed("No browser is set up here.".into());
             };
-            shared.answer(request).await.unwrap_or_else(|end| end)
+            shared
+                .answer(request, &Cancel::default())
+                .await
+                .unwrap_or_else(|end| end)
         }))
     }
 

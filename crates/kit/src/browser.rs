@@ -42,6 +42,7 @@ pub fn tool() -> Tool {
                 "elements":{"type":"integer","minimum":0,"description":"For look: the most elements."},
                 "text":{"type":"integer","minimum":0,"description":"For look: the most characters of text."},
                 "picture":{"type":"string","enum":["view","whole"],"description":"For look: also a picture."},
+                "seek":text("For look: the one element you want, such as the button that saves the form. The answer may then name it as likely, or as likely_point in a picture of the view. It is a guess, so compare it with the page. The names on the page and that picture may leave this computer with it, so leave it out for private pages."),
                 "act":{"description":"For act.","type":"object","required":["act"],"properties":{
                     "act":{"type":"string","enum":["navigate","back","forward","reload","click","type","press","scroll","choose","answer"]},
                     "address":text("For navigate."),

@@ -13,7 +13,7 @@ use crate::{
     output::{self, Kind, ends, gaps, lines, show_errors, tokens},
     repeat,
 };
-use psys_outlets::{Cancel, Focus, Relevance, RelevanceRequest};
+use psys_outlets::{BoxFuture, Cancel, Focus, Relevance, RelevanceRequest};
 use psys_types::{CALL_TOOL, Repeat};
 use std::{
     ops::{Range, RangeInclusive},
@@ -372,6 +372,73 @@ const SCORED: usize = 1_000;
 /// Paths shown at first. A reader opens the first few.
 const LIKELY: usize = 30;
 
+/// Files with an excerpt beside their opening, for a closer look at the likeliest.
+pub const QUOTED: usize = 40;
+/// Files that get that look.
+const CLOSER: usize = 8;
+/// The list is useful without it.
+const CLOSER_WAIT: Duration = Duration::from_secs(3);
+/// How sure it has to be to move a file.
+const FITS: f32 = 0.7;
+
+/// Reads a part of a few files and says how surely each is the one described.
+pub trait Fits: Send + Sync {
+    /// A probability for each text, or `None` where it cannot tell.
+    fn fits<'a>(
+        &'a self,
+        about: &'a str,
+        texts: &'a [String],
+        within: Duration,
+        cancel: &'a Cancel,
+    ) -> BoxFuture<'a, Vec<Option<f32>>>;
+}
+
+/// Puts the files whose words fit before the others among the likeliest, and the
+/// ones that clearly do not fit behind them. None is left out, and without an
+/// answer each keeps its place.
+async fn verify(
+    fits: &dyn Fits,
+    about: &str,
+    files: &[&str],
+    order: &mut [usize],
+    cancel: &Cancel,
+) {
+    let likely = order.len().min(CLOSER);
+    if likely < 2 {
+        return;
+    }
+    let text = |at: &usize| {
+        let mut parts = files[*at].split('\t');
+        let (path, opening) = (parts.next().unwrap_or_default(), parts.next());
+        let excerpt = parts.next().map(|part| format!("\n…{part}"));
+        format!(
+            "{path}: {}{}",
+            opening.unwrap_or_default(),
+            excerpt.unwrap_or_default()
+        )
+    };
+    let texts: Vec<_> = order[..likely].iter().map(text).collect();
+    let answer = tokio::time::timeout(
+        CLOSER_WAIT + Duration::from_secs(1),
+        fits.fits(about, &texts, CLOSER_WAIT, cancel),
+    );
+    let Some(answer) = (answer.await.ok()).filter(|answer| answer.len() == likely) else {
+        return;
+    };
+    let place = |yes: &Option<f32>| match yes {
+        Some(yes) if *yes >= FITS => 0,
+        Some(yes) if *yes <= 1.0 - FITS => 2,
+        _ => 1,
+    };
+    let mut best: Vec<_> = (answer.iter().map(place))
+        .zip(order[..likely].iter().copied())
+        .collect();
+    best.sort_by_key(|(place, _)| *place);
+    for (to, (_, at)) in order.iter_mut().zip(best) {
+        *to = at;
+    }
+}
+
 /// What a worker returns for a description: its files with the likeliest first.
 /// A `long` list fits in one score and says how each of them begins.
 #[must_use]
@@ -403,9 +470,10 @@ pub fn candidates(found: &[(usize, &str, String)], notices: &[&str], long: bool)
 
 /// The files of a `find` that describes them, the likeliest first, and the part
 /// of that list which is left out at first. Without a scorer or its answer they
-/// stay in the order of the worker. `None` if the text is no such list.
+/// stay in the order of the worker. `fits` then reads the likeliest ones more
+/// closely. `None` if the text is no such list.
 pub async fn files(
-    scorer: Option<&dyn Relevance>,
+    (scorer, fits): (Option<&dyn Relevance>, Option<&dyn Fits>),
     args: &str,
     text: &str,
     focus: &Focus,
@@ -425,13 +493,19 @@ pub async fn files(
             },
             source: format!("find {}", clip(args, 400)),
             items: (files[..asked].iter())
-                .map(|file| file.replacen('\t', ": ", 1))
+                .map(|file| {
+                    let parts: Vec<_> = file.splitn(3, '\t').take(2).collect();
+                    parts.join(": ")
+                })
                 .collect(),
             probe: format!("The reader looks for this file: {about}\nIt is: `"),
         };
         if let Some(scores) = scores(scorer, &request, cancel).await {
             order[..asked].sort_by(|a, b| scores[*b].total_cmp(&scores[*a]));
         }
+    }
+    if let Some(fits) = fits {
+        verify(fits, &about, &files, &mut order, cancel).await;
     }
     let mut out = String::from(DESCRIBED);
     let mut gap = 0..0;

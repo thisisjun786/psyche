@@ -70,6 +70,52 @@ async fn objections_neither_grant_nor_deny_and_waiting_is_normal() {
 }
 
 #[test]
+fn korean_claims_get_the_same_second_look() {
+    let ran = Evidence {
+        seq: 12,
+        tool: "shell",
+        kind: Kind::Outward,
+        how: Outcome::Done,
+    };
+    let failed = Evidence {
+        how: Outcome::Failed,
+        ..ran
+    };
+    for text in [
+        "테스트를 실행했습니다.",
+        "제가 메일을 보냈습니다!",
+        "설정을 확인했고 보고서를 저장했어요.",
+        "네. 방금 배포했습니다.",
+    ] {
+        assert!(Assessment::default().recheck(text, &[]), "{text}");
+        assert!(!Assessment::default().recheck(text, &[ran]), "{text}");
+    }
+    for text in ["버그를 수정했습니다.", "작업을 완료했습니다."] {
+        // A translation or a plan is finished without a call.
+        assert!(!Assessment::default().recheck(text, &[]), "{text}");
+        assert!(Assessment::default().recheck(text, &[failed]), "{text}");
+        assert!(
+            !Assessment::default().recheck(text, &[failed, ran]),
+            "{text}"
+        );
+    }
+    for text in [
+        "테스트를 실행했나요?",
+        "테스트를 실행했습니까?",
+        "테스트를 실행하겠습니다.",
+        "테스트를 실행하지 않았습니다.",
+        "아직 메일을 못 보냈습니다.",
+        "철수가 메일을 보냈습니다.",
+        "지난번에 테스트를 실행했습니다.",
+        "팀은 어제 배포했습니다.",
+        "그는 \"메일을 보냈습니다",
+        "이 명령은 테스트를 실행합니다.",
+    ] {
+        assert!(!Assessment::default().recheck(text, &[]), "{text}");
+    }
+}
+
+#[test]
 fn only_suspect_claims_get_a_second_look() {
     let receipt = Evidence {
         seq: 12,

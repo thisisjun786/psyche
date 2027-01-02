@@ -211,6 +211,7 @@ pub(super) fn decode(
                 tokens,
                 cost_micros: cost.cost_micros,
             }),
+            provenance: Provenance::Dedicated,
         },
         model: actual,
         cost_usd,

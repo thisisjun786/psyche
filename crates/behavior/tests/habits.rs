@@ -105,6 +105,9 @@ fn only_the_person_approves_a_repeated_rule_and_only_they_end_it() {
         assert_eq!(listed.rules[0].state, State::CaseOnly);
         let early = first.habits.decide(&rule, Decision::Approve, None).await;
         assert!(early.unwrap_err().contains("not been repeated"));
+        // It holds here, but nobody has approved it.
+        assert!(!first.say("Sum this").await.is_empty());
+        assert!(first.habits.approved().await.unwrap().is_empty());
 
         // A separate case makes it a proposal, which applies nowhere new yet.
         let second = Person::at(&desk, "two", &away).await;
@@ -120,6 +123,7 @@ fn only_the_person_approves_a_repeated_rule_and_only_they_end_it() {
         );
         let third = Person::at(&desk, "three", &away).await;
         assert!(third.say("Sum this").await.is_empty());
+        assert!(third.habits.approved().await.unwrap().is_empty());
 
         third
             .habits
@@ -127,6 +131,9 @@ fn only_the_person_approves_a_repeated_rule_and_only_they_end_it() {
             .await
             .unwrap();
         assert!(texts(&third.say("Sum this").await)[0].ends_with("): Put the total first"));
+        let approved = third.habits.approved().await.unwrap();
+        assert_eq!(texts(&approved), ["Put the total first"]);
+        assert!(!approved[0].from.is_empty());
 
         // A conflict suspends it everywhere until the person resolves it.
         let listed = third
@@ -136,6 +143,7 @@ fn only_the_person_approves_a_repeated_rule_and_only_they_end_it() {
             .unwrap();
         assert_eq!(listed.rules[0].state, State::Conflict);
         assert!(third.say("Sum this").await.is_empty());
+        assert!(third.habits.approved().await.unwrap().is_empty());
         third
             .habits
             .decide(&rule, Decision::Resume, None)

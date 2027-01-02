@@ -402,6 +402,7 @@ impl JudgmentProvider for ModelJudge {
             };
             JudgmentResponse {
                 answers,
+                provenance: Provenance::Text,
                 usage: spent.map(|tokens| JudgmentUsage {
                     tokens,
                     cost_micros: None,

@@ -32,7 +32,7 @@ mod wording;
 mod zoom;
 
 pub use cited::{Passage, Support};
-pub use typed::{ClaimAdvice, RecallAdvice, RecallScore, TypedJudge};
+pub use typed::{AXES, ClaimAdvice, RecallAdvice, RecallScore, TypedJudge, axes};
 pub use usage::{Habits, RankAudit, RankReason, Selection, Usage, UsageLedger};
 
 pub use conformance::assert_view;
@@ -400,11 +400,14 @@ async fn assemble(
             _ if !reads => Status::Skipped,
             None => Status::Late,
             Some(Err(error)) => Status::Failed(error.0),
+            // A judge may read only the first ones. The others then rank behind
+            // them, as they would beyond its limit.
             Some(Ok(scores))
                 if !scores.is_empty()
-                    && scores.len() == passages.len()
+                    && scores.len() <= passages.len()
                     && scores.iter().all(|s| s.score.is_none_or(f32::is_finite)) =>
             {
+                let read = scores.len();
                 let complete = scores.iter().all(|s| s.score.is_some());
                 let floor = scores[0].floor;
                 for (hit, score) in ranking.hits.iter_mut().zip(scores) {
@@ -418,8 +421,8 @@ async fn assemble(
                     hit.advice = score.advice;
                 }
                 if complete {
-                    ranking.hits.truncate(direct.max(passages.len()));
-                    let judged = ranking.relevant(passages.len(), &found, floor);
+                    ranking.hits.truncate(direct.max(read));
+                    let judged = ranking.relevant(read, &found, floor);
                     let scored = &mut ranking.hits[..judged];
                     scored.sort_by(|a, b| {
                         b.judged

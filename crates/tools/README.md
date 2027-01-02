@@ -172,7 +172,10 @@ system call requires host cancellation.
 `node_modules`, reads the first bytes of the others and orders them by the words of
 the description that stand in their paths and openings. With a scorer, **up to 1,000
 paths and how each of these files begins go to that service**, and the best come
-first. The model sees the first 30, and `look_back` has the rest. Without `about`, no
+first. A host can then hand `spotlight::files` a `Fits`. It reads up to 400 characters
+around the words of the description in the eight likeliest files. Those that fit move up among the
+eight and those that clearly do not move down. None is dropped, and without an answer within three
+seconds the order stays. The model sees the first 30, and `look_back` has the rest. Without `about`, no
 file is opened and only names are ever scored.
 
 ## Web lookups

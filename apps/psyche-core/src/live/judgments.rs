@@ -83,6 +83,7 @@ impl JudgmentProvider for Nobody {
             JudgmentResponse {
                 answers: Err(ProviderError::Transient),
                 usage: None,
+                provenance: Default::default(),
             }
         })
     }

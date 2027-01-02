@@ -283,15 +283,47 @@ pub(super) fn personal(text: &str) -> bool {
         .any(|(_, part)| !filler(part) && about(part) == About::Person)
 }
 
+/// "Do not store the results" in Korean is about a program.
+pub(super) fn program_noun(before: &str) -> bool {
+    !before.contains(|c: char| c.is_ascii_digit())
+        && before
+            .split_whitespace()
+            .any(|w| phrase::korean_work(phrase::korean_label(w)))
+}
+
+/// Whether the sentence says something of this word instead of giving its value.
+fn program(part: &str, word: &str) -> bool {
+    let after = word.as_ptr() as usize - part.as_ptr() as usize + word.len();
+    let (joins, start) = separator(part, after);
+    phrase::remark(part, part, start, word, (joins, false))
+}
+
 fn about(part: &str) -> About {
     let words: Vec<&str> = part
         .split(|c: char| !c.is_alphanumeric() && c != '\'')
         .filter(|w| !w.is_empty())
         .collect();
+    // "The exit code is 137" and "Build number: 48213" report on a program.
+    let report = (0..words.len()).any(|at| {
+        let mut name = words[..at].to_vec();
+        name.push(phrase::korean_label(words[at]));
+        phrase::technical(&name)
+    });
+    let digits = part.contains(|c: char| c.is_ascii_digit());
     // "My tests are flaky" is about work too.
     let ours = |at: usize| {
-        matches!(words[at], "my" | "our") && words.get(at + 1).is_some_and(|w| claims::work_word(w))
+        matches!(words[at], "my" | "our")
+            && words.get(at + 1).is_some_and(|w| {
+                // "My code is slow" is about a program, and "my code is 4417" is not.
+                claims::work_word(w) || *w == "code" && program(part, w)
+            })
+            || matches!(words[at], "\u{b0b4}" | "\u{c81c}" | "\u{c6b0}\u{b9ac}")
+                && !digits
+                && (words.get(at + 1)).is_some_and(|w| phrase::korean_work(phrase::korean_label(w)))
     };
+    let code = words
+        .windows(2)
+        .any(|w| w[1] == "code" && program(part, w[1]));
     let thing = matches!(
         words.first(),
         Some(&"the" | &"this" | &"these" | &"those" | &"a" | &"an" | &"\u{c774}")
@@ -325,11 +357,13 @@ fn about(part: &str) -> About {
         "my" | "our" => !ours(at),
         "we" => !made,
         "me" | "us" | "he" | "she" | "his" | "her" | "remember" => true,
-        "\u{b098}" | "\u{b0b4}" | "\u{b09c}" | "\u{c800}" | "\u{c81c}" => true,
+        "\u{b098}" | "\u{b0b4}" | "\u{b09c}" | "\u{c800}" | "\u{c81c}" => !ours(at),
         _ => false,
     });
     // "The wifi is BlueHorse7" shows a value without a known name.
     let shown = !claims::work(part)
+        && !report
+        && !code
         && words.iter().any(|w| {
             let digits = w.chars().filter(char::is_ascii_digit).count();
             digits > 3 || (digits > 0 && w.len() > 4 && digits < w.len())
@@ -340,6 +374,7 @@ fn about(part: &str) -> About {
         // "The gate code is four four one seven" has its own name.
         let bare = at < 2;
         identifier(word)
+            && !report
             && joins
             && !phrase::remark(
                 part,
@@ -353,7 +388,7 @@ fn about(part: &str) -> About {
         About::Work
     } else if personal || shown || named {
         About::Person
-    } else if thing || made {
+    } else if thing || made || report {
         About::Work
     } else {
         About::Unknown
@@ -928,6 +963,58 @@ fn certain(plain: &str, direct: &str, d: &Declared) -> Result<Kind, Unclear> {
     Ok(Kind::of(&d.label))
 }
 
+/// Whether the message says more than that something is not to be kept, such as
+/// "Forget it, use the old image." A reason or a polite word is nothing more.
+pub(super) fn mixed(text: &str) -> bool {
+    let (_, lower) = copies(text);
+    let direct = opaque(&lower);
+    sentences(&direct).iter().any(|(_, sentence)| {
+        // "Do not save it but show it" is one word in Korean.
+        let sentence = sentence.replace("\u{b9d0}\u{ace0}", "\u{b9d0}\u{ace0},");
+        let sentence = [" and ", " but ", " then ", " so "]
+            .iter()
+            .fold(sentence, |text, join| text.replace(join, ", "));
+        sentence
+            .split([',', '\u{ff0c}', ';', '\u{2014}', '\u{2013}', '(', ')', ':'])
+            .any(|clause| phrase::further(clause))
+    })
+}
+
+/// Whether the words hold a value that could be the detail itself. Only then
+/// is an unclear request a reason to hold the whole message back.
+pub(super) fn concrete(text: &str) -> bool {
+    let (plain, lower) = copies(text);
+    let (direct, unclosed) = phrase::mask_quotes(&lower);
+    if unclosed {
+        return true;
+    }
+    let spans = instruction(&direct, &[]).map_or_else(|_| Vec::new(), |wish| wish.spans);
+    let inside = |at: usize| spans.iter().any(|span| span.contains(&at));
+    // "My password is BlueHorse", and a name that stands in the label itself.
+    let stated = |d: &Declared| {
+        let last = d.label.rsplit(' ').next().unwrap_or_default();
+        let (joins, start) = separator(&direct, d.at + d.label.len());
+        let the = direct[..d.at].ends_with("the ");
+        let named = d.last > d.at && plain[d.last..].starts_with(char::is_uppercase);
+        named && !identifier(last)
+            || joins
+                && (identifier(last) || phrase::plausible(&plain, &direct, start))
+                && !phrase::remark(&plain, &direct, start, last, (joins, the))
+    };
+    if declared(&direct)
+        .iter()
+        .chain(&phrase::theirs(&direct, direct.len()))
+        .any(|d| !inside(d.at) && stated(d))
+    {
+        return true;
+    }
+    sentences(&direct).iter().any(|&(at, sentence)| {
+        !claims::work(sentence)
+            && about(sentence) == About::Person
+            && !phrase::codes(&plain, &direct, at..at + sentence.len()).is_empty()
+    })
+}
+
 /// Everything after "don't keep this:", except a closing question that does
 /// not mention the person.
 fn inline(plain: &str, direct: &str, from: usize) -> String {
@@ -1313,6 +1400,7 @@ pub(super) fn late(text: &str) -> Late {
                 && found.details.is_empty()
                 && found.bare.is_none()
                 && short
+                && !mixed(text)
                 && (found.spans.is_empty() || !claims::work(&direct))
                 && declared(&direct).is_empty()
                 && refused(&direct) =>
@@ -1322,7 +1410,7 @@ pub(super) fn late(text: &str) -> Late {
         Ok(Targets {
             bare: Some(reference),
             ..
-        }) => Late::Previous(reference),
+        }) if !mixed(text) => Late::Previous(reference),
         Ok(found) if !found.kinds.is_empty() && found.details.is_empty() => {
             if filter(text.to_owned(), &found.kinds).values.is_empty() {
                 Late::Kinds(found.kinds)
@@ -1389,6 +1477,7 @@ fn stated(text: &str) -> Kinds {
     let direct = opaque(&lower);
     let mut kinds: Kinds = declared(&direct)
         .iter()
+        .filter(|d| !phrase::technical(&d.label.split(' ').collect::<Vec<_>>()))
         .map(|d| Kind::of(&d.label))
         .collect();
     kinds.extend(

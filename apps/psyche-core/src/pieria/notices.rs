@@ -111,7 +111,9 @@ impl Desk {
             let Entry::Words(message) = &item.event else {
                 continue;
             };
-            if entries.withdrawn.contains(&item.seq) {
+            // What somebody else wrote sets no rhythm for the owner's news.
+            let relayed = message.speaker.as_ref().is_some_and(|by| !by.owner);
+            if relayed || entries.withdrawn.contains(&item.seq) {
                 continue;
             }
             let Some(words) = self.talk.exclusions.receipt(message.text.clone()) else {

@@ -17,6 +17,11 @@ pub trait Connection {
     /// Last journal sequence before the opening recorded any incoming words.
     fn opened_at(&self) -> u64;
     fn send(&mut self, request: Request) -> io::Result<Vec<Event>>;
+    /// A way to stop a run from another thread while [`send`](Self::send)
+    /// still works on an earlier request.
+    fn halt(&self) -> Option<session::Halt> {
+        None
+    }
     /// Record the suffix and its source snapshot before the next user message.
     fn add_note(&mut self, note: String, guides: &Snapshot) -> io::Result<()>;
     fn close(self) -> io::Result<()>;
@@ -387,9 +392,10 @@ pub fn execute(
         }
         if !matches!(mode, Mode::Run { .. }) {
             let rpc = mode == Mode::Rpc;
+            let halt = live.halt();
             std::thread::Builder::new()
                 .name("input".into())
-                .spawn(move || session::read_commands(stdin, rpc, tx))?;
+                .spawn(move || session::read_commands(stdin, rpc, tx, halt))?;
         }
         Ok(session::drive_with_diagnostics(
             mode,

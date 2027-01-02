@@ -129,6 +129,17 @@ impl Rpc {
         }
     }
 
+    /// Like `until`, but lets any other event pass.
+    pub(crate) fn reaches(&self, kind: &str) -> Value {
+        let deadline = Instant::now() + LIMIT;
+        loop {
+            let event = self.next_event(deadline);
+            if event["type"] == kind {
+                return event;
+            }
+        }
+    }
+
     pub(crate) fn prompt(&mut self, text: &str) -> Value {
         self.send(json!({"type":"prompt","id":1,"text":text}));
         let accepted = self.until("accepted");

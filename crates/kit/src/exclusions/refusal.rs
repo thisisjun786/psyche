@@ -4,7 +4,7 @@
 //! says in a notice that it removed nothing.
 use super::{
     claims::work,
-    words::{refers, sentences},
+    words::{program_noun, refers, sentences},
 };
 
 /// Verbs that keep something: remember, store, record, retain, memorise,
@@ -211,21 +211,32 @@ fn korean(sentence: &str) -> bool {
                     .any(|told| near.contains(told))
                 && !korean_place(before)
                 && !work(before)
+                && !program_noun(before)
         })
 }
 
 /// "Do not leave it in the log" is about another place.
 pub(super) fn korean_place(before: &str) -> bool {
     before.split_whitespace().next_back().is_some_and(|word| {
-        word.ends_with('\u{c5d0}')
-            && ![
-                "\u{ae30}\u{c5b5}",
-                "\u{ba54}\u{baa8}\u{b9ac}",
-                "\u{ae30}\u{b85d}",
-                "\u{b300}\u{d654}",
-            ]
-            .iter()
-            .any(|w| word.contains(w))
+        // "Do not store the password as plain text" is about a program.
+        [
+            "\u{d3c9}\u{bb38}",
+            "\u{d14d}\u{c2a4}\u{d2b8}",
+            "\u{bb38}\u{c790}\u{c5f4}",
+            "\u{d558}\u{b4dc}\u{cf54}\u{b529}",
+            "\u{d574}\u{c2dc}",
+        ]
+        .iter()
+        .any(|form| word.contains(form))
+            || word.ends_with('\u{c5d0}')
+                && ![
+                    "\u{ae30}\u{c5b5}",
+                    "\u{ba54}\u{baa8}\u{b9ac}",
+                    "\u{ae30}\u{b85d}",
+                    "\u{b300}\u{d654}",
+                ]
+                .iter()
+                .any(|w| word.contains(w))
     })
 }
 

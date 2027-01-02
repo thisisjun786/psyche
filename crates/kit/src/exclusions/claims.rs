@@ -5,7 +5,7 @@
 
 use super::{
     refusal::{elsewhere, refused},
-    words::{Beside, beside, personal, refers},
+    words::{Beside, beside, mixed, personal, refers},
 };
 
 // One spelling for the same words.
@@ -81,7 +81,8 @@ fn unkept(text: &str) -> bool {
 pub(super) fn unmet(text: &str) -> bool {
     request(text)
         && match beside(text) {
-            Beside::Nothing => true,
+            // "Forget it, use the old image." changes the subject.
+            Beside::Nothing => !(refused(&normal(text)) && mixed(text)),
             Beside::Private => personal(text),
             Beside::Tasks | Beside::Things => false,
         }
@@ -262,6 +263,7 @@ pub(super) fn work_word(word: &str) -> bool {
             | "dependencies"
             | "dependency"
             | "deprecated"
+            | "design"
             | "directory"
             | "draft"
             | "emails"
@@ -270,6 +272,7 @@ pub(super) fn work_word(word: &str) -> bool {
             | "error"
             | "errors"
             | "essay"
+            | "field"
             | "file"
             | "files"
             | "flag"
@@ -280,6 +283,7 @@ pub(super) fn work_word(word: &str) -> bool {
             | "header"
             | "helper"
             | "helpers"
+            | "image"
             | "import"
             | "imports"
             | "intro"

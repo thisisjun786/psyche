@@ -14,6 +14,8 @@ mod extras;
 mod moved;
 #[path = "pieria/promised_work.rs"]
 mod promised_work;
+#[path = "pieria/relayed.rs"]
+mod relayed;
 
 use psys_mock_gateway::{MockGateway, Reply};
 use serde_json::{Value, json};

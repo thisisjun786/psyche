@@ -350,7 +350,9 @@ impl<S: Store> Session<S> {
             revision: act.rev,
             identity: pending.identity(),
         };
-        let at = crate::entries::now().map_err(|e| LaunchError::Refused(Refused::Store(e)))?;
+        let at = self
+            .now()
+            .map_err(|e| LaunchError::Refused(Refused::Store(e)))?;
         self.append(json!({"session": identity(self.key()), "launched": receipt,"at":at.0}))
             .await
             .map_err(|error| LaunchError::Refused(Refused::Store(error)))?;

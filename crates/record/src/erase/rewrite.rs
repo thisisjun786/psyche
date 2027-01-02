@@ -191,7 +191,12 @@ impl Snapshot {
     /// Preserve envelopes, offsets, request boundaries and raw gaps. Only
     /// affected items get a replacement payload. Keep markers even across a
     /// second sweep so the cleaned original cannot revive an old handoff.
-    pub fn rewrite(&mut self, copies: &Copies, requesting: bool) -> Result<bool, StoreError> {
+    pub fn rewrite(
+        &mut self,
+        copies: &Copies,
+        requesting: bool,
+        at: At,
+    ) -> Result<bool, StoreError> {
         let mut changed = false;
         let child = self
             .journal
@@ -331,7 +336,7 @@ impl Snapshot {
             let marker = Item {
                 seq: self.lines.len() as u64 + 1,
                 run: last.run,
-                at: crate::entries::now()?,
+                at,
                 revision: 1,
                 event: Entry::Withdrawn {
                     source: source.clone(),

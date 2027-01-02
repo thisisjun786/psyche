@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Session records grow by appending. Only the store can erase withdrawn text.
 use crate::{BoxFuture, Json, media::Attachment};
-use psys_types::{FileRef, Owner, SourceRef};
+use psys_types::{At, FileRef, Owner, SourceRef};
 use std::sync::Arc;
 
 pub use psys_types::SessionKey;
@@ -29,12 +29,14 @@ pub type Stored = (Vec<FileRef>, Box<dyn Hold>);
 /// A store-issued capability. The store checks the writer and sequence, applies
 /// the confirmed withdrawals and returns the current journal after syncing.
 /// Callers cannot supply replacement bytes or select a different directory.
+/// A withdrawal marker that is added on the way is recorded at `at`.
 pub trait Purge: std::fmt::Debug + Send + Sync {
     fn purge<'a>(
         &'a self,
         writer: &'a Writer,
         after: u64,
         fallen: &'a [SourceRef],
+        at: At,
     ) -> BoxFuture<'a, Result<Vec<Json>, StoreError>>;
     /// The stored journal, if text was deleted from it since this writer last
     /// read it. Count and order are as before. A store without such a change

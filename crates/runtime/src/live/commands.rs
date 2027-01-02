@@ -108,7 +108,7 @@ impl Driver {
                     .checked_add(1)
                     .ok_or(Error::Invalid("run id exhausted"))?,
             );
-            self.session = Session::open(
+            let session = Session::open(
                 self.session.key().clone(),
                 next,
                 &self.app.parts.gate,
@@ -116,6 +116,7 @@ impl Driver {
             )
             .await?
             .with_arrival(self.app.arrival());
+            self.session = self.app.parts.plugs.on_clock(session);
             self.run = Run::new(self.run.limits);
             self.active = false;
             self.answer = None;

@@ -9,7 +9,7 @@ use crate::{
     sessions::Temporary,
 };
 use psys_outlets::store::{Library, Purge};
-use psys_types::SourceRef;
+use psys_types::{At, SourceRef};
 use std::{collections::HashSet, fs, sync::Weak, thread};
 
 #[derive(Debug)]
@@ -21,6 +21,7 @@ impl Purge for Eraser {
         writer: &'a Writer,
         after: u64,
         fallen: &'a [SourceRef],
+        at: At,
     ) -> BoxFuture<'a, Result<Vec<Json>, StoreError>> {
         Box::pin(async move {
             let handle = self.0.upgrade().ok_or(StoreError::Taken)?;
@@ -36,7 +37,7 @@ impl Purge for Eraser {
                 }
                 journal.check_path()?;
                 journal.fence = None;
-                let lines = journal.purge(&key, fallen)?;
+                let lines = journal.purge(&key, fallen, at)?;
                 journal.check_path()?;
                 journal.fence = Some(fence);
                 journal.after = lines.len() as u64;
@@ -176,6 +177,7 @@ impl Journal {
         &mut self,
         key: &SessionKey,
         fallen: HashSet<String>,
+        at: At,
     ) -> Result<Vec<Json>, StoreError> {
         // No message can bring a new original from here on, so the journals
         // read below name all that stay.
@@ -221,7 +223,7 @@ impl Journal {
         Self::check_tails(&self.path, copies)?;
         let siblings = together(siblings, |((path, mut snapshot), copies)| {
             let before = snapshot.lines.clone();
-            let rewritten = snapshot.rewrite(&copies, false)?;
+            let rewritten = snapshot.rewrite(&copies, false, at)?;
             let files = named(&snapshot.lines)?;
             Ok((path, snapshot, copies, before, rewritten, files))
         })?;
@@ -250,7 +252,7 @@ impl Journal {
             }
             pending.push((store, snapshot));
         }
-        let changed = main.rewrite(copies, true)?;
+        let changed = main.rewrite(copies, true, at)?;
         if let Some(sweep) = &sweep {
             live.extend(named(&main.lines)?);
             sweep.spare_tails(&self.path, &mut live)?;

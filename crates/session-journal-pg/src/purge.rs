@@ -7,7 +7,7 @@ use psys_outlets::{
     store::{Purge, StoreError, Writer},
 };
 use psys_session_journal::sweep;
-use psys_types::{Json, Owner, SessionKey, SourceRef};
+use psys_types::{At, Json, Owner, SessionKey, SourceRef};
 use std::{collections::HashMap, sync::Weak};
 use tokio::{sync::Mutex, task::block_in_place};
 use tokio_postgres::GenericClient;
@@ -91,6 +91,7 @@ impl Purge for Eraser {
         writer: &'a Writer,
         after: u64,
         fallen: &'a [SourceRef],
+        at: At,
     ) -> BoxFuture<'a, Result<Vec<Json>>> {
         Box::pin(async move {
             let inner = self.inner.upgrade().ok_or(StoreError::Taken)?;
@@ -103,7 +104,7 @@ impl Purge for Eraser {
                     return Err(StoreError::Taken);
                 }
                 let fence = state.fence.take();
-                let lines = purge(&inner, &mut state, &fallen).await?;
+                let lines = purge(&inner, &mut state, &fallen, at).await?;
                 state.fence = fence;
                 state.after = lines.len() as u64;
                 Ok(lines)
@@ -130,7 +131,12 @@ impl Purge for Eraser {
     }
 }
 
-async fn purge(inner: &Inner, state: &mut State, fallen: &[SourceRef]) -> Result<Vec<Json>> {
+async fn purge(
+    inner: &Inner,
+    state: &mut State,
+    fallen: &[SourceRef],
+    at: At,
+) -> Result<Vec<Json>> {
     let owner = state.key.owner.clone();
     // No message can bring a new original from here on, so the journals read
     // below name all that stay.
@@ -148,7 +154,7 @@ async fn purge(inner: &Inner, state: &mut State, fallen: &[SourceRef]) -> Result
     }
     let given = all.iter().map(|j| (j.key.clone(), j.lines.clone()));
     let given = given.collect();
-    for swept in block_in_place(|| sweep(given, fallen))? {
+    for swept in block_in_place(|| sweep(given, fallen, at))? {
         let journal = &mut all[swept.journal];
         if swept.journal != 0 {
             // Do not change a session under its writer.

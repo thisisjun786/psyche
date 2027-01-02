@@ -36,6 +36,7 @@ canonical parent directory. The child cannot delegate or ask a person.
 By default the child has no deadline and no turn limit, like its parent. Where
 a product sets limits, only the parent's remaining turns are available, and a
 deadline runs from the child's recorded start, including time spent offline.
+On a [host's clock](#the-hosts-own-clock) each reopening starts it over.
 
 Put only shared instructions in the caller's `Opening::fixed`. The child
 gets that prefix and the approved task. Session text, instruction plugs
@@ -312,6 +313,21 @@ A failed append stops the writer.
 
 When a model failure schedules a retry, the same batch records the delay.
 Recovery waits the remaining interval without resetting the retry count.
+
+## The host's own clock
+
+A simulation, a replay or a product that controls time builds its plugs with
+`Dispatcher::with_clock(plugs, clock)`. Plugs then see that date, and every
+session and child is recorded at it, with the offset from UTC that the clock gives.
+A later lookup of "yesterday" uses the same days. `Dispatcher::new` keeps the system clock.
+
+Model calls, retries and child deadlines still wait in real time, and a `Receipt`
+keeps the real times of its call. A host's clock cannot tell how long the program was
+away, so a reopened conversation waits a recorded retry in full. Plug deadlines
+are the exception: they follow `Clock::until`, which should normally sleep for real.
+
+A host that opens a `Session` itself calls `Dispatcher::on_clock(session)`, or
+`Session::with_clock` without a dispatcher.
 
 `tests/live.rs` and `tests/live_tools.rs` contain runnable examples using
 scripted models, a gated tool adapter and real files.

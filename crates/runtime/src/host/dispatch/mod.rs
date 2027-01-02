@@ -8,7 +8,8 @@ mod required;
 
 use call::Slot;
 pub use call::{Clock, SystemClock};
-use psys_outlets::{Cancel, model::Instructions, outlets::*};
+use psys_outlets::{At, Cancel, Store, model::Instructions, outlets::*};
+use psys_session_journal::Session;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -92,6 +93,8 @@ type DeliveryRestore = dyn Fn(&psys_types::SessionKey, &[(String, Note)]) + Send
 pub struct Dispatcher {
     pub(crate) restore: Option<Box<DeliveryRestore>>,
     clock: Arc<dyn Clock>,
+    /// Whether the host gave the clock. Its sessions then record by it too.
+    given: bool,
     declared: HashMap<String, Declaration>,
     instructing: Vec<Slot<Instructing>>,
     opening: Vec<Slot<Opening>>,
@@ -132,10 +135,40 @@ impl Dispatcher {
     /// Names identify contributions throughout one assembly. An engine using
     /// multiple outlets must give each of its plugs a distinct name.
     pub fn new(plugs: Plugs) -> Result<Self, AssemblyError> {
-        Self::with_clock(plugs, Arc::new(SystemClock::default()))
+        Self::assemble(plugs, Arc::new(SystemClock::default()), false)
     }
 
+    /// Run on the host's own date and time, as a simulation or a replay does.
+    /// Plugs get this clock, and Icarus records its conversations by it.
+    /// Model calls, retries and workers still wait in real time.
     pub fn with_clock(plugs: Plugs, clock: Arc<dyn Clock>) -> Result<Self, AssemblyError> {
+        Self::assemble(plugs, clock, true)
+    }
+
+    /// Let this session record at the time its plugs see. Without a clock from
+    /// the host it stays on the system clock. Icarus does this for its own
+    /// sessions. A host that opens one for `SessionOutlets` calls it once.
+    #[must_use]
+    pub fn on_clock<S: Store>(&self, session: Session<S>) -> Session<S> {
+        if !self.given {
+            return session;
+        }
+        let (now, zone) = (self.clock.clone(), self.clock.clone());
+        session
+            .with_clock(Arc::new(move || now.now()))
+            .with_offset_lookup(move |at| zone.utc_offset_min(at))
+    }
+
+    /// Real milliseconds since a line was recorded. A host's clock can jump or run
+    /// fast and says nothing about that, so a wait then starts over in full.
+    pub(crate) fn waited_ms(&self, at: At) -> u64 {
+        if self.given {
+            return 0;
+        }
+        crate::live::now_ms().saturating_sub(at.0)
+    }
+
+    fn assemble(plugs: Plugs, clock: Arc<dyn Clock>, given: bool) -> Result<Self, AssemblyError> {
         let mut names = HashSet::new();
         let trials = &plugs.trials;
         let mut declared = HashMap::new();
@@ -150,6 +183,7 @@ impl Dispatcher {
         }
         let built = Self {
             clock,
+            given,
             declared,
             restore: None,
             instructing: slots(plugs.instructing, trials, &mut names)?,

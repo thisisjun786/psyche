@@ -44,7 +44,13 @@ use psys_outlets::store::{Opened, StoreError, Writer};
 use psys_permission::{Allowed, Gate, fingerprint};
 use psys_types::{Act, At, Call, Json, Kind, RunId, SessionKey};
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+/// Tells a [`Session`] what time to record. See [`Session::with_clock`].
+pub type Clock = Arc<dyn Fn() -> At + Send + Sync>;
 
 #[derive(Debug)]
 pub struct Begun {
@@ -125,7 +131,9 @@ pub struct Session<S> {
     request_through: Option<u64>,
     /// The last item when a withdrawal last changed recorded text here.
     swept: u64,
-    offset_at: fn(At) -> Option<i32>,
+    /// `None` is the system clock.
+    clock: Option<Clock>,
+    offset_at: Arc<dyn Fn(At) -> Option<i32> + Send + Sync>,
     arrival: psys_outlets::store::Arrival,
     torn: bool,
     doubtful_tail: Option<u64>,
@@ -224,7 +232,8 @@ impl<S: Store> Session<S> {
             origins,
             request_through: None,
             swept: 0,
-            offset_at: utc_offset_min,
+            clock: None,
+            offset_at: Arc::new(utc_offset_min),
             arrival: Default::default(),
             torn,
             failed: None,
@@ -418,9 +427,29 @@ impl<S: Store> Session<S> {
         self.run
     }
     /// Override the host offset lookup for future writes only.
-    pub fn with_offset_lookup(mut self, lookup: fn(At) -> Option<i32>) -> Self {
-        self.offset_at = lookup;
+    pub fn with_offset_lookup(
+        mut self,
+        lookup: impl Fn(At) -> Option<i32> + Send + Sync + 'static,
+    ) -> Self {
+        self.offset_at = Arc::new(lookup);
         self
+    }
+    /// Record future lines at the time this clock gives, such as the date in a
+    /// simulation or a replay. Without one it is the system clock. Only recorded
+    /// times follow it. Timeouts, locks and retries still wait in real time.
+    #[must_use]
+    pub fn with_clock(mut self, clock: Clock) -> Self {
+        self.clock = Some(clock);
+        self
+    }
+    /// The time that a line recorded now would get.
+    ///
+    /// # Errors
+    /// Fails if the system clock is set before 1970.
+    pub fn now(&self) -> Result<At, StoreError> {
+        self.clock
+            .as_ref()
+            .map_or_else(entries::now, |clock| Ok(clock()))
     }
     pub fn torn(&self) -> bool {
         self.torn

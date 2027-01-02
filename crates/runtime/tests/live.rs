@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#[path = "live/clock.rs"]
+mod clock;
 mod common;
 #[path = "live/compact_excerpt.rs"]
 mod compact_excerpt;

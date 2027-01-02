@@ -16,6 +16,15 @@ batch. The worker resolves the original ID, revision and byte range locally.
 It never schedules a verification call, including for old doubt receipts.
 General assistant explanations stay searchable in the journal.
 
+The prompt asks for this, and the worker checks it in every answer. A
+statement about the person that cites the agent's own line is dropped as
+`PersonFromReply`. A fact, a relayed report or an event from such a line is
+dropped as `GeneralReply`, unless it names work the agent did or promised or
+the person's next line accepts it. A fact or an event also stays if the agent
+ran more than a lookup in the same turn and it tells more than what was said. The receipt lists what was dropped. Statements about the person
+that an earlier version drew from the agent's words stay in the seat, and
+recall and openings leave them out.
+
 ## Connect a host
 
 1. Authenticate the owner. Start the seat with `engine::NAME` and restrict

@@ -3,7 +3,7 @@
 //! disk. This prevents an accident and does not contain hostile code. What the
 //! reader does not understand runs, because ordinary shell work is full of it.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Component, Path, PathBuf},
 };
 
@@ -23,9 +23,9 @@ pub(super) fn wipes(command: &str, folder: &Path, homes: &[PathBuf]) -> bool {
         folder: Some(folder.to_owned()),
         stayed: None,
         left: Vec::new(),
-        values: HashMap::new(),
+        values: Values::default(),
         said: None,
-        listens: false,
+        listens: None,
         depth: 0,
         found: false,
     };
@@ -42,13 +42,20 @@ struct Reader<'a> {
     /// The folders that `popd` returns to.
     left: Vec<Option<PathBuf>>,
     /// The variables that this script gave a value.
-    values: HashMap<String, String>,
+    values: Values,
     /// What the command before writes into the pipe, if known.
     said: Option<Said>,
-    /// The last command was a shell that takes its script from the input.
-    listens: bool,
+    /// What the last command knows, if it was a shell that takes its script from the input.
+    listens: Option<Values>,
     depth: usize,
     found: bool,
+}
+
+#[derive(Clone, Default)]
+struct Values {
+    known: HashMap<String, String>,
+    /// The names that programs started from here also get.
+    exported: HashSet<String>,
 }
 
 struct Said {
@@ -82,7 +89,7 @@ impl Reader<'_> {
         let mut next = Next::Argument;
         let mut reads = false;
         let mut outer = Vec::new();
-        let mut documents: Vec<String> = Vec::new();
+        let mut documents: Vec<(String, bool)> = Vec::new();
         while let Some(&c) = text.get(at) {
             at += 1;
             match c {
@@ -157,7 +164,9 @@ impl Reader<'_> {
                         .unwrap_or(text.len());
                     let name: String = text[start..end].iter().collect();
                     let name = name.trim_start_matches('-').trim();
-                    documents.push(name.replace(['\'', '"', '\\'], ""));
+                    let plain = name.replace(['\'', '"', '\\'], "");
+                    let expands = plain == name;
+                    documents.push((plain, expands));
                     at = end;
                 }
                 '&' if text.get(at) == Some(&'>') => {}
@@ -205,12 +214,15 @@ impl Reader<'_> {
                                     }
                                 }
                                 '\n' => {
-                                    let listens = self.listens;
-                                    for name in documents.drain(..) {
+                                    let listens = self.listens.take();
+                                    for (name, expands) in documents.drain(..) {
                                         let (body, after) = document(&text, at, &name);
                                         at = after;
-                                        if listens {
-                                            self.inside(&body);
+                                        match &listens {
+                                            // The values go into the text before the shell gets it.
+                                            Some(_) if expands => self.inside(&body),
+                                            Some(values) => self.started(values.clone(), &body),
+                                            None => {}
                                         }
                                     }
                                 }
@@ -238,6 +250,26 @@ impl Reader<'_> {
         let before = (self.folder.clone(), self.values.clone());
         self.script(text);
         (self.folder, self.values) = before;
+    }
+
+    /// Read the script of a shell that starts with these values.
+    fn started(&mut self, values: Values, text: &str) {
+        let before = std::mem::replace(&mut self.values, values);
+        self.inside(text);
+        self.values = before;
+    }
+
+    /// What a program knows that starts from here with these values of its own.
+    fn handed(&self, own: &[String]) -> Values {
+        let mut values = self.values.clone();
+        let exported = &values.exported;
+        values
+            .known
+            .retain(|name, _| name == "HOME" || exported.contains(name));
+        values.assign(own);
+        let names = own.iter().map(|word| variable(word).0.to_owned());
+        values.exported.extend(names);
+        values
     }
 
     /// Read what follows a `$` or a backquote and return where it ends. Known are
@@ -283,7 +315,7 @@ impl Reader<'_> {
                 let value = match name.as_str() {
                     "HOME" => Some(self.home()),
                     _ if !kept => None,
-                    name => self.values.get(name).cloned().or_else(|| match name {
+                    name => self.values.known.get(name).cloned().or_else(|| match name {
                         "PWD" => self.here(),
                         "USER" | "LOGNAME" => self.user().map(ToOwned::to_owned),
                         _ => None,
@@ -304,6 +336,7 @@ impl Reader<'_> {
     /// What `HOME` says, as a script can work with another one.
     fn home(&self) -> String {
         self.values
+            .known
             .get("HOME")
             .cloned()
             .unwrap_or_else(|| self.own())
@@ -317,24 +350,13 @@ impl Reader<'_> {
         Some(self.folder.as_ref()?.to_str()?.to_owned())
     }
 
-    /// Keep what `NAME=VALUE` says. An empty value is often filled in later in a way
-    /// that this reader does not see, so it counts as unknown.
-    fn assign(&mut self, words: &[String]) {
-        for word in words {
-            let (name, value) = word.split_once('=').unwrap_or((word, ""));
-            if value.is_empty() {
-                self.values.remove(name);
-            } else if assigned(name) {
-                self.values.insert(name.to_owned(), value.to_owned());
-            }
-        }
-    }
-
     fn command(&mut self, words: &[String]) {
         let fed = self.said.take();
-        self.listens = false;
+        self.listens = None;
         let mut words = words;
         let (mut set, mut piped, mut mark) = (Vec::new(), false, None);
+        // What `env` gives to the command alone.
+        let mut given = Vec::new();
         while let Some((first, rest)) = words.split_first() {
             words = match first.rsplit('/').next().unwrap_or_default() {
                 "if" | "then" | "elif" | "else" | "while" | "until" | "do" | "!" | "{" => rest,
@@ -342,10 +364,12 @@ impl Reader<'_> {
                 | "timeout" | "nice" | "ionice" | "xargs" | "setsid" | "stdbuf"
                 | "builtin" | "busybox" | "caffeinate") => {
                     let runs = program(name, rest);
+                    let options = &rest[..rest.len() - runs.len()];
                     if name == "xargs" {
                         piped = true;
-                        mark = placeholder(&rest[..rest.len() - runs.len()]);
+                        mark = placeholder(options);
                     }
+                    given.extend(options.iter().filter(|a| a.contains('=')).cloned());
                     runs
                 }
                 _ if first.contains('=') => {
@@ -356,7 +380,7 @@ impl Reader<'_> {
             };
         }
         let Some((name, args)) = words.split_first() else {
-            self.assign(&set);
+            self.values.assign(&set);
             return;
         };
         // What `xargs` adds to the command.
@@ -387,17 +411,26 @@ impl Reader<'_> {
             }
             "export" | "readonly" | "local" | "declare" | "typeset" => {
                 let set: Vec<_> = operands().filter(|a| a.contains('=')).cloned().collect();
-                self.assign(&set);
+                self.values.assign(&set);
+                let flag = |c: char| (args.iter()).any(|a| a.starts_with('-') && a.contains(c));
+                let names = operands().map(|a| variable(a).0.to_owned());
+                if name.ends_with("export") && flag('n') {
+                    for name in names {
+                        self.values.exported.remove(&name);
+                    }
+                } else if name.ends_with("export") || flag('x') {
+                    self.values.exported.extend(names);
+                }
                 false
             }
             // From here on they hold something that this reader does not know.
-            "read" | "unset" => {
+            "read" | "unset" | "mapfile" | "readarray" | "getopts" => {
                 let names: Vec<_> = operands().cloned().collect();
-                self.assign(&names);
+                self.values.assign(&names);
                 false
             }
             "for" | "select" => {
-                self.assign(args.get(..1).unwrap_or_default());
+                self.values.assign(args.get(..1).unwrap_or_default());
                 false
             }
             "echo" => {
@@ -408,6 +441,10 @@ impl Reader<'_> {
                 });
                 false
             }
+            "printf" if args.first().is_some_and(|a| a == "-v") => {
+                self.values.assign(args.get(1..2).unwrap_or_default());
+                false
+            }
             "printf" => {
                 self.said = printed(args);
                 false
@@ -416,19 +453,18 @@ impl Reader<'_> {
                 let runs =
                     |a: &String| a.starts_with('-') && !a.starts_with("--") && a.contains('c');
                 let mut after = args.iter().skip_while(|a| !runs(a)).skip(1);
-                let before = self.values.clone();
-                self.assign(&set);
+                set.extend(given);
+                let values = self.handed(&set);
                 if name.rsplit('/').next() != Some("su") && only_checks(args) {
                     // It reads the script and runs none of it.
                 } else if let Some(script) = after.find(|a| !a.starts_with('-')) {
-                    self.inside(script);
+                    self.started(values, script);
                 } else if operands().next().is_none() {
                     match fed.filter(|fed| !fed.files) {
-                        Some(fed) => self.inside(&fed.words.join(fed.gap)),
-                        None => self.listens = true,
+                        Some(fed) => self.started(values, &fed.words.join(fed.gap)),
+                        None => self.listens = Some(values),
                     }
                 }
-                self.values = before;
                 false
             }
             "eval" => {
@@ -686,6 +722,31 @@ fn program<'a>(name: &str, mut words: &'a [String]) -> &'a [String] {
         };
     }
     words
+}
+
+impl Values {
+    /// Keep what `NAME=VALUE` says. An empty value is often filled in later in a way
+    /// that this reader does not see, so it counts as unknown.
+    fn assign(&mut self, words: &[String]) {
+        for word in words {
+            let (name, value) = variable(word);
+            if word[name.len()..].starts_with("+=") {
+                if let Some(known) = self.known.get_mut(name) {
+                    known.push_str(value);
+                }
+            } else if value.is_empty() {
+                self.known.remove(name);
+            } else if assigned(name) {
+                self.known.insert(name.to_owned(), value.to_owned());
+            }
+        }
+    }
+}
+
+/// The name and the value in `NAME=VALUE`, `NAME+=VALUE` or `NAME`.
+fn variable(word: &str) -> (&str, &str) {
+    let (name, value) = word.split_once('=').unwrap_or((word, ""));
+    (name.strip_suffix('+').unwrap_or(name), value)
 }
 
 /// Whether this can be the name of a variable.

@@ -103,9 +103,12 @@ fn own(items: &[Item]) -> Vec<Own> {
                     names: String::new(),
                     words: plain(text),
                 }),
-                // What failed put nothing anywhere.
+                // What failed or was not allowed put nothing anywhere.
                 Block::Call { id, tool, args, .. }
-                    if ended.get(&(item.run, id.as_str())) != Some(&How::Failed) =>
+                    if !matches!(
+                        ended.get(&(item.run, id.as_str())),
+                        Some(How::Failed | How::Blocked)
+                    ) =>
                 {
                     all.extend(put(tool, &args.0).map(|(names, words)| Own {
                         at: item.at,
@@ -280,6 +283,62 @@ mod tests {
             assert_eq!(wrote(&all, 9), own, "{tool} {args}");
             // The person had written it before the agent did.
             assert!(!wrote(&all, 4), "{tool} {args}");
+        }
+    }
+
+    #[test]
+    fn a_call_that_was_not_allowed_or_failed_wrote_nothing() {
+        use psys_types::{Answer, RunId};
+        let item = |seq, event| Item {
+            seq,
+            revision: 1,
+            at: At(5),
+            run: RunId(1),
+            event,
+        };
+        let args = json!({"path":"notes/plan.md","content":MAY}).to_string();
+        let call = Block::Call {
+            item_id: None,
+            id: "a".into(),
+            tool: "write".into(),
+            args: psys_types::Json(args),
+        };
+        for (how, wrote) in [
+            (How::Done, true),
+            (How::Cut, true),
+            (How::Unknown, true),
+            (How::Failed, false),
+            (How::Blocked, false),
+        ] {
+            let items = [
+                item(
+                    1,
+                    Entry::Answer {
+                        request: 1,
+                        attempt: 1,
+                        answer: Answer {
+                            blocks: vec![call.clone()],
+                            end: None,
+                            native_stop: None,
+                        },
+                    },
+                ),
+                item(
+                    2,
+                    Entry::ToolResult {
+                        id: "a".into(),
+                        text: String::new(),
+                        how,
+                        view: 0..0,
+                        from: vec![],
+                        gaps: vec![],
+                        repeats: vec![],
+                        files: vec![],
+                    },
+                ),
+            ];
+            let found = among(&own(&items), &version(SourceKind::Document, 9));
+            assert_eq!(!found.is_empty(), wrote, "{how:?}");
         }
     }
 

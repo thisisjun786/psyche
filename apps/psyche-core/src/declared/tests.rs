@@ -265,3 +265,73 @@ fn what_hands_something_on_runs_first_and_a_model_belongs_to_somebody_here() {
     let others = ["reed".to_owned(), "wren".to_owned()];
     assert!(refused(spaces::check(&spaces, &others)).contains("mara"));
 }
+
+/// Always has something to do in an hour.
+struct Hourly;
+
+impl psys_outlets::run::Worker for Hourly {
+    fn name(&self) -> &'static str {
+        "space/lab"
+    }
+    fn next<'a>(
+        &'a self,
+        _: &'a Owner,
+        _: At,
+    ) -> psys_outlets::BoxFuture<
+        'a,
+        Result<Option<psys_outlets::run::Todo>, psys_outlets::run::WorkerError>,
+    > {
+        Box::pin(async { Ok(None) })
+    }
+    fn wake_at<'a>(
+        &'a self,
+        _: &'a Owner,
+        now: At,
+    ) -> psys_outlets::BoxFuture<'a, Result<Option<At>, psys_outlets::run::WorkerError>> {
+        Box::pin(async move { Ok(Some(At(now.0 + 3_600_000))) })
+    }
+    fn read(
+        &self,
+        _: &Step,
+        _: &[psys_outlets::run::Asked<'_>],
+    ) -> Result<Vec<psys_outlets::commit::Proposal>, psys_outlets::run::WorkerError> {
+        unreachable!()
+    }
+    fn shorter(
+        &self,
+        _: &Step,
+        _: &psys_outlets::run::Private,
+    ) -> Option<psys_outlets::run::Private> {
+        None
+    }
+    fn give_up(&self, _: &Step) -> Vec<psys_outlets::commit::Proposal> {
+        vec![]
+    }
+}
+
+#[tokio::test]
+async fn a_stopped_space_looks_again_because_another_process_may_start_it() {
+    use canon::{Ending, Event, SpaceEnded};
+    use psys_outlets::run::Worker as _;
+    let dir = tempfile::tempdir().unwrap();
+    let seat = crate::seat::open(dir.path().join("seat")).unwrap();
+    let seat: std::sync::Arc<dyn Commit> = std::sync::Arc::new(seat);
+    let lab = full().spaces.remove(1);
+    let owner = owner("desk", &crate::index::owner()).unwrap();
+    open(seat.as_ref(), &lab, &owner, At(1)).await.unwrap();
+    let gated = standing::Gated::new(Hourly, seat.clone(), owner.clone());
+    let wake = async || gated.wake_at(&owner, At(10)).await.unwrap();
+    assert_eq!(wake().await, Some(At(3_600_010)));
+    let end = async |how| {
+        let event = Event::SpaceEnded(SpaceEnded { how, matter: None });
+        let holds = |known: &standing::Standing| known.ended.is_some_and(|(_, was)| was == how);
+        let put = put(seat.as_ref(), &owner, At(2), "ended", &event, holds);
+        put.await.unwrap();
+    };
+    end(Ending::Stopped).await;
+    assert_eq!(wake().await, Some(At(10_010)));
+    open(seat.as_ref(), &lab, &owner, At(3)).await.unwrap();
+    assert_eq!(wake().await, Some(At(3_600_010)));
+    end(Ending::Forgotten).await;
+    assert_eq!(wake().await, None);
+}

@@ -13,6 +13,8 @@ use tokio::sync::Mutex;
 
 /// Records read at once.
 const PAGE: usize = 64;
+/// How long a stopped space rests before it looks whether it was started again.
+const RECHECK_MS: u64 = 10_000;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Standing {
@@ -91,11 +93,11 @@ impl<W> Gated<W> {
         }
     }
 
-    async fn ended(&self) -> Result<bool, WorkerError> {
+    async fn ended(&self) -> Result<Option<Ending>, WorkerError> {
         let mut known = self.known.lock().await;
         let followed = known.follow(self.seat.as_ref(), &self.owner).await;
         followed.map_err(|cause| WorkerError(cause.0))?;
-        Ok(known.ended.is_some())
+        Ok(known.ended.map(|(_, how)| how))
     }
 }
 
@@ -110,8 +112,8 @@ impl<W: Worker> Worker for Gated<W> {
     ) -> BoxFuture<'a, Result<Option<Todo>, WorkerError>> {
         Box::pin(async move {
             match self.ended().await? {
-                true => Ok(None),
-                false => self.worker.next(owner, now).await,
+                Some(_) => Ok(None),
+                None => self.worker.next(owner, now).await,
             }
         })
     }
@@ -122,8 +124,10 @@ impl<W: Worker> Worker for Gated<W> {
     ) -> BoxFuture<'a, Result<Option<At>, WorkerError>> {
         Box::pin(async move {
             match self.ended().await? {
-                true => Ok(None),
-                false => self.worker.wake_at(owner, now).await,
+                Some(Ending::Forgotten) => Ok(None),
+                // Another process can start it again, and only the ledger tells.
+                Some(Ending::Stopped) => Ok(Some(At(now.0.saturating_add(RECHECK_MS)))),
+                None => self.worker.wake_at(owner, now).await,
             }
         })
     }

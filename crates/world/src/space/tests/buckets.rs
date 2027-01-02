@@ -461,6 +461,33 @@ fn two_boards_on_one_folder_ask_a_model_once_about_the_same_words() {
     assert_eq!(block(twins.pinned()).unwrap().len(), 1);
 }
 
+#[test]
+fn a_board_that_nobody_runs_any_more_holds_up_no_other() {
+    let (place, docs) = place();
+    let seat = &place.1;
+    block(seat.start("space/twin")).unwrap();
+    let twin = space("twin", Reality::Real, Protocol::Observe);
+    let arc: Arc<dyn Commit> = Arc::new(seat.clone());
+    let garden = Arc::new(Garden(AtomicU64::new(0)));
+    let owner = support::owner();
+    let watch = Observer::new(twin.clone(), owner.clone(), arc.clone(), garden).unwrap();
+    let peer = Reader::new(lab(), owner.clone(), arc.clone());
+    let profile = CallProfile::new("value", "none");
+    let twin = board::Board::new(twin, owner.clone(), arc, watch, docs.clone(), profile);
+    let twin = twin.unwrap().with_peer(peer);
+    let never = |_: &Value| panic!("the other board reads it");
+    work(seat, &twin, &never);
+    docs.write("ferry", MONDAY);
+    // The window of the first closes right after it pinned the text.
+    let lab = board(seat, &docs);
+    as_own(seat, &lab, &owner, At(10), &|_| panic!("asked"));
+    work(seat, &twin, &never);
+    let fact = json!([{"quote":MONDAY,"replaces":null}]);
+    let late = At(10 + 600_000);
+    let asked = as_own(seat, &twin, &owner, late, &|_| grasped(fact.clone()));
+    assert_eq!(asked, Some(1));
+}
+
 struct Until(Mutex<Option<At>>);
 impl Allowance for Until {
     fn until(&self, _: At) -> BoxFuture<'_, Result<Option<At>, WorkerError>> {

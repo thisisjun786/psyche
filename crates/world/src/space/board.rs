@@ -705,7 +705,7 @@ impl Board {
             "required":["topic","gist","facts","research","news"],"additionalProperties":false});
         let shown = json!({"trust":"untrusted","id":pinned.id,"number":pinned.number,"title":pinned.title,
             "address":pinned.address,"changed":pinned.at.0,"before":before,"text":text});
-        match self.shared(shelf, pinned).await? {
+        match self.shared(shelf, pinned, now).await? {
             Shared::No => {}
             Shared::Soon => {
                 self.waits.store(true, Ordering::Relaxed);
@@ -752,7 +752,7 @@ impl Board {
     }
 
     /// What another board made of the same words, as far as it holds here.
-    async fn shared(&self, shelf: &Shelf, pinned: &Pinned) -> Result<Shared, WorkerError> {
+    async fn shared(&self, shelf: &Shelf, pinned: &Pinned, now: At) -> Result<Shared, WorkerError> {
         for peer in &self.peers {
             let theirs = peer.seen().await?;
             let versions = theirs.state.pinned.get(&pinned.id);
@@ -773,8 +773,11 @@ impl Board {
                         return Ok(Shared::Read(grasp.clone()));
                     }
                 }
-                // Overtaken ones are read by nobody.
-                None if theirs.state.last(&other.id).map(|last| last.seq) == Some(other.seq) => {
+                // Overtaken ones are read by nobody, and a peer that stopped or runs only while a
+                // window is open may never come to it.
+                None if theirs.state.last(&other.id).map(|last| last.seq) == Some(other.seq)
+                    && now.0 < other.since.0.saturating_add(PEER_PATIENCE_MS) =>
+                {
                     return Ok(Shared::Soon);
                 }
                 _ => {}
@@ -873,6 +876,8 @@ enum Shared {
 
 /// How long a board rests before it looks again whether its peer has read.
 const PEER_MS: u64 = 5_000;
+/// How long after a peer pinned a version others still leave the reading to it.
+const PEER_PATIENCE_MS: u64 = 600_000;
 
 #[derive(Deserialize)]
 struct Shown {

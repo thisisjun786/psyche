@@ -22,6 +22,68 @@ const NOUNS: &[&str] = &[
     "회의",
     "강의",
     "주의",
+    "고속도로",
+    "전용도로",
+    "순환도로",
+    "간선도로",
+    "우회도로",
+    "지하도로",
+    "해안도로",
+    "일반도로",
+    "유료도로",
+    "자전거도로",
+    "활주로",
+    "교차로",
+    "을지로",
+    "해상도",
+    "만족도",
+    "선호도",
+    "난이도",
+    "정확도",
+    "신뢰도",
+    "중요도",
+    "완성도",
+    "인지도",
+    "충성도",
+    "숙련도",
+    "민감도",
+    "투명도",
+    "친밀도",
+    "유사도",
+    "복잡도",
+    "심각도",
+    "강원도",
+    "경기도",
+    "충청도",
+    "충청북도",
+    "충청남도",
+    "전라도",
+    "전라북도",
+    "전라남도",
+    "경상도",
+    "경상북도",
+    "경상남도",
+    "황해도",
+    "평안도",
+    "함경도",
+    "울릉도",
+    "거제도",
+    "강화도",
+    "여의도",
+    "영종도",
+    "백령도",
+    "안면도",
+    "연평도",
+    "전문가",
+    "평론가",
+    "음악가",
+    "소설가",
+    "사업가",
+    "정치가",
+    "예술가",
+    "작곡가",
+    "건축가",
+    "번역가",
 ];
 
 /// What the syllable before a particle has to end with.
@@ -120,8 +182,11 @@ pub(super) fn particle(word: &str) -> bool {
 
 /// The last word of `text` without its particles, so that 프시케가 and 프시케를
 /// become the same key. A stem of one Korean syllable keeps them, because 종이
-/// is not 종. A few nouns still lose their end, as 강원도 does. That is fine for
-/// a key that is made the same way on both sides, but never show one.
+/// is not 종. Particles can follow each other, as in 에서는, so all of them go, up
+/// to a noun of [`NOUNS`]. Without that 고속도로 would become 고속. A noun missing
+/// there still loses its end. That is fine for a key that is made the same way
+/// on both sides, but never show one. 제주도 is missing on purpose, because
+/// people call the same island 제주.
 ///
 /// PostgreSQL has the same rules in `psyche_atropos.stem`, and keeps what they
 /// gave. Change both, with a migration.
@@ -191,6 +256,14 @@ mod tests {
             ("인천만", "인천"),
             ("구조도", "구조"),
             ("이천만을", "이천만"),
+            ("리나가", "리나"),
+            ("고속도로에서", "고속도로"),
+            ("고속도로로는", "고속도로"),
+            ("해상도를", "해상도"),
+            ("강원도에서도", "강원도"),
+            ("강원도로", "강원도"),
+            ("제주도에서", "제주"),
+            ("전문가에게", "전문가"),
         ] {
             assert_eq!(stem(word), name);
         }
@@ -208,6 +281,15 @@ mod tests {
             "여름휴가",
             "마을",
             "가을",
+            "고속도로",
+            "자전거도로",
+            "활주로",
+            "해상도",
+            "고해상도",
+            "강원도",
+            "충청북도",
+            "여의도",
+            "전문가",
             "에서",
             "100만",
             "3도",

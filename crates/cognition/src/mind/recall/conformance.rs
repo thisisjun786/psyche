@@ -50,6 +50,7 @@ fn line(place: u64, at: i64, text: &str) -> Said {
         place,
         speaker: "Ada".into(),
         person: false,
+        other: false,
         at: Moment(at),
         text: text.into(),
     }
@@ -58,6 +59,7 @@ fn line(place: u64, at: i64, text: &str) -> Said {
 fn depot(line: &Said, city: &str, from: i64) -> Claim {
     Claim {
         confidence: None,
+        other: false,
         visibility: Default::default(),
         layer: Default::default(),
         revision_state: None,
@@ -136,6 +138,7 @@ pub async fn assert_view(view: &dyn View, owner: &Owner, other: &Owner) {
 
     let mut second = line(2, 30, "The depot moved to Lima.");
     second.utc_offset_min = Some(0);
+    second.other = true;
     let mut moved = depot(&second, "Lima", 20);
     moved.learned_at = Moment(40);
     let change = Batch {

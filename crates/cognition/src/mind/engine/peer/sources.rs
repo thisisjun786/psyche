@@ -2,7 +2,7 @@
 use super::{dream::Deduction, *};
 use crate::mind::{
     claim::{Claim, Kind, Layer, Standing, Verdict},
-    engine::ledger::Ledger,
+    engine::{corrected::corrected, ledger::Ledger},
     ports::Kept,
     recall::sequence,
 };
@@ -132,11 +132,13 @@ impl Engine {
                 corrections.insert(a, (row.seq, b));
             }
         }
-        for (cutoff, line, start, end) in ledger.replacements() {
+        for (cutoff, change) in ledger.replacements() {
+            // The seat of this engine does not hold the words of the correction.
+            let change = (change, String::new());
             for (&id, claim) in &claims {
-                if claim.evidence.iter().any(|q| {
-                    q.line.id == line && (q.start as usize) < end && start < q.end as usize
-                }) {
+                let quote = claim.evidence.iter().find(|q| q.line.id == change.0.line);
+                let text = quote.and_then(|q| lines.get(&q.line));
+                if corrected(claim, &change, text.map(|line| line.text.as_str())) {
                     corrections.insert(id, (cutoff, 0));
                 }
             }

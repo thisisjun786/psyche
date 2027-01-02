@@ -138,11 +138,13 @@ impl Record {
             place: (seq - 1) % 50,
             speaker: "user".into(),
             person: false,
+            other: false,
             at,
             text: format!("{text} Please update the team calendar."),
         };
         let claim = Claim {
             confidence: None,
+            other: false,
             visibility: Default::default(),
             layer: Default::default(),
             revision_state: None,

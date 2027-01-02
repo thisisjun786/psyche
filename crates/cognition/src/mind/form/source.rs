@@ -254,10 +254,7 @@ impl Lens {
 
     /// `text` is the line, or the part of it that this request covers.
     pub fn text<'a>(&self, row: &Said, text: &'a str) -> Cow<'a, str> {
-        if self.filter == ExtractSourceFilter::PersonAndActions
-            && !row.person
-            && *row.speaker == *self.agent
-        {
+        if self.filter == ExtractSourceFilter::PersonAndActions && row.by_agent(&self.agent) {
             shorten(text)
         } else if self.sums_up(row) {
             self.outcome(row, text).into()

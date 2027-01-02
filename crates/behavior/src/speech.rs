@@ -47,45 +47,91 @@ pub fn intent(words: &str) -> Intent {
             None => {}
         }
     }
-    const HINTS: [&str; 26] = [
-        "stop",
-        "contact",
-        "check in",
-        "check-in",
-        "reach out",
-        "leave me",
-        "disturb",
-        "bother",
-        "interrupt",
-        "messag",
-        "ping me",
-        "연락",
-        "안부",
-        "그만",
-        "말걸",
-        "말을걸",
-        "말시키",
-        "방해",
-        "조용",
-        "신경쓰",
-        "알림",
-        "건드리",
-        "내버려",
-        "귀찮",
-        "혼자있",
-        "메시지",
-    ];
-    let packed: String = text.split_whitespace().collect();
     found.unwrap_or_else(|| {
-        if HINTS
-            .iter()
-            .any(|hint| text.contains(hint) || (!hint.is_ascii() && packed.contains(hint)))
-        {
+        if hints(&text) {
             Intent::Unclear
         } else {
             Intent::Reply
         }
     })
+}
+
+/// Whether a message mentions contact or quiet at all. A hint has to be a word
+/// of its own: 방안부터 has no 안부 in it, and a stopwatch does not stop.
+fn hints(text: &str) -> bool {
+    /// Whole words, one after the other.
+    const ENGLISH: [&str; 11] = [
+        "stop",
+        "stops",
+        "stopped",
+        "stopping",
+        "check in",
+        "check ins",
+        "reach out",
+        "leave me",
+        "ping me",
+        "contact",
+        "contacts",
+    ];
+    /// The start of a word.
+    const STARTS: [&str; 6] = [
+        "contacted",
+        "contacting",
+        "disturb",
+        "bother",
+        "interrupt",
+        "messag",
+    ];
+    /// A space is where the person may leave one.
+    const KOREAN: [&str; 10] = [
+        "연락",
+        "그만",
+        "조용",
+        "신경 쓰",
+        "알림",
+        "건드리",
+        "내버려",
+        "귀찮",
+        "혼자 있",
+        "메시지",
+    ];
+    /// Only at the start of a word. They also end and begin others: 예방해, 양말걸이.
+    const FIRST: [&str; 5] = ["안부", "방해", "말 걸", "말을 걸", "말 시키"];
+    /// What makes another word of the hint before it.
+    const OTHER: [(&str, &[&str]); 3] = [
+        ("알림", &["장", "판"]),
+        ("그만", &["큼", "치", "저"]),
+        ("조용", &["필"]),
+    ];
+    let words: Vec<&str> = text
+        .split(|c: char| !c.is_alphanumeric())
+        // "Such a", while 그만한다 is about quitting.
+        .filter(|word| !word.is_empty() && *word != "그만한")
+        .collect();
+    let english = |hint: &str| {
+        let hint: Vec<_> = hint.split(' ').collect();
+        words.windows(hint.len()).any(|found| found == hint)
+    };
+    let korean = |hint: &str, first: bool| {
+        let other = OTHER.iter().find(|(word, _)| *word == hint);
+        let other = other.map_or(&[][..], |(_, rest)| rest);
+        let joined = hint.replace(' ', "");
+        words.iter().any(|word| {
+            word.match_indices(&joined).any(|(at, _)| {
+                let rest = &word[at + joined.len()..];
+                (at == 0 || !first) && !other.iter().any(|end| rest.starts_with(end))
+            })
+        }) || hint.split_once(' ').is_some_and(|(before, after)| {
+            words.windows(2).any(|pair| {
+                let starts = pair[0] == before || !first && pair[0].ends_with(before);
+                starts && pair[1].starts_with(after)
+            })
+        })
+    };
+    ENGLISH.iter().any(|hint| english(hint))
+        || (words.iter()).any(|word| STARTS.iter().any(|hint| word.starts_with(hint)))
+        || KOREAN.iter().any(|hint| korean(hint, false))
+        || FIRST.iter().any(|hint| korean(hint, true))
 }
 
 /// Whether the person asks for a lasting change in how the agent answers, as

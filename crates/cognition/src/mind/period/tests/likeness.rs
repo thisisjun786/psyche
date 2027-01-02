@@ -9,6 +9,7 @@ fn say(seq: u64, text: &str) -> Kept {
         seq,
         claim: Claim {
             confidence: None,
+            other: false,
             visibility: Default::default(),
             layer: Default::default(),
             revision_state: None,

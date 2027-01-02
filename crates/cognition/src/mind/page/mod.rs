@@ -198,6 +198,7 @@ impl Draft<'_> {
         }
         offer.claims.push(Claim {
             confidence: None,
+            other: false,
             visibility: Default::default(),
             layer: Default::default(),
             revision_state: None,

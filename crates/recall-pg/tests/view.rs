@@ -77,6 +77,13 @@ async fn particles_are_cut_the_same_way_here_and_in_memory() {
         "이십삼",
         "우리 프로젝트",
         "강원도",
+        "고속도로",
+        "자전거도로",
+        "해상도",
+        "여의도",
+        "제주도",
+        "전문가",
+        "활주로",
         "에서",
         "",
         " ",
@@ -215,6 +222,7 @@ fn line(id: &str, place: u64) -> Said {
         place,
         speaker: "A".into(),
         person: false,
+        other: false,
         at: Moment(-2),
         text: format!("dispatch {id}"),
     }
@@ -223,6 +231,7 @@ fn line(id: &str, place: u64) -> Said {
 fn fact(name: &str, source: &str) -> Claim {
     Claim {
         confidence: None,
+        other: false,
         visibility: Default::default(),
         layer: Default::default(),
         revision_state: None,

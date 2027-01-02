@@ -64,6 +64,7 @@ fn line(n: u64, text: &str) -> Said {
         place: n,
         speaker: "Mira".into(),
         person: false,
+        other: false,
         at: Moment(i64::try_from(n).unwrap()),
         text: text.into(),
     }
@@ -73,6 +74,7 @@ fn claim(n: u64, text: &str) -> Claim {
     let source = line(n, text);
     Claim {
         confidence: None,
+        other: false,
         visibility: Default::default(),
         layer: Default::default(),
         revision_state: None,

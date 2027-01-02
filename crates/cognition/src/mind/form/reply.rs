@@ -325,7 +325,7 @@ impl Chunk<'_> {
     pub(super) fn warranted(&self, i: usize, kind: Kind, text: &str) -> Result<(), Reason> {
         let line = &self.lines[i];
         let agent = self.lens.agent();
-        if line.person || agent.is_empty() || line.speaker != agent {
+        if agent.is_empty() || !line.by_agent(agent) {
             return Ok(());
         }
         let here = |line: &&crate::mind::ports::Said| line.session == self.lines[i].session;

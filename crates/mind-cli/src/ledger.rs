@@ -202,6 +202,7 @@ impl Ledger {
                     place: number(r, 2)?,
                     speaker: r.get(3)?,
                     person: r.get(7)?,
+                    other: false,
                     at: Moment(r.get(4)?),
                     utc_offset_min: r.get(8)?,
                     text: r.get(5)?,

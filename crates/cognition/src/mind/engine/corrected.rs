@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Which statements a correction of some original words takes back. One sentence
+//! can hold several facts. Correcting one of them leaves the others standing,
+//! also where a statement rests on the whole line because it is a paraphrase.
+//! Doubt takes a statement back, so an old value never outlives its correction.
+use crate::mind::{claim::Claim, korean::stem, recall::wording};
+use crate::moirai::Correction;
+use std::{collections::BTreeSet, ops::Range};
+
+/// English words that can start another statement.
+const JOINTS: &[&str] = &[
+    "and", "but", "while", "whereas", "although", "though", "however",
+];
+/// Endings of a Korean verb that go on to another statement.
+const ENDINGS: &[&str] = &[
+    "고", "며", "면서", "지만", "는데", "은데", "인데", "니까", "아서", "어서", "해서",
+];
+/// Nouns that only end like such a verb.
+const NOUNS: &[&str] = &[
+    "광고",
+    "창고",
+    "최고",
+    "재고",
+    "경고",
+    "신고",
+    "참고",
+    "보고",
+    "금고",
+    "원고",
+    "권고",
+    "냉장고",
+];
+/// What follows a verb in 고 that is still the same statement: "먹고 싶다".
+const AUXILIARY: &[&str] = &["싶", "있", "계시", "계신", "말"];
+/// Korean words that single out no statement.
+const COMMON: &[&str] = &[
+    "나",
+    "나는",
+    "나도",
+    "난",
+    "내",
+    "내가",
+    "저",
+    "저는",
+    "저도",
+    "전",
+    "제",
+    "제가",
+    "우리",
+    "그리고",
+    "그래서",
+    "그런데",
+    "하지만",
+    "근데",
+    "이제",
+    "지금",
+    "요즘",
+    "현재",
+    "그",
+    "이",
+    "사용자",
+];
+
+/// The forms of each word that says what a text is about.
+fn content(text: &str) -> Vec<BTreeSet<String>> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .filter(|word| !wording::grammar(word))
+        .map(|word| stem(&word).to_owned())
+        .filter(|word| !COMMON.contains(&word.as_str()))
+        .map(|word| wording::forms(&word))
+        .collect()
+}
+
+fn shares(a: &[BTreeSet<String>], b: &[BTreeSet<String>]) -> bool {
+    a.iter().any(|a| b.iter().any(|b| !a.is_disjoint(b)))
+}
+
+/// The words of `a` that `b` does not have.
+fn only(a: Vec<BTreeSet<String>>, b: &[BTreeSet<String>]) -> Vec<BTreeSet<String>> {
+    a.into_iter()
+        .filter(|word| b.iter().all(|other| word.is_disjoint(other)))
+        .collect()
+}
+
+/// The parts of a text that can each state something. A part needs two words
+/// of its own, so "Tom and Ana" and a list stay with the verb they share.
+fn clauses(text: &str) -> Vec<Range<usize>> {
+    let tokens: Vec<_> = text
+        .split_whitespace()
+        .map(|token| {
+            let start = token.as_ptr() as usize - text.as_ptr() as usize;
+            (start..start + token.len(), token)
+        })
+        .collect();
+    let mut cuts = Vec::new();
+    for pair in tokens.windows(2) {
+        let [(_, before), (next, after)] = pair else {
+            continue;
+        };
+        let joint = after.trim_matches(|c: char| !c.is_alphanumeric());
+        let goes_on = ENDINGS.iter().any(|end| before.ends_with(end))
+            && before.chars().count() > 1
+            && !NOUNS.iter().any(|noun| before.ends_with(noun))
+            && !AUXILIARY.iter().any(|verb| after.starts_with(verb));
+        if before.ends_with(['.', '!', '?', ',', ';', '。', '！', '？', '、'])
+            || JOINTS.contains(&joint.to_lowercase().as_str())
+            || goes_on
+        {
+            cuts.push(next.start);
+        }
+    }
+    cuts.push(text.len());
+    let mut parts: Vec<Range<usize>> = Vec::new();
+    let mut start = 0;
+    for cut in cuts {
+        if content(&text[start..cut]).len() > 1 {
+            parts.push(start..cut);
+            start = cut;
+        }
+    }
+    match parts.last_mut() {
+        Some(last) => last.end = text.len(),
+        None => parts.push(0..text.len()),
+    }
+    parts
+}
+
+/// Whether a correction takes back what `claim` says. `line` is the corrected
+/// original, if it can still be read.
+pub(super) fn corrected(claim: &Claim, (change, words): &Correction, line: Option<&str>) -> bool {
+    let quotes: Vec<_> = (claim.evidence.iter())
+        .map(|quote| (quote, quote.start as usize..quote.end as usize))
+        .filter(|(quote, at)| change.covers(&quote.line.id, at.start, at.end))
+        .collect();
+    if quotes.is_empty() {
+        return false;
+    }
+    let Some(line) = line else { return true };
+    let parts = clauses(line);
+    let mut touched: Vec<_> = (parts.iter())
+        .filter(|part| part.start < change.end && change.start < part.end)
+        .collect();
+    // A saved fact can quote the whole sentence. Words that the new statement
+    // repeats tell which part it is about. Two new statements could each be
+    // about another part, so only a single one counts.
+    if touched.len() > 1 && clauses(words).len() == 1 {
+        let new = content(words);
+        let meant: Vec<_> = (touched.iter().copied())
+            .filter(|part| shares(&content(&line[(*part).clone()]), &new))
+            .collect();
+        if !meant.is_empty() {
+            touched = meant;
+        }
+    }
+    let said = |chosen: bool| -> Vec<_> {
+        (parts.iter())
+            .filter(|part| touched.contains(part) == chosen)
+            .flat_map(|part| content(&line[part.clone()]))
+            .collect()
+    };
+    let (taken, left) = (said(true), said(false));
+    if left.is_empty() {
+        return true;
+    }
+    // A statement in the person's own words names its place exactly.
+    if quotes
+        .iter()
+        .all(|(_, at)| line.get(at.clone()) == Some(claim.text.as_str()))
+    {
+        return quotes.iter().any(|(_, at)| {
+            (touched.iter()).any(|part| at.start < part.end && part.start < at.end)
+        });
+    }
+    let says = content(&claim.text);
+    shares(&says, &only(taken.clone(), &left)) || !shares(&says, &only(left, &taken))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        mind::claim::{Kind, Moment, Quote, Ref, Span},
+        moirai::Replaced,
+    };
+
+    fn claim(line: &str, text: &str) -> Claim {
+        let at = line
+            .find(text)
+            .map_or(0..line.len(), |at| at..at + text.len());
+        Claim {
+            kind: Kind::Fact,
+            confidence: None,
+            visibility: Default::default(),
+            layer: Default::default(),
+            revision_state: None,
+            holder: "me".into(),
+            other: false,
+            origin: None,
+            text: text.into(),
+            relation: None,
+            about: vec![],
+            held: Span::default(),
+            said_at: None,
+            utc_offset_min: None,
+            held_utc_offset_min: None,
+            learned_at: Moment(1),
+            fiction: false,
+            evidence: vec![Quote {
+                line: Ref {
+                    id: "line".into(),
+                    revision: 1,
+                },
+                start: at.start as u32,
+                end: at.end as u32,
+            }],
+            derived_from: vec![],
+            replaces: None,
+        }
+    }
+
+    fn falls(line: &str, old: &str, new: &str, text: &str) -> bool {
+        let start = line.find(old).unwrap();
+        let change = Replaced {
+            line: "line".into(),
+            start,
+            end: start + old.len(),
+            by: "new".into(),
+        };
+        corrected(&claim(line, text), &(change, new.into()), Some(line))
+    }
+
+    #[test]
+    fn a_correction_takes_back_only_the_fact_it_is_about() {
+        let english = "I live in Oslo and have two cats.";
+        let korean = "나는 서울에 살고 고양이를 두 마리 키워.";
+        for (line, old, new, text, expected) in [
+            (english, "Oslo", "Rome", "The person lives in Norway.", true),
+            (
+                english,
+                "Oslo",
+                "Rome",
+                "The person resides up north.",
+                true,
+            ),
+            (english, "Oslo", "Rome", "The person has 2 cats.", false),
+            (english, "Oslo", "Rome", "have two cats", false),
+            (english, "Oslo", "Rome", "I live in Oslo", true),
+            (
+                english,
+                "two cats",
+                "three cats",
+                "The person has 2 cats.",
+                true,
+            ),
+            (
+                english,
+                "two cats",
+                "three cats",
+                "The person lives in Oslo.",
+                false,
+            ),
+            // It says both, so it is half wrong.
+            (english, "Oslo", "Rome", "The cats live in Oslo.", true),
+            (
+                korean,
+                "서울",
+                "부산",
+                "사용자는 고양이 2마리를 키운다.",
+                false,
+            ),
+            (korean, "서울", "부산", "사용자는 서울 시민이다.", true),
+            (korean, "서울", "부산", "사용자는 수도에 산다.", true),
+            (
+                korean,
+                "고양이를 두 마리",
+                "세 마리",
+                "사용자는 서울에 산다.",
+                false,
+            ),
+            // The saved fact quoted everything. The new words tell which part.
+            (
+                english,
+                english,
+                "I live in Rome now.",
+                "The person has 2 cats.",
+                false,
+            ),
+            (
+                english,
+                english,
+                "I live in Rome now.",
+                "The person lives in Oslo.",
+                true,
+            ),
+            (
+                english,
+                english,
+                "I moved to Rome.",
+                "The person has 2 cats.",
+                true,
+            ),
+            (english, english, "", "The person has 2 cats.", true),
+            (
+                english,
+                english,
+                "I have three cats, and we all moved to Rome.",
+                "The person lives in Oslo.",
+                true,
+            ),
+        ] {
+            assert_eq!(
+                falls(line, old, new, text),
+                expected,
+                "{line} {old} {new} {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_that_cannot_be_read_or_says_one_thing_is_taken_back_whole() {
+        let line = "Tom and Ana live in Oslo.";
+        assert!(falls(line, "Oslo", "Rome", "Tom resides in the capital."));
+        let change = Replaced {
+            line: "line".into(),
+            start: 0,
+            end: 3,
+            by: "new".into(),
+        };
+        let ana = claim(line, "Ana");
+        assert!(!corrected(&ana, &(change.clone(), String::new()), None));
+        assert!(corrected(
+            &claim(line, "Somebody"),
+            &(change, String::new()),
+            None
+        ));
+    }
+
+    #[test]
+    fn clauses_need_a_statement_of_their_own() {
+        for (text, count) in [
+            ("I live in Oslo and have two cats.", 2),
+            ("I like salt and pepper.", 1),
+            ("Tom and Ana live in Oslo.", 1),
+            ("서울에 살고 고양이를 키워.", 2),
+            ("비빔밥을 먹고 싶어 했다.", 1),
+            ("강남 창고 옆에 산다.", 1),
+            ("회사는 판교인데 집은 수원이야. 차는 없어.", 3),
+            ("", 1),
+        ] {
+            assert_eq!(clauses(text).len(), count, "{text}: {:?}", clauses(text));
+        }
+    }
+}

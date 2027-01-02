@@ -10,6 +10,7 @@ mod tests;
 
 use super::{
     Engine,
+    corrected::corrected,
     follow::{NoteBudget, in_shadow},
     link::Pairs,
     moment, record,
@@ -20,6 +21,7 @@ use crate::mind::{
     ports::{Embed, EmbeddingSpace, Judge, Mark, Use, View},
     recall::{Limits, Path, Query, RankAudit, Status, Withdrawals, hints, or_spare, recall, until},
 };
+use crate::moirai::Correction;
 use psys_outlets::{
     BoxFuture, Cancel, Owner,
     commit::{RecordReader, Unsure},
@@ -95,16 +97,6 @@ impl Withdrawals for Seat<'_> {
             Ok(fallen)
         })
     }
-}
-
-// Delivery suppresses only verbatim repetition. A correction also
-// invalidates paraphrases and every interpretation built on them.
-fn corrected(claim: &Claim, replaced: &[(String, usize, usize)]) -> bool {
-    claim.evidence.iter().any(|q| {
-        replaced.iter().any(|(line, start, end)| {
-            q.line.id == *line && (q.start as usize) < *end && *start < q.end as usize
-        })
-    })
 }
 
 impl Engine {
@@ -187,7 +179,7 @@ impl Engine {
                 });
             }
             let notes = self
-                .notes(input, cx, limit - used, covered, &delivery.replaced)
+                .notes(input, cx, limit - used, covered, &delivery.corrections)
                 .await?;
             delivery.notes.extend(notes);
         }
@@ -200,7 +192,7 @@ impl Engine {
         cx: &Cx,
         chars: usize,
         mut covered: Vec<Quote>,
-        replaced: &[(String, usize, usize)],
+        corrections: &[Correction],
     ) -> Result<Vec<Note>, PlugError> {
         if stopped(cx) {
             return Ok(vec![]);
@@ -280,6 +272,7 @@ impl Engine {
             let result = async {
                 let answer = match input {
                     Request::Opening(_) => {
+                        let corrected = self.corrected_claims(owner, corrections).await?;
                         let ledger = self.ledger(owner).await.map_err(|e| PlugError(e.0))?;
                         if ledger.withdrawal != mark.withdrawal {
                             self.remember(owner, ledger);
@@ -334,11 +327,11 @@ impl Engine {
                         let replaced = rows
                             .iter()
                             .filter(|row| {
-                                corrected(&row.claim, replaced)
-                                    || (row.replaced_by.is_some()
-                                        && !matches!(row.claim.kind, Kind::Reading | Kind::Page))
+                                row.replaced_by.is_some()
+                                    && !matches!(row.claim.kind, Kind::Reading | Kind::Page)
                             })
                             .map(|row| record(row.seq))
+                            .chain(corrected)
                             .collect();
                         let invalid = crate::mind::edit::dependents(prefix, replaced);
                         rows.retain(|r| !invalid.contains(&record(r.seq)));
@@ -389,7 +382,7 @@ impl Engine {
                             None => self.judge.as_deref(),
                         };
                         query.judge = judge.filter(|_| !hurried);
-                        let invalid = self.corrected_claims(owner, replaced).await?;
+                        let invalid = self.corrected_claims(owner, corrections).await?;
                         let view = self
                             .combined(pairs.clone(), invalid)
                             .map_err(|e| PlugError(e.0))?;
@@ -483,14 +476,14 @@ impl Engine {
     async fn corrected_claims(
         &self,
         owner: &Owner,
-        replaced: &[(String, usize, usize)],
+        corrections: &[Correction],
     ) -> Result<HashSet<SourceRef>, PlugError> {
-        if replaced.is_empty() {
+        if corrections.is_empty() {
             return Ok(HashSet::new());
         }
-        let lines: HashSet<_> = replaced.iter().map(|(line, ..)| line).collect();
+        let lines: HashSet<_> = corrections.iter().map(|(old, _)| &old.line).collect();
         let ledger = self.ledger(owner).await.map_err(|e| PlugError(e.0))?;
-        let mut invalid = HashSet::new();
+        let mut claims = Vec::new();
         for row in &ledger.rows {
             if row.proposal.kind != super::kind::CLAIM
                 || !row.proposal.made_from.iter().any(|r| lines.contains(&r.id))
@@ -499,8 +492,32 @@ impl Engine {
             }
             let claim: Claim = serde_json::from_str(&row.proposal.body.0)
                 .map_err(|_| PlugError("invalid claim".into()))?;
-            if corrected(&claim, replaced) {
-                invalid.insert(record(row.seq));
+            claims.push((row.seq, claim));
+        }
+        let quoted: HashSet<_> = claims
+            .iter()
+            .flat_map(|(_, claim)| &claim.evidence)
+            .map(|quote| &quote.line)
+            .filter(|line| lines.contains(&line.id))
+            .cloned()
+            .collect();
+        let quoted: Vec<_> = quoted.into_iter().collect();
+        let originals: HashMap<_, _> = if quoted.is_empty() {
+            HashMap::new()
+        } else {
+            let said = self.view.lines(owner, &quoted, 0).await;
+            let said = said.map_err(|e| PlugError(e.0))?;
+            said.into_iter().map(|l| (l.source, l.text)).collect()
+        };
+        let mut invalid = HashSet::new();
+        for (seq, claim) in claims {
+            let falls = |change: &Correction| {
+                let quote = claim.evidence.iter().find(|q| q.line.id == change.0.line);
+                let text = quote.and_then(|q| originals.get(&q.line));
+                corrected(&claim, change, text.map(String::as_str))
+            };
+            if corrections.iter().any(falls) {
+                invalid.insert(record(seq));
             }
         }
         let invalid = crate::mind::edit::dependents(&ledger.rows, invalid);

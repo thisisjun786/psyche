@@ -21,6 +21,7 @@ fn fact(seq: u64, text: &str, labels: &[&str]) -> Kept {
         repeats: vec![],
         claim: Claim {
             confidence: None,
+            other: false,
             visibility: Default::default(),
             layer: Default::default(),
             revision_state: None,

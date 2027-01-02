@@ -57,7 +57,79 @@ async fn earlier_documents_are_traversable_without_replay() {
     asking_during_the_rename_finds_the_view(&pool, &migrations).await;
     vectors_outlive_the_shadow_upgrade(&pool, &migrations).await;
     korean_rows_from_before_are_found(&pool).await;
+    shortened_korean_nouns_are_whole_again(&pool).await;
     an_older_pgvector_still_gets_a_shadow(&pool).await;
+}
+
+/// Rows from the first particle rules, which cut 고속도로 down to 고속.
+async fn shortened_korean_nouns_are_whole_again(pool: &Pool) {
+    let owner = Owner::new("p", "nouns", "a").unwrap();
+    PgView::new(pool.clone(), 2).await.unwrap();
+    let db = pool.get().await.unwrap();
+    db.batch_execute(
+        "DROP FUNCTION psyche_atropos.search_words(text); DROP FUNCTION psyche_atropos.stem(text);",
+    )
+    .await
+    .unwrap();
+    db.batch_execute(include_str!(
+        "../../storage/migrations/recall/016_korean_particles.sql"
+    ))
+    .await
+    .unwrap();
+    db.batch_execute(
+        r#"INSERT INTO psyche_atropos.marks(owner,record) VALUES('["p","nouns","a"]',3);
+           INSERT INTO psyche_atropos.docs(owner,ref,seq,body,known,names,evidence,parents,words,subject,object)
+           SELECT '["p","nouns","a"]',jsonb_build_object('id','record:'||n,'revision',1),n,body,1,
+                  ARRAY(SELECT DISTINCT psyche_atropos.stem(n) FROM unnest(ARRAY[body#>>'{about,0}',body#>>'{relation,object}']) n),
+                  '{}','{}',psyche_atropos.search_words(body->>'text'),
+                  psyche_atropos.stem(body#>>'{relation,subject}'),psyche_atropos.stem(body#>>'{relation,object}')
+           FROM (VALUES
+               (1,'{"kind":"fact","about":["고속도로"],"text":"고속도로를 탔다.","relation":{"subject":"준","predicate":"in","object":"강원도"}}'::jsonb),
+               (2,'{"kind":"fact","about":["고속"],"text":"고속 충전이 된다.","relation":{"subject":"준","predicate":"has","object":"충전기"}}'::jsonb),
+               (3,'{"kind":"fact","about":["해상도"],"text":"해상도가 낮다.","relation":{"subject":"화면","predicate":"has","object":"해상도"}}'::jsonb)
+           ) AS rows(n,body)"#,
+    )
+    .await
+    .unwrap();
+    let keys = "SELECT seq,names,object,body::text FROM psyche_atropos.docs
+        WHERE owner LIKE '%nouns%' ORDER BY seq";
+    let before = db.query(keys, &[]).await.unwrap();
+    let mut cut: Vec<String> = before[0].get(1);
+    cut.sort();
+    assert_eq!(cut, ["강원", "고속"]);
+    for _ in 0..2 {
+        let view = PgView::new(pool.clone(), 2).await.unwrap();
+        let after = db.query(keys, &[]).await.unwrap();
+        let bodies = |rows: &[tokio_postgres::Row]| -> Vec<String> {
+            rows.iter().map(|row| row.get(3)).collect()
+        };
+        assert_eq!(bodies(&after), bodies(&before));
+        let mut names: Vec<String> = after[0].get(1);
+        names.sort();
+        assert_eq!(names, ["강원도", "고속도로", "준"]);
+        assert_eq!(after[0].get::<_, String>(2), "강원도");
+        assert_eq!(
+            after[1].get::<_, Vec<String>>(1),
+            before[1].get::<_, Vec<String>>(1)
+        );
+        let scope = Default::default();
+        for (question, found) in [("고속도로에서", 1), ("고속", 2), ("해상도는", 3)] {
+            let hits = view.by_words(&owner, question, scope, 9).await.unwrap();
+            let items: Vec<_> = hits.into_iter().map(|hit| hit.item).collect();
+            let claim = psys_cognition::mind::ports::Item::Claim(found);
+            assert_eq!(items, [claim], "{question}");
+        }
+        for (name, found) in [("고속도로", 1), ("강원도", 1), ("고속", 2)] {
+            let name = [name.to_owned()];
+            let hits = view.by_links(&owner, &[], &name, scope, 9).await.unwrap();
+            let items: Vec<_> = hits.into_iter().map(|hit| hit.item).collect();
+            let claim = psys_cognition::mind::ports::Item::Claim(found);
+            assert_eq!(items, [claim], "{name:?}");
+        }
+    }
+    db.batch_execute("DROP SCHEMA psyche_atropos CASCADE")
+        .await
+        .unwrap();
 }
 
 /// Rows from before the particle rules get new search keys and keep the rest.
@@ -118,6 +190,7 @@ async fn an_older_pgvector_still_gets_a_shadow(pool: &Pool) {
         place: 1,
         speaker: "A".into(),
         person: false,
+        other: false,
         at: Moment(1),
         text: "word".into(),
     };

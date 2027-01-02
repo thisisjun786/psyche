@@ -257,6 +257,7 @@ mod tests {
     fn claim(kind: Kind, holder: &str, object: &str) -> Claim {
         Claim {
             confidence: None,
+            other: false,
             visibility: Default::default(),
             layer: Default::default(),
             revision_state: None,

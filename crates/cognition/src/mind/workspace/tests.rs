@@ -50,6 +50,7 @@ fn said(folder: &str, place: u64, text: &str) -> Said {
         place,
         speaker: "Ada".into(),
         person: true,
+        other: false,
         at: Moment(5),
         utc_offset_min: None,
         text: text.into(),
@@ -63,6 +64,7 @@ fn claim(line: &Said, text: &str, layer: Layer) -> Claim {
     Claim {
         kind: Kind::Opinion,
         confidence: None,
+        other: false,
         visibility: Default::default(),
         layer,
         revision_state: None,

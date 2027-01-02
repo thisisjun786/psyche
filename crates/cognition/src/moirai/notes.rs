@@ -2,6 +2,7 @@
 
 use crate::mind::{
     claim::Layer,
+    korean::stem,
     workspace::{Withdrawn, WorkspaceScope},
 };
 use psys_outlets::{
@@ -76,14 +77,85 @@ fn words(text: &str) -> impl Iterator<Item = String> + '_ {
         .filter(|word| !word.is_empty())
         .map(str::to_lowercase)
         .filter(|word| !STOP_WORDS.contains(&word.as_str()))
-        .map(|mut word| {
-            // Use the same key for both sides even when Korean particles differ.
-            let mut chars = word.chars();
-            if let (Some('가'..='힣'), Some('가'..='힣')) = (chars.next(), chars.next()) {
-                word.truncate(word.len() - chars.as_str().len());
-            }
-            word
-        })
+        .map(|word| key(&word).to_owned())
+}
+
+/// The same key for a Korean word whatever particle or ending follows it, and
+/// another one for another word: 사과를 is 사과 but 사과문 is not. English
+/// words are their own key.
+fn key(word: &str) -> &str {
+    let bare = stem(verbless(word));
+    // A particle can follow such an ending: 금요일이었던가.
+    stem(verbless(bare))
+}
+
+/// A Korean word without the ending of a verb: 좋아해 and 좋아하는 are 좋아, and
+/// 금요일이야 is 금요일이. What is left has at least two syllables.
+fn verbless(word: &str) -> &str {
+    /// What can follow each form of 하다. 지하철 and 유통기한 have none of it.
+    const DO: &[(char, &[&str])] = &[
+        (
+            '하',
+            &[
+                "다", "고", "는", "며", "면", "지", "자", "던", "려", "게", "기", "니", "네", "세",
+                "시", "여", "였",
+            ],
+        ),
+        ('해', &["", "서", "요", "도", "줘", "주", "야"]),
+        (
+            '했',
+            &["", "다", "어", "던", "는", "지", "고", "으", "습", "네"],
+        ),
+        ('한', &["다", "데"]),
+        ('할', &["게", "까", "래", "수", "지"]),
+        ('합', &["니"]),
+        ('함', &[""]),
+    ];
+    const ENDINGS: &[&str] = &[
+        "었습니다",
+        "았습니다",
+        "였습니다",
+        "었어요",
+        "았어요",
+        "였어요",
+        "입니다",
+        "에요",
+        "예요",
+        "었다",
+        "았다",
+        "였다",
+        "었어",
+        "았어",
+        "였어",
+        "었던",
+        "았던",
+        "였던",
+        "인데",
+        "야",
+    ];
+    let long =
+        |stem: &str| stem.chars().count() > 1 && stem.ends_with(|c| matches!(c, '가'..='힣'));
+    for (at, c) in word.char_indices() {
+        let rest = &word[at + c.len_utf8()..];
+        let follows = |ends: &[&str]| {
+            ends.iter().any(|end| {
+                if end.is_empty() {
+                    rest.is_empty()
+                } else {
+                    rest.starts_with(end)
+                }
+            })
+        };
+        if long(&word[..at]) && DO.iter().any(|(form, ends)| *form == c && follows(ends)) {
+            return &word[..at];
+        }
+    }
+    // Only the last syllable, so that 고양이다 stays a cat.
+    let cut = ENDINGS
+        .iter()
+        .find_map(|end| word.strip_suffix(end))
+        .or_else(|| word.strip_suffix('다').filter(|rest| rest.ends_with('이')));
+    cut.filter(|rest| long(rest)).unwrap_or(word)
 }
 
 #[derive(Default)]
@@ -283,10 +355,37 @@ impl Recall {
                 Some(local)
             }
         };
+        // What each correction says, for a reader who has to tell which part of
+        // a longer sentence it corrects. Forgotten words say nothing.
+        let mut corrections = Vec::new();
+        for change in &replaced {
+            let mut words = String::new();
+            for row in records.iter().filter(|row| row.proposal.kind == "memory") {
+                let sources = &row.proposal.made_from;
+                if !sources
+                    .iter()
+                    .any(|s| s.id == change.by && !gone.contains(s))
+                {
+                    continue;
+                }
+                let Ok(body) = serde_json::from_str::<Value>(&row.proposal.body.0) else {
+                    continue;
+                };
+                for fact in body["facts"].as_array().into_iter().flatten() {
+                    if fact["message"] == change.by
+                        && let Some(quote) = fact["quote"].as_str()
+                    {
+                        words.push_str(quote);
+                        words.push('\n');
+                    }
+                }
+            }
+            corrections.push((change.clone(), words));
+        }
         let obsolete = |p: &super::FactPlace| {
             replaced
                 .iter()
-                .any(|(line, start, end)| p.line == *line && p.start < *end && *start < p.end)
+                .any(|change| change.covers(&p.line, p.start, p.end))
         };
         let state = index.lock().unwrap_or_else(PoisonError::into_inner);
         if state.epoch != epoch || stopped(cx) {
@@ -456,10 +555,12 @@ impl Recall {
             invalidated,
             notes,
             covered,
-            replaced,
+            corrections,
         }))
     }
 }
+
+pub(crate) type Correction = (super::Replaced, String);
 
 // Only suppress the facts once all contributions to this outlet succeeded.
 pub(crate) struct Delivery {
@@ -470,7 +571,8 @@ pub(crate) struct Delivery {
     invalidated: Vec<FactId>,
     pub notes: Vec<Note>,
     pub covered: Vec<(SourceRef, usize, usize)>,
-    pub replaced: Vec<(String, usize, usize)>,
+    /// The words taken back, each with the words that correct them.
+    pub corrections: Vec<Correction>,
 }
 
 impl Delivery {
@@ -583,9 +685,22 @@ mod tests {
     }
 
     #[test]
-    fn matches_two_initial_hangul_syllables_or_exact_english_words() {
+    fn matches_korean_words_with_any_ending_or_exact_english_words() {
         assert!(matches("서울에서?", "서울로"));
         assert!(matches("커피", "커피를"));
+        for (query, fact) in [
+            ("사과 좋아해?", "사과를 산다"),
+            ("좋아하는 음식", "국수를 좋아한다"),
+            ("싫어하는 게 뭐야", "오이를 싫어해요"),
+            ("운동 언제 해", "매일 운동했어"),
+            ("마감이 언제였지", "마감은 금요일이야."),
+            ("금요일에 뭐 해", "마감은 금요일이었어요"),
+            ("고양이 이름", "그건 고양이다"),
+            ("고속도로에서", "고속도로를 탄다"),
+            ("만들었던 것", "빵을 만들었다"),
+        ] {
+            assert!(matches(query, fact), "{query} / {fact}");
+        }
         assert!(matches("I prefer TEA", "the tea."));
     }
 
@@ -594,6 +709,19 @@ mod tests {
         assert!(!matches("I saw the moon", "i heard THE rain"));
         assert!(!matches("저는 서울", "저는 서점"));
         assert!(!matches("서울", "남서울"));
+        // Words that only begin alike.
+        for (query, fact) in [
+            ("사과", "사과문을 썼다"),
+            ("사과는", "사과문은 길다"),
+            ("고속", "고속도로를 탄다"),
+            ("강원", "강원도에 산다"),
+            ("스페인", "스페인어를 배운다"),
+            ("지하", "지하철을 탄다"),
+            ("유통", "유통기한이 지났다"),
+            ("대학", "대학원에 간다"),
+        ] {
+            assert!(!matches(query, fact), "{query} / {fact}");
+        }
         assert!(!matches("tea", "team"));
     }
 }

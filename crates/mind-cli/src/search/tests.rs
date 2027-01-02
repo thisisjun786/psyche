@@ -88,6 +88,7 @@ async fn fixture(
         for (line, _) in batch.said.iter().take(readings + short.len()) {
             let claim = Claim {
                 confidence: None,
+                other: false,
                 visibility: Default::default(),
                 layer: Default::default(),
                 revision_state: None,

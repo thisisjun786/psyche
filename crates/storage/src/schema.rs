@@ -748,6 +748,11 @@ pub async fn install_recall(tx: &Transaction<'_>, dims: i32) -> Result<Recall, E
         ))
         .await?;
     }
+    let nouns = "psyche_atropos.stem('고속도로')='고속도로'";
+    if !holds(tx, nouns).await? {
+        tx.batch_execute(include_str!("../migrations/recall/017_korean_nouns.sql"))
+            .await?;
+    }
     // The extension can have gained `halfvec` since. The column decides.
     let shadow_type = tx
         .query_one(

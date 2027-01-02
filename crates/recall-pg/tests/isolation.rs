@@ -60,6 +60,7 @@ async fn rebuild_and_drop_preserve_neighbors() {
         at: Moment(1),
         speaker: "a".into(),
         person: false,
+        other: false,
         text: "hello".into(),
     };
     let b = Batch {

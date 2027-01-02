@@ -29,8 +29,10 @@ impl Model<'_> {
         let mut row = json!({"speaker":said.speaker,"date":date,"text":text});
         if said.person {
             row["role"] = json!("person");
-        } else if said.speaker == self.owner.agent() {
+        } else if said.by_agent(self.owner.agent()) {
             row["role"] = json!("assistant");
+        } else if said.other {
+            row["role"] = json!("other");
         }
         row
     }

@@ -46,6 +46,7 @@ fn line(place: u64, text: &str) -> Said {
         place,
         speaker: "Zev".into(),
         person: false,
+        other: false,
         at: Moment(5),
         utc_offset_min: None,
         text: text.into(),
@@ -232,6 +233,7 @@ fn final_withdrawal_uncertainty_cancellation_and_concurrent_restore_consume_noth
 fn opening_row(original: &Said, kind: Kind, learned_at: Moment) -> (Kept, Record) {
     let claim = Claim {
         confidence: None,
+        other: false,
         visibility: Default::default(),
         layer: Default::default(),
         revision_state: None,

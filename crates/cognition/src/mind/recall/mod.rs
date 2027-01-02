@@ -28,7 +28,7 @@ mod tests;
 mod typed;
 mod usage;
 mod window;
-mod wording;
+pub(super) mod wording;
 mod zoom;
 
 pub use cited::{Passage, Support};

@@ -224,6 +224,97 @@ fn corrected_short_fact_retires_paraphrases_and_their_dependents_before_selectio
 }
 
 #[test]
+fn a_correction_of_one_fact_leaves_the_others_of_its_sentence() {
+    use crate::{
+        mind::{claim::Claim, recall::MemoryView},
+        moirai::{FactPlace, Remember},
+    };
+    use psys_outlets::{
+        outlets::SourceRef,
+        past::{By, Line, Stretch, What},
+    };
+
+    let person = |id: &str, text: &str| Line {
+        source: SourceRef {
+            id: id.into(),
+            revision: 1,
+        },
+        of: None,
+        at: At(5),
+        utc_offset_min: None,
+        what: What::Said {
+            by: By::Person,
+            text: text.into(),
+        },
+    };
+    let text = "나는 서울에 살고 고양이를 두 마리 키워.";
+    let line = person("both", text);
+    // The saved fact holds the corrected word, or the whole sentence.
+    for (quote, new) in [
+        ("서울에 살고", "부산으로 이사했어"),
+        (text, "이제 부산에 살고 있어"),
+    ] {
+        let dir = Scratch::new();
+        let seat = Arc::new(Seat::open(&dir.0));
+        block(seat.start(NAME)).unwrap();
+        let past = fixture::Talk(Stretch {
+            source: SourceRef {
+                id: "talk".into(),
+                revision: 1,
+            },
+            session: "session".into(),
+            lines: vec![line.clone()],
+        });
+        let worker = Engine::new(
+            seat.clone(),
+            Arc::new(past),
+            Arc::new(MemoryView::default()),
+            "fixture".into(),
+        )
+        .with_short_facts();
+        let (step, run) = ask(&worker);
+        let claim = |text: &str| json!({"line":1,"text":text,"holder":"p","kind":"fact"});
+        let mut claims = [
+            claim("사용자는 서울에 거주한다."),
+            claim("사용자는 고양이 2마리를 키운다."),
+        ];
+        let input: serde_json::Value = serde_json::from_str(&run.input).unwrap();
+        for claim in &mut claims {
+            claim["holder"] = input["new"][0]["speaker"].clone();
+        }
+        let answer = Json(json!({"claims":claims}).to_string());
+        write(&seat, step.clone(), read(&worker, &step, &run, &answer));
+        let saved: Vec<Claim> = (snapshot(&seat).rows.iter())
+            .filter_map(|row| serde_json::from_str(&row.proposal.body.0).ok())
+            .collect();
+        assert_eq!(saved.len(), 2);
+
+        let facts = Remember::new(seat.clone());
+        block(facts.keep(&owner(), &line, quote, NOW)).unwrap();
+        let old = snapshot(&seat).rows.pop().unwrap();
+        let body: serde_json::Value = serde_json::from_str(&old.proposal.body.0).unwrap();
+        let place = FactPlace::from_fact(old.seq, &body["facts"][0]).unwrap();
+        block(facts.replace(&owner(), place, &person("move", new), new, NOW)).unwrap();
+
+        let input = HeardIn {
+            owner: owner(),
+            session: "later".into(),
+            words: "사용자가 거주하는 서울, 키우는 고양이".into(),
+        };
+        let cx = Cx {
+            now: NOW,
+            utc_offset_min: None,
+            deadline: At(4000),
+            cancel: Cancel::default(),
+        };
+        let heard = block(Plug::<Heard>::at(&worker, &input, &cx)).unwrap();
+        let heard: String = heard.into_iter().map(|note| note.text).collect();
+        assert!(heard.contains("고양이"), "{quote}: {heard}");
+        assert!(!heard.contains("서울에 거주한다"), "{quote}: {heard}");
+    }
+}
+
+#[test]
 fn opening_keeps_a_reading_about_the_confirmed_person_label() {
     use crate::mind::claim::{Claim, Kind};
     use psys_outlets::outlets::{Opening, OpeningIn};

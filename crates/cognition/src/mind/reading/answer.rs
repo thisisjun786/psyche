@@ -172,6 +172,7 @@ impl Context<'_> {
         let label = if self.fiction { "[Fiction] " } else { "" };
         Ok(Claim {
             confidence: None,
+            other: false,
             visibility: Default::default(),
             layer: Default::default(),
             revision_state: None,

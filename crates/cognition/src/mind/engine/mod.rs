@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Host-driven memory. Only the seat owns progress. Pending requests retain
 //! the exact evidence needed by the synchronous `Worker::read` callback.
+mod corrected;
 #[cfg(test)]
 mod crash;
 mod extract;
@@ -324,7 +325,7 @@ impl Engine {
     /// Statements written before the host knew a label hold the permanent
     /// identity. Read them under the label, so that they compare with new ones.
     fn relabel(&self, owner: &Owner, claim: &mut super::claim::Claim) {
-        if claim.holder == owner.person() {
+        if claim.holder == owner.person() && !claim.other {
             claim.holder = self.person_label(owner).to_owned();
         }
     }

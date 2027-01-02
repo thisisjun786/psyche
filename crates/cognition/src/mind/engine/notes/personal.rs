@@ -224,7 +224,7 @@ impl Engine {
         // A correction in the editable facts reaches statements made from the same words.
         let replaced = match &self.short_facts {
             Some(facts) => match facts.prepare(owner, "", None, cx, Some(0)).await? {
-                Some(delivery) => delivery.replaced,
+                Some(delivery) => delivery.corrections,
                 None => return Ok(None),
             },
             None => vec![],

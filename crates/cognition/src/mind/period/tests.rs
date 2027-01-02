@@ -15,6 +15,7 @@ fn claim(seq: u64, value: &str, start: i64) -> Kept {
         seq,
         claim: Claim {
             confidence: None,
+            other: false,
             visibility: Default::default(),
             layer: Default::default(),
             revision_state: None,

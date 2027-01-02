@@ -67,6 +67,13 @@ pub(super) fn convert(
     let mut lines = Vec::with_capacity(stretch.lines.len());
     for line in stretch.lines {
         let person = matches!(line.what, What::Said { by: By::Person, .. });
+        let other = matches!(
+            line.what,
+            What::Said {
+                by: By::Other(_),
+                ..
+            }
+        );
         let (speaker, text) = match line.what {
             What::Said { by, text } => {
                 let speaker = match by {
@@ -95,6 +102,7 @@ pub(super) fn convert(
             place: *place,
             speaker,
             person,
+            other,
             at: past_time(epoch, line.at),
             utc_offset_min: line.utc_offset_min,
             text,
@@ -441,12 +449,13 @@ mod tests {
             by,
             text: text.into(),
         };
-        for (what, person) in [
-            (said(By::Person), true),
-            (said(By::Agent), false),
-            (said(By::Other("Mina".into())), false),
-            // A label confers no role, even when it is the owner's name.
-            (said(By::Other("Vexa".into())), false),
+        for (what, person, other) in [
+            (said(By::Person), true, false),
+            (said(By::Agent), false, false),
+            (said(By::Other("Mina".into())), false, true),
+            // A label confers no role, even when it is a name of the owner or the agent.
+            (said(By::Other("Vexa".into())), false, true),
+            (said(By::Other("A".into())), false, true),
             (
                 What::Did {
                     tool: "read".into(),
@@ -454,6 +463,7 @@ mod tests {
                     how: How::Done,
                     text: text.into(),
                 },
+                false,
                 false,
             ),
         ] {
@@ -473,7 +483,9 @@ mod tests {
                 }],
             };
             let rows = convert(&owner, owner.person(), Moment(0), stretch, &mut 0).unwrap();
-            assert_eq!(rows[0].person, person, "{what:?}");
+            assert_eq!((rows[0].person, rows[0].other), (person, other), "{what:?}");
+            let agent = what == said(By::Agent);
+            assert_eq!(rows[0].by_agent(owner.agent()), agent, "{what:?}");
             assert_eq!(rows[0].text, text);
         }
     }

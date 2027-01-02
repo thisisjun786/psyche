@@ -199,6 +199,7 @@ fn setup_with(kind: Kind, configure: impl FnOnce(&mut Claim)) -> Fixture {
     seat.put(&source("first")).unwrap();
     let mut original = Claim {
         confidence: None,
+        other: false,
         visibility: Default::default(),
         layer: Default::default(),
         revision_state: None,

@@ -200,8 +200,8 @@ impl Hub {
     }
 
     /// # Errors
-    /// Fails if the ID names other work, the named worker's version is
-    /// untested, or the ledger is unavailable.
+    /// Fails if the ID names other work, the named worker was removed or its
+    /// version is untested, or the ledger is unavailable.
     pub async fn assign(&self, work: NewJob) -> Result<Job, Error> {
         self.job_of(Command::Assign(work)).await
     }
@@ -219,6 +219,19 @@ impl Hub {
     pub async fn decide(&self, job: &str, decision: Decision) -> Result<Job, Error> {
         let job = job.into();
         self.job_of(Command::Decide { job, decision }).await
+    }
+
+    /// Name another node for a job that nobody holds, or let any fitting one
+    /// take it. A job whose node was removed shows as
+    /// [`Shown::NeedsNode`](crate::records::Shown::NeedsNode) and waits for this. An
+    /// earlier holder that comes back before anybody took over still goes on.
+    ///
+    /// # Errors
+    /// Fails if somebody holds the job, it is stopping or settled, the node is
+    /// unknown, removed or untested, or the ledger is unavailable.
+    pub async fn reassign(&self, job: &str, node: Option<String>) -> Result<Job, Error> {
+        let job = job.into();
+        self.job_of(Command::Reassign { job, node }).await
     }
 
     /// # Errors

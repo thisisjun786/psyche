@@ -113,6 +113,7 @@ impl Bench {
             job: job.to_string(),
             epoch: *epoch,
             ending: false,
+            unconfirmed: None,
         });
         let poll = Poll {
             version: version.map(str::to_owned),
@@ -359,6 +360,202 @@ async fn a_removed_machine_loses_its_job_at_once_and_is_never_heard_again() {
     assert_eq!(refused(late), Refusal::Revoked);
     assert_eq!(refused(bench.poll(&a, &[], 1).await), Refusal::Revoked);
     assert_eq!(bench.take(&b).await, epoch + 1);
+}
+
+#[tokio::test]
+async fn a_job_for_a_removed_machine_waits_for_another_choice() {
+    let bench = Bench::new();
+    let (a, b) = (bench.machine(&[]).await, bench.machine(&[]).await);
+    let pinned = |id: &str| NewJob {
+        node: Some(a.0.node.clone()),
+        ..job(id)
+    };
+    let (held, mut act) = (pinned("held"), pinned("act"));
+    act.outward = true;
+    for work in [held.clone(), act, pinned("queued")] {
+        bench.hub.assign(work).await.unwrap();
+    }
+    let orders = bench.poll(&a, &[], 2).await.unwrap();
+    assert_eq!(orders.offers.len(), 2);
+    let revoke = NodeChange::Revoke;
+    bench.hub.change(&a.0.node, revoke).await.unwrap();
+
+    // Nothing says that a job is moving while nobody may take it.
+    assert_eq!(bench.shown("held").await, Shown::NeedsNode);
+    assert_eq!(bench.shown("queued").await, Shown::NeedsNode);
+    assert_eq!(bench.shown("act").await, Shown::NeedsDecision);
+    bench.hub.decide("act", Decision::Retry).await.unwrap();
+    assert_eq!(bench.shown("act").await, Shown::NeedsNode);
+    assert!(bench.poll(&b, &[], 3).await.unwrap().is_empty());
+
+    let gone = || Some(a.0.node.clone());
+    let new = bench.hub.assign(pinned("new")).await;
+    assert_eq!(refused(new), Refusal::Revoked);
+    let same = bench.hub.reassign("held", gone()).await;
+    assert_eq!(refused(same), Refusal::Revoked);
+    let nobody = bench.hub.reassign("held", Some("nobody".into())).await;
+    assert_eq!(refused(nobody), Refusal::NoSuchNode);
+
+    let next = Some(b.0.node.clone());
+    bench.hub.reassign("held", next.clone()).await.unwrap();
+    bench.hub.reassign("act", None).await.unwrap();
+    assert_eq!(bench.shown("held").await, Shown::Moving);
+    assert_eq!(bench.shown("act").await, Shown::Queued);
+    let events = bench.events().await.len();
+    // The same choice again, and the host's first order again, change nothing.
+    bench.hub.reassign("held", next.clone()).await.unwrap();
+    bench.hub.assign(held).await.unwrap();
+    assert_eq!(bench.events().await.len(), events);
+    let orders = bench.poll(&b, &[], 3).await.unwrap();
+    let taken = orders.offers.iter().map(|o| (o.job.as_str(), o.epoch));
+    assert_eq!(taken.collect::<Vec<_>>(), [("held", 2), ("act", 2)]);
+    // Nobody takes a job out of the hands of its holder.
+    assert_eq!(
+        refused(bench.hub.reassign("held", None).await),
+        Refusal::State
+    );
+}
+
+#[tokio::test]
+async fn a_hub_that_starts_finds_jobs_an_earlier_version_left_to_a_removed_machine() {
+    let bench = Bench::new();
+    let a = bench.machine(&[]).await;
+    let mut work = job("build");
+    work.node = Some(a.0.node.clone());
+    bench.hub.assign(work).await.unwrap();
+    bench
+        .hub
+        .change(&a.0.node, NodeChange::Revoke)
+        .await
+        .unwrap();
+    let file = rusqlite::Connection::open(bench._dir.path().join("hub.db")).unwrap();
+    let forget = "UPDATE records SET body=json_remove(body,'$.stranded') WHERE kind='job'";
+    assert_eq!(file.execute(forget, []).unwrap(), 1);
+    assert_eq!(bench.shown("build").await, Shown::Queued);
+    bench.hub.wake().await.unwrap();
+    assert_eq!(bench.shown("build").await, Shown::NeedsNode);
+}
+
+#[tokio::test]
+async fn a_person_settles_a_run_that_its_worker_cannot() {
+    for stopping in [false, true] {
+        let bench = Bench::new();
+        let (a, b) = (bench.machine(&[]).await, bench.machine(&[]).await);
+        bench.hub.assign(job("build")).await.unwrap();
+        let epoch = bench.take(&a).await;
+        let ask = async |unconfirmed: Option<&str>| {
+            let held = Held {
+                job: "build".into(),
+                epoch,
+                ending: true,
+                unconfirmed: unconfirmed.map(str::to_owned),
+            };
+            let poll = Poll {
+                version: Some(env!("CARGO_PKG_VERSION").into()),
+                held: vec![held],
+                room: 0,
+                wait: 0,
+            };
+            let (by, first) = (a.0.clone(), true);
+            match bench.hub.command(Command::Poll { by, poll, first }).await {
+                Ok(Reply::Orders(orders)) => orders,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert!(ask(None).await.is_empty());
+        // Without a doubt the run is at work, and no decision cuts in.
+        let early = bench.hub.decide("build", Decision::Ended).await;
+        assert_eq!(refused(early), Refusal::State);
+
+        assert!(ask(Some("no number")).await.is_empty());
+        let shown = bench.hub.job("build").await.unwrap();
+        assert_eq!(shown.runs[&epoch].unconfirmed.as_deref(), Some("no number"));
+        assert_eq!(bench.shown("build").await, Shown::NeedsCheck);
+        if stopping {
+            bench.hub.stop("build").await.unwrap();
+            assert_eq!(bench.shown("build").await, Shown::Stopping);
+        }
+        bench.hub.decide("build", Decision::Ended).await.unwrap();
+        // The worker hears of it until it has written it down.
+        for _ in 0..2 {
+            let ended = ask(Some("no number")).await.ended;
+            assert_eq!(ended, [("build".into(), epoch)]);
+        }
+        assert!(ask(None).await.is_empty());
+        let report = bench.report(&a, "build", epoch, 1, ended()).await;
+        assert_eq!(report, Ok(Ack::Stale));
+        if stopping {
+            assert_eq!(bench.shown("build").await, Shown::Stopped);
+        } else {
+            assert_eq!(bench.take(&b).await, epoch + 1);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_check_of_an_earlier_machine_leaves_the_present_holder_alone() {
+    let bench = Bench::new();
+    let (a, b) = (bench.machine(&[]).await, bench.machine(&[]).await);
+    bench.hub.assign(job("build")).await.unwrap();
+    let old = bench.take(&a).await;
+    bench.lapse();
+    let new = bench.take(&b).await;
+    let held = Held {
+        job: "build".into(),
+        epoch: old,
+        ending: true,
+        unconfirmed: Some("no number".into()),
+    };
+    let poll = Poll {
+        version: None,
+        held: vec![held],
+        room: 0,
+        wait: 0,
+    };
+    let (by, first) = (a.0.clone(), true);
+    let ask = Command::Poll { by, poll, first };
+    bench.hub.command(ask.clone()).await.unwrap();
+    assert_eq!(bench.shown("build").await, Shown::Running);
+    bench.hub.decide("build", Decision::Ended).await.unwrap();
+    let Reply::Orders(orders) = bench.hub.command(ask).await.unwrap() else {
+        panic!("no orders")
+    };
+    assert_eq!(orders.ended, [("build".into(), old)]);
+    let committed = bench.report(&b, "build", new, 1, done("new")).await;
+    assert_eq!(committed, Ok(Ack::Committed));
+    assert_eq!(bench.shown("build").await, Shown::Succeeded);
+}
+
+#[tokio::test]
+async fn a_check_speaks_only_of_the_machine_that_asked_for_it() {
+    let bench = Bench::new();
+    let (a, b) = (bench.machine(&[]).await, bench.machine(&[]).await);
+    bench.hub.assign(job("build")).await.unwrap();
+    let old = bench.take(&a).await;
+    bench.lapse();
+    let new = bench.take(&b).await;
+    let held = Held {
+        job: "build".into(),
+        epoch: new,
+        ending: true,
+        unconfirmed: Some("no number".into()),
+    };
+    let poll = Poll {
+        version: None,
+        held: vec![held],
+        room: 0,
+        wait: 0,
+    };
+    let (by, first) = (b.0.clone(), true);
+    let ask = Command::Poll { by, poll, first };
+    bench.hub.command(ask).await.unwrap();
+    let job = bench.hub.decide("build", Decision::Ended).await.unwrap();
+    // Nobody looked at the first machine, which may still be at work.
+    assert!(!job.runs[&old].ended && job.runs[&new].ended);
+    bench.hub.stop("build").await.unwrap();
+    assert_eq!(bench.shown("build").await, Shown::Stopping);
+    bench.report(&a, "build", old, 1, ended()).await.unwrap();
+    assert_eq!(bench.shown("build").await, Shown::Stopped);
 }
 
 #[tokio::test]

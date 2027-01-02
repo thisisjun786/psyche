@@ -83,7 +83,8 @@ the hub itself as the worker's link. That needs no token and no network.
 | [`spool`](src/spool.rs) | What a worker keeps on disk: its key, the jobs it holds and undelivered reports |
 | [`process`](src/process.rs) | A `Runner` for programs. It ends their descendants too |
 
-Without the default feature `full`, only the records, keys and rules are built.
+Without the default feature `full`, only the records, keys and rules are built. `psyche-system`
+offers that as `fleet-ledger`.
 
 ## Who takes part
 
@@ -129,6 +130,10 @@ A concurrent call for the same act gets no second grant. The hub records the act
 instead of moving, and waits for `Hub::decide`. So does a job that was handed out
 `Policy::tries` times without an end.
 
+`NewJob::node` names the only computer that may take a job. If you revoke that one, the job shows
+`needs_node`, and the hub refuses a new job for it. `Hub::reassign` names another node, or lets any
+fitting one take the job. It works for every job that nobody holds.
+
 ## Offer more at the same address
 
 A host can merge routes of its own into `router` and serve both with `http::serve_app`. Workers
@@ -157,6 +162,12 @@ On Linux, `Processes` finds descendants through a mark in their environment. Tha
 covers a double fork, a new session and a worker that was killed. On other systems it knows
 the process group and its descendants, so a program that leaves its group can outlive a
 stop. Neither holds hostile code. Use a sandbox for that.
+
+If such a worker is killed right after it started a program, it may not know which process that was.
+No machine can settle this, so the worker writes the run down as unconfirmed and keeps its slot, and the job
+shows `needs_check`. Look at that computer, end what is left, and then decide `Decision::Ended` at the
+hub or call [`spool::check`](src/spool.rs) there. The worker drops the run and takes work again. It
+also ends normally while a run is unconfirmed, and looks again at its next start.
 
 ## Keep the host's journal in step
 

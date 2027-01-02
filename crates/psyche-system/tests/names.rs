@@ -22,7 +22,31 @@ fn old_and_new_names_are_the_same_types() {
     #[cfg(feature = "world")]
     same::<p::cradle::World, p::clotho::World>();
     #[cfg(feature = "fleet")]
-    same::<p::fleet::Refusal, p::phoebe::Refusal>();
+    {
+        same::<p::fleet::Refusal, p::phoebe::Refusal>();
+        // `fleet` still brings the whole of it.
+        same::<p::fleet::hub::Hub, p::phoebe::hub::Hub>();
+        same::<p::fleet::sqlite::SqliteLedger, p::phoebe::sqlite::SqliteLedger>();
+        same::<p::fleet::worker::Worker, p::phoebe::worker::Worker>();
+        same::<p::fleet::process::Processes, p::phoebe::process::Processes>();
+    }
+}
+
+/// One dependency is enough to open the stores that take a pool.
+#[cfg(all(feature = "capture-pg", feature = "recall-pg"))]
+#[test]
+fn a_pool_for_the_stores_needs_no_other_package() {
+    use p::mnemosyne::pg::{Config, Pool, pool};
+    let address = "host=127.0.0.1 user=postgres dbname=postgres";
+    let config: Config = address.parse().unwrap();
+    let pool: Pool = pool(&config, 2).unwrap();
+    assert_eq!(pool.status().max_size, 2);
+    let owner = p::types::Owner::new("harbor", "ann", "mara").unwrap();
+    let folder = std::env::temp_dir();
+    let files = std::sync::Arc::new(p::mnemosyne::large_files::LargeFiles::built_in(folder));
+    // Nothing connects before these are awaited.
+    drop(p::capture_pg::PgCapture::open(pool.clone(), &owner, files));
+    drop(p::recall_pg::PgView::new(pool, 3));
 }
 
 #[cfg(feature = "harness")]

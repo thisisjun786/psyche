@@ -22,7 +22,7 @@ use psys_fleet::{
     key::{Digest, Token, fresh_id},
     process::{Processes, Program},
     records::*,
-    spool::Spool,
+    spool::{self, Spool},
     sqlite::SqliteLedger,
     tls::Certificate,
     worker::{Pace, Quit, Worker, join},
@@ -72,12 +72,17 @@ Usage:
   psyche fleet stop ID            End it. It shows as stopping until every
                                 process of it is gone
   psyche fleet retry|ended|abandon|forget ID
-                                Settle a job that needs a decision
+                                Settle a job that needs a decision or a check
+  psyche fleet reassign ID [--node NODE]
+                                Let another computer take a waiting job, or any
+                                fitting one without --node
   psyche worker join URL [--name NAME]
                                 Join a hub. Reads the token from the terminal or
                                 standard input
   psyche worker run [--slots N] [--cache GIB]
                                 Work for that hub
+  psyche worker unconfirmed       List jobs here that may not have ended
+  psyche worker ended JOB         Say that nothing of it is left here
 
 A computer takes part only after someone made it join. A worker connects to its
 hub and opens no port. The hub listens on 127.0.0.1:7433 unless --listen names
@@ -90,6 +95,12 @@ If a computer falls silent, its job moves to another one, and a late result is
 kept beside the job. Mark a program that acts outside, such as a deploy, with
 --outward. It never runs again until you looked: retry runs it again, abandon
 gives up, and ended says that nothing of it is left on any computer.
+
+A job shows needs_check if its computer cannot tell whether the program ended,
+for example after a crash on a Mac. Look there and end what is left. Then run
+psyche fleet ended ID, or psyche worker ended JOB on that computer. Until then
+it holds its slot there. A job shows needs_node if its only computer was revoked.
+Give it to another one with reassign.
 
 Jobs can use the model accounts of this computer. List those accounts in
 PSYCHE_HUB, as psyche hub --help describes, before serve. A job that names models
@@ -169,6 +180,7 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
         match (side.as_str(), action.as_str()) {
             ("worker", "join") => attach(words, out).await,
             ("worker", "run") => labour(words, out).await,
+            ("worker", "unconfirmed" | "ended") => looked(action, words, out),
             ("fleet", "serve") => host(words, out).await,
             ("fleet", action) => own(action, words, out).await,
             _ => Err(usage(USAGE)),
@@ -367,6 +379,17 @@ async fn own(action: &str, mut words: Words, out: &mut impl Write) -> Result<Exi
                 _ => hub.decide(&id, Decision::Abandon).await,
             };
             let shown = json!(job.map_err(failed)?.shown(hub.policy()));
+            writeln!(out, "{}", shown.as_str().unwrap_or_default())?;
+        }
+        "reassign" => {
+            let id = words.name()?;
+            let only = match words.one("--node")? {
+                Some(name) => Some(node(&hub, &name).await?),
+                None => None,
+            };
+            words.done()?;
+            let job = hub.reassign(&id, only).await.map_err(failed)?;
+            let shown = json!(job.shown(hub.policy()));
             writeln!(out, "{}", shown.as_str().unwrap_or_default())?;
         }
         "forget" => {
@@ -606,6 +629,38 @@ async fn attach(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure>
         who.node
     )?;
     Ok(Exit::Success)
+}
+
+/// What a person found on this computer. It works beside a running worker, and
+/// also for the jobs that the hub gave to its own computer.
+fn looked(action: &str, mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> {
+    let job = match action {
+        "ended" => Some(words.name()?),
+        _ => None,
+    };
+    words.done()?;
+    let folder = folder()?;
+    let mut waiting = 0;
+    for spool in ["worker", LOCAL].map(|name| folder.join(name)) {
+        if let Some(job) = &job {
+            waiting += spool::check(&spool, job).map_err(failed)?;
+            continue;
+        }
+        for left in spool::unconfirmed(&spool).map_err(failed)? {
+            let why = left.unconfirmed.unwrap_or_default();
+            writeln!(out, "{}  {why}", left.job)?;
+        }
+    }
+    match job {
+        Some(job) if waiting == 0 => Err(failed(format!(
+            "no run of {job} waits for a check here; see psyche worker unconfirmed"
+        ))),
+        Some(_) => {
+            writeln!(out, "done")?;
+            Ok(Exit::Success)
+        }
+        None => Ok(Exit::Success),
+    }
 }
 
 async fn labour(mut words: Words, out: &mut impl Write) -> Result<Exit, Failure> {

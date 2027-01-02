@@ -348,27 +348,9 @@ async fn the_owner_takes_out_files_and_deletes_what_was_collected() {
 
         // What the person deletes in the conversation is in no later file.
         assert!(sft.contains("4417"));
-        let mut history = psyche(home, &gateway, &url)
-            .args(["rpc", "--model", "fixture", "--session", "talk"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        writeln!(
-            history.stdin.take().unwrap(),
-            r#"{{"type":"history","id":1}}"#
-        )
-        .unwrap();
-        let history = String::from_utf8(history.wait_with_output().unwrap().stdout).unwrap();
-        let line = history
-            .lines()
-            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .filter_map(|event| event["messages"].as_array().cloned())
-            .flatten()
-            .find(|said| said["role"] == "user" && said["text"].to_string().contains("4417"))
-            .unwrap()["seq"]
-            .clone();
-        let words = format!("Forget message {line}");
+        let mut history = psyche(home, &gateway, &url);
+        history.args(["rpc", "--model", "fixture", "--session", "talk"]);
+        let words = support::forget(history, "4417");
         let gone = talk(psyche(home, &gateway, &url), &words);
         assert!(gone.status.success(), "{gone:?}");
         let after = home.join("after");

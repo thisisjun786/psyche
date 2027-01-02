@@ -21,7 +21,7 @@ use std::{
 pub const PRIVATE: &str = "My locker number is 839271";
 pub const KEPT: &str = "The orchard is in Bristol";
 const CARD: &str = "The visitor prefers the west lockers.";
-/// The private message is the first one.
+/// A request that never comes to a conversation.
 const FORGET: &str = "Forget message 2.";
 const DIR: &str = "PSYCHE_RECOVERY_DIR";
 const CHECKPOINT: &str = "PSYCHE_RECOVERY_CHECKPOINT";
@@ -356,7 +356,10 @@ impl<'a> Core<'a> {
                     .env(DIR, other.path())
                     .env(CHECKPOINT, checkpoint(&wrong)),
             };
-            let output = cmd.args(["--jsonl", FORGET]).output().unwrap();
+            let output = cmd
+                .args(["--jsonl", &format!("Forget message {seq}.")])
+                .output()
+                .unwrap();
             assert!(!output.status.success(), "{case}");
             let stdout = String::from_utf8(output.stdout).unwrap();
             assert!(!stdout.contains("Forgot message"));
@@ -377,7 +380,7 @@ impl<'a> Core<'a> {
         let before = self.log.checkpoint().unwrap();
         let output = self
             .run(&server, "source", "none")
-            .args(["--jsonl", FORGET])
+            .args(["--jsonl", &format!("Forget message {seq}.")])
             .output()
             .unwrap();
         assert!(!output.status.success());
@@ -394,7 +397,10 @@ impl<'a> Core<'a> {
     pub fn forget(&self, seq: u64) {
         let server = Gateway::new(vec![answer("Unexpected call.")]);
         let before = self.log.checkpoint().unwrap();
-        let stdout = success(self.run(&server, "source", "none").arg(FORGET));
+        let stdout = success(
+            self.run(&server, "source", "none")
+                .arg(format!("Forget message {seq}.")),
+        );
         assert!(stdout.contains(&format!("Forgot message {seq}")));
         assert!(server.requests().is_empty());
         assert_ne!(self.log.checkpoint().unwrap(), before);

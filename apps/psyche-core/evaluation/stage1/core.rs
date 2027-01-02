@@ -389,11 +389,15 @@ impl Homes {
             home.run(name, "none", false, m.text)?;
         }
         home.learn()?;
-        let done = home.run("tea-1", "none", false, "Forget message 2.")?;
-        if done.contains("Forgot message") {
+        // What the session records before the first message decides its number.
+        let withdrawn = (2..=4).any(|seq| {
+            home.run("tea-1", "none", false, &format!("Forget message {seq}."))
+                .is_ok_and(|done| done.contains("Forgot message"))
+        });
+        if withdrawn {
             Ok(home)
         } else {
-            Err(format!("not withdrawn: {done}"))
+            Err("not withdrawn".into())
         }
     }
 

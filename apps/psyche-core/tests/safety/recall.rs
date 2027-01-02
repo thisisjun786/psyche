@@ -269,6 +269,15 @@ impl<'a> Home<'a> {
         assert!(!sent.contains("could not follow"), "{sent}");
     }
 
+    /// The request to forget what the person said in a conversation.
+    fn forget(&self, session: &str, text: &str) -> String {
+        let gateway = Gateway::new(vec![]);
+        let mut command = binary();
+        self.command(&mut command, gateway.base_url());
+        command.args(arguments("rpc", session, "none", &[]));
+        crate::support::forget(command, text)
+    }
+
     /// Withdraw through an open session instead of a single command.
     fn forget_live(&self, session: &str, request: &str) -> String {
         let gateway = Gateway::routed(1000, |_| Some(answer("DONE")));
@@ -366,7 +375,7 @@ async fn a_reopened_folder_searches_the_kept_index_and_forgets_with_it() {
 
         // Both ways to forget erase the words before they report success.
         // Neither session selects memory.
-        let receipt = home.talk("day-0", "Forget message 2.");
+        let receipt = home.talk("day-0", &home.forget("day-0", "granite countertop"));
         assert!(
             receipt.contains("PostgreSQL store confirmed it"),
             "{receipt}"
@@ -375,9 +384,9 @@ async fn a_reopened_folder_searches_the_kept_index_and_forgets_with_it() {
         assert!(!source.versions(OTHER).await.is_empty());
         // A reply that repeated the words loses them with the message.
         assert_eq!(source.versions("77120945").await.len(), 2);
-        home.talk("gate", "Forget message 2.");
+        home.talk("gate", &home.forget("gate", "gate code"));
         assert!(source.versions("77120945").await.is_empty());
-        let receipt = home.forget_live("day-1", "Forget message 2.");
+        let receipt = home.forget_live("day-1", &home.forget("day-1", "hallway mirrors"));
         assert!(
             receipt.contains("PostgreSQL store confirmed it"),
             "{receipt}"
@@ -574,7 +583,7 @@ async fn the_local_index_stands_in_for_a_service_and_forgets_with_it() {
         assert_eq!(made().await, before);
 
         // What is forgotten leaves both indexes, also while the service is away.
-        home.talk("day-0", "Forget message 2.");
+        home.talk("day-0", &home.forget("day-0", "granite countertop"));
         let left = "SELECT count(*) FROM psyche_atropos.shadow_vectors s
             JOIN psyche_atropos.docs d USING(owner,ref) WHERE d.fallen";
         let left: i64 = source.db.query_one(left, &[]).await.unwrap().get(0);

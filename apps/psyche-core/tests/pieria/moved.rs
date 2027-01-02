@@ -20,6 +20,11 @@ fn programs() -> OsString {
     env::var_os(PROGRAMS).expect(PROGRAMS)
 }
 
+/// Nobody chose where the records are kept. The other tests choose files.
+fn unchosen() -> (&'static str, OsString) {
+    ("PSYCHE_SEAT_STORAGE", OsString::new())
+}
+
 struct Chat {
     writer: Gateway,
     rpc: Rpc,
@@ -107,7 +112,7 @@ fn ending(folder: &Path, end: &str) -> Vec<PathBuf> {
 async fn an_empty_home_begins_in_the_database_that_psyche_runs() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
-    let settings = [(PROGRAMS, programs())];
+    let settings = [(PROGRAMS, programs()), unchosen()];
     let mut chat = open(root, "first", &settings);
     chat.rpc.say(RULE);
     chat.rpc.close();
@@ -174,7 +179,7 @@ async fn a_home_of_files_goes_on_in_the_database_and_comes_back_from_a_backup() 
     fs::write(sessions.join("goals/board.json"), "{}").unwrap();
 
     // Nothing is set. The installation has PostgreSQL now, and that is all.
-    let mut settings = vec![(PROGRAMS, programs())];
+    let mut settings = vec![(PROGRAMS, programs()), unchosen()];
     let turn = knows(root, "after", &settings);
     assert!(turn.contains("Audit report ready."), "{turn}");
     assert!(!engines.exists());
@@ -217,12 +222,14 @@ async fn a_home_of_files_goes_on_in_the_database_and_comes_back_from_a_backup() 
     let data = other.join("data");
     let settings = [
         (PROGRAMS, programs()),
+        unchosen(),
         recovery(other, &root.join("data")),
         ("PSYCHE_TARGET_POSTGRES", "managed".into()),
     ];
     psyche(other, &settings, &["restore", &set, data.to_str().unwrap()]);
     let settings = [
         (PROGRAMS, programs()),
+        unchosen(),
         recovery(other, &data),
         ("PSYCHE_HOME", other.into()),
     ];

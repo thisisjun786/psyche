@@ -779,22 +779,6 @@ fn a_sentence_that_drops_an_idea_reaches_the_model_and_deletes_nothing() {
     }
 }
 
-/// The number of the first line that holds a text, in any journal below a folder.
-fn said(folder: &Path, text: &str) -> Option<usize> {
-    fs::read_dir(folder).unwrap().find_map(|entry| {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            return said(&path, text);
-        }
-        if path.extension().is_none_or(|kind| kind != "jsonl") {
-            return None;
-        }
-        let journal = fs::read_to_string(path).unwrap();
-        let line = journal.lines().position(|line| line.contains(text))?;
-        Some(line + 1)
-    })
-}
-
 #[test]
 fn withdrawal_reports_only_matching_numbers_and_uses_the_confirmed_source() {
     for mode in ["acp", "mcp"] {
@@ -834,7 +818,7 @@ fn withdrawal_reports_only_matching_numbers_and_uses_the_confirmed_source() {
         let request = server.requests()[2].to_string();
         assert!(request.contains("south-8811"));
         assert!(!request.contains("44172903"));
-        let number = said(&root.path().join("home/t3"), "south-8811").unwrap();
+        let number = support::said(&root.path().join("home/t3"), "south-8811").unwrap();
         let words = format!("Forget message {number}");
         let direct = if c.acp {
             c.prompt(11, &s, &words);

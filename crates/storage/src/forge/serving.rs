@@ -426,6 +426,13 @@ async fn take(app: &App, caller: &Caller, repo: &str, body: Body) -> Result<Vec<
         }
     };
     if moved {
+        if let Move::Branch(branch) = &order
+            && let Some(commit) = tip(&next.dir, branch)
+        {
+            forge
+                .pushed(&tx, caller, (&area, &next.dir), &commit)
+                .await?;
+        }
         forge.land(tx, &area, next).await?;
     }
     Ok(said)

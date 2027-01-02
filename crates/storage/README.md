@@ -356,7 +356,8 @@ a conflict, and nothing changes. `restore` brings back what one commit deleted.
 **A merge** names one exact commit. That commit has to have passed `pushed` (the branch is at it), `changes`
 (it changes something) and `merges` (no conflict with the branch it goes into now), each check that
 `require` names, and every other check that reported. Nobody may have asked for changes. Nobody has to approve it,
-unless `require` names `approval` for that repository. A commit that comes later has none of this. `changed_tests` lists
+unless `require` names `approval` for that repository. The owner gives it, or a member who neither opened the pull
+request nor pushed a commit of it, and only the owner takes that rule back. A commit that comes later has none of this. `changed_tests` lists
 tests that were removed, skipped or given other expectations, with what the text of the pull request says about each, so that a
 reviewer sees them. It blocks nothing.
 Asking again for a merge that went through returns that merge, so a lost answer is safe to repeat.

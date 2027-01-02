@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a repository is for, and how a change to it becomes the one that counts.
+use super::pulls::APPROVAL;
 use super::{
-    Forge, ForgeError, Halt, Scratch, durable, git, invalid, name, path, publish, refs, start,
+    Caller, Forge, ForgeError, Halt, Scratch, durable, git, invalid, name, path, publish, refs,
+    start,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -279,8 +281,51 @@ impl Forge {
 
     /// Which checks besides the built-in ones have to pass before a merge. The name
     /// `approval` asks for a reviewer who approved the commit. None does by default.
-    pub async fn require(&self, db: &Client, repo: &str, checks: &[String]) -> Result<()> {
-        self.keep(db, repo, "required", &checks).await
+    /// Only an owner takes that one back.
+    pub async fn require(
+        &self,
+        db: &mut Client,
+        caller: &Caller,
+        repo: &str,
+        checks: &[String],
+    ) -> Result<()> {
+        caller.may_decide(repo)?;
+        let tx = db.transaction().await?;
+        // What is asked now must not change before the new list is saved.
+        let asked = self.find(&tx, repo, true).await?.about.required;
+        let approval = |list: &[String]| list.iter().any(|name| name == APPROVAL);
+        if !caller.owner && approval(&asked) && !approval(checks) {
+            return Err(ForgeError::Forbidden("merges without an approval here"));
+        }
+        self.keep(&tx, repo, "required", &checks).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Note who brought this commit and the ones before it that no branch had yet.
+    /// An owner may approve anything, so only the others count.
+    pub(super) async fn pushed(
+        &self,
+        tx: &Transaction<'_>,
+        caller: &Caller,
+        (before, after): (&Area, &Path),
+        commit: &str,
+    ) -> Result<()> {
+        if caller.owner {
+            return Ok(());
+        }
+        let had = ["for-each-ref", "--format=^%(objectname)", "refs/heads"];
+        let mut asked = git(&before.dir, &had, b"")?;
+        asked.extend_from_slice(commit.as_bytes());
+        asked.push(b'\n');
+        let new = git(after, &["rev-list", "--stdin"], &asked)?;
+        let new = String::from_utf8_lossy(&new);
+        let new: Vec<&str> = new.lines().collect();
+        let sql = "INSERT INTO psyche_forge.pushes SELECT $1, unnest($2::text[]), $3
+            ON CONFLICT DO NOTHING";
+        tx.execute(sql, &[&before.about.name, &new, &caller.name])
+            .await?;
+        Ok(())
     }
 
     /// Remember the repository on another host, or forget it.
@@ -290,7 +335,7 @@ impl Forge {
 
     async fn keep(
         &self,
-        db: &Client,
+        db: &impl GenericClient,
         repo: &str,
         column: &str,
         value: &(dyn tokio_postgres::types::ToSql + Sync),

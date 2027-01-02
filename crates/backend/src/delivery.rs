@@ -623,6 +623,23 @@ impl<'a> Deliveries<'a> {
         .await
     }
 
+    /// Whoever was sending this one has ended, so what came of it is unknown and the
+    /// next delivery looks first. The caller has to know that nobody sends it now,
+    /// for example because it holds the lock that a sender keeps. Anything that is
+    /// not under way stays as it is.
+    ///
+    /// # Errors
+    /// Fails if there is no such delivery or the store does.
+    pub async fn cut_off(&self, id: &str, now: At) -> Result<Delivery, Error> {
+        let delivery = self.get(id).await?.ok_or(Error::NoSuch)?;
+        if delivery.state != State::Dispatching {
+            return Ok(delivery);
+        }
+        let reason = "it was cut off while it was sent".into();
+        let lost = Sent::Unknown { reason };
+        self.settle(id, delivery.attempts, lost, now).await
+    }
+
     /// Call once at the start, before anything sends. What was in flight when the
     /// program ended becomes unknown. Returns every delivery that is unknown now.
     ///

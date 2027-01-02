@@ -196,6 +196,15 @@ jobs:
             scope=(-p psys)
           fi
           cargo nextest run --locked "${scope[@]}" --partition "hash:$(( (SHARD - 1) % 2 + 1 ))/2" --no-tests fail
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.shard == 3
+        with:
+          node-version: "24"
+      - name: Test the host pipe against its contract
+        if: matrix.shard == 3
+        run: |
+          cargo build --locked -p psys -p psys-tools --bins
+          PSYCHE_BIN=target/debug/psyche node --test contracts/host/*.test.ts
       - name: Test workspace doctests
         if: matrix.shard == 1
         run: cargo test --locked --workspace --doc --features psyche-system/full

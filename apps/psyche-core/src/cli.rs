@@ -194,7 +194,7 @@ Keep messages, mail and screens that connections.json in the home folder names:
   psyche originals open NAME   Show an original, such as ingest:12/3 or capture:ID,
                                or those behind a memory, such as record:12
   psyche mail check            Sign in to the mail account that sends
-  psyche mail send TO SUBJECT [--id NAME]
+  psyche mail send TO SUBJECT [--id NAME] [--again]
                                Send standard input. The same NAME never goes twice
 
 Run what you made in a conversation to repeat without you:
@@ -255,7 +255,7 @@ answer still goes to stdout with exit code 6 or 7.
 
 Use --jsonl with cache for one JSON object per attempt. A session filter
 shows just that conversation. Omit it to include private engine calls.
-Ask 'Forget my locker number' or 'Forget the file note.txt' in this session.
+Say 'Forget what I told you about my locker' or 'Forget message 17' in this session.
 Use /history in chat to choose an exact user message, then /forget SEQ.
 In chat, /help lists the commands, such as /model [NAME], /effort [LEVEL], /compact [NOTE]
 and /exit. In the full screen, type / to choose from every command.

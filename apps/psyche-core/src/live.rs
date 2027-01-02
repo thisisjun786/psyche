@@ -917,13 +917,17 @@ impl Backend for App {
         dir: &Path,
         name: Option<&str>,
         text: &str,
-    ) -> Result<crate::protocol::Event, Failure> {
+    ) -> Result<Option<crate::protocol::Event>, Failure> {
         use crate::protocol::Event;
-        use psys_kit::forget::{Requests, Resolution};
-        let ask = || Event::ForgetQuestion {
-            id: 1,
-            matches: vec![],
-            proposed: None,
+        use psys_kit::forget::{Requests, Resolution, Target, parse};
+        let target = parse(text);
+        // A file that the person never gave is no message to remove.
+        let ask = || {
+            (!matches!(target, Some(Target::File(_)))).then(|| Event::ForgetQuestion {
+                id: 1,
+                matches: vec![],
+                proposed: None,
+            })
         };
         let Some(name) = name else { return Ok(ask()) };
         let key = index::session(&self.product()?.owner, name);
@@ -990,7 +994,7 @@ impl Backend for App {
         // An interrupted sweep has already hidden the line from normal
         // selection. Only the exact number and its own durable marker can
         // authorize retrying that same withdrawal.
-        if let Some(psys_kit::forget::Target::Sequence(seq)) = psys_kit::forget::parse(text)
+        if let Some(Target::Sequence(seq)) = target
             && let Some(item) = items
                 .iter()
                 .find(|i| i.seq == seq && matches!(i.event, Entry::Words(_)))
@@ -1000,7 +1004,7 @@ impl Backend for App {
                 .iter()
                 .any(|i| matches!(&i.event, Entry::Withdrawn { source: s } if *s == source))
             {
-                return Ok(withdraw(&mut session, seq));
+                return Ok(Some(withdraw(&mut session, seq)));
             }
         }
         let mut requests = Requests::default();
@@ -1009,13 +1013,13 @@ impl Backend for App {
             .resolve(text, &key, || Ok(db.entries(&key)?))
             .map_err(|_| Failure::new(Exit::Session, "Cannot verify the requested message."))?
         {
-            Resolution::Ask { matches, proposed } => Ok(Event::ForgetQuestion {
+            Resolution::Ask { matches, proposed } => Ok(Some(Event::ForgetQuestion {
                 id: 1,
                 matches,
                 proposed,
-            }),
-            Resolution::Withdraw(seq) => Ok(withdraw(&mut session, seq)),
-            _ => Ok(ask()),
+            })),
+            Resolution::Withdraw(seq) => Ok(Some(withdraw(&mut session, seq))),
+            Resolution::Ordinary | Resolution::Cancel => Ok(None),
         }
     }
     fn open(

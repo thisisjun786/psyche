@@ -757,6 +757,27 @@ fn a_session_reopens_after_its_text_becomes_the_key() {
 }
 
 #[test]
+fn a_sentence_that_drops_an_idea_reaches_the_model_and_deletes_nothing() {
+    for mode in ["acp", "mcp"] {
+        let root = tempfile::tempdir().unwrap();
+        let server = Gateway::new(vec![text("first"), text("second"), text("third")]);
+        let mut c = Client::start(root.path(), &server, mode);
+        let s = c.open(3, root.path());
+        c.prompt(4, &s, "Add a cache to the report.");
+        c.finished(4, "first");
+        c.prompt(5, &s, "Forget the cache.");
+        let result = c.finished(5, "second");
+        assert!(result["_meta"]["psyche/withdrawal"].is_null(), "{result}");
+        c.prompt(6, &s, "What is left?");
+        c.finished(6, "third");
+        let request = server.requests()[2].to_string();
+        for words in ["Add a cache to the report.", "Forget the cache."] {
+            assert!(request.contains(words), "{mode}: {request}");
+        }
+    }
+}
+
+#[test]
 fn withdrawal_reports_only_matching_numbers_and_uses_the_confirmed_source() {
     for mode in ["acp", "mcp"] {
         let root = tempfile::tempdir().unwrap();
@@ -767,7 +788,7 @@ fn withdrawal_reports_only_matching_numbers_and_uses_the_confirmed_source() {
         c.finished(4, "first");
         c.prompt(5, &s, &format!("My locker is south-8811 {PRIVATE}"));
         c.finished(5, "second");
-        c.prompt(6, &s, "Forget my locker");
+        c.prompt(6, &s, "Forget what I told you about my locker");
         let result = c.finished(6, "Reply yes or no");
         let question = &result["_meta"]["psyche/withdrawal"];
         assert_eq!(question["type"], "forget_question");
@@ -781,7 +802,7 @@ fn withdrawal_reports_only_matching_numbers_and_uses_the_confirmed_source() {
             cancelled["_meta"]["psyche/withdrawal"]["type"],
             "forget_cancelled"
         );
-        c.prompt(8, &s, "Forget my locker");
+        c.prompt(8, &s, "Forget what I told you about my locker");
         assert_eq!(
             c.finished(8, "Reply yes or no")["_meta"]["psyche/withdrawal"],
             *question
@@ -798,7 +819,7 @@ fn withdrawal_reports_only_matching_numbers_and_uses_the_confirmed_source() {
         assert!(request.contains("north-4422"));
         assert!(!request.contains("south-8811"));
         let direct = if c.acp {
-            c.prompt(11, &s, "Forget my locker");
+            c.prompt(11, &s, "Forget what I told you about my locker");
             c.finished(11, "Forgot message")
         } else {
             // MCP clients need a receipt even without progress notifications.
@@ -806,7 +827,7 @@ fn withdrawal_reports_only_matching_numbers_and_uses_the_confirmed_source() {
                 11,
                 "tools/call",
                 json!({"name":"psyche_prompt",
-                "arguments":{"sessionId":s,"text":"Forget my locker"}}),
+                "arguments":{"sessionId":s,"text":"Forget what I told you about my locker"}}),
             );
             let result = c.result(11);
             assert!(
@@ -819,7 +840,7 @@ fn withdrawal_reports_only_matching_numbers_and_uses_the_confirmed_source() {
             result
         };
         assert_eq!(direct["_meta"]["psyche/withdrawal"]["seq"], matches[0]);
-        c.prompt(12, &s, "Forget my locker");
+        c.prompt(12, &s, "Forget what I told you about my locker");
         let empty = c.finished(12, "Nothing was removed");
         assert_eq!(
             empty["_meta"]["psyche/withdrawal"],

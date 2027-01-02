@@ -88,7 +88,9 @@ pub fn decode(direction: Direction, frame: &Value) -> &str {
         return "invalid";
     };
     let fields = shape["fields"].as_object().unwrap();
-    if frame.as_object().unwrap().len() != fields.len() + 1
+    // A core can say more in an event than the table asks for. A request is exact.
+    let more = frame.as_object().unwrap().len() != fields.len() + 1;
+    if (more && matches!(direction, Direction::Request))
         || !fields
             .iter()
             .all(|(name, rule)| frame.get(name).is_some_and(|v| matches(rule, v)))

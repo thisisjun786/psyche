@@ -63,8 +63,8 @@ pub fn tool() -> Tool {
         about: "Use the Git server of this computer: repositories, issues, pull requests, checks, \
             reviews and merges, without any other host. Change a program on a branch of its own: \
             clone makes a working folder, and push sends its commits back. Then open_pull, run the \
-            tests, report them with check, and have the exact commit reviewed before merge. pull \
-            says what still blocks it. Look at the state again after an answer was lost."
+            tests, report them with check, and have the exact commit reviewed before merge. Where a \
+            repository requires approval, somebody else gives it. pull says what still blocks it. Look at the state again after an answer was lost."
             .into(),
         schema: Json(
             json!({"type":"object","additionalProperties":false,"required":["do"],"properties":{

@@ -164,7 +164,7 @@ impl Service {
     pub async fn open(forge: Forge, database: Config) -> Result<Self> {
         let service = Self::new(forge, database);
         let mut db = service.connect().await?;
-        let there = "SELECT to_regclass('psyche_forge.passes') IS NOT NULL";
+        let there = "SELECT to_regclass('psyche_forge.pushes') IS NOT NULL";
         if !db.query_one(there, &[]).await?.try_get::<_, bool>(0)? {
             Forge::prepare(&db).await?;
         }
@@ -198,8 +198,7 @@ impl Service {
                 json!(forge.repository(db, &repo).await?)
             }
             Ask::Require { repo, checks } => {
-                caller.may_decide(&repo)?;
-                forge.require(db, &repo, &checks).await?;
+                forge.require(db, caller, &repo, &checks).await?;
                 json!(forge.repository(db, &repo).await?)
             }
             Ask::Branches { repo } => {

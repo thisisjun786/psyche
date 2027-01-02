@@ -529,15 +529,11 @@ impl Scenarios {
             let letter = Outbound::text(place, text.clone()).with_subject(subject);
             // What is known about a letter that may be out already. This sends nothing.
             let known = async {
-                let Some(old) = ledger.get(&id).await? else {
+                if ledger.get(&id).await?.is_none() {
                     return Ok(None);
-                };
-                // Whoever drove this run before has ended, and nobody else sends it.
-                if old.state == Sent::Dispatching {
-                    let reason = "the run was cut off while it was sent".into();
-                    let lost = psys_backend::delivery::Sent::Unknown { reason };
-                    ledger.settle(&id, old.attempts, lost, now).await?;
                 }
+                // Whoever drove this run before has ended, and nobody else sends it.
+                ledger.cut_off(&id, now).await?;
                 channels.look(&store, &id, now).await.map(Some)
             };
             let known = match known.await {

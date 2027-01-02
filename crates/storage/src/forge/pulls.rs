@@ -15,7 +15,7 @@ use tokio_postgres::{Client, GenericClient};
 type Result<T> = std::result::Result<T, ForgeError>;
 
 /// In the list of required checks, the decision of a reviewer.
-const APPROVAL: &str = "approval";
+pub(super) const APPROVAL: &str = "approval";
 /// A longer file is data and no test that somebody wrote.
 const LONGEST: usize = 2 * 1024 * 1024;
 
@@ -86,6 +86,37 @@ async fn row(db: &impl GenericClient, repo: &str, number: i64) -> Result<Row> {
         closes: row.try_get(2)?,
         merged: merged.0.zip(merged.1),
     })
+}
+
+/// Whether the caller opened this pull request or pushed some of what it changes.
+async fn own(
+    db: &impl GenericClient,
+    area: &Area,
+    about: &Row,
+    number: i64,
+    commit: &str,
+    caller: &Caller,
+) -> Result<bool> {
+    let repo = &area.about.name;
+    let issue = one(db, repo, number).await?;
+    if issue.is_some_and(|issue| issue.author == caller.name) {
+        return Ok(true);
+    }
+    let base = match &about.merged {
+        Some((_, merge)) => commit_at(&area.dir, &format!("{merge}^1")),
+        None => tip(&area.dir, &about.base),
+    };
+    let mut args = vec!["rev-list", commit];
+    if let Some(base) = &base {
+        args.extend(["--not", base]);
+    }
+    let list = git(&area.dir, &args, b"")?;
+    let list = String::from_utf8_lossy(&list);
+    let changes: Vec<&str> = list.lines().collect();
+    let sql = "SELECT EXISTS (SELECT FROM psyche_forge.pushes
+        WHERE repository=$1 AND pusher=$2 AND commit=ANY($3))";
+    let row = db.query_one(sql, &[repo, &caller.name, &changes]).await?;
+    Ok(row.try_get(0)?)
 }
 
 /// The built-in checks. They run afresh on every look, so they always speak of
@@ -388,7 +419,8 @@ impl Forge {
         Ok(())
     }
 
-    /// Approve the commit that the reviewer has looked at, or ask for changes.
+    /// Approve the commit that the reviewer has looked at, or ask for changes. Only
+    /// an owner approves a change that the reviewer proposed or pushed.
     #[expect(
         clippy::too_many_arguments,
         reason = "each one is a separate fact about the review"
@@ -410,6 +442,10 @@ impl Forge {
         let head = tip(&area.dir, &about.branch);
         if about.merged.is_none() && head.as_ref() != Some(&commit) {
             return Err(moved(&about.branch, head));
+        }
+        if approved && !caller.owner && own(&*db, &area, &about, number, &commit, caller).await? {
+            let why = "somebody else has to approve this change, because you proposed or pushed it";
+            return Err(ForgeError::Conflict(why.into()));
         }
         db.execute(
             "INSERT INTO psyche_forge.verdicts(repository,number,commit,reviewer,approved,note)

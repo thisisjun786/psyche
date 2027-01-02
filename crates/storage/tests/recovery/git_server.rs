@@ -387,6 +387,126 @@ async fn an_approval_is_needed_only_where_the_owner_asks_for_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn nobody_but_the_owner_approves_a_change_of_their_own() {
+    databases(|db, _, dir| async move {
+        let at = Served::new(&db, &dir, None).await;
+        let owner = Caller::owner("jo");
+        let (agent, other) = (Caller::member("lab"), Caller::member("desk"));
+        at.done(
+            &owner,
+            json!({"do": "create", "repo": "app", "kind": "code"}),
+        )
+        .await;
+        let require = |checks: &[&str]| json!({"do": "require", "repo": "app", "checks": checks});
+        at.done(&owner, require(&["approval"])).await;
+        let pass = at.pass("jo", None, None).await;
+        let work = at.clone(&pass, "app", "work").await;
+        let note = |branch: &str, text: &str, read: Option<&Value>| {
+            json!({"do": "write", "repo": "app", "path": "note", "text": text,
+                "branch": branch, "expected": read})
+        };
+        let open = |branch: &str| {
+            json!({"do": "open_pull", "repo": "app",
+            "branch": branch, "title": branch})
+        };
+        let review = |number: u8, head: &Value| {
+            json!({"do": "review", "repo": "app",
+            "number": number, "commit": head, "approve": true})
+        };
+        let merge = |number: u8, head: &Value| {
+            json!({"do": "merge", "repo": "app",
+            "number": number, "commit": head})
+        };
+        for branch in ["one", "two"] {
+            let name = format!("origin/main:refs/heads/{branch}");
+            work.run(&["push", "-q", "origin", &name]).await;
+        }
+
+        // Its own proposal.
+        let made = at.done(&agent, note("one", "a", None)).await;
+        let head = &made["commit"];
+        assert_eq!(at.done(&agent, open("one")).await["number"], 1);
+        let why = at.ask(&agent, review(1, head)).await.unwrap_err();
+        assert!(why.to_string().contains("somebody else"), "{why}");
+        // Nor can it take back the rule.
+        for checks in [&[][..], &["tests"]] {
+            let why = at.ask(&agent, require(checks)).await.unwrap_err();
+            assert!(matches!(why, ForgeError::Forbidden(_)), "{why}");
+        }
+        at.done(&agent, require(&["approval"])).await;
+        let why = at.ask(&agent, merge(1, head)).await.unwrap_err();
+        assert!(why.to_string().contains("nobody has approved"), "{why}");
+        // It may still ask for changes, and another reviewer decides.
+        let mut no = review(1, head);
+        no["approve"] = json!(false);
+        at.done(&agent, no).await;
+        at.done(&other, review(1, head)).await;
+        let why = at.ask(&agent, merge(1, head)).await.unwrap_err();
+        assert!(why.to_string().contains("lab asked for changes"), "{why}");
+
+        // A proposal of somebody else that it then changed.
+        let first = at.done(&other, note("two", "b", None)).await;
+        assert_eq!(at.done(&owner, open("two")).await["number"], 2);
+        let made = at
+            .done(&agent, note("two", "c", Some(&first["version"])))
+            .await;
+        let head = &made["commit"];
+        for own in [&agent, &other] {
+            let why = at.ask(own, review(2, head)).await.unwrap_err();
+            assert!(why.to_string().contains("somebody else"), "{why}");
+        }
+        // The owner is the last word, also about an own proposal.
+        at.done(&owner, review(2, head)).await;
+        assert_eq!(at.done(&agent, merge(2, head)).await["head"], *head);
+        at.done(&owner, require(&[])).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_commit_that_came_over_the_network_is_not_approved_by_who_pushed_it() {
+    databases(|db, _, dir| async move {
+        let at = Served::new(&db, &dir, None).await;
+        let owner = Caller::owner("jo");
+        at.done(
+            &owner,
+            json!({"do": "create", "repo": "app", "kind": "code"}),
+        )
+        .await;
+        // A pass for one repository is a member.
+        let pass = at.pass("lab", Some("app"), None).await;
+        let work = at.clone(&pass, "app", "work").await;
+        work.run(&["switch", "-qc", "more"]).await;
+        work.commit(&[("a", "x")], "a").await;
+        work.commit(&[("c", "x")], "c").await;
+        work.run(&["push", "-q", "origin", "more"]).await;
+        // Somebody else proposes only the first of the two, with one of their own on top.
+        let all = at.pass("jo", None, None).await;
+        let person = at.clone(&all, "app", "person").await;
+        person
+            .run(&["switch", "-qc", "topic", "origin/more~1"])
+            .await;
+        let head = person.commit(&[("b", "x")], "b").await;
+        person.run(&["push", "-q", "origin", "topic"]).await;
+        at.done(
+            &owner,
+            json!({"do": "open_pull", "repo": "app", "branch": "topic", "title": "t"}),
+        )
+        .await;
+        let review = json!({"do": "review", "repo": "app", "number": 1, "commit": head,
+            "approve": true});
+        let lab = Caller {
+            repository: Some("app".into()),
+            ..Caller::member("lab")
+        };
+        let why = at.ask(&lab, review.clone()).await.unwrap_err();
+        assert!(why.to_string().contains("somebody else"), "{why}");
+        at.done(&Caller::member("desk"), review).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_file_is_saved_only_over_the_version_that_was_read() {
     databases(|db, _, dir| async move {
         let at = Served::new(&db, &dir, None).await;

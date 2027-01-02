@@ -28,9 +28,10 @@ use std::{
 };
 use tokio_postgres::{Client, IsolationLevel, Transaction};
 
-const DISPOSABLE: [&str; 4] = [
+const DISPOSABLE: [&str; 5] = [
     "psyche_seat.restore_receipt",
     "psyche_forge.passes",
+    "psyche_forge.pushes",
     "psyche_links.generations",
     "psyche_links.edges",
 ];

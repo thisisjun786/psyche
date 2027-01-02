@@ -28,7 +28,8 @@ export function decode(direction: 'request' | 'event', value: unknown): string {
   const shapes: Record<string, Shape> = spec[direction]
   if (typeof frame.type !== 'string' || !Object.hasOwn(shapes, frame.type)) return 'invalid'
   const { fields, meaning, nullRun } = shapes[frame.type]
-  if (Object.keys(frame).length !== Object.keys(fields).length + 1) return 'invalid'
+  // A core can say more in an event than the table asks for. A request is exact.
+  if (direction === 'request' && Object.keys(frame).length !== Object.keys(fields).length + 1) return 'invalid'
   for (const [name, rule] of Object.entries(fields)) {
     if (!Object.hasOwn(frame, name) || !matches(rule, frame[name])) return 'invalid'
   }

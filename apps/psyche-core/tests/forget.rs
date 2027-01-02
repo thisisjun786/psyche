@@ -201,12 +201,71 @@ fn unclear_or_unmatched_is_a_question_without_any_deletion() {
     let chat = Chat::new();
     chat.run(SECRET);
     let before = chat.arrivals();
-    for request in ["Please forget it.", "Forget my concert tickets."] {
+    for request in [
+        "Please forget what I told you about my concert tickets.",
+        "Forget message 9000.",
+    ] {
         let events = chat.rpc(&[request]);
         assert_eq!(events[1]["type"], "forget_question", "{events:?}");
         assert!(events[1]["proposed"].is_null());
         assert_eq!(chat.arrivals(), before);
     }
+}
+
+#[test]
+fn an_everyday_sentence_that_says_forget_reaches_the_model_and_deletes_nothing() {
+    const PLAN: &str = "Add a cache to report.rs and keep the message queue.";
+    let sentences = [
+        "Forget the cache.",
+        "Forget about the cache for now.",
+        "Please forget the message queue.",
+        "Forget it.",
+        "Forget the file report.rs.",
+        "Forget what I said about the cache, use Redis.",
+    ];
+    // One message at a time, and a conversation that stays open.
+    let chat = Chat::new();
+    chat.run(PLAN);
+    for text in sentences {
+        assert!(chat.run(text).contains("DONE"), "{text}");
+    }
+    let words = |chat: &Chat| -> Vec<_> {
+        let arrivals = chat.arrivals().into_iter();
+        arrivals.map(|(_, text)| text).collect()
+    };
+    let all = [&[PLAN], &sentences[..]].concat();
+    assert_eq!(words(&chat), all);
+    let sent = chat.gateway.requests();
+    assert_eq!(sent.len(), all.len());
+    for (request, text) in sent.iter().zip(&all) {
+        assert!(request.to_string().contains(text), "{request}");
+    }
+
+    let chat = Chat::new();
+    chat.run(PLAN);
+    for (at, text) in sentences.iter().enumerate() {
+        let events = chat.rpc(&[text]);
+        let said = |kind: &str| events.iter().any(|event| event["type"] == kind);
+        assert!(
+            said("accepted") && !said("forget_question"),
+            "{text}: {events:?}"
+        );
+        assert_eq!(words(&chat), all[..at + 2]);
+    }
+
+    // The same in the line by line chat.
+    let chat = Chat::new();
+    chat.run(PLAN);
+    let mut child = chat
+        .command("chat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(child.stdin.take().unwrap(), "{}", sentences[0]).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("DONE"));
+    assert_eq!(words(&chat), all[..2]);
 }
 
 #[test]
@@ -225,11 +284,12 @@ fn an_attachment_is_data_and_can_be_selected_by_its_original_name() {
     assert_eq!(before.len(), 2);
     assert_eq!(before[0].1, SECRET);
     std::fs::remove_file(path).unwrap();
-    let receipt = chat.run("Forget the file report.txt.");
-    assert!(
-        receipt.contains(&format!("Forgot message {}", before[1].0)),
-        "{receipt}"
-    );
+    // To leave a file alone is said in the same words, so it asks first.
+    let events = chat.rpc(&["Forget the file report.txt.", "no"]);
+    assert_eq!(events[1]["matches"], json!([before[1].0]), "{events:?}");
+    assert_eq!(chat.arrivals(), before);
+    let events = chat.rpc(&["Forget the file report.txt.", "yes"]);
+    assert_eq!(events[2]["seq"], before[1].0, "{events:?}");
     assert_eq!(chat.arrivals(), before[..1]);
 }
 
@@ -249,17 +309,18 @@ fn only_a_complete_quoted_filename_can_contain_command_words() {
         r#"Forget file "Notes-and-Ideas.txt" and "other.txt""#,
         r#"Forget file "Notes-and-Ideas.txt"#,
         r#"Forget the file "notes-and-ideas.txt""#,
-        "Forget the file Notes-and-Ideas.txt",
     ] {
+        // These are for the model, and a yes after them confirms nothing.
         let events = chat.rpc(&[request]);
-        assert_eq!(events[1]["type"], "forget_question", "{events:?}");
-        assert!(events[1]["proposed"].is_null());
-        assert_eq!(chat.arrivals(), before);
+        assert_eq!(events[1]["type"], "accepted", "{events:?}");
+        assert_eq!(chat.arrivals()[..2], before);
     }
-    let receipt = chat.run(r#"Please forget the file "Notes-and-Ideas.txt"."#);
-    assert!(receipt.contains(&format!("Forgot message {}", before[1].0)));
-    assert_eq!(chat.arrivals(), before[..1]);
-    assert_eq!(chat.gateway.requests().len(), 2);
+    let sent = chat.gateway.requests().len();
+    let named = r#"Please forget the file "Notes-and-Ideas.txt"."#;
+    let events = chat.rpc(&[named, "yes"]);
+    assert_eq!(events[2]["seq"], before[1].0, "{events:?}");
+    assert!(chat.arrivals().iter().all(|(seq, _)| *seq != before[1].0));
+    assert_eq!(chat.gateway.requests().len(), sent);
 }
 
 #[test]
@@ -347,7 +408,7 @@ fn a_combined_attachment_requires_consent_to_the_whole_arrival() {
     let out = cmd.args(["--file", "a.txt", LATER]).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     let before = chat.arrivals();
-    let by_topic = chat.rpc(&["Forget my locker number.", "no"]);
+    let by_topic = chat.rpc(&["Forget what I told you about my locker number.", "no"]);
     assert_eq!(by_topic[1]["type"], "forget_question");
     let events = chat.rpc(&["Forget the file a.txt.", "no"]);
     assert_eq!(events[1]["type"], "forget_question");

@@ -1233,7 +1233,7 @@ mod tests {
         let mut session = started();
         assert!(
             session
-                .submit("Forget the greeting", When::Follow)
+                .submit("Forget the message about the greeting", When::Follow)
                 .is_some()
         );
         receive(

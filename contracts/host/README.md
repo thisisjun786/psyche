@@ -18,7 +18,10 @@ are closed. An `id` is a positive safe integer and a `uint` also accepts
 zero. Send integers as decimal digits. A `token` contains at least one
 character and has no whitespace or controls. A `nonblank` string must have
 some non-whitespace. A `string` or list of `strings` can be empty. A trailing
-`?` permits explicit null. Each field must occur exactly once. Reject unknown requests.
+`?` permits explicit null. Each field must occur exactly once. Reject unknown requests
+and a request with any other field. An event can carry more fields, as the
+[`status` of Psyche Core](../../apps/psyche-core/PROTOCOL.md) does with the model and its
+tally. Ignore the ones you do not know.
 Route extension events separately and never infer completion from them.
 
 | Meaning | How to use it |
@@ -48,6 +51,8 @@ from the repository root using Node 24.
 cargo test --locked -p psys-outlets --features host --lib host::
 node --test contracts/host/host.test.ts contracts/host/roundtrip.test.ts
 ```
+
+CI runs these and the following test on every change to the workspace.
 
 To exercise the same probe with Psyche Core and both product selections,
 build the two programs together. The test holds a local model request open

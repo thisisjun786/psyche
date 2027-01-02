@@ -285,6 +285,8 @@ impl Forge {
         let entry = [(path.to_owned(), kept)];
         let commit = save(&next.dir, &branch, &author(&caller.name), &message, &entry)?;
         if commit != parent {
+            self.pushed(&tx, caller, (&area, &next.dir), &commit)
+                .await?;
             self.land(tx, &area, next).await?;
         }
         Ok((version, commit))
@@ -422,6 +424,7 @@ impl Forge {
             &["update-ref", &format!("refs/heads/{branch}"), commit],
             b"",
         )?;
+        self.pushed(&tx, caller, (&area, &next.dir), commit).await?;
         self.land(tx, &area, next).await?;
         // The push is out. Bytes that stay in the folder only take room.
         let _ = self.brought(repo, brought).await;

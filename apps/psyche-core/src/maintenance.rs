@@ -460,20 +460,24 @@ pub fn execute(args: &[String]) -> std::result::Result<Exit, Failure> {
         writeln!(io::stdout(), "{message}")?;
         return Ok(Exit::Success);
     }
-    if matches!(args[0], "backup" | "restore")
-        && let Err(error) = psys::recovery_sessions::remember(Path::new(&path))
-    {
-        writeln!(
+    let warn = |noted: io::Result<()>| match noted {
+        Ok(()) => Ok(()),
+        Err(error) => writeln!(
             io::stderr(),
             "psyche: a program without PSYCHE_RECOVERY will not find the ledger of what went out: {error}"
-        )?;
+        ),
+    };
+    if matches!(args[0], "backup" | "restore") {
+        warn(psys::recovery_sessions::remember(Path::new(&path)))?;
     }
     if !watch {
         let end = tick(&runtime, &settings, &args)?;
         if let ["restore", id, dest] = args[..]
             && !matches!(id, "inspect" | "confirm")
         {
-            psys::recovery_sessions::remember_in(Path::new(dest), Path::new(&path))?;
+            // The restore itself is complete.
+            let dest = Path::new(dest);
+            warn(psys::recovery_sessions::remember_in(dest, Path::new(&path)))?;
         }
         return Ok(end);
     }

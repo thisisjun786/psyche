@@ -86,8 +86,16 @@ pub fn backed_up(data: &Path) -> Result<PathBuf, Failure> {
     #[cfg(unix)]
     if root.is_dir() {
         let to = std::path::absolute(&root)?;
-        if link && fs::read_link(&before)? != to {
-            fs::remove_file(&before)?;
+        let stale = || match fs::read_link(&before)? == to {
+            true => Ok(()),
+            false => fs::remove_file(&before),
+        };
+        match link.then(stale) {
+            // Another command has just replaced it.
+            Some(Err(error)) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(error.into());
+            }
+            _ => {}
         }
         if !before.is_symlink() && !before.try_exists()? {
             // The repositories are found without it while the settings name them.

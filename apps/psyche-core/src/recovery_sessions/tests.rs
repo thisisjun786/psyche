@@ -334,6 +334,7 @@ async fn postgres_replays_later_forget_and_exclusion_from_the_tracked_ledger() {
         .unwrap();
         let status = child.env("PSYCHE_SESSION_TEST_ROOT", root)
             .env("PSYCHE_RECOVERY", path)
+            .env("PSYCHE_HOME", root.join("home"))
             .env("ICARUS_API_KEY", "never-archive")
             .env_remove("PSYCHE_RECOVERY_DIR").env_remove("PSYCHE_RECOVERY_CHECKPOINT")
             .args(["--ignored", "--exact", "recovery_sessions::tests::postgres_replays_later_forget_and_exclusion_from_the_tracked_ledger"])

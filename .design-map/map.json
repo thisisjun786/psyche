@@ -226,7 +226,7 @@
       "id": "second-release",
       "version": "0.0.2",
       "label": "Second release",
-      "note": "여러 서버의 자동 배치와 원격 승인 전달을 잇는 버전"
+      "note": "여러 서버의 자동 배치와 원격 승인 전달을 잇고, 문서·이미지·소리·영상을 기억으로 색인하는 버전"
     },
     {
       "id": "next",
@@ -1635,7 +1635,7 @@
         "0005",
         "0009"
       ],
-      "status": "in_progress",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "프시케 코어가 T3 Code 워커에게 변경 검토를 맡기고 결과를 확인한다. T3 Code 사용자도 프시케 에이전트를 직접 실행할 수 있다.",
       "must_keep": [
@@ -1648,10 +1648,11 @@
         "한쪽에서만 실행하거나 T3 Code 전용 분기를 엔진이나 코어 슬롯에 추가하는 구현",
         "프시케 코어가 이카루스 실행 경로를 우회하거나 상대가 보낸 성공 문구만으로 완료를 확정하는 구현"
       ],
-      "current_gap": "psyche t3 review·patch가 리눅스의 실제 T3 Code에 일을 맡기고 결과와 종료를 확인한다. ACP·MCP도 실제 T3 Code에서 확인했다. 데스크톱 앱 안의 확인이 남았다.",
+      "current_gap": "T3 Code에 일을 맡기는 review·patch는 x86-64 리눅스 전용이다. 맥에서는 앱에 든 서버와 화면으로 확인했고 앱 창 자체는 누르지 않았다.",
       "evidence": [
         "t3-code-round-trip",
-        "t3-mcp-consent-linux"
+        "t3-mcp-consent-linux",
+        "t3-code-app-screen-mac"
       ],
       "decision_lines": [
         {
@@ -1675,9 +1676,9 @@
         335
       ],
       "proof": {
-        "commit": "bc1a2ca448d64d6080367663cd72da46203e1b81",
+        "commit": "44517f003332eaab0b6ecc08ef8276540dc61cfe",
         "checked_at": "2027-01-02",
-        "evidence": "5 tests with a stand-in for t3 and 12 confined ones passed. T3 Code 0.1.18 on Linux returned a correct patch and ended within a second of a stop. T3 Desktop is not checked."
+        "evidence": "CI passed every t3, t3_code and t3_worker test on Linux. On a Mac, the server and screen of T3 Code 0.1.18 read, declined, approved, stopped one of two and resumed."
       }
     },
     {
@@ -4059,6 +4060,63 @@
       ]
     },
     {
+      "id": "moirai/autorag-multimodal-index",
+      "kind": "mechanism",
+      "tier": "P1",
+      "milestone": "second-release",
+      "engine": "moirai",
+      "title": "AutoRAG 멀티모달 문서 색인과 영상 입력",
+      "en_title": "AutoRAG multimodal document indexing and video input",
+      "refs": [],
+      "adrs": [
+        "0001",
+        "0005",
+        "0010",
+        "0013"
+      ],
+      "status": "planned",
+      "dialogue": "aligned",
+      "scene": "회의 영상과 PDF를 넣어 두면 몇 달 뒤 물었을 때 답과 함께 그 영상의 시각과 문서의 쪽이 나온다.",
+      "must_keep": [
+        "PDF·이미지·소리·영상을 파싱, OCR, 받아쓰기로 글로 풀고 조각내어 아트로포스의 장기 RAG에 색인한다",
+        "조각마다 원본 파일과 쪽·영역·시각을 남겨 답에서 원본의 그 자리로 돌아간다",
+        "영상은 소리와 장면을 시각으로 맞춰 색인하고, 영상을 읽는 모델에는 대화 입력으로도 바로 보낸다",
+        "원본은 지금의 대용량 파일 저장소에 한 번만 둔다. 색인은 원본에서 언제든 다시 만들 수 있다",
+        "OCR·받아쓰기·임베딩은 레아의 레인으로 부르고 쓴 모델과 사용량을 영수증으로 남긴다"
+      ],
+      "not_enough": [
+        "파일 이름이나 요약 한 줄만 색인해 본문 내용으로는 찾지 못하는 구현",
+        "영상을 받아쓴 글로만 바꿔 화면에만 나온 내용을 잃는 구현",
+        "기억 검색과 따로 도는 두 번째 RAG 저장소를 만드는 구현"
+      ],
+      "current_gap": "대화에 사진·PDF·녹음을 붙이고 받아쓰기를 부를 수는 있다. 파일 본문을 장기 기억으로 색인하지 않으며 영상을 읽는 모델 경로가 없다.",
+      "evidence": [],
+      "decision_lines": [
+        {
+          "name": "0.0.2 범위",
+          "line": "2027-01-02에 소유자가 정했다. 문서·이미지·소리·영상 색인과 영상 입력을 한 카드로 묶어 0.0.2에서 한다."
+        }
+      ],
+      "target_repo": "thisisjun786/psyche",
+      "live_paths": [
+        "crates/cognition/",
+        "crates/recall-pg/",
+        "crates/model/",
+        "crates/outlets/",
+        "crates/storage/",
+        "apps/psyche-core/"
+      ],
+      "ignore_paths": [],
+      "done_when": [
+        "PDF·이미지·소리·영상의 본문에만 있는 내용을 물으면 맞는 조각과 원본의 쪽·시각이 함께 나온다 (test)",
+        "화면에만 나온 내용과 소리로만 나온 내용을 각각 물어도 같은 영상의 맞는 시각을 찾는다 (test)",
+        "영상을 읽는 모델에는 영상을 보내고, 못 읽는 모델에서는 이유를 알리며 대화를 이어 간다 (test)",
+        "색인을 지우고 원본에서 다시 만들어도 같은 질문에 같은 조각을 찾는다 (test)",
+        "색인하다 멈춰도 다음 시작에 이어서 끝내고 같은 조각이 두 번 생기지 않는다 (test)"
+      ],
+      "issues": []
+    },
+    {
       "id": "cradle/people-autonomous-life",
       "kind": "mechanism",
       "tier": "P1",
@@ -5153,7 +5211,8 @@
       "current_gap": "PostgreSQL 프로그램 없이 설치한 곳은 알림을 내고 파일에 둔다. 서비스별 수집기와 기본 화면 기록기는 각 카드가 정한다.",
       "evidence": [
         "original-stores-wired",
-        "folder-moves-to-postgres"
+        "folder-moves-to-postgres",
+        "release-binaries-mac"
       ],
       "decision_lines": [
         {
@@ -5839,7 +5898,8 @@
       "current_gap": "RIYA는 키 방식의 OpenAI 호환 경로를 지원한다. 금액은 코어에 별도 영수증으로 반환하며 기본 저널에는 금액 칸이 없다. 공급자별 구독 로그인은 후속 범위다.",
       "evidence": [
         "review-litellm",
-        "review-agent-router"
+        "review-agent-router",
+        "mock-gateway-formats"
       ],
       "decision_lines": [
         {
@@ -6305,11 +6365,12 @@
         "한도나 장애 때 사용자에게 묻지 않고 대화 모델을 다른 모델로 바꾸거나 로컬 재정렬기를 없애는 구현",
         "원문 없이 발췌만 남기거나 사용자의 취소까지 장애로 보고 다시 호출하는 구현"
       ],
-      "current_gap": "실제 API 왕복은 확인했다. `look_back`을 거듭 읽는 문제는 안내 문구와 횟수 제한으로 고치고 모의 시험으로 확인했다. 실제 모델로 켜고 끈 짝비교는 다시 재야 한다.",
+      "current_gap": "실제 API 왕복과 설치본의 오프라인 짝비교(도구 출력 87% 감소)는 확인했다. 실제 모델로 켜고 끈 짝비교는 OMP Pass 키가 있는 환경에서 다시 재야 한다.",
       "evidence": [
         "omp-pass-live-smoke",
         "spotlight-look-back-guard",
-        "korean-recall-pairs"
+        "korean-recall-pairs",
+        "spotlight-offline-pair"
       ],
       "decision_lines": [
         {

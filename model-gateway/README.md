@@ -441,8 +441,8 @@ cargo test --locked -p psys --test background
 ```
 
 The separate [recovery check](smoke.py) expects four failed attempts
-followed by a successful second run. It can fail when resuming the session
-consumes the scripted success before the new request.
+followed by a successful second run, which finishes the interrupted turn
+before it answers the new message.
 
 ```sh
 cargo build --locked -p psys -p psys-tools -p psys-mock-gateway

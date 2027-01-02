@@ -185,6 +185,89 @@ fn with_play_each_request_is_answered_with_the_step_it_carries() {
     assert!(body.contains("is not a step"), "{body}");
 }
 
+/// The endpoints of Psyche's two direct formats answer in their own events, not in chat completion chunks.
+#[test]
+fn a_step_is_answered_in_the_format_of_the_endpoint() {
+    let (_mock, address) = mock("--play");
+    let usage = json!({"prompt_tokens": 12, "prompt_cache_hit_tokens": 3, "completion_tokens": 4});
+    let step = json!({"parts": {"model": "m-1", "usage": usage, "parts": [
+        {"text": "Look"},
+        {"text": "ing."},
+        {"call": {"name": "read", "arguments": {"path": "a"}}},
+    ]}});
+    let play = |path: &str| {
+        let (status, _, body) = played(&address, path, &step);
+        assert_eq!(status, 200, "{body}");
+        assert!(
+            !body.contains("[DONE]") && !body.contains("choices"),
+            "{body}"
+        );
+        let named = body.lines().filter_map(|line| line.strip_prefix("event: "));
+        let events = events(&body);
+        assert!(
+            named.eq(events.iter().map(|e| e["type"].as_str().unwrap())),
+            "{body}"
+        );
+        events
+    };
+    let fragments = |events: &[Value], kind: &str, at: &str| -> String {
+        let of = events.iter().filter(|e| e["type"] == kind);
+        of.filter_map(|e| e.pointer(at)?.as_str()).collect()
+    };
+
+    let events = play("/v1/responses");
+    assert_eq!(events[0]["type"], "response.created");
+    assert_eq!(
+        fragments(&events, "response.output_text.delta", "/delta"),
+        "Looking."
+    );
+    let last = &events[events.len() - 1];
+    assert_eq!(last["type"], "response.completed");
+    let done = &last["response"];
+    assert_eq!(
+        (&done["status"], &done["model"]),
+        (&json!("completed"), &json!("m-1"))
+    );
+    assert_eq!(done["output"][0]["content"][0]["text"], "Looking.");
+    let call = &done["output"][1];
+    assert_eq!(
+        (&call["type"], &call["name"]),
+        (&json!("function_call"), &json!("read"))
+    );
+    assert_eq!(call["arguments"], r#"{"path":"a"}"#);
+    assert_eq!(
+        done["usage"],
+        json!({"input_tokens": 12, "input_tokens_details": {"cached_tokens": 3}, "output_tokens": 4})
+    );
+
+    let events = play("/v1/messages");
+    assert_eq!(events[0]["type"], "message_start");
+    assert_eq!(events[0]["message"]["model"], "m-1");
+    let delta = "content_block_delta";
+    assert_eq!(fragments(&events, delta, "/delta/text"), "Looking.");
+    assert_eq!(
+        fragments(&events, delta, "/delta/partial_json"),
+        r#"{"path":"a"}"#
+    );
+    let blocks = events.iter().filter(|e| e["type"] == "content_block_start");
+    let blocks: Vec<_> = blocks
+        .map(|e| (&e["index"], &e["content_block"]["type"]))
+        .collect();
+    assert_eq!(
+        blocks,
+        [(&json!(0), &json!("text")), (&json!(1), &json!("tool_use"))]
+    );
+    let [.., end, stop] = &events[..] else {
+        panic!("{events:?}")
+    };
+    assert_eq!(end["delta"]["stop_reason"], "tool_use");
+    assert_eq!(
+        end["usage"],
+        json!({"input_tokens": 9, "cache_read_input_tokens": 3, "output_tokens": 4})
+    );
+    assert_eq!(stop["type"], "message_stop");
+}
+
 #[test]
 fn the_example_script_plays_its_steps_in_order() {
     let (_mock, address) = mock(concat!(env!("CARGO_MANIFEST_DIR"), "/script.example.json"));

@@ -129,6 +129,7 @@ fn scene(format: Format, restart: bool) {
             .map(Command::new)
             .unwrap_or_else(support::binary);
         cmd.env_clear()
+            .env("PSYCHE_SEAT_STORAGE", "file")
             .current_dir(&work)
             .env("PSYCHE_HOME", root.path())
             .env("PSYCHE_APPROVALS", "every")

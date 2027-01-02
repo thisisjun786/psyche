@@ -722,6 +722,7 @@ fn a_home_folder_works_while_the_program_and_its_records_stay_out_of_reach() {
         let mut command = Command::new(bin.join("psyche"));
         command
             .env_clear()
+            .env("PSYCHE_SEAT_STORAGE", "file")
             .current_dir(&home)
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("HOME", &home)

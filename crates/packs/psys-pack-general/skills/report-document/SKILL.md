@@ -15,7 +15,7 @@ Korean Protocol (KP) follows below. It keeps the meaning of the material: who, u
 2. **Levels.** Use KP's L1 (text) and L2 (tables and diagrams) only. Never use L3 (HTML) or L4 (video). Draw L2 with the report page's own blocks, below.
 3. **Length.** The visible body, all that stands outside `psyche:fold` blocks and the titles of folds and callouts, fits a five-minute read on a phone: aim for 4,900 characters or fewer. The tool refuses more than 8,000. This replaces KP's 1,500-character front part.
 4. **Endings.** For work writing, end every sentence and item in noun form, those of `summary` and the conclusion box too: with a noun ("배포 완료", "금요일까지 회신 필요") or with -음, -함, -됨, -임 ("서버를 옮기면 해결될 것으로 예상함", "비용은 아직 확정되지 않음"). These endings keep who acts, the condition and how certain it is, so write them out in full before the ending. This replaces KP's "한다" style. Only a quotation keeps its own ending.
-5. **Status words.** For the state of work or of a screen use only these: 예정, 진행 중, 대기, 보류, 중단됨, 완료, 실패, 응답 없음, 결과 누락, 결정 필요, 승인 필요, 검증 중, 검증 통과, 검증 실패, 검증 안 됨, 한도 도달, 예산 초과.
+5. **Status words.** Call one state by one word through the whole report. Use the word the material has for it, or the one the host gives.
 6. **Frame.** In this order:
    - `title`: a short noun phrase.
    - Conclusion box: the first block of the body. It holds the conclusion, the condition that changes it and what the person has to do, if anything.

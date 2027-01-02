@@ -168,6 +168,10 @@ pub(super) fn start(
             true => withdrawn(ask, &base.storage, &requested)?,
             false => None,
         };
+        // One notice, since some clients take only one before the first turn.
+        let opening = [base.storage.notice.take(), removal];
+        let opening = opening.into_iter().flatten().collect::<Vec<_>>().join("\n");
+        let standing = Some(opening).filter(|text| !text.is_empty());
         let behavior = &mut behavior;
         let behaving = workers::start(
             ask,
@@ -182,9 +186,9 @@ pub(super) fn start(
         if let Some(name) = &ask.options.name {
             db.set_title(&key, name)?;
         }
-        Ok((removal, behaving, update))
+        Ok((standing, behaving, update))
     })();
-    let (removal, behaving, pending_folder) = match attended {
+    let (standing, behaving, pending_folder) = match attended {
         Ok(attended) => attended,
         Err(failure) => {
             // The run may already have words, workers and child processes. Park it as the
@@ -237,7 +241,7 @@ pub(super) fn start(
             meter: models.tiers.meter.clone(),
             exclusions: talk.exclusions,
             notice,
-            removal,
+            standing,
             adaptation,
             behaving,
             contacts: behavior.contacts,

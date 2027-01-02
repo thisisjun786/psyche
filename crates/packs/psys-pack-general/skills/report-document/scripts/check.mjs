@@ -8,12 +8,6 @@
 import * as fs from "node:fs";
 
 export const VISIBLE_MAX = 8000;
-// Words the app never shows for the state of work (rule 5 of ../SKILL.md lists the ones it does). In running
-// text one can be right ("the session at three"), so a hit is a measure and no problem.
-export const OUTSIDE_WORDS = [
-  "세션", "일꾼", "회차", "판정", "장부", "준 기다림", "멈춤", "막힘", "끝남", "끝난", "샌 것", "심박",
-  "분째", "시간째", "일째", "작업 마침", "소식이 끊김", "오래됨", "OCX",
-];
 
 // The blocks of the report page, which decide what a fold really hides.
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/, QUOTE = /^ {0,3}>\s?(.*)$/, RULE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
@@ -24,7 +18,7 @@ const DEEPEST = 32;
 
 const closes = (mark, line) => new RegExp(`^ {0,3}${mark[0]}{${mark.length},}\\s*(.*)$`).exec(line);
 
-/** What the app does with a fence: hides its body, reads it as markdown of its own, or shows it as it is. */
+/** What the page does with a fence: hides its body, reads it as markdown of its own, or shows it as it is. */
 function kindOf(name, args, body) {
   if (name === "psyche:fold" && args.length) return "fold";
   if (name !== "psyche:callout") return "text";
@@ -33,7 +27,7 @@ function kindOf(name, args, body) {
   return body.join("").trim() || args.length > (known ? 1 : 0) ? "callout" : "text";
 }
 
-/** The title BlockView draws from the fence info: a fold's words after `psyche:fold`, a callout's words after its kind. */
+/** The title the page draws from the fence info: a fold's words after `psyche:fold`, a callout's words after its kind. */
 function titleOf(kind, args) {
   if (kind === "fold") return args.join(" ");
   if (kind !== "callout") return "";
@@ -41,7 +35,7 @@ function titleOf(kind, args) {
   return (known ? args.slice(1) : args).join(" ");
 }
 
-/** The body's markdown outside every fold the app draws, one entry for each line and each block's name on it. */
+/** The body's markdown outside every fold the page draws, one entry for each line and each block's name on it. */
 function shown(body, titles = []) {
   const lines = [];
   walk(body.split(/\r\n?|\n/), null, 0, lines, titles);
@@ -107,7 +101,6 @@ export function check(body) {
     problems,
     visible: count,
     da_endings: sentences.length ? Number((plain / sentences.length).toFixed(3)) : 0,
-    outside_words: OUTSIDE_WORDS.filter((word) => prose.some((text) => text.includes(word))),
   };
 }
 

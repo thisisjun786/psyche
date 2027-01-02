@@ -459,7 +459,10 @@ fn debug_reports_the_engines_that_run_here_and_keeps_an_open_question() {
         seen["pieria"].is_object() && seen.get("cradle").is_none(),
         "{seen}"
     );
-    for (id, text) in [(2, "My jars are blue"), (3, "Two jars are red")] {
+    for (id, text) in [
+        (2, "My jars are blue"),
+        (3, "My room number is 4417 or 5528."),
+    ] {
         core.send(&json!({"type":"prompt","id":id,"text":text}));
         core.until(|event| event["type"] == "done");
     }
@@ -479,9 +482,9 @@ fn debug_reports_the_engines_that_run_here_and_keeps_an_open_question() {
     assert!(waiting["moirai"]["pending"].as_u64() > Some(0), "{waiting}");
     assert!(waiting["moirai"]["reason"].is_string(), "{waiting}");
     assert!(waiting["moirai"]["latest"]["step"].is_string(), "{waiting}");
-    let question =
-        core.ask(&json!({"type":"prompt","id":500,"text":"Forget what I told you about my jars"}));
-    assert_eq!(question["type"], "forget_question", "{question}");
+    core.send(&json!({"type":"prompt","id":500,"text":"Don't keep my room number."}));
+    let question = core.until(|event| event["type"] == "forget_question");
+    let question = question.last().unwrap();
     assert!(question["proposed"].is_u64(), "{question}");
     // A screen that looks at the engines does not take the question back.
     core.ask(&json!({"type":"debug","id":501}));

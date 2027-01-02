@@ -222,6 +222,7 @@ fn refused_storage(setting: &str, existing: bool, code: i32, reason: &str) {
         .env("PSYCHE_FORMAT", "openai-responses")
         .env("ICARUS_BASE_URL", "https://example.invalid")
         .env("ICARUS_API_KEY", "fixture-only")
+        .env("PSYCHE_SEAT_STORAGE", "")
         .env("PSYCHE_SEAT_POSTGRES", setting)
         .output()
         .unwrap();

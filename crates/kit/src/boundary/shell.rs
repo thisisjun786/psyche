@@ -619,7 +619,6 @@ fn emptied(args: &[String]) -> Option<&str> {
         "--port",
         "--bwlimit",
         "--timeout",
-        "--max-delete",
         "--max-size",
         "--min-size",
         "--rsync-path",
@@ -631,7 +630,9 @@ fn emptied(args: &[String]) -> Option<&str> {
         "--block-size",
         "--modify-window",
     ];
-    let (mut deletes, mut places) = (false, Vec::new());
+    let (mut deletes, mut limited, mut places) = (false, false, Vec::new());
+    // A number below zero is no limit.
+    let limits = |most: &str| most.parse::<u64>().is_ok();
     let mut words = args.iter().map(String::as_str);
     while let Some(word) = words.next() {
         match word {
@@ -640,6 +641,11 @@ fn emptied(args: &[String]) -> Option<&str> {
             "--dry-run" | "--list-only" | "--relative" => return None,
             "--del" | "--delete" | "--delete-before" | "--delete-during" | "--delete-delay"
             | "--delete-after" | "--delete-excluded" => deletes = true,
+            // Who allows only so many deletions does not empty the folder. The last one counts.
+            "--max-delete" => limited = words.next().is_some_and(limits),
+            word if word.starts_with("--max-delete=") => {
+                limited = word.strip_prefix("--max-delete=").is_some_and(limits);
+            }
             word if word.starts_with("--") => {
                 if pairs.contains(&word) {
                     words.next();
@@ -658,7 +664,7 @@ fn emptied(args: &[String]) -> Option<&str> {
             word => places.push(word),
         }
     }
-    let to = places.pop().filter(|_| deletes)?;
+    let to = places.pop().filter(|_| deletes && !limited)?;
     let inside = |from: &str| {
         let last = from.rsplit(['/', ':']).next().unwrap_or_default();
         ["", ".", ".."].contains(&last)

@@ -21,6 +21,7 @@ fn by(n: u64, speaker: &str, text: &str) -> Said {
     Said {
         speaker: speaker.into(),
         person: speaker == "reader",
+        other: false,
         ..line(n, text)
     }
 }

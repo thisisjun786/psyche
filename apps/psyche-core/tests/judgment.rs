@@ -48,6 +48,7 @@ async fn missing_judgment_model_keeps_recall_and_abstains_on_action() {
         place: 1,
         speaker: "reader".into(),
         person: true,
+        other: false,
         at: Moment(1),
         text: "The rose is red".into(),
     };

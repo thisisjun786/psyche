@@ -77,6 +77,7 @@ impl Table {
         };
         let mut claim = Claim {
             confidence: None,
+            other: false,
             visibility: Visibility::Shared,
             layer: Layer::Personal,
             revision_state: None,

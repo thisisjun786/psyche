@@ -169,6 +169,51 @@ fn korean_words_that_are_not_a_request_about_this_person() {
 }
 
 #[test]
+fn words_that_only_contain_a_hint_are_ordinary_replies() {
+    all(
+        Intent::Reply,
+        &[
+            "알림장 사진 올렸어",
+            "알림판에 붙여놨어",
+            "그만큼이면 충분해",
+            "그만한 이유가 있었어",
+            "그 만화 재밌더라",
+            "조용필 노래 틀어줘",
+            "세 번째 방안부터 해보자",
+            "그동안 부산에 있었어",
+            "지방 해안을 따라 걸었어",
+            "감기를 예방해 주는 차야",
+            "양말걸이 하나 샀어",
+            "정말 걸어서 갔어",
+            "The stopwatch says nine minutes",
+            "It was a nonstop flight",
+            "We went shopping messily",
+            "Please leave meat out of it",
+            "I will check inside the box",
+            "The contactless card works",
+        ],
+    );
+    // The same words on their own still hold a reply back.
+    all(
+        Intent::Unclear,
+        &[
+            "알림이 왔어",
+            "푸시알림 확인했어",
+            "카톡 메시지 봤어",
+            "이제그만",
+            "그만 하자",
+            "혼자 있는 중이야",
+            "신경 쓰이네",
+            "누가 말을 걸었어",
+            "안부 인사는 했어",
+            "The messages arrived",
+            "He stopped by",
+            "I was interrupted",
+        ],
+    );
+}
+
+#[test]
 fn english_requests_against_unasked_or_frequent_contact() {
     all(
         Intent::Stop,

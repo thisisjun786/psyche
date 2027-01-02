@@ -178,6 +178,7 @@ impl Edits {
             let learned_at = moment(edit.now)?;
             let claim = Claim {
                 confidence: None,
+                other: old.visibility == Visibility::Private && old.other,
                 visibility: old.visibility,
                 layer: old.layer,
                 revision_state: old.revision_state.map(|_| RevisionState::Edited),

@@ -58,6 +58,7 @@ impl Line {
             place: self.id,
             speaker: self.speaker,
             person: false,
+            other: false,
             at: moment(self.said_at),
             utc_offset_min: None,
             text: self.text,
@@ -211,6 +212,7 @@ impl Fixture {
         });
         let claim = Claim {
             confidence: None,
+            other: false,
             visibility: Default::default(),
             layer: Default::default(),
             revision_state: None,
@@ -279,6 +281,7 @@ impl Fixture {
             let holder = v["holder"].as_str().unwrap_or_default();
             let claim = Claim {
                 confidence: None,
+                other: false,
                 visibility: Default::default(),
                 layer: Default::default(),
                 revision_state: None,

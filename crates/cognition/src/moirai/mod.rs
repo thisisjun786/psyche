@@ -18,10 +18,11 @@ use psys_outlets::{
 mod drawing;
 mod notes;
 mod told;
+pub(crate) use notes::Correction;
 pub(crate) use notes::{HEARD, KEPT_CHARS, OPENING, SHORTENING};
 pub use notes::{Recall, require};
-pub(crate) use told::replaced;
 pub use told::{FactPlace, Remember};
+pub(crate) use told::{Replaced, replaced};
 
 const ENGINE: &str = "moirai";
 const VERSION: &str = "1";

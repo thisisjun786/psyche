@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The replaceable drawing method. Only this adapter splits drawing across
 //! the driver's request, shortening and answer callbacks.
-use super::{ENGINE, Material, Moirai, VERSION, part_key};
+use super::{ENGINE, Material, Moirai, Replaced, VERSION, part_key};
 use psys_outlets::{
     At, BoxFuture, Json, Owner,
     commit::{Proposal, Step},
@@ -26,7 +26,7 @@ fn proposal(step: &Step, at: At, kind: &str, body: Value) -> Proposal {
 fn prepare(
     worker: &Moirai,
     material: Material,
-    replaced: &[(String, usize, usize)],
+    replaced: &[Replaced],
 ) -> Result<Todo, WorkerError> {
     let Material {
         mut step,

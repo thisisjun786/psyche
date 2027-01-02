@@ -15,6 +15,9 @@ pub(super) fn line(l: &Said) -> Value {
     if l.person {
         body["person"] = json!(true);
     }
+    if l.other {
+        body["other"] = json!(true);
+    }
     if let Some(offset) = l.utc_offset_min {
         body["utc_offset_min"] = json!(offset);
     }

@@ -21,7 +21,7 @@ const VOWELS: [char; 5] = ['a', 'e', 'i', 'o', 'u'];
 /// "What is the name of the cat?" is about the cat, and "now" is in "for now".
 const ASKING: &[&str] = &["currently", "name", "names", "now", "nowadays", "still"];
 
-pub(super) fn grammar(word: &str) -> bool {
+pub(in crate::mind) fn grammar(word: &str) -> bool {
     GRAMMAR.contains(&word) || ASKING.contains(&word)
 }
 
@@ -71,6 +71,13 @@ fn inflections(word: &str, out: &mut BTreeSet<String>) {
         }
         out.insert(stem);
     }
+}
+
+/// A word with the regular English forms it may take.
+pub(in crate::mind) fn forms(word: &str) -> BTreeSet<String> {
+    let mut forms = BTreeSet::from([word.to_owned()]);
+    inflections(word, &mut forms);
+    forms
 }
 
 /// "I'm" and "what's" are grammar, "Nadia's" is Nadia and "don't" is "do".
@@ -413,12 +420,7 @@ pub(super) fn subjects(question: &str) -> Vec<BTreeSet<String>> {
         .into_iter()
         .flatten()
         .filter(|word| seen.insert(word.clone()))
-        .map(|word| {
-            let mut forms = BTreeSet::new();
-            inflections(&word, &mut forms);
-            forms.insert(word);
-            forms
-        })
+        .map(|word| forms(&word))
         .collect()
 }
 

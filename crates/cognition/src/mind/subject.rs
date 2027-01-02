@@ -170,6 +170,7 @@ impl Kept {
             && claim.derived_from.is_empty()
             && !claim.evidence.is_empty()
             && claim.holder == owner.agent()
+            && !claim.other
             && owner.agent() != owner.person()
             && person(
                 &claim.text,

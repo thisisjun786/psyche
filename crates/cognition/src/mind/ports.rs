@@ -17,6 +17,10 @@ pub struct Said {
     pub speaker: String,
     /// The host confirmed that the owner said this. Never infer it from `speaker`.
     pub person: bool,
+    /// The host confirmed that somebody else said this, neither the owner nor
+    /// the agent. Their label can still be the name of either. Lines stored
+    /// before this was kept have `false`.
+    pub other: bool,
     pub at: Moment,
     /// Minutes east of UTC when the line was spoken, if recorded.
     pub utc_offset_min: Option<i32>,
@@ -55,6 +59,13 @@ fn ran(speaker: &str, tools: &[&str]) -> bool {
 }
 
 impl Said {
+    /// Whether these are the own words of the agent with this name. Another
+    /// participant can have the same name.
+    #[must_use]
+    pub fn by_agent(&self, agent: &str) -> bool {
+        !self.person && !self.other && self.speaker == agent
+    }
+
     /// Whether a tool printed this. The person's own words never count.
     #[must_use]
     pub fn action(&self) -> bool {

@@ -110,6 +110,7 @@ impl Chunk<'_> {
             revision_state: None,
             kind,
             holder: line.speaker.clone(),
+            other: line.other,
             origin: item
                 .origin
                 .filter(|n| kind == Kind::Hearsay && name(n) && words.contains(n))

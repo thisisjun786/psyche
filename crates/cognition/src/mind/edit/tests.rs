@@ -199,6 +199,7 @@ fn setup_with(kind: Kind, configure: impl FnOnce(&mut Claim)) -> Fixture {
     seat.put(&source("first")).unwrap();
     let mut original = Claim {
         confidence: None,
+        other: false,
         visibility: Default::default(),
         layer: Default::default(),
         revision_state: None,
@@ -294,6 +295,7 @@ fn corrections_preserve_private_access_without_inheriting_approval() {
         let f = setup_with(Kind::Fact, |claim| {
             claim.visibility = visibility;
             claim.holder = "Ben".into();
+            claim.other = true;
             claim.revision_state = Some(RevisionState::Approved);
         });
         assert_eq!(f.correct(), Ok(2));
@@ -306,6 +308,8 @@ fn corrections_preserve_private_access_without_inheriting_approval() {
         assert_eq!(new.claim.revision_state, Some(RevisionState::Edited));
         assert_eq!(new.claim.visibility, visibility);
         assert_eq!(new.claim.holder, holder);
+        // Ben may have the name of the agent. Ada made the shared one.
+        assert_eq!(new.claim.other, visibility == Visibility::Private);
         assert!(new.claim.visible_to("Ben"));
         assert_eq!(
             new.claim.visible_to("Ada"),

@@ -98,6 +98,7 @@ async fn drive(pg: bool) {
         let ids = ["kept", "removed"].map(|id| Ref::from(&source(id)));
         let claim = Claim {
             confidence: None,
+            other: false,
             visibility: Default::default(),
             layer: Default::default(),
             revision_state: None,

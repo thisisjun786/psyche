@@ -542,6 +542,70 @@ fn a_command_in_the_background_proves_a_step_only_once_it_has_ended() {
     rpc.finish(0);
 }
 
+/// Every way a command in the background can go, asked about at each point.
+#[test]
+fn only_a_background_command_that_ended_well_proves_a_step() {
+    let scene = Scene::new();
+    const HELD: &str = "while [ ! -e go ]; do sleep 0.05; done; sleep 0.2 && ";
+    let gateway = Gateway::routed(12, move |body| {
+        let request: Value = serde_json::from_slice(body).unwrap();
+        let input = request["input"].as_array().unwrap();
+        let last = input.last().unwrap();
+        // Only the person's own words ask for anything.
+        let asked = (last["role"] == "user").then(|| last["content"].to_string());
+        let asked = asked.unwrap_or_default();
+        if asked.contains("Stop it.") {
+            let told = request["input"].to_string();
+            let (_, id) = told.rsplit_once("Started task-").unwrap();
+            let id = format!("task-{}", id.split(' ').next().unwrap());
+            return Some(call("stop", "task_stop", json!({"id":id})));
+        }
+        let tail = ["false", "true", "echo"].into_iter();
+        let tail = { tail }.find(|tail| asked.contains(&format!("Run {tail}.")));
+        Some(tail.map_or_else(answer, |tail| {
+            let args = json!({"command":format!("{HELD}{tail}"),"background":true});
+            call(tail, "shell", args)
+        }))
+    });
+    let mut rpc = scene.open(&gateway, "job", false);
+    tested(&mut rpc);
+    let command = |tail: &str| ran(&format!("{HELD}{tail}"));
+    let go = scene.work.join("go");
+    let running = |rpc: &mut Rpc, tail: &str| {
+        turn(rpc, &format!("Run {tail}."));
+        let (ok, text) = goal(rpc, command(tail));
+        assert!(!ok && text.contains("in the background as task-"), "{text}");
+    };
+
+    // Stopped. The run that nobody let finish proves nothing.
+    running(&mut rpc, "echo");
+    turn(&mut rpc, "Stop it.");
+    let (ok, text) = goal(&mut rpc, command("echo"));
+    assert!(!ok && text.contains("No run of"), "{text}");
+
+    // Failed.
+    running(&mut rpc, "false");
+    fs::write(&go, "").unwrap();
+    assert_eq!(rpc.until("task_ended")["outcome"], "failed");
+    turn(&mut rpc, "And?");
+    let (ok, text) = goal(&mut rpc, command("false"));
+    assert!(ok && text.contains("sweep: failed"), "{text}");
+    let accepted = goal(&mut rpc, json!({"accept":{"goal":"quay"}}));
+    assert!(!accepted.0, "{}", accepted.1);
+
+    // Ended with 0.
+    fs::remove_file(&go).unwrap();
+    assert!(goal(&mut rpc, json!({"again":{"goal":"quay","step":"sweep"}})).0);
+    assert!(goal(&mut rpc, begin("quay", "sweep")).0);
+    running(&mut rpc, "true");
+    fs::write(&go, "").unwrap();
+    assert_eq!(rpc.until("task_ended")["outcome"], "done");
+    turn(&mut rpc, "And?");
+    let (ok, text) = goal(&mut rpc, command("true"));
+    assert!(ok && text.contains("until you accept it"), "{text}");
+    rpc.finish(0);
+}
+
 #[test]
 fn a_broken_design_map_hides_no_change_that_was_saved() {
     let scene = Scene::new();
@@ -659,6 +723,63 @@ fn a_child_gets_the_step_of_the_goal_it_was_named_after() {
     let told = |at: usize| requests[at]["input"].to_string();
     assert!(told(2).contains("Work for desk") && !told(2).contains("Work for quay"));
     assert!(told(5).contains("Work for quay") && !told(5).contains("Work for desk"));
+}
+
+#[test]
+fn a_child_that_goes_on_with_another_step_gets_that_step_and_its_limits() {
+    let scene = Scene::new();
+    let again = |id: &str, name: &str, who: &str| {
+        let args = json!({"name":name,"task":"Go on.","resume":who});
+        call(id, "delegate", args)
+    };
+    let tides = json!({"name":"tides","task":"Look around.","folder":"crates/tides"});
+    let gateway = Gateway::new(vec![
+        child("one", "sweep", "edit"),
+        answer(),
+        answer(),
+        again("two", "paint", "sweep"),
+        answer(),
+        answer(),
+        // Work on no step can be anywhere, and then the step is too narrow.
+        call("three", "delegate", tides),
+        answer(),
+        answer(),
+        again("four", "paint", "tides"),
+        answer(),
+    ]);
+    let mut rpc = scene.open(&gateway, "job", false);
+    let step = |id: &str| json!({"id":id,"task":format!("Work for {id}"),"done_when":[format!("The {id} is over (look)")]});
+    let open = json!({"open":{"name":"quay","goal":"Tidy","scope":["crates/berths"],
+        "steps":[step("sweep"),step("paint")]}});
+    assert!(goal(&mut rpc, open).0);
+    assert!(goal(&mut rpc, begin("quay", "sweep")).0);
+    turn(&mut rpc, "Split it.");
+    let done = json!({"done":{"goal":"quay","step":"sweep","seen":true}});
+    assert!(goal(&mut rpc, done).0);
+    assert!(goal(&mut rpc, begin("quay", "paint")).0);
+    turn(&mut rpc, "Split the next.");
+    turn(&mut rpc, "Look at the tides.");
+    let (_, ended) = turn(&mut rpc, "Let that one paint.");
+    assert_eq!(outcomes(&ended), [("four", "blocked")]);
+    rpc.finish(0);
+
+    let requests = gateway.requests();
+    assert_eq!(requests.len(), 11);
+    // Its history is still there, and the new words come last.
+    let input = requests[4]["input"].as_array().unwrap();
+    assert!(requests[4]["input"].to_string().contains("Work for sweep"));
+    let told = input.last().unwrap().to_string();
+    for part in [
+        "Work for paint",
+        "The paint is over",
+        "crates/berths",
+        "Go on.",
+    ] {
+        assert!(told.contains(part), "{part}: {told}");
+    }
+    assert!(!told.contains("Work for sweep"), "{told}");
+    let refused = result(&requests[10], "four");
+    assert!(refused.contains("Not started."), "{refused}");
 }
 
 #[test]

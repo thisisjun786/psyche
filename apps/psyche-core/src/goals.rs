@@ -13,7 +13,7 @@ use psys_harness::{
 };
 use psys_outlets::commit::{Claimed, Commit, Committed, Proposal, Step as Seat, StepKey};
 use psys_runtime::{
-    MAX_CHILD_NAME, TASK_OUTPUT, TASK_STOP, WorkerSpec, task_end, task_noted, task_started,
+    MAX_CHILD_NAME, TASK_OUTPUT, TaskEnds, WorkerSpec, task_detached, task_started,
 };
 use psys_types::{At, Block, Door, Entry, How, Item, Json, Owner, SessionKey};
 use serde::{Deserialize, Serialize};
@@ -134,26 +134,32 @@ fn newest(items: &[Item], command: &str, since: At, until: Option<At>) -> Option
         let args = serde_json::from_str::<serde_json::Value>(args).unwrap_or_default();
         args["command"].as_str().map(str::trim) == Some(command)
     };
-    let (mut calls, mut looks) = (BTreeMap::new(), BTreeMap::new());
+    let (mut calls, mut ends) = (BTreeMap::new(), TaskEnds::default());
     let mut found: Option<Run> = None;
-    // The call of a command in the background only started it.
-    let ended = |run: &mut Option<Run>, at: At, (id, how): (&str, How)| {
-        let Some(run) = run.as_mut().filter(|run| run.task.as_deref() == Some(id)) else {
-            return;
-        };
-        let shown = match how {
-            How::Done => Some(true),
-            How::Failed => Some(false),
-            How::Cut | How::Unknown | How::Blocked => None,
-        };
-        *run = Run {
-            at,
-            shown: shown.map(|passed| (passed, id.to_owned())),
-            task: None,
-        };
-    };
     let within = |item: &&Item| item.at >= since && until.is_none_or(|until| item.at < until);
     for item in items.iter().filter(within) {
+        // The call of a command in the background only started it.
+        for (id, how) in ends.read(item) {
+            let Some(run) = (found.as_mut()).filter(|run| run.task.as_deref() == Some(id)) else {
+                continue;
+            };
+            let passed = match how {
+                How::Done => Some(true),
+                How::Failed => Some(false),
+                How::Cut | How::Unknown | How::Blocked => None,
+            };
+            *run = Run {
+                // The journal can hear of an end long after it came. A success
+                // is never newer than its start, so a later failure stands.
+                at: if passed == Some(true) {
+                    run.at
+                } else {
+                    item.at
+                },
+                shown: passed.map(|passed| (passed, id.to_owned())),
+                task: None,
+            };
+        }
         match &item.event {
             Entry::Answer { answer, .. } => {
                 for block in &answer.blocks {
@@ -162,50 +168,28 @@ fn newest(items: &[Item], command: &str, since: At, until: Option<At>) -> Option
                     };
                     // A provider may use the ID of an earlier call again.
                     calls.remove(id);
-                    looks.remove(id);
                     if tool == "shell" && runs(&args.0) {
                         calls.insert(id, &args.0);
-                    } else if tool == TASK_OUTPUT || tool == TASK_STOP {
-                        // About one command only the first line is no output of it.
-                        let args = serde_json::from_str::<serde_json::Value>(&args.0);
-                        let one = args.is_ok_and(|args| args["id"].is_string());
-                        looks.insert(id, if one { 1 } else { usize::MAX });
                     }
                 }
             }
-            Entry::ToolResult { id, text, .. } if looks.contains_key(id) => {
-                let lines = looks.remove(id).unwrap_or_default();
-                for end in text.lines().take(lines).filter_map(task_end) {
-                    ended(&mut found, item.at, end);
-                }
-            }
-            Entry::Note(name, note) => {
-                if let Some(end) = task_noted(name, &note.text) {
-                    ended(&mut found, item.at, end);
-                }
-            }
-            Entry::ToolResult { id, how, text, .. } if calls.contains_key(id) => {
-                let args = calls.remove(id).map_or("", String::as_str);
-                if let Some(task) = task_started(args, text).filter(|_| *how == How::Done) {
-                    found = Some(Run {
-                        at: item.at,
-                        shown: None,
-                        task: Some(task.into()),
-                    });
+            Entry::ToolResult { id, how, text, .. } | Entry::LateTool { id, how, text, .. } => {
+                let Some(args) = calls.remove(id) else {
                     continue;
-                }
-                let shown = match how {
-                    How::Done => Some((true, id.clone())),
-                    How::Failed => Some((false, id.clone())),
+                };
+                let (shown, task) = match how {
+                    // Without a readable handle nothing can tell how it ended.
+                    How::Done if task_detached(args) => {
+                        (None, task_started(args, text).map(Into::into))
+                    }
+                    How::Done => (Some((true, id.clone())), None),
+                    How::Failed => (Some((false, id.clone())), None),
                     // Nobody knows what the last run would have shown.
-                    How::Cut | How::Unknown => None,
+                    How::Cut | How::Unknown => (None, None),
                     How::Blocked => continue,
                 };
-                found = Some(Run {
-                    at: item.at,
-                    shown,
-                    task: None,
-                });
+                let at = item.at;
+                found = Some(Run { at, shown, task });
             }
             _ => {}
         }
@@ -1186,4 +1170,112 @@ fn board(name: &str, ledger: &Ledger, map: &Result<Option<DesignMap>, String>) -
     };
     let _ = writeln!(text, "{next}");
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use psys_types::{Answer, Note, RunId, Seen, Stop};
+
+    const CHECK: &str = "cargo test";
+
+    /// A journal whose items come one second apart.
+    fn journal(events: Vec<Entry>) -> Vec<Item> {
+        let item = |(at, event)| Item {
+            seq: at,
+            revision: 1,
+            at: At(at),
+            run: RunId(1),
+            event,
+        };
+        (1..).zip(events).map(item).collect()
+    }
+
+    fn launched(answer: &str) -> [Entry; 2] {
+        let args = serde_json::json!({"command":CHECK,"background":true});
+        let call = Entry::Answer {
+            request: 1,
+            attempt: 1,
+            answer: Answer {
+                blocks: vec![Block::Call {
+                    id: "run".into(),
+                    item_id: None,
+                    tool: "shell".into(),
+                    args: Json(args.to_string()),
+                }],
+                end: Some(Stop::Calls),
+                native_stop: None,
+            },
+        };
+        let done = psys_types::ActResult::Completed(answer.into());
+        [call, done.into_entry("run".into())]
+    }
+
+    fn told(text: &str) -> Entry {
+        let note = Note {
+            text: text.into(),
+            from: vec![],
+            seen: Seen::ModelOnly,
+        };
+        Entry::Note("Icarus-task".into(), note)
+    }
+
+    #[test]
+    fn the_start_of_a_background_command_is_never_its_success() {
+        // A rule of the owner or a withdrawal can take the handle away.
+        for answer in ["Started task-3 in the background.", "[withdrawn]", ""] {
+            let items = journal(launched(answer).into());
+            let run = newest(&items, CHECK, At(0), None).unwrap();
+            assert!(run.shown.is_none(), "{answer}");
+        }
+    }
+
+    #[test]
+    fn a_run_answered_late_counts_like_any_other() {
+        let [call, answer] = launched("Started task-3 in the background.");
+        let Entry::ToolResult {
+            id,
+            text,
+            how,
+            view,
+            from,
+            gaps,
+            repeats,
+            files,
+        } = answer
+        else {
+            unreachable!()
+        };
+        let late = Entry::LateTool {
+            id,
+            text,
+            how,
+            view,
+            from,
+            gaps,
+            repeats,
+            files,
+        };
+        let items = journal(vec![call, late]);
+        let run = newest(&items, CHECK, At(0), None).unwrap();
+        assert_eq!(run.task.as_deref(), Some("task-3"));
+    }
+
+    #[test]
+    fn a_success_heard_of_late_is_as_old_as_its_start() {
+        for (words, passed, at) in [
+            ("finished after 1 s", Some(true), 2),
+            ("failed after 1 s", Some(false), 3),
+            ("was stopped, so its effects may be partial", None, 3),
+            ("was interrupted and its outcome is unknown", None, 3),
+        ] {
+            let mut events = Vec::from(launched("Started task-3 in the background."));
+            events.push(told(&format!("Background task-3 {words}.")));
+            let items = journal(events);
+            let run = newest(&items, CHECK, At(0), None).unwrap();
+            assert_eq!(run.shown.map(|(passed, _)| passed), passed, "{words}");
+            assert!(run.task.is_none());
+            assert_eq!(run.at, At(at), "{words}");
+        }
+    }
 }

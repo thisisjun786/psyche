@@ -34,7 +34,8 @@ mod stream;
 mod tasks;
 pub(crate) use stream::{now_ms, said, visible};
 pub use tasks::{
-    OUTPUT as TASK_OUTPUT, STOP as TASK_STOP, task_end, task_noted, task_started, task_tools,
+    OUTPUT as TASK_OUTPUT, STOP as TASK_STOP, TaskEnds, detached as task_detached, task_started,
+    task_tools,
 };
 mod workers;
 use crate::host::{dispatch::Dispatcher, private::PrivateHost};

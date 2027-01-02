@@ -70,7 +70,7 @@ impl Book {
         self
     }
 
-    fn folder(&self) -> PathBuf {
+    pub(super) fn folder(&self) -> PathBuf {
         self.sessions.join(&self.name)
     }
 

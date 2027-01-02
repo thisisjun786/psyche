@@ -228,7 +228,10 @@ async fn the_owner_takes_out_files_and_deletes_what_was_collected() {
 
         // What the person deletes in the conversation is in no later file.
         assert!(sft.contains("4417"));
-        let gone = talk(psyche(home, &gateway, &url), "Forget my locker number");
+        let gone = talk(
+            psyche(home, &gateway, &url),
+            "Forget what I told you about my locker number",
+        );
         assert!(gone.status.success(), "{gone:?}");
         let after = home.join("after");
         let (done, said, _) = corpus(&["export", "atif", after.to_str().unwrap()]);

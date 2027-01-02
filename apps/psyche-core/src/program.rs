@@ -61,7 +61,7 @@ fn lost_journal(error: &StoreError) -> Cow<'static, str> {
     }
 }
 
-/// Only direct, standalone words can authorize offline withdrawal.
+/// Only direct, standalone words that name a message can authorize offline withdrawal.
 pub fn local_forget(parts: &[cli::Input]) -> Option<&str> {
     match parts {
         [cli::Input::Text(text)] if psys_kit::forget::parse(text).is_some() => Some(text),
@@ -147,7 +147,13 @@ pub trait Backend {
     }
     fn fork(&self, dir: &Path, from: &str, to: &str) -> Result<(), Failure>;
     /// One-shot withdrawal must not restart pending work to resolve its target.
-    fn forget(&self, _dir: &Path, _name: Option<&str>, _text: &str) -> Result<Event, Failure> {
+    /// `None` if the words are a message for the model after all.
+    fn forget(
+        &self,
+        _dir: &Path,
+        _name: Option<&str>,
+        _text: &str,
+    ) -> Result<Option<Event>, Failure> {
         Err(Failure::new(
             Exit::Session,
             "Local withdrawal is unavailable.",
@@ -330,8 +336,8 @@ pub fn execute(
     };
     if matches!(mode, Mode::Run { .. })
         && let Some(text) = local_forget(&parts)
+        && let Some(event) = backend.forget(&dir, options.session.as_deref(), text)?
     {
-        let event = backend.forget(&dir, options.session.as_deref(), text)?;
         mode.emit(&event, out, err)?;
         return Ok(match event {
             Event::Forgotten { .. } => Exit::Success,

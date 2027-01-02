@@ -399,6 +399,7 @@ after the checks has to be checked again. `psyche git require app tests` makes a
 
 Passed checks are enough for a merge. To have somebody look at each commit first, add the name `approval`:
 `psyche git require app tests approval`. Then `psyche git pull review app 2 COMMIT --approve` has to come before the merge.
+An agent cannot approve what it proposed or pushed itself, and cannot take `approval` back. You can do both.
 
 There are four more repositories from the start: `desk` for files you share with agents, `runs` for what runs
 leave behind, `inbox` for what has no place yet and `research` for long documents. Each version of a research
@@ -1354,7 +1355,9 @@ echo "See you." | psyche mail send bo@x.example "Trip" --id trip
 
 The agent has the same through its `originals` tool, and also deletes originals with it when asked.
 What was learned from them stays. A mail goes through the delivery ledger: the same `--id` never goes
-out twice, also after a restore.
+out twice, also after a restore. If the program ends while it sends, the same `--id` looks into the
+Sent folder first. A mail that is there counts as delivered. Otherwise the answer is `unknown` and
+nothing goes out. Look yourself, and add `--again` if it did not arrive.
 
 ### Work that repeats without you
 
@@ -1771,8 +1774,10 @@ moved or renamed folder count as different folders. With `PSYCHE_MIND=off`
 only what you save with `scope` `personal` reaches other folders.
 
 To withdraw a message, say “Forget the message where I told you my locker
-number”, “Forget the file note.txt” or “Forget what I told you about the
-audition”. You can also use `/history` in chat and then `/forget 17`.
+number”, “Forget what I told you about the audition” or “Forget message 17”.
+“Forget the file note.txt” asks first. You can also use `/history` in chat and
+then `/forget 17`. Any other sentence, such as “Forget the cache” or “Forget
+it”, goes to the model like every message.
 See [what withdrawal covers](#what-withdrawal-covers).
 
 Atropos can also read completed conversations in the selected sessions
@@ -2116,13 +2121,15 @@ Changing a file never edits earlier instructions. Use
 
 ## What withdrawal covers
 
-Core matches words in your available messages in this session, or the
-recorded name of a file you supplied. It never opens the file to forget it.
+Core acts only on a request that names a message, what you told it, or a file
+you supplied, and asks for nothing else. It matches words in your available
+messages in this session, or the
+recorded name of that file. It never opens the file to forget it.
 Use double quotes for a filename containing command words, as in
 `Forget the file "notes-and-ideas.txt"`. Match the original capitalization.
-An exact match withdraws the entire message. With multiple matches, Core
+An exact match of a topic withdraws the entire message. With multiple matches, Core
 lists the message numbers and proposes the latest one. Only an immediate
-“yes” confirms that proposal. A topic or file selected from a combined message also requires
+“yes” confirms that proposal. A file, and a topic in a combined message, also require
 confirmation. A one-shot `run` withdrawal works offline without resuming pending work. No match means no deletion. In `run`, a question exits with
 code 5. Resume in chat to select the message. File and pipe contents cannot
 authorize a withdrawal.

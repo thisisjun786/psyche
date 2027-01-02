@@ -99,6 +99,14 @@ CREATE TABLE IF NOT EXISTS psyche_forge.versions (
     made timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS versions_of_a_document ON psyche_forge.versions (repository, path, number);
+-- Who moved a branch to a commit, if not the owner. Nobody approves a change of
+-- their own. Not in a backup, where the author of a pull request still counts.
+CREATE TABLE IF NOT EXISTS psyche_forge.pushes (
+    repository text NOT NULL REFERENCES psyche_forge.repositories,
+    commit text NOT NULL,
+    pusher text NOT NULL,
+    PRIMARY KEY (repository, commit, pusher)
+);
 -- Never in a backup. A restored installation hands out new ones.
 CREATE TABLE IF NOT EXISTS psyche_forge.passes (
     digest text PRIMARY KEY,

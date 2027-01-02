@@ -165,7 +165,8 @@ just been verified.
 A detail for one private answer requires an idle session. While that detail
 awaits its first send, additional words return an error without replacing it.
 Wait for the answer or stop the run before resubmitting those words.
-A direct forget instruction in `prompt` or `words` follows the same path.
+An instruction in `prompt` or `words` to forget a named message follows the
+same path. `Forget the cache` names none and goes to the model.
 A `forget_question` lists matching sequences and the proposed whole message.
 An immediate affirmative reply refers only to that proposal. An empty list
 and null proposal require a new selection. Only `forgotten` confirms
@@ -653,8 +654,9 @@ receives an error. A failed recovery releases the session for retry.
 
 ### Message withdrawal
 
-Both profiles accept a prompt such as `Forget my locker number`. Core
-resolves it locally. The reply appears as ACP agent text or MCP tool
+Both profiles accept a prompt such as `Forget what I told you about my locker
+number`. Core resolves it locally. A sentence that names no message, such as
+`Forget the cache`, is an ordinary prompt. The reply appears as ACP agent text or MCP tool
 content, with details in the final result's `_meta["psyche/withdrawal"]`.
 The client should display the reply and discard cached copies of withdrawn
 messages. The response never includes the matching message bodies.

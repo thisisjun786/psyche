@@ -972,6 +972,29 @@ fn the_progress_message_carries_the_latest_note_and_names_each_step() {
 }
 
 #[test]
+fn a_sentence_that_drops_an_idea_reaches_the_model_and_deletes_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let telegram = Telegram::new();
+    let model = model(|request| {
+        let input = request["input"].to_string();
+        let plan = input.contains("Add a cache to the report");
+        says(&format!("heard {:?}, plan {plan}", last(request)))
+    });
+    let psyche = Psyche::start(root.path(), &telegram, &model);
+    telegram.write(OWNER, &private(), "Add a cache to the report.");
+    let (after, _) = telegram.text(0, "plan true");
+    telegram.write(OWNER, &private(), "Forget the cache.");
+    let (after, call) = telegram.text(after, "plan true");
+    let text = call["text"].as_str().unwrap();
+    assert!(text.contains("Forget the cache."), "{text}");
+    // The next message still finds the first one.
+    telegram.write(OWNER, &private(), "What is left?");
+    telegram.text(after, "plan true");
+    psyche.stop();
+    assert!(!telegram.all_text().contains("Withdrawn"));
+}
+
+#[test]
 fn a_session_of_another_folder_resumes_from_a_relative_home() {
     let root = tempfile::tempdir().unwrap();
     let telegram = Telegram::new();

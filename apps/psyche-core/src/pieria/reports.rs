@@ -31,6 +31,9 @@ use psys_types::{At, Owner, SessionKey};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
+    fs::{DirBuilder, File, TryLockError},
+    io,
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, PoisonError, mpsc::SyncSender},
 };
@@ -117,6 +120,22 @@ impl Mail {
         };
         Self {
             store: store.with_attempts(Arc::new(attempts)),
+        }
+    }
+
+    /// Be the only program on this computer that sends this delivery, until the file is
+    /// dropped or the program ends. `None` while another one is.
+    pub fn alone(&self, id: &str) -> io::Result<Option<File>> {
+        let folder = self.store.folder().join("sending");
+        let mut made = DirBuilder::new();
+        made.recursive(true).mode(0o700).create(&folder)?;
+        let mut options = File::options();
+        options.create(true).truncate(false).write(true).mode(0o600);
+        let file = options.open(folder.join(&hash(id)[..32]))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(error)) => Err(error),
         }
     }
 

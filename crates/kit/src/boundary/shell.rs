@@ -462,7 +462,11 @@ impl Reader<'_> {
                         })
                 });
                 if runs.is_empty() {
-                    self.said = self::listed(tests);
+                    // A listing that starts deeper leaves out what lies in the folder itself.
+                    let deeper = tests
+                        .windows(2)
+                        .any(|pair| pair[0] == "-mindepth" && !["0", "1"].contains(&&*pair[1]));
+                    self.said = self::listed(tests).filter(|_| !deeper);
                 }
                 found
             }

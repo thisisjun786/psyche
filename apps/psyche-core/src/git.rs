@@ -14,6 +14,7 @@ use crate::{
     program::Failure,
 };
 pub use command::{HELP, execute};
+use psys_git_sync::checkout::ELSEWHERE;
 use psys_storage::{
     forge::{Caller, Forge, ForgeError, Service, Threshold, folder, lfs_agent},
     large_files::catalog::Catalog,
@@ -271,9 +272,14 @@ async fn origin(folder: &Path) -> Option<String> {
     git(folder, &["config", "--local", ORIGIN]).await.ok()
 }
 
-/// The person's own Git, in a folder of theirs.
+/// The person's own Git, in a folder of theirs, and no other one: a hook that runs
+/// this program names its repository in the environment.
 async fn run(folder: &Path, args: &[&str]) -> std::io::Result<Output> {
-    tokio::process::Command::new("git")
+    let mut command = tokio::process::Command::new("git");
+    for name in ELSEWHERE {
+        command.env_remove(name);
+    }
+    command
         .current_dir(folder)
         .env("GIT_TERMINAL_PROMPT", "0")
         .args(["-c", "core.hooksPath=/dev/null"])

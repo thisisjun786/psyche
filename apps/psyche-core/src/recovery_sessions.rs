@@ -13,6 +13,7 @@ use std::{
     io::{self, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 pub struct RecoverySessions {
@@ -76,6 +77,26 @@ fn valid_owner(id: &str) -> bool {
     id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// Hold the lock that [`exclusions::Exclusions`] takes for a change, which is brief.
+fn still(path: &Path) -> Result<File, Error> {
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        match lock.try_lock_shared() {
+            Ok(()) => return Ok(lock),
+            Err(fs::TryLockError::Error(error)) => return Err(error.into()),
+            Err(fs::TryLockError::WouldBlock) if Instant::now() >= deadline => {
+                return Err(Error::Busy);
+            }
+            Err(fs::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
+}
+
 fn rules(dir: &Path) -> Result<BTreeMap<String, String>, Error> {
     let mut owners = BTreeSet::new();
     for entry in fs::read_dir(dir)? {
@@ -90,6 +111,8 @@ fn rules(dir: &Path) -> Result<BTreeMap<String, String>, Error> {
     let mut rules = BTreeMap::new();
     for id in owners {
         let folder = dir.join(format!("exclusions-{id}"));
+        // An open conversation can be changing them.
+        let _still = still(&folder.with_extension("lock"))?;
         let path = folder.join("kinds.json");
         if !folder.symlink_metadata().is_ok_and(|m| m.is_dir())
             || !regular(&folder.with_extension("initialized")).is_ok_and(|m| m.len() == 0)
@@ -127,8 +150,8 @@ impl Backup {
     }
 }
 
-impl Sessions for RecoverySessions {
-    fn lock(&self) -> Result<Box<dyn Send>, Error> {
+impl RecoverySessions {
+    fn hold(&self, alone: bool) -> Result<File, Error> {
         fs::DirBuilder::new()
             .mode(0o700)
             .recursive(true)
@@ -137,15 +160,38 @@ impl Sessions for RecoverySessions {
             return Err(invalid());
         }
         let dir = File::open(&self.path)?;
-        dir.try_lock().map_err(|e| match e {
+        let held = match alone {
+            true => dir.try_lock(),
+            false => dir.try_lock_shared(),
+        };
+        held.map_err(|e| match e {
             fs::TryLockError::WouldBlock => Error::Busy,
             fs::TryLockError::Error(e) => Error::Io(e),
         })?;
-        Ok(Box::new(dir))
+        Ok(dir)
     }
 
-    fn capture(&self) -> Result<(Vec<u8>, Box<dyn Send>), Error> {
-        let guard = self.lock()?;
+    /// Conversations in the database go on during a backup. The set takes them from
+    /// one snapshot, and what stands in this folder changes only under locks of its
+    /// own. A folder without a database is still only files, so it has to be quiet.
+    fn guard(&self, alone: bool) -> Result<File, Error> {
+        if !alone {
+            let shared = self.hold(false)?;
+            if seat::connected(&self.path) {
+                return Ok(shared);
+            }
+        }
+        self.hold(true)
+    }
+}
+
+impl Sessions for RecoverySessions {
+    fn lock(&self) -> Result<Box<dyn Send>, Error> {
+        Ok(Box::new(self.hold(true)?))
+    }
+
+    fn capture(&self, alone: bool) -> Result<(Vec<u8>, Box<dyn Send>), Error> {
+        let guard = self.guard(alone)?;
         ready(&self.path).map_err(|_| Error::Busy)?;
         let file = self.path.join("engines.json");
         if file.try_exists()? {
@@ -183,7 +229,10 @@ impl Sessions for RecoverySessions {
             },
         };
         backup.check()?;
-        Ok((serde_json::to_vec(&backup).map_err(|_| invalid())?, guard))
+        Ok((
+            serde_json::to_vec(&backup).map_err(|_| invalid())?,
+            Box::new(guard),
+        ))
     }
 
     fn binding(&self, bytes: &[u8]) -> Result<Option<(String, String)>, Error> {

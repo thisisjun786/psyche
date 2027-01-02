@@ -2353,12 +2353,13 @@ Core captures the default `PSYCHE_HOME/sessions` directory together with
 the PostgreSQL seat, registered tables, published Git repositories and large
 files. It includes the conversations with their titles, which are part of the
 database snapshot, attached files, the seat binding, and do-not-keep rules.
-It skips private Git drafts, gateway settings and unrelated files. A busy
-journal, an unregistered table or a second journal binding stops capture.
+It skips private Git drafts, gateway settings and unrelated files. An open
+conversation that is still in files, an unregistered table or a second journal binding stops capture.
 Use an absolute `sessions` setting if you run with `--sessions DIR`.
 Update and rollback require the session folder at `data/sessions` so the
-database and conversations switch together. Keep managed database files
-outside the data folder and use `--sessions` for this layout.
+database and conversations switch together. They replace the `data` folder as a
+whole. With the managed database they refuse one that is or contains `PSYCHE_HOME`,
+or lies in its `postgres` folder, because that would move the database. Use `--sessions` for this layout.
 Open a conversation once before the first backup of a folder that began in files.
 That [moves it](#a-folder-that-began-in-files) into PostgreSQL.
 
@@ -2410,8 +2411,8 @@ and Git. The commands never copy the environment or the settings file.
 2. Run `psyche backup watch` in the foreground, or call `psyche backup due`
    from a timer more often than the configured interval to allow for jitter.
    Both capture immediately when no set exists. A missed
-   interval is reported on catch-up. Repeated failures report once until
-   a successful tick. The timer command still exits nonzero on every failure.
+   interval is reported on catch-up. Every failed tick says why, and the timer
+   command exits nonzero. Conversations can stay open during a backup.
    Restart the watcher after changing settings. Use `psyche backup run` to
    force a new set. Rotation checks every set before pruning.
 3. Run `psyche backup list` for IDs in time order. An ID is `set-` followed

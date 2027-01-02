@@ -466,6 +466,44 @@ async fn offset_is_sampled_at_each_dispatch() {
     assert_eq!(next.value[0].1.text, "200 Some(345)");
 }
 
+fn wall() -> u64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.unwrap().as_millis() as u64
+}
+
+// The monotonic clock and the one on the wall part while a computer sleeps. Here
+// only the first one moves, which shows the same mistake the other way round.
+#[tokio::test]
+async fn plugs_read_the_wall_again_when_the_clocks_part() {
+    struct Now;
+    impl Plug<Opening> for Now {
+        fn name(&self) -> &str {
+            "now"
+        }
+        fn at<'a>(
+            &'a self,
+            _: &'a OpeningIn,
+            cx: &'a Cx,
+        ) -> BoxFuture<'a, Result<Vec<Note>, PlugError>> {
+            Box::pin(async move { Ok(vec![note(&cx.now.0.to_string())]) })
+        }
+    }
+    let plugs = Plugs {
+        opening: vec![Box::new(Now)],
+        ..Default::default()
+    };
+    let host = Dispatcher::new(plugs).unwrap();
+    for _ in 0..2 {
+        tokio::time::pause();
+        tokio::time::advance(std::time::Duration::from_secs(86_400)).await;
+        // A plug answers from its own thread. Paused time would run to its limit first.
+        tokio::time::resume();
+        let report = host.opening(opening(), &Cancel::default()).await;
+        let seen: u64 = report.value[0].1.text.parse().unwrap();
+        assert!(seen.abs_diff(wall()) < 3_600_000, "{seen} is another day");
+    }
+}
+
 struct WorkerProbe {
     seen: mpsc::Sender<(std::thread::ThreadId, tokio::runtime::Id)>,
     barrier: Option<tokio::sync::Barrier>,

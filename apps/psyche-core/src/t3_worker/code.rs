@@ -3,6 +3,7 @@
 //!
 //! It starts a T3 Code of its own, on a copy of the project, and ends it again. The
 //! T3 Code that the person has open is never touched.
+use psys_git_sync::checkout::ELSEWHERE;
 use serde_json::{Value, json};
 use std::{
     ffi::OsStr,
@@ -111,7 +112,7 @@ fn output(command: &mut Command) -> io::Result<Vec<u8>> {
 fn git(folder: &Path) -> Command {
     let mut git = Command::new("git");
     git.arg("-C").arg(folder);
-    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+    for name in ELSEWHERE {
         git.env_remove(name);
     }
     git
@@ -221,7 +222,7 @@ impl Copy {
 /// names of the files in it, each with a zero byte after it.
 fn clone(top: &Path, tree: &Path) -> io::Result<Vec<u8>> {
     let mut clone = Command::new("git");
-    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+    for name in ELSEWHERE {
         clone.env_remove(name);
     }
     clone.args(["clone", "-q", "--shared", "--no-checkout", "--"]);

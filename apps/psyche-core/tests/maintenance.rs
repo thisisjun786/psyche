@@ -35,6 +35,39 @@ fn no_implicit_backups() {
     );
 }
 
+#[test]
+fn a_rollback_never_moves_the_home_with_the_database_in_it() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let home = root.join("all/home");
+    for path in ["sets", "state", "ledger", "all/home/postgres/data"] {
+        fs::create_dir_all(root.join(path)).unwrap();
+    }
+    fs::write(home.join("postgres/data/PG_VERSION"), "18").unwrap();
+    let linked = root.join("linked");
+    std::os::unix::fs::symlink(&home, &linked).unwrap();
+    let database = home.join("postgres");
+    let cluster = database.join("data");
+    for data in [&home, &root.join("all"), &linked, &database, &cluster] {
+        let settings = serde_json::json!({
+            "backups":root.join("sets"),"state":root.join("state"),"ledger":root.join("ledger"),
+            "data":data,"sessions":data.join("sessions"),"interval_seconds":3600,"keep":2
+        });
+        let config = root.join("recovery.json");
+        fs::write(&config, settings.to_string()).unwrap();
+        let out = psyche()
+            .arg("rollback")
+            .env("PSYCHE_HOME", &home)
+            .env("PSYCHE_RECOVERY", &config)
+            .env("PSYCHE_SEAT_POSTGRES", "managed")
+            .output()
+            .unwrap();
+        failure(out, "would move the managed database");
+        assert!(home.join("postgres/data/PG_VERSION").exists());
+        assert!(!home.join("postgres/run").exists());
+    }
+}
+
 async fn connect(config: &Config) -> Client {
     let (client, driver) = config.connect(NoTls).await.unwrap();
     tokio::spawn(driver);
@@ -253,8 +286,7 @@ async fn exercise(urls: Vec<String>) {
     let saved = fs::read(&latest_copy).unwrap();
     fs::write(&latest_copy, "wrong").unwrap();
     failure(invoke(&["backup", "due"]), "lab.work.copy");
-    let again = invoke(&["backup", "due"]);
-    assert!(!again.status.success() && again.stderr.is_empty());
+    failure(invoke(&["backup", "due"]), "lab.work.copy");
     fs::write(&latest_copy, saved).unwrap();
     assert_eq!(success(invoke(&["backup", "due"])), "not due");
     let set = success(invoke(&["backup", "run"]));

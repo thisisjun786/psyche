@@ -162,7 +162,7 @@ impl Release<'_> {
     }
 
     async fn open(&self) -> Result<Session> {
-        self.settings.check_release_layout()?;
+        self.settings.check_release_layout(&self.setting)?;
         let source = Database::open_for(&self.setting, &program(&self.installed))
             .await
             .map_err(|e| e.1)?;

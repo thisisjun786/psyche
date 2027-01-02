@@ -5,7 +5,7 @@
 //! installed. Only without them, or on request, does a folder stay in files.
 use crate::{cli::Exit, config, program::Failure};
 use psys_ledger_pg::local_config;
-use psys_storage::server::{Error, Lease, Server};
+use psys_storage::server::{Error, FULL, Lease, Server, is_full};
 use std::{
     env,
     ffi::OsString,
@@ -220,6 +220,13 @@ pub fn server_of(installed: &Path) -> Result<Server, Failure> {
     let home = config::home().map_err(|cause| config(cause.into()))?;
     let root = std::path::absolute(home)?.join("postgres");
     Server::new(&programs, &root).map_err(|error| config(error.to_string()))
+}
+
+/// Why an open database could not be used, if that is because all its connections are
+/// taken. The adapters do not say, as their errors only carry what is safe to show.
+pub(crate) async fn full(config: &Config) -> Option<Failure> {
+    let refused = config.connect(tokio_postgres::NoTls).await.err()?;
+    is_full(&refused).then(|| Failure::new(Exit::Session, FULL))
 }
 
 /// Start the managed server if needed. Returns its address and the lease.

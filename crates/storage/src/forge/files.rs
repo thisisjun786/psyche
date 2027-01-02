@@ -47,6 +47,19 @@ fn no_file(path: &str) -> ForgeError {
     ForgeError::Missing(format!("file {path}"))
 }
 
+/// Refuse a commit that lacks something it needs. Git fetches one from a shallow
+/// clone without its parents, and nobody could clone or back up the result.
+fn whole(dir: &Path, commit: &str) -> Result<()> {
+    // Git checks a push in the same way. What the branches have is whole already.
+    let missing = ["rev-list", "--objects", "--quiet", commit, "--not", "--all"];
+    git(dir, &missing, b"").map(drop).map_err(|_| {
+        ForgeError::Invalid(format!(
+            "the history of {commit} is not complete there. In a shallow clone, run \
+             git fetch --unshallow first"
+        ))
+    })
+}
+
 /// The mode and ID of a file, if there is one.
 fn found(dir: &Path, commit: &str, path: &str) -> Option<(String, String)> {
     let args = ["--literal-pathspecs", "ls-tree", "-z", "--full-tree"];
@@ -413,6 +426,7 @@ impl Forge {
             &[&args[..], &["--", text_of(&from)?, commit]].concat(),
             b"",
         )?;
+        whole(&next.dir, commit)?;
         if let Some(before) = &before {
             let ancestor = ["merge-base", "--is-ancestor", before, commit];
             git(&next.dir, &ancestor, b"").map_err(|_| {

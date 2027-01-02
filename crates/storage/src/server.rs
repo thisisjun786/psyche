@@ -25,6 +25,9 @@ const UNSAFE: [char; 5] = ['$', '`', '"', '\\', ','];
 /// The shorter limit is that of macOS. It includes the closing zero byte.
 const SOCKET_LIMIT: usize = 104;
 const SOCKET_NAME: &str = "/.s.PGSQL.5432";
+/// One open conversation takes about ten connections, and PostgreSQL's own limit of
+/// 100 ended at the tenth. An unused place only costs a little shared memory.
+const CONNECTIONS: u32 = 1000;
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -44,10 +47,31 @@ pub enum Error {
     Slow(PathBuf),
     #[error("PostgreSQL {action} failed: {cause}")]
     Failed { action: &'static str, cause: String },
+    #[error("{FULL}")]
+    Full,
     #[error("cannot create the database")]
-    Database(#[from] tokio_postgres::Error),
+    Database(#[source] tokio_postgres::Error),
     #[error("{0}: {1}")]
     Io(PathBuf, io::Error),
+}
+
+/// What a person can do when PostgreSQL takes no more connections.
+pub const FULL: &str = "PostgreSQL has no free connection left; close a conversation that is open \
+    elsewhere and try again. If you run the server yourself, you can raise its max_connections";
+
+/// Whether PostgreSQL refused this because every connection is taken.
+#[must_use]
+pub fn is_full(error: &tokio_postgres::Error) -> bool {
+    error.code() == Some(&tokio_postgres::error::SqlState::TOO_MANY_CONNECTIONS)
+}
+
+impl From<tokio_postgres::Error> for Error {
+    fn from(error: tokio_postgres::Error) -> Self {
+        if is_full(&error) {
+            return Self::Full;
+        }
+        Self::Database(error)
+    }
 }
 
 fn at(path: &Path) -> impl Fn(io::Error) -> Error {
@@ -386,7 +410,8 @@ impl Server {
         // quote them, so only messages about the server itself are kept.
         let options = format!(
             "-k \"{}\" -p 5432 -c listen_addresses= -c log_min_messages=log \
-             -c log_min_error_statement=panic -c log_error_verbosity=terse -c log_statement=none",
+             -c log_min_error_statement=panic -c log_error_verbosity=terse -c log_statement=none \
+             -c max_connections={CONNECTIONS}",
             socket.display()
         );
         let seconds = deadline
@@ -508,18 +533,41 @@ fn serves(pid: u32, data: &Path) -> bool {
         })
 }
 
-#[cfg(not(target_os = "linux"))]
+/// The same by the working folder that the kernel names. The text of a command line
+/// cannot tell where a path with spaces and dashes ends, and `ps` rewrites letters
+/// outside ASCII. A helper of `data` passes too, but none can have the ID of a main
+/// process that it ran beside.
+#[cfg(target_os = "macos")]
 fn serves(pid: u32, data: &Path) -> bool {
-    Command::new("/bin/ps")
-        .args(["-ww", "-o", "command=", "-p", &pid.to_string()])
-        .output()
-        .is_ok_and(|output| {
-            let line = String::from_utf8_lossy(&output.stdout);
-            line.split_once("/postgres -D ").is_some_and(|(_, rest)| {
-                let given = rest.split(" -").next().unwrap_or_default().trim();
-                Path::new(given)
-                    .canonicalize()
-                    .is_ok_and(|path| path == data)
-            })
-        })
+    use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
+    let Ok(pid) = libc::c_int::try_from(pid) else {
+        return false;
+    };
+    let mut program = [0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: the buffer is writable for the length given.
+    let length =
+        unsafe { libc::proc_pidpath(pid, program.as_mut_ptr().cast(), program.len() as u32) };
+    let program = usize::try_from(length).ok().and_then(|n| program.get(..n));
+    let named = program.is_some_and(|path| {
+        Path::new(std::ffi::OsStr::from_bytes(path)).file_name() == Some("postgres".as_ref())
+    });
+    let size = size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
+    // SAFETY: the record is plain data, for which zero bytes are a valid value.
+    let mut folders: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+    // SAFETY: `folders` is writable for the size given.
+    let filled = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDVNODEPATHINFO,
+            0,
+            (&raw mut folders).cast(),
+            size,
+        )
+    };
+    let working = folders.pvi_cdir.vip_vi.vi_stat;
+    named
+        && filled == size
+        && data
+            .metadata()
+            .is_ok_and(|data| data.dev() as u32 == working.vst_dev && data.ino() == working.vst_ino)
 }

@@ -505,8 +505,12 @@ impl Sessions {
             }
         }
         history.sort_by(|(a, t), (b, u)| {
+            let (a, b) = (&a.stretch.source, &b.stretch.source);
+            // Within one session the longer number is the later run: 9 comes before 10.
             t.cmp(u)
-                .then_with(|| a.stretch.source.cmp(&b.stretch.source))
+                .then_with(|| session_of(a).cmp(&session_of(b)))
+                .then_with(|| a.id.len().cmp(&b.id.len()))
+                .then_with(|| a.cmp(b))
         });
         Ok(history)
     }

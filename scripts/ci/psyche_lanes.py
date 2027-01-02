@@ -142,6 +142,8 @@ POSTGRES_PREFIXES: tuple[str, ...] = (
     "apps/psyche-core/src/hygiene/",
     "apps/psyche-core/src/journals.rs",
     "apps/psyche-core/src/live.rs",
+    "apps/psyche-core/src/live/open.rs",
+    "apps/psyche-core/src/live/open/",
     "apps/psyche-core/src/maintenance.rs",
     "apps/psyche-core/src/models.rs",
     "apps/psyche-core/src/originals.rs",

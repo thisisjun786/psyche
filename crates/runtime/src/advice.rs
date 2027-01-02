@@ -210,7 +210,12 @@ impl Claimed {
         let stem = ENDINGS.iter().find_map(|end| verb.strip_suffix(end))?;
         let other = |word: &str| {
             let marked = word.ends_with(['이', '가', '은', '는']) || word.ends_with("께서");
-            marked && !SELF.contains(&word) || matches!(word, "안" | "못")
+            // "이번에는", "서버에서는" and "이 파일" name no actor.
+            let place = ["에는", "에서는", "로는"]
+                .iter()
+                .any(|end| word.ends_with(end));
+            let actor = marked && !place && word != "이" && !SELF.contains(&word);
+            actor || matches!(word, "안" | "못")
         };
         if before.split_whitespace().any(other)
             || EARLIER.iter().any(|when| sentence.contains(when))

@@ -86,6 +86,8 @@ fn korean_claims_get_the_same_second_look() {
         "제가 메일을 보냈습니다!",
         "설정을 확인했고 보고서를 저장했어요.",
         "네. 방금 배포했습니다.",
+        "이번에는 테스트를 실행했습니다.",
+        "서버에서는 이 명령을 실행했습니다.",
     ] {
         assert!(Assessment::default().recheck(text, &[]), "{text}");
         assert!(!Assessment::default().recheck(text, &[ran]), "{text}");

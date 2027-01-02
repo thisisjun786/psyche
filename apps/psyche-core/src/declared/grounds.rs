@@ -2,10 +2,10 @@
 //! What gives an agent a reason to speak first: open goals, promises that are still to be kept,
 //! questions that a shared room left open and news that was not told yet. Everything here
 //! comes from a record. Fiction is never a reason.
-use crate::{clotho::minutes, goals::Goals};
+use crate::{clotho::minutes, declared::standing::Gate, goals::Goals};
 use psys_behavior::{contacts::Room, notices::Notices};
-use psys_outlets::{At, outlets::SourceRef};
-use psys_world::space::{End, Minute, Minutes};
+use psys_outlets::{At, outlets::SourceRef, run::WorkerError};
+use psys_world::space::{End, Minute, Minutes, Reality};
 use std::{
     collections::BTreeSet,
     sync::{Arc, Mutex, PoisonError},
@@ -22,8 +22,8 @@ pub(crate) struct Grounds {
     pub goals: Arc<Goals>,
     pub room: Arc<Room>,
     pub notices: Option<Arc<Notices>>,
-    /// The rooms on real work, by the name of their space.
-    pub rooms: Vec<(String, Arc<Minutes>)>,
+    /// The rooms on real work, by the name of their space. One that ended meanwhile gives no reason.
+    pub rooms: Vec<(String, Gate, Arc<Minutes>)>,
     /// What could not be read and was reported.
     pub reported: Mutex<BTreeSet<String>>,
 }
@@ -38,11 +38,20 @@ fn open(space: &str, minute: &Minute, since: Option<u64>) -> Option<Ground> {
         Some(_) if !fresh => return None,
         Some(End::GaveUp) => "the room could not finish it".into(),
         Some(end @ End::Advice(advice)) if !advice.disputes.is_empty() => minutes::words(end)?,
+        Some(end @ End::Supposed(supposed))
+            if !supposed.disputes.is_empty() || !supposed.questions.is_empty() =>
+        {
+            minutes::words(end)?
+        }
         // Settled. What it came to is news and goes its own way.
         Some(_) => return None,
     };
+    let kind = match minute.reality {
+        Reality::Hypothetical => "Hypothetical question, about nothing that happened,",
+        _ => "Open question",
+    };
     Some(Ground {
-        text: format!("Open question of the shared room {space}: {question} ({what})"),
+        text: format!("{kind} of the shared room {space}: {question} ({what})"),
         sources: minute.sources.clone(),
     })
 }
@@ -69,8 +78,14 @@ impl Grounds {
             })),
             Err(cause) => self.missing("the promises", cause),
         }
-        for (space, minutes) in &self.rooms {
-            match minutes.all().await {
+        for (space, gate, minutes) in &self.rooms {
+            let standing = async {
+                match gate.now().await?.ended {
+                    Some(_) => Ok::<_, WorkerError>(vec![]),
+                    None => minutes.all().await,
+                }
+            };
+            match standing.await {
                 Ok(minutes) => {
                     all.extend(minutes.iter().filter_map(|one| open(space, one, since)));
                 }
@@ -110,6 +125,8 @@ mod tests {
             matter: "move".into(),
             question: Some("Do we leave?".into()),
             by: None,
+            reality: psys_world::space::Reality::Real,
+            cause: None,
             at: At(100),
             end,
             sources: vec![],
@@ -127,6 +144,7 @@ mod tests {
             conditions: vec![],
             disputes: disputes.collect(),
             unknowns: vec![],
+            originals: 0,
         }))
     }
 

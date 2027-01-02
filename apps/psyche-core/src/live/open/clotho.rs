@@ -1,13 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The world of this conversation: its village and the spaces of the product.
 use super::{storage::Storage, *};
-use crate::declared::spaces::{Attached, Ground};
+use crate::{
+    declared::{
+        pictures::Pictures,
+        spaces::{Attached, Ground},
+    },
+    live::tiers::Members,
+};
 
 #[derive(Default)]
 pub(super) struct World {
     pub village: Village,
     pub kernel: psys_world::space::Kernel,
     pub attached: Attached,
+    /// Wakes every worker beside the conversation, and a space when another hands it something.
+    pub wake: Arc<tokio::sync::watch::Sender<()>>,
+    pub members: Members,
+    pub pictures: Arc<Pictures>,
 }
 
 pub(super) fn open(
@@ -50,17 +60,26 @@ pub(super) fn open(
         spaces.push(crate::declared::field(talk.folder()));
     }
     if !spaces.is_empty() {
+        let home = config::home().map_err(unset)?;
+        world.pictures = Arc::new(Pictures::new(&home));
+        world.members = models.tiers.members(&spaces);
+        let declared = settings.declared.as_ref();
         let ground = Ground {
             seat: seat.clone(),
             home: &key.owner,
             members: ask.product.members(),
             cast: &cast,
             profile: models.tiers.profile(CallKind::World),
-            files: config::home().map_err(unset)?,
+            models: &world.members,
+            meetings: models.tiers.profile(CallKind::WorldMeeting),
+            files: home,
             folder: talk.may_read().then(|| talk.folder()),
             exclusions: talk.exclusions.clone(),
             sieve: (models.adviser.clone())
                 .map(|judge| Arc::new(crate::clotho::sieve::Sifter(judge)) as _),
+            links: declared.map_or(&[], |declared| declared.links()),
+            receipts: models.tiers.receipts.clone(),
+            wake: Arc::downgrade(&world.wake),
         };
         let attaching = ground.attach(&mut world.kernel, &spaces, Wall.now());
         world.attached = ask.rt.block_on(crate::seat::announced(attaching))?;

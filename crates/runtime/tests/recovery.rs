@@ -143,6 +143,7 @@ impl Worker for Script {
                 instructions: String::new(),
                 input: "one".into(),
                 looks: vec![],
+                files: vec![],
                 shape: Shape {
                     name: "number".into(),
                     schema: Json(r#"{"type":"integer"}"#.into()),

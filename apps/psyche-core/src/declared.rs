@@ -5,7 +5,8 @@
 //! the start.
 use crate::{cli::Exit, program::Failure};
 use psys_contract::core::{
-    CLOTHO, CheckIn, CoreDeclaration, LACHESIS, MissedTime, Protocol as Way, Reality, Space,
+    CLOTHO, CheckIn, CoreDeclaration, LACHESIS, Link, MissedTime, Protocol as Way, Reality,
+    Running, Space,
 };
 use psys_kit::{
     core::{Assembled, Switches},
@@ -21,21 +22,23 @@ use psys_runtime::Module;
 use psys_types::At;
 use psys_world::space::{self, Missed, Protocol};
 use sha2::{Digest, Sha256};
+use standing::Standing;
 use std::{collections::BTreeMap, env, path::Path};
 
 pub(crate) mod documents;
 pub(crate) mod folder;
 pub(crate) mod grounds;
+pub(crate) mod limits;
+pub(crate) mod pictures;
 pub(crate) mod question;
 pub(crate) mod rhythm;
 pub(crate) mod spaces;
+pub(crate) mod standing;
 
 /// The village has a worker of its own. Its days come from `cradle.json`.
 pub(crate) const VILLAGE: &str = projection::VILLAGE;
 /// A space that skips what it missed still takes what is no later than this.
 const LATE_MS: u64 = 60 * 60 * 1000;
-/// Records read at once.
-const PAGE: usize = 64;
 
 fn config(message: impl std::fmt::Display) -> Failure {
     Failure::new(Exit::Config, message.to_string())
@@ -127,10 +130,19 @@ impl Declared {
         watches(&self.core)
     }
 
-    /// The spaces that are on.
+    /// The spaces that are on, each after those that hand something to it.
     pub fn spaces(&self) -> Result<Vec<psys_contract::core::Space>, Failure> {
         let core = self.settle(&BTreeMap::new())?;
-        Ok(core.open_spaces().cloned().collect())
+        let order = self.core.linked_order().unwrap_or_default();
+        let place = |space: &Space| order.iter().position(|id| *id == space.id);
+        let mut spaces: Vec<_> = core.open_spaces().cloned().collect();
+        spaces.sort_by_key(place);
+        Ok(spaces)
+    }
+
+    /// What the spaces hand to each other. One that is off hands on nothing.
+    pub fn links(&self) -> &[Link] {
+        &self.core.links
     }
 
     /// Refuses a space that the ledger knows with the other reality.
@@ -197,6 +209,9 @@ pub(crate) fn field(folder: &Path) -> Space {
         on: true,
         withdrawal: None,
         missed_time: MissedTime::Once,
+        run: None,
+        limit: None,
+        models: BTreeMap::new(),
     }
 }
 
@@ -214,6 +229,7 @@ pub(crate) fn space(
     use psys_contract::core::Withdrawal;
     let reality = match declared.reality {
         Reality::Real => space::Reality::Real,
+        Reality::Hypothetical => space::Reality::Hypothetical,
         Reality::Fiction => space::Reality::Fiction,
     };
     let protocol = match declared.protocol {
@@ -234,42 +250,24 @@ pub(crate) fn space(
     space::Space::new(&declared.id, reality, protocol)
         .and_then(|space| space.with_withdrawal(withdrawal))
         .map(|space| space.with_missed(missed))
+        // Nobody asked for it to go on alone, so it rests with the conversation.
+        .map(|space| {
+            space.with_running(match declared.run {
+                Some(Running::AlwaysOn) => space::Running::AlwaysOn,
+                Some(Running::WhenOpen) | None => space::Running::WhenOpen,
+            })
+        })
         .map_err(|cause| config(format!("the space {}: {}", declared.id, cause.0)))
-}
-
-/// The opening that holds in a space, with its number.
-async fn opening(
-    seat: &dyn Commit,
-    engine: &str,
-    owner: &Owner,
-) -> Result<Option<(u64, canon::Event)>, Unsure> {
-    let (mut last, mut after) = (None, 0);
-    loop {
-        let page = seat.read(engine, owner, after, PAGE).await?;
-        for record in &page {
-            after = record.seq;
-            if let Some(Ok(event @ canon::Event::SpaceOpened(_))) =
-                canon::Event::read(&record.proposal.kind, &record.proposal.body)
-            {
-                last = Some((record.seq, event));
-            }
-        }
-        if page.len() < PAGE {
-            return Ok(last);
-        }
-    }
 }
 
 /// Whether the ledger knows this space as real.
 pub(crate) async fn is_real(seat: &dyn Commit, owner: &Owner) -> Result<bool, Unsure> {
-    let last = opening(seat, EngineId::Clotho.name(), owner).await?;
-    Ok(matches!(
-        last,
-        Some((_, canon::Event::SpaceOpened(opened))) if opened.reality == canon::Reality::Real
-    ))
+    let known = Standing::read(seat, owner).await?.reality();
+    Ok(known == Some(canon::Reality::Real))
 }
 
-/// Put down what a space is before anything happens in it. Doing it again changes nothing.
+/// Put down what a space is before anything happens in it. Doing it again changes nothing. One
+/// that was stopped goes on from there, so ask its [`Standing`] first.
 pub(crate) async fn open(
     seat: &dyn Commit,
     declared: &psys_contract::core::Space,
@@ -283,24 +281,46 @@ pub(crate) async fn open(
     let engine = EngineId::Clotho.name();
     seat.start(engine).await.map_err(|_| failed())?;
     let event = psys_kit::core::opened(declared);
+    let canon::Event::SpaceOpened(opening) = &event else {
+        return Err(failed());
+    };
+    let holds = |known: &Standing| match &known.opened {
+        Some((_, last)) => last == opening && known.ended.is_none(),
+        None => false,
+    };
+    // A later declaration may change what a withdrawal does, and change it back. So each
+    // opening follows what came before it.
+    put(seat, owner, now, "opened", &event, holds)
+        .await
+        .map_err(|_| failed())
+}
+
+/// Put down one event about a whole space or one of its matters, behind the last one. `holds`
+/// says that it is so already.
+pub(crate) async fn put(
+    seat: &dyn Commit,
+    owner: &Owner,
+    now: At,
+    name: &str,
+    event: &canon::Event,
+    holds: impl Fn(&Standing) -> bool,
+) -> Result<(), Unsure> {
+    let failed = || Unsure("the event was not written".into());
     let mut tried = None;
     for _ in 0..50 {
-        let last = opening(seat, engine, owner).await.map_err(|_| failed())?;
-        if last.as_ref().is_some_and(|(_, last)| *last == event) {
+        let known = Standing::read(seat, owner).await?;
+        if holds(&known) {
             return Ok(());
         }
-        // A later declaration may change what a withdrawal does, and change it back. So each
-        // opening follows the one before it.
-        let after = last.map_or(0, |(seq, _)| seq);
+        let after = known.last();
         let step = Step {
-            engine: engine.into(),
+            engine: EngineId::Clotho.name().into(),
             owner: owner.clone(),
-            key: StepKey(format!("opened/{after}")),
+            key: StepKey(format!("{name}/{after}")),
             basis: vec![],
             seen: None,
         };
-        let claimed = seat.claim(step, now, 5_000, u8::MAX).await;
-        let claim = match claimed.map_err(|_| failed())? {
+        let claim = match seat.claim(step, now, 5_000, u8::MAX).await? {
             // Somebody else was faster. Read what they put down, once.
             Claimed::Already if tried == Some(after) => return Ok(()),
             Claimed::Already => {
@@ -314,8 +334,7 @@ pub(crate) async fn open(
             }
             Claimed::No(_) => return Err(failed()),
         };
-        let done = seat.commit(claim, vec![event.proposal(now)]).await;
-        return match done.map_err(|_| failed())? {
+        return match seat.commit(claim, vec![event.proposal(now)]).await? {
             Committed::Written(_) | Committed::Already(_) => Ok(()),
             Committed::Refused(_) => Err(failed()),
         };
@@ -329,10 +348,10 @@ fn watches(core: &CoreDeclaration) -> bool {
 }
 
 /// Whether a space brings the person something by itself: what changed in the work it watches,
-/// or what a room on real work came to.
+/// or what a room on real work or on a supposition about it came to.
 fn brings_news(core: &CoreDeclaration) -> bool {
     let mut all = core.spaces.iter();
-    all.any(|space| space.reality == Reality::Real)
+    all.any(|space| space.reality != Reality::Fiction)
 }
 
 /// News from a watched space or a room within a day, where nobody set a policy. What the person asked to

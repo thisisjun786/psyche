@@ -37,7 +37,9 @@ pub(crate) fn rank(space: &Space) -> Rank {
     match (space.reality(), space.protocol()) {
         (Reality::Fiction, _) => Rank::Fiction,
         (Reality::Real, Protocol::Observe) => Rank::Everyday,
-        (Reality::Real, _) => Rank::Asked,
+        // A question about a supposition comes from the same kind of file.
+        (Reality::Hypothetical, Protocol::Observe) => Rank::Everyday,
+        (Reality::Real | Reality::Hypothetical, _) => Rank::Asked,
     }
 }
 
@@ -219,17 +221,23 @@ impl File {
 }
 
 impl Village {
+    /// `space` is the one they live in, if it is not the village.
     fn start(
         self,
         owner: Owner,
+        space: Option<&Space>,
         seat: Arc<dyn Commit>,
         profile: &CallProfile,
         cast: &Cast,
     ) -> Result<Living, String> {
+        let file = space.map_or_else(
+            || "cradle.json".to_owned(),
+            |space| format!("spaces/{}.json", space.id()),
+        );
         let mut rules = Rules::default();
         if let Some(turns) = self.turns {
             if !(2..=100).contains(&turns) {
-                return Err("cradle.json allows 2 to 100 turns".into());
+                return Err(format!("{file} allows 2 to 100 turns"));
             }
             rules.turns = turns;
         }
@@ -238,7 +246,7 @@ impl Village {
             let id = &one.villager.id;
             if one.character.trim().is_empty() && !cast.declares(id) {
                 return Err(format!(
-                    "cradle.json needs a character for {id:?}, whom the product does not declare"
+                    "{file} needs a character for {id:?}, whom the product does not declare"
                 ));
             }
             let person = people.add(id, one.character.clone(), one.voice.clone());
@@ -248,7 +256,8 @@ impl Village {
                 .map(|bond| (bond.tie.toward.clone(), bond.stance.clone()))
                 .collect();
         }
-        let voices = cast.voices(people.0, Some(owner.clone()));
+        let village = space.is_none().then(|| owner.clone());
+        let voices = cast.voices(people.0, village);
         let setting = Setting {
             owner,
             profile: profile.clone(),
@@ -262,10 +271,36 @@ impl Village {
             promises: self.promises,
             rules,
         };
-        let living =
-            Living::new(setting, seat).map_err(|cause| format!("cradle.json: {}", cause.0))?;
+        let living = match space {
+            Some(space) => Living::in_space(space, setting, seat),
+            None => Living::new(setting, seat),
+        };
+        let living = living.map_err(|cause| format!("{file}: {}", cause.0))?;
         Ok(living.with_voices(Arc::new(voices)))
     }
+}
+
+/// The people of a space of their own, if its file describes some. A list holds the questions
+/// for a room instead.
+pub(crate) fn life(
+    home: &Path,
+    space: &Space,
+    stream: &Owner,
+    seat: Arc<dyn Commit>,
+    profile: &CallProfile,
+    cast: &Cast,
+) -> Result<Option<Living>, String> {
+    let bytes = match fs::read(crate::declared::question::path(home, space.id())) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("cannot read its file: {error}")),
+    };
+    if bytes.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
+        return Ok(None);
+    }
+    let people: Village = serde_json::from_slice(&bytes).map_err(|cause| cause.to_string())?;
+    let living = people.start(stream.clone(), Some(space), seat, profile, cast)?;
+    Ok(Some(living))
 }
 
 pub(crate) enum Engine {
@@ -456,7 +491,7 @@ impl Talk {
         {
             return Ok(None);
         }
-        let living = village.start(self::owner(owner), seat, profile, cast)?;
+        let living = village.start(self::owner(owner), None, seat, profile, cast)?;
         Ok(Some(Self {
             living: Arc::new(living),
             agent,
@@ -508,6 +543,34 @@ pub(crate) fn space() -> Space {
     Space::new(VILLAGE, Reality::Fiction, turns).expect("a valid space")
 }
 
+impl Engine {
+    /// The models of single characters. The story of a plan is told by one model.
+    pub fn with_profiles(
+        self,
+        profiles: BTreeMap<String, CallProfile>,
+    ) -> Result<Self, WorkerError> {
+        Ok(match self {
+            Self::Living(living) => Self::Living(Box::new(living.with_profiles(profiles)?)),
+            planned => planned,
+        })
+    }
+
+    /// Lets the village run in this kernel, if it is on.
+    pub fn attach(
+        self,
+        kernel: &mut psys_world::space::Kernel,
+        space: Space,
+        on: bool,
+        owner: Owner,
+        shift: Shift,
+    ) -> Result<(), WorkerError> {
+        match self {
+            Self::Planned(world) => kernel.attach(space, on, owner, Shifted(*world, shift)),
+            Self::Living(world) => kernel.attach(space, on, owner, Shifted(*world, shift)),
+        }
+    }
+}
+
 /// `None` means idle. The caller drives the returned worker under the returned
 /// owner on the same seat, using the worker's engine name `world`.
 pub(crate) fn worker(
@@ -539,7 +602,7 @@ pub(crate) fn worker(
         Some(File::Living(village)) => {
             let talks =
                 talks.filter(|_| village.cast.iter().any(|p| p.villager.id == owner.agent()));
-            let mut living = village.start(world.clone(), seat, profile, cast)?;
+            let mut living = village.start(world.clone(), None, seat, profile, cast)?;
             if let Some(talks) = talks {
                 let agent = owner.agent().to_owned();
                 living = living.with_news(Arc::new(Outlook {

@@ -87,6 +87,7 @@ fn prepare(
         input["draft"] = draft;
     }
     let mut run = Private {
+        files: vec![],
         attempt_ms: None,
         owner: step.owner.clone(),
         label: format!("moirai.{stage}"),

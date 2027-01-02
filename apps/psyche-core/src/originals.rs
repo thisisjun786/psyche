@@ -45,6 +45,8 @@ use std::{
 use tokio::sync::watch;
 
 pub(crate) mod agent;
+pub(crate) mod spoken;
+mod written;
 
 const USAGE: &str = "expected originals [status], originals collect or originals open NAME, each \
     with an optional --sessions DIR";

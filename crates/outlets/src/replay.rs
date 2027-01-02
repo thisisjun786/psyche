@@ -36,7 +36,12 @@ pub fn private_request(run: &Private, max_output: u32) -> Request {
         },
         messages: vec![ConversationItem {
             role: Role::User,
-            blocks: vec![Block::Text(run.input.clone())],
+            blocks: std::iter::once(Block::Text(run.input.clone()))
+                .chain(run.files.iter().map(|file| Block::Media {
+                    file: file.clone(),
+                    data: None,
+                }))
+                .collect(),
         }],
         shape: Some(run.shape.clone()),
     }

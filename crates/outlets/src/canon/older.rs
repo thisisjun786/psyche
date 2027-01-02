@@ -8,8 +8,9 @@
 //! `pieria_contact`. World and the spaces keep their own detailed records, and
 //! the events of a space are read out of them.
 use super::{
-    Address, Aspect, Basis, Contact, Decay, Event, Feeling, Growth, Reality, Register, Rule,
-    RuleEnded, RuleScope, Shade, Shift, SpaceEvent, SpaceOpened, Terms, Withdrawal,
+    Address, Aspect, Basis, Contact, Decay, Ending, Event, Feeling, Growth, Reality, Register,
+    Rule, RuleEnded, RuleScope, Shade, Shift, SpaceEnded, SpaceEvent, SpaceOpened, Terms,
+    Withdrawal,
 };
 use crate::commit::Record;
 use serde::Deserialize;
@@ -175,7 +176,7 @@ fn space(kind: &str, body: &str) -> Option<Event> {
     let field = match kind {
         "life_chat" | "life_close" => "what",
         "world_event" => "event",
-        "space_made" => "",
+        "space_made" | "space_stopped" | "space_gave_up" => "",
         "space_turn" => "say",
         "space_advice" => "answer",
         "space_change" => "text",
@@ -184,12 +185,8 @@ fn space(kind: &str, body: &str) -> Option<Event> {
     let body: Value = from_str(body).ok()?;
     let (reality, withdrawal) = if kind.starts_with("space_") {
         let reality = Reality::deserialize(&body["reality"]).ok()?;
-        let usual = match reality {
-            Reality::Real => Withdrawal::RemoveDerived,
-            Reality::Fiction => Withdrawal::Keep,
-        };
         let own = Withdrawal::deserialize(&body["withdrawal"]);
-        (reality, own.unwrap_or(usual))
+        (reality, own.unwrap_or(reality.usual()))
     } else {
         village()?
     };
@@ -199,6 +196,15 @@ fn space(kind: &str, body: &str) -> Option<Event> {
             withdrawal,
         }));
     }
+    let matter = body["matter"].as_str().map(str::to_owned);
+    if kind == "space_stopped" || kind == "space_gave_up" {
+        // What failed on real work or in a story still happened. A supposition that failed says
+        // nothing.
+        let counts = kind == "space_stopped" || reality == Reality::Hypothetical;
+        let how = Ending::Stopped;
+        let ended = Event::SpaceEnded(SpaceEnded { how, matter });
+        return Some(ended).filter(|ended| counts && ended.valid());
+    }
     let text = body[field]
         .as_str()
         .filter(|text| !text.trim().is_empty())?;
@@ -206,6 +212,7 @@ fn space(kind: &str, body: &str) -> Option<Event> {
         reality,
         withdrawal,
         text: text.into(),
+        matter,
         basis: vec![],
     }))
 }

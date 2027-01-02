@@ -30,6 +30,7 @@ mod words;
 const NOTICE: &str = "pieria_notice";
 const WEIGHED: &str = "pieria_notice_weighed";
 const TOLD: &str = "pieria_notice_told";
+const RETRACTED: &str = "pieria_notice_retracted";
 const RHYTHM: &str = "pieria_notice_rhythm";
 const FEEDBACK: &str = "pieria_notice_feedback";
 /// Names the notes about news that was not told.
@@ -67,7 +68,7 @@ pub struct News {
     pub text: String,
     /// Where the person can look it up.
     pub address: String,
-    /// Fiction is never a reason to speak up.
+    /// Fiction is never a reason to speak up. What is only supposed says so in its title.
     pub reality: Reality,
     /// The originals. Withdrawing one takes the news along.
     pub sources: Vec<SourceRef>,
@@ -174,6 +175,15 @@ struct SavedNews {
     title: String,
     text: String,
     address: String,
+    /// It comes from a space that only supposes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    supposed: bool,
+}
+
+/// Nothing about this is current any more.
+#[derive(Serialize, Deserialize)]
+struct Retracted {
+    about: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -211,7 +221,8 @@ struct Feedback {
 #[derive(Default)]
 struct Book {
     latest: u64,
-    keys: BTreeSet<String>,
+    /// What came in, by the number of its news. What was taken back before it was told may come again.
+    keys: BTreeMap<String, u64>,
     /// The newest version of each thing that there was news about, told or not, and its last news.
     versions: BTreeMap<String, (u64, u64)>,
     /// Not told yet, the oldest first.
@@ -298,7 +309,7 @@ impl Notices {
             match row.proposal.kind.as_str() {
                 NOTICE => {
                     let news: SavedNews = read(text)?;
-                    book.keys.insert(news.key);
+                    book.keys.insert(news.key, row.seq);
                     let (newest, last) = book.versions.entry(news.about.clone()).or_default();
                     *newest = news.version.max(*newest);
                     // What it said before is no news any more.
@@ -306,7 +317,10 @@ impl Notices {
                     let notice = Notice {
                         seq: row.seq,
                         about: news.about,
-                        title: news.title,
+                        title: match news.supposed {
+                            true => format!("Only supposed, not real: {}", news.title),
+                            false => news.title,
+                        },
                         text: news.text,
                         address: news.address,
                         since: at,
@@ -317,6 +331,12 @@ impl Notices {
                     if self.may_say([&notice.title, &notice.text, &notice.address]) {
                         book.open.insert(row.seq, notice);
                     }
+                }
+                RETRACTED => {
+                    let gone: Retracted = read(text)?;
+                    let Book { open, keys, .. } = &mut book;
+                    keys.retain(|_, seq| open.get(seq).is_none_or(|one| one.about != gone.about));
+                    open.retain(|_, notice| notice.about != gone.about);
                 }
                 WEIGHED => {
                     let weighed: Weighed = read(text)?;
@@ -385,7 +405,7 @@ impl Notices {
     /// # Errors
     /// The engine's storage could not be used, or the original was withdrawn.
     pub async fn offer(&self, news: &News) -> Result<bool, &'static str> {
-        if news.reality != Reality::Real {
+        if news.reality == Reality::Fiction {
             return Ok(false);
         }
         if !self.may_say([&news.title, &news.text, &news.address]) {
@@ -399,13 +419,28 @@ impl Notices {
             // Whole, because what qualifies it may stand at its end.
             text: news.text.clone(),
             address: news.address.clone(),
+            supposed: news.reality == Reality::Hypothetical,
         };
         self.commit(|book| {
             let row = Row::new(NOTICE, &saved);
             let row = news.sources.iter().cloned().fold(row, Row::from);
             let newest = book.versions.get(&news.about);
             let late = newest.is_some_and(|(newest, _)| *newest > news.version);
-            (!late && !book.keys.contains(&news.key)).then_some(row)
+            (!late && !book.keys.contains_key(&news.key)).then_some(row)
+        })
+        .await
+    }
+
+    /// Drops what was not told yet about this, because its branch was stopped or overtaken. The
+    /// record of it stays, and the same may be offered again once the branch goes on.
+    ///
+    /// # Errors
+    /// The engine's storage could not be used.
+    pub async fn retract(&self, about: &str) -> Result<bool, &'static str> {
+        self.commit(|book| {
+            let waits = book.open.values().any(|notice| notice.about == about);
+            let about = about.into();
+            waits.then(|| Row::new(RETRACTED, &Retracted { about }))
         })
         .await
     }

@@ -7,7 +7,7 @@ mod support;
 
 use psys_cognition::mind::{
     engine::NAME,
-    external::{Fact, Originals, Version},
+    external::{Fact, Originals, Provenance, SourceKind, Version},
 };
 use psys_outlets::{At, Owner, commit::Commit, seat_test::block};
 use std::{sync::Arc, time::Instant};
@@ -39,6 +39,7 @@ fn version(document: u64, number: u64) -> Version {
         replaces: None,
     }));
     Version {
+        from: Provenance::person(SourceKind::Document),
         root: src(&format!("external/doc-{document}")),
         source: src(&line(document, number)),
         address: format!("docs/{document}.md"),

@@ -98,12 +98,14 @@ fn quiet(_: &Seat, worker: &dyn Worker) {
 
 fn matter(n: u64) -> Matter {
     let evidence = |id: &str, to: &str| Evidence {
+        files: vec![],
         id: id.into(),
         source: src(&format!("file/{n}/{id}")),
         text: format!("The {id} of case {n} names a fee of {n} euros."),
         to: vec![to.into()],
     };
     Matter {
+        cause: None,
         id: format!("matter-{n}"),
         at: At(n),
         by: None,

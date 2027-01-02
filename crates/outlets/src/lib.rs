@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 pub use corpus::Corpus;
 pub use embed::{Embed, Embedding, PortError, Space, Use};
-pub use psys_types::{At, Cancel, Json, Owner};
+pub use psys_types::{At, Cancel, FileRef, Json, Owner};
 pub use relevance::{Focus, Relevance, RelevanceRequest};
 pub use rerank::{Ranked, Rerank};
 use std::{future::Future, pin::Pin};

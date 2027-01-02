@@ -40,6 +40,10 @@ pub struct Plan {
     pub max_output: u32,
 }
 
+/// Whether the space goes on. Somebody may stop it while this runs.
+pub type Stands =
+    Arc<dyn Fn() -> psys_outlets::BoxFuture<'static, Result<bool, WorkerError>> + Send + Sync>;
+
 /// The second tier of a [`super::board::Board`].
 pub struct Research {
     space: Space,
@@ -51,6 +55,7 @@ pub struct Research {
     /// When the provider may be asked about a ticket again. Whoever calls more often gets no
     /// answer sooner.
     waits: Mutex<HashMap<Place, Wait>>,
+    stands: Option<Stands>,
 }
 
 #[derive(Clone, Copy)]
@@ -92,6 +97,22 @@ impl Research {
             provider,
             plan,
             waits: Mutex::default(),
+            stands: None,
+        }
+    }
+
+    /// Hands in nothing new unless `stands` says that the space goes on. What was handed in is
+    /// followed all the same, because it is paid for.
+    #[must_use]
+    pub fn with_standing(mut self, stands: Stands) -> Self {
+        self.stands = Some(stands);
+        self
+    }
+
+    async fn stands(&self) -> Result<bool, WorkerError> {
+        match &self.stands {
+            Some(stands) => stands().await,
+            None => Ok(true),
         }
     }
 
@@ -139,10 +160,17 @@ impl Research {
             if cancel.is_cancelled() {
                 return Ok(None);
             }
+            if !self.stands().await? {
+                break;
+            }
             let Some(_room) = self.provider.room(cancel).await else {
                 come_back(now.0 + FULL);
                 break;
             };
+            // The place may have taken long to come.
+            if !self.stands().await? {
+                break;
+            }
             if let Some(at) = self.hand_in(pinned, question, count, now, cancel).await? {
                 come_back(at);
             }

@@ -70,6 +70,7 @@ impl Library for Folder {
                 title: format!("{number}.md"),
                 at: NOW,
                 gone: false,
+                agent: None,
             }
         });
         Box::pin(async { Ok(next.into_iter().collect()) })

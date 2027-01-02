@@ -7,7 +7,7 @@
 //! This goes one way. A [`Shelf`] can only be read. Deleting an original ends none of the
 //! memories, and an edit or a deletion at the source ends what the message no longer says.
 use super::{
-    Fact, NAME, Originals, State, Version,
+    Fact, NAME, Originals, Provenance, SourceKind, State, Version,
     documents::{LONGEST_QUOTE, MOST_FACTS, PART, parts, time, words},
 };
 use psys_outlets::{
@@ -219,7 +219,12 @@ impl Arrivals {
                 quote: quote.clone(),
                 replaces: replaces.clone(),
             });
+            let kind = match original {
+                OriginalRef::Capture { .. } => SourceKind::Screen,
+                _ => SourceKind::Message,
+            };
             let version = Version {
+                from: Provenance::person(kind),
                 root: original.root(),
                 source: own,
                 address: taken.item.original.clone(),
@@ -448,6 +453,7 @@ impl Arrivals {
             lane: Lane(LABEL.into()),
             label: LABEL.into(),
             looks: vec![],
+            files: vec![],
             call: Some(CallKind::Extract),
             model: self.profile.model.clone(),
             effort: self.profile.effort.clone(),

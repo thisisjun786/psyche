@@ -1031,6 +1031,12 @@ pub enum Event {
         /// Its file, command or task in a few words, without credentials.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         about: Option<String>,
+        /// This call only looks, by its arguments. Its tool can also act.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        looks: bool,
+        /// The tool of an external server that `call_tool` calls here.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        called: Option<String>,
         /// For `work_list`, the whole list it proposes, with the evidence. It
         /// stands once the tool ends as done.
         #[serde(default, skip_serializing_if = "Option::is_none")]

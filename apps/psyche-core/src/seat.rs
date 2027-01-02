@@ -27,11 +27,15 @@ pub(crate) async fn announced<T>(work: impl Future<Output = T>) -> T {
     }
 }
 
+pub(crate) mod folders;
 mod selection;
+#[cfg(test)]
 pub(crate) use selection::recovery;
+pub use selection::remember_recovery;
 pub(crate) use selection::{
     MARKER, Selected, binding, connected, foreign, publish, select, select_for_chat, select_scratch,
 };
+pub(crate) use selection::{deliveries, keeps_deliveries};
 
 /// What each bundled engine may write, and the part of a run its worker is.
 pub(crate) fn engines() -> Engines {

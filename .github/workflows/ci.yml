@@ -475,6 +475,7 @@ jobs:
         run: |
           cargo test --locked -p psys --lib recovery_sessions::tests -- --include-ignored
           cargo test --locked -p psys --test maintenance -- --include-ignored
+          cargo test --locked -p psys --test scenarios -- --ignored
       - name: Take issues to their merge with the built-in Git server alone
         if: matrix.shard == 2
         env:

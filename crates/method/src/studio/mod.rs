@@ -9,8 +9,10 @@
 //! core. The one exception is a delivery whose recipients and content a person
 //! agreed to beforehand with [`Studio::agree`].
 mod definition;
+mod official;
 mod rehearsal;
 pub use definition::*;
+pub use official::*;
 pub use rehearsal::*;
 
 use serde::{Deserialize, Serialize};

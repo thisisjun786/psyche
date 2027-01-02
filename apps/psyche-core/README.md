@@ -1431,7 +1431,9 @@ echo "See you." | psyche mail send bo@x.example "Trip" --id trip
 
 The agent has the same through its `originals` tool, and also deletes originals with it when asked.
 What was learned from them stays. A mail goes through the delivery ledger: the same `--id` never goes
-out twice, also after a restore, and another mail under it is refused. If the program ends while it sends, the same `--id` looks into the
+out twice, also after a restore, and another mail under it is refused. Once backups are set up, the ledger
+outside the sets records it too. A home remembers the last `PSYCHE_RECOVERY` it was used with, so this also
+holds in a shell without that variable. If the program ends while it sends, the same `--id` looks into the
 Sent folder first. A mail that is there counts as delivered. Otherwise the answer is `unknown` and
 nothing goes out. Look yourself, and add `--again` if it did not arrive.
 
@@ -1448,8 +1450,9 @@ code.
    and turned on itself, and the earlier version goes on.
 3. **Agree.** A mail waits until you agree to who gets what. The question shows the exact recipients and
    content, and only your own answer counts, also with `--allow all`. It covers every later run until the
-   schedule, the step or a step before it changes. You can also let one waiting run go ahead once, or
-   take an agreement back.
+   schedule, the step or a step before it changes. You can also let one waiting run go ahead once. That
+   question shows who gets the mail and the text that is ready, with the length and checksum of a long
+   one. You can take an agreement back.
 
 Each step is a conversation of its own that sees its task and the results of the steps it needs. It uses
 the model of the conversation that runs it. With `PSYCHE_APPROVALS=every` a step that writes or runs a
@@ -1462,11 +1465,18 @@ nothing was open are made up for once. On a computer without an open conversatio
 ```sh
 psyche scenario                        # every scenario and when it runs next
 psyche scenario start weekly           # run one now
+psyche scenario start compare-contract-revisions previous=@old.txt revised=@new.txt
 psyche scenario start --run RUN        # go on with a run that waits or failed
 psyche scenario watch                  # run what is due until you stop it
 ```
 
-A run is written down before each step. After a crash, steps that only read run again. A step that may
+The [packs](../../crates/contract/README.md#packs-of-methods) of your product or preset bring official
+scenarios. The list shows them with the inputs they ask for, and the agent can run them too. They only
+read, so they need no try. Give a text as `INPUT=VALUE` and a text file as `INPUT=@FILE`. An official
+scenario that is an example, or that would do more than read, is listed with the reason why it does not start.
+
+A step that acts outside counts as done only with the receipt of its tool, whatever the model says. A
+run is written down before each step. After a crash, steps that only read run again. A step that may
 have changed files waits until someone looked and starts the run again. A mail with an unknown end is
 looked up in the Sent folder, and an act outside without a receipt is repeated only if you say so.
 
@@ -2357,8 +2367,13 @@ Core captures the default `PSYCHE_HOME/sessions` directory together with
 the PostgreSQL seat, registered tables, published Git repositories and large
 files. It includes the conversations with their titles, which are part of the
 database snapshot, attached files, the seat binding, and do-not-keep rules.
+Scenarios, their runs and agreements, the schedule clock and delivery records are in
+the same snapshot. Every session folder that the database serves goes into the same
+set: those of T3, those of scenario steps, and any other folder where a conversation
+was opened under this `PSYCHE_HOME`.
 It skips private Git drafts, gateway settings and unrelated files. An open
-conversation that is still in files, an unregistered table or a second journal binding stops capture.
+conversation that is still in files or an unregistered table stops capture. If a session folder is gone,
+the backup says so and holds its conversations without the files of that folder.
 Use an absolute `sessions` setting if you run with `--sessions DIR`.
 Update and rollback require the session folder at `data/sessions` so the
 database and conversations switch together. They replace the `data` folder as a
@@ -2436,6 +2451,8 @@ and Git. The commands never copy the environment or the settings file.
    the same database and folder. Core verifies the pending copy, replays
    withdrawals and rule changes, and rebuilds search indexes before opening
    the journals. It refuses an unrelated or modified destination.
+   T3 folders are restored to `NEW_FOLDER/t3`. Session folders from elsewhere are restored
+   to `NEW_FOLDER/folders/ID`. Use those paths with `--sessions`.
 6. Run `psyche restore inspect` in a private terminal. A minus marks current
    permissions and dates that will disappear, a plus marks restored ones.
    With no original database, it shows every restored row. The displayed

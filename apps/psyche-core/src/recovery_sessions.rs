@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Capture journals and their validated companion files under one lock.
 //! Never walk the operator's entire home.
-use crate::{cli::Exit, program::Failure, seat};
+use crate::{
+    cli::Exit,
+    program::Failure,
+    seat::{self, folders},
+};
 use psys_kit::exclusions;
 use psys_ledger_pg::Journal;
 use psys_session_journal::{JournalBackup, OriginalsBackup, backup_originals, restore_originals};
@@ -12,9 +16,11 @@ use std::{
     fs::{self, File},
     io::{self, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     time::{Duration, Instant},
 };
+
+pub use crate::seat::remember_recovery as remember;
 
 pub struct RecoverySessions {
     path: PathBuf,
@@ -43,6 +49,29 @@ struct Backup {
     /// Attached files of conversations in the database.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     originals: Vec<OriginalsBackup>,
+    /// The other folders that the same database serves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    beside: Vec<Beside>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Beside {
+    /// Its place in the restored data folder.
+    at: PathBuf,
+    folder: Backup,
+}
+
+impl Beside {
+    /// Inside the data folder, whatever a set says.
+    fn check(&self) -> Result<(), Error> {
+        let inside = |part| matches!(part, Component::Normal(_));
+        let deep = self.at.components().count() > 1 && self.at.components().all(inside);
+        match &self.folder {
+            folder if deep && folder.binding.is_some() && folder.beside.is_empty() => Ok(()),
+            _ => Err(invalid()),
+        }
+    }
 }
 
 fn invalid() -> Error {
@@ -140,7 +169,7 @@ impl Backup {
         if self.binding.is_none() && !self.journals.is_empty() {
             return Err(Error::Mismatch("missing PostgreSQL session binding".into()));
         }
-        Ok(())
+        self.beside.iter().try_for_each(Beside::check)
     }
 
     fn parse(bytes: &[u8]) -> Result<Self, Error> {
@@ -183,14 +212,9 @@ impl RecoverySessions {
         }
         self.hold(true)
     }
-}
 
-impl Sessions for RecoverySessions {
-    fn lock(&self) -> Result<Box<dyn Send>, Error> {
-        Ok(Box::new(self.hold(true)?))
-    }
-
-    fn capture(&self, alone: bool) -> Result<(Vec<u8>, Box<dyn Send>), Error> {
+    /// This folder alone.
+    fn folder(&self, alone: bool) -> Result<(Backup, File), Error> {
         let guard = self.guard(alone)?;
         ready(&self.path).map_err(|_| Error::Busy)?;
         let file = self.path.join("engines.json");
@@ -208,7 +232,7 @@ impl Sessions for RecoverySessions {
             regular(&marker)?;
             if !crate::pieria::reports::book::waiting(&self.path)?.is_empty() {
                 return Err(Error::Mismatch(
-                    "promised reports are still in files; open a conversation once to move them into PostgreSQL".into(),
+                    "promised reports or scenarios are still in files; open a conversation once to move them into PostgreSQL".into(),
                 ));
             }
         }
@@ -227,16 +251,72 @@ impl Sessions for RecoverySessions {
                 true => backup_originals(&self.path).map_err(|_| invalid())?,
                 false => vec![],
             },
+            beside: vec![],
         };
-        backup.check()?;
-        Ok((
-            serde_json::to_vec(&backup).map_err(|_| invalid())?,
-            Box::new(guard),
-        ))
+        Ok((backup, guard))
+    }
+}
+
+impl Sessions for RecoverySessions {
+    fn lock(&self) -> Result<Box<dyn Send>, Error> {
+        Ok(Box::new(self.hold(true)?))
     }
 
-    fn binding(&self, bytes: &[u8]) -> Result<Option<(String, String)>, Error> {
-        Ok(Backup::parse(bytes)?.binding)
+    fn capture(
+        &self,
+        alone: bool,
+        journals: &[(String, String)],
+    ) -> Result<(Vec<u8>, Box<dyn Send>), Error> {
+        let (mut backup, guard) = self.folder(alone)?;
+        let mut guards = vec![guard];
+        let mut lost: BTreeSet<_> = journals.iter().map(|(id, _)| id).collect();
+        if let Some((id, _)) = &backup.binding {
+            lost.remove(id);
+        }
+        for beside in folders::beside(&self.path)? {
+            // It can be bound to another database.
+            if !journals.contains(&beside.journal) {
+                continue;
+            }
+            let (folder, guard) =
+                Self::new(beside.path.clone())
+                    .folder(alone)
+                    .map_err(|error| match error {
+                        Error::Mismatch(what) => {
+                            Error::Mismatch(format!("{what} ({})", beside.path.display()))
+                        }
+                        error => error,
+                    })?;
+            lost.remove(&beside.journal.0);
+            guards.push(guard);
+            backup.beside.push(Beside {
+                at: beside.at,
+                folder,
+            });
+        }
+        if !lost.is_empty() {
+            // These can be the conversations of this very folder.
+            if backup.binding.is_none() {
+                return Err(Error::Mismatch(
+                    "sessions and PostgreSQL journal binding".into(),
+                ));
+            }
+            eprintln!(
+                "psyche: the database also holds the conversations of {} session folders that are gone or that this home does not know. The backup has the conversations, but not the files in such a folder. Opening a conversation there once adds it",
+                lost.len()
+            );
+        }
+        backup.check()?;
+        let bytes = serde_json::to_vec(&backup).map_err(|_| invalid())?;
+        Ok((bytes, Box::new(guards)))
+    }
+
+    fn bindings(&self, bytes: &[u8]) -> Result<Vec<(String, String)>, Error> {
+        let Backup {
+            binding, beside, ..
+        } = Backup::parse(bytes)?;
+        let others = beside.into_iter().filter_map(|one| one.folder.binding);
+        Ok(binding.into_iter().chain(others).collect())
     }
 
     fn restore(
@@ -246,13 +326,44 @@ impl Sessions for RecoverySessions {
         withdrawals: &[(String, String)],
         policies: &[(String, String, String)],
     ) -> Result<(), Error> {
-        let Backup {
+        let mut backup = bytes.map(Backup::parse).transpose()?.unwrap_or_default();
+        let beside = std::mem::take(&mut backup.beside);
+        // The rules of another folder are no guess for this one.
+        let others: BTreeSet<_> = (beside.iter())
+            .filter_map(|one| Some(&one.folder.binding.as_ref()?.0))
+            .collect();
+        let mut policies = policies.to_vec();
+        let (theirs, ours): (Vec<_>, Vec<_>) = policies
+            .drain(..)
+            .partition(|(seat, ..)| others.contains(seat));
+        backup.restore(dest, withdrawals, &ours)?;
+        let data = dest.parent().ok_or_else(invalid)?;
+        for Beside { at, folder } in beside {
+            let place = data.join(at);
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(place.parent().ok_or_else(invalid)?)?;
+            folder.restore(&place, withdrawals, &theirs)?;
+        }
+        Ok(())
+    }
+}
+
+impl Backup {
+    fn restore(
+        self,
+        dest: &Path,
+        withdrawals: &[(String, String)],
+        policies: &[(String, String, String)],
+    ) -> Result<(), Error> {
+        let Self {
             binding,
             journals,
             mut rules,
             originals,
             ..
-        } = bytes.map(Backup::parse).transpose()?.unwrap_or_default();
+        } = self;
         fs::DirBuilder::new().mode(0o700).create(dest)?;
         // A set may predate the very first journal. Keep later rules for
         // the same owner even then, without inventing a PostgreSQL binding.

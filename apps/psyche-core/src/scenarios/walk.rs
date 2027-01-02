@@ -2,7 +2,7 @@
 //! One run of a scenario. Themis pins its version and says what was agreed, Daedalus keeps the
 //! order and the evidence of the steps, and this acts and writes each move down first.
 use super::{
-    MAIL, Scenarios, failed,
+    MAIL, SHOWN, Scenarios, failed,
     step::{Ask, Ended},
 };
 use crate::{live::Wall, pieria::reports::Mail};
@@ -18,7 +18,9 @@ use psys_method::studio::{
     Act, Available, Check, Clearance, Content, Definition, Effect, Limits, Run, Step, Studio, Why,
 };
 use psys_model::Clock as _;
+use psys_outlets::rows::sha256;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
@@ -63,8 +65,11 @@ pub(super) struct Progress {
     pub results: BTreeMap<String, String>,
     /// Steps that the person let go ahead in this run.
     pub approved: BTreeSet<String>,
+    /// Seals of the acts that they saw then.
+    #[serde(default)]
+    seen: BTreeMap<String, String>,
     /// A step that was cut off and may have changed something.
-    cut: Option<String>,
+    pub cut: Option<String>,
     rounds: u32,
     worked_ms: u64,
     tokens: u64,
@@ -130,6 +135,7 @@ impl Progress {
             events: ledger.events().to_vec(),
             results: BTreeMap::new(),
             approved: BTreeSet::new(),
+            seen: BTreeMap::new(),
             cut: None,
             rounds: 0,
             worked_ms: 0,
@@ -194,6 +200,9 @@ impl Progress {
             self.keep(&ledger);
         }
         self.approved.insert(step.into());
+        if let Some(act) = self.act(step) {
+            self.seen.insert(step.into(), sealed(&act));
+        }
         Ok(())
     }
 
@@ -207,6 +216,41 @@ impl Progress {
         };
         let why = LIMIT.into();
         limits.reached(&used).then_some(Standing::Ended { why })
+    }
+
+    fn letter(&self, step: &Step) -> String {
+        match step.delivery.as_ref().map(|delivery| &delivery.content) {
+            Some(Content::Exactly(text)) => text.clone(),
+            Some(Content::From(steps)) => {
+                let texts = steps.iter().filter_map(|id| self.results.get(id));
+                texts
+                    .map(|text| text.trim())
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            }
+            None => String::new(),
+        }
+    }
+
+    /// The act of a step as the person sees it before they let it go ahead once.
+    pub fn act(&self, id: &str) -> Option<Value> {
+        let step = self.definition().step(id)?;
+        let tool = step.uses.as_ref()?;
+        Some(match &step.delivery {
+            Some(delivery) => json!({"to":delivery.to,"subject":self.definition().name,
+                "text":excerpt(&self.letter(step))}),
+            None => {
+                let given = self.inputs(step).into_iter();
+                let given: BTreeMap<_, _> = given.map(|(id, text)| (id, excerpt(text))).collect();
+                json!({"tool":tool,"task":step.task,"with":given})
+            }
+        })
+    }
+
+    /// The person let exactly this act go ahead.
+    fn allowed(&self, id: &str) -> bool {
+        let same = |seen: &String| self.act(id).is_some_and(|act| *seen == sealed(&act));
+        self.approved.contains(id) && self.seen.get(id).is_none_or(same)
     }
 
     fn inputs<'a>(&'a self, step: &'a Step) -> BTreeMap<&'a str, &'a str> {
@@ -287,8 +331,8 @@ impl Scenarios {
                 return Ok(Next::Over(Standing::Ended { why }));
             };
             match ended {
-                Ended::Done(text) => {
-                    let reports = reports(&step, &text, Some(&progress.id));
+                Ended::Done { text, receipt } => {
+                    let reports = reports(&step, &text, receipt.as_ref());
                     ledger.settle(&id, Some(reports)).map_err(failed)?;
                     // A yes covers one act.
                     progress.approved.remove(&id);
@@ -337,13 +381,9 @@ impl Scenarios {
             return Ok(Next::Over(Standing::Ended { why }));
         };
         let (ending, reports) = match ended {
-            Ended::Done(text) => {
-                let source = super::session(&progress.id, &id, attempt);
-                let reports = reports(
-                    &step,
-                    &text,
-                    self.outward(progress, &step).then_some(&source),
-                );
+            Ended::Done { text, receipt } => {
+                let receipt = receipt.filter(|_| self.outward(progress, &step));
+                let reports = reports(&step, &text, receipt.as_ref());
                 progress.results.insert(id.clone(), text);
                 (Ending::Done, reports)
             }
@@ -376,7 +416,7 @@ impl Scenarios {
         let Some(tool) = step.uses.as_deref() else {
             return Ok(None);
         };
-        if self.effect(progress, step) == Effect::Reads || progress.approved.contains(&step.id) {
+        if self.effect(progress, step) == Effect::Reads || progress.allowed(&step.id) {
             return Ok(None);
         }
         let to: Vec<_> = step
@@ -385,7 +425,7 @@ impl Scenarios {
             .flat_map(|d| &d.to)
             .map(String::as_str)
             .collect();
-        let text = self.letter(progress, step);
+        let text = progress.letter(step);
         let from: Vec<_> = match step.delivery.as_ref().map(|delivery| &delivery.content) {
             Some(Content::From(steps)) => steps.iter().map(String::as_str).collect(),
             _ => vec![],
@@ -410,20 +450,6 @@ impl Scenarios {
                 Some("it holds something the person did not agree to")
             }
         })
-    }
-
-    fn letter(&self, progress: &Progress, step: &Step) -> String {
-        match step.delivery.as_ref().map(|delivery| &delivery.content) {
-            Some(Content::Exactly(text)) => text.clone(),
-            Some(Content::From(steps)) => {
-                let texts = steps.iter().filter_map(|id| progress.results.get(id));
-                texts
-                    .map(|text| text.trim())
-                    .collect::<Vec<_>>()
-                    .join("\n\n")
-            }
-            None => String::new(),
-        }
     }
 
     /// What `doing` gives, or `None` if the time of the scenario ran out, and the milliseconds
@@ -461,7 +487,8 @@ impl Scenarios {
                     task: &step.task,
                     tool: step.uses.as_deref(),
                     acts,
-                    allowed: acts && progress.approved.contains(&step.id),
+                    outward: self.outward(progress, step),
+                    allowed: acts && progress.allowed(&step.id),
                     inputs: progress.inputs(step),
                     withheld: &[],
                 };
@@ -516,7 +543,8 @@ impl Scenarios {
         // The same ledger as for every other letter of this person.
         let store = Mail::at(&self.sessions, &self.owner).store;
         let ledger = Deliveries::new(&store);
-        let text = self.letter(progress, step);
+        let text = progress.letter(step);
+        let mut receipts = Vec::new();
         for to in &delivery.to {
             let now = Wall.now();
             let id = letter_id(progress, step, to);
@@ -565,7 +593,10 @@ impl Scenarios {
                 sent.map(|delivery| delivery.state)
             };
             match sent.await {
-                Ok(Sent::Delivered(_)) => {}
+                Ok(Sent::Delivered(receipt)) => {
+                    let named = Some(receipt.message).filter(|name| !name.is_empty());
+                    receipts.push(named.unwrap_or(id));
+                }
                 Ok(Sent::Failed { reason, .. } | Sent::Altered { reason }) => {
                     return Ended::Failed(format!("{to}: {reason}"));
                 }
@@ -578,7 +609,10 @@ impl Scenarios {
             }
         }
         let to: Vec<_> = delivery.to.iter().map(String::as_str).collect();
-        Ended::Done(format!("Sent to {}.", to.join(", ")))
+        Ended::Done {
+            text: format!("Sent to {}.", to.join(", ")),
+            receipt: Some(receipts.join(", ")),
+        }
     }
 
     /// Every step is done. Look for the proof that the scenario asks for, or go round again.
@@ -639,6 +673,7 @@ impl Scenarios {
             task: &task,
             tool: None,
             acts: false,
+            outward: false,
             allowed: false,
             inputs: results
                 .map(|(id, text)| (id.as_str(), text.as_str()))
@@ -653,7 +688,7 @@ impl Scenarios {
         progress.worked_ms += took;
         progress.tokens += tokens.load(Ordering::Relaxed);
         match ended.ok_or(LIMIT)? {
-            Ended::Done(text) => {
+            Ended::Done { text, .. } => {
                 let first = text.trim_start_matches(|c: char| !c.is_alphabetic());
                 Ok(first
                     .get(..3)
@@ -664,6 +699,39 @@ impl Scenarios {
             }
         }
     }
+}
+
+/// Enough of a text to judge it by. A longer one is named by its length and its digest, so the
+/// person agrees to this text and no other.
+fn excerpt(text: &str) -> String {
+    match text.char_indices().nth(SHOWN) {
+        Some((end, _)) => format!(
+            "{} [cut: {} characters in all, sha256 {}]",
+            &text[..end],
+            text.chars().count(),
+            sha256(text.as_bytes())
+        ),
+        None => text.into(),
+    }
+}
+
+/// The same for the same act, however a model spaced the words that it repeated.
+pub(super) fn sealed(act: &Value) -> String {
+    fn plain(value: &Value) -> Value {
+        match value {
+            Value::String(text) => text.split_whitespace().collect::<Vec<_>>().join(" ").into(),
+            Value::Array(all) => all.iter().map(plain).collect(),
+            Value::Object(all) => {
+                let sorted: BTreeMap<_, _> = all.iter().collect();
+                sorted
+                    .into_iter()
+                    .map(|(name, value)| (name.clone(), plain(value)))
+                    .collect()
+            }
+            other => other.clone(),
+        }
+    }
+    sha256(plain(act).to_string().as_bytes())
 }
 
 /// The name of a letter in the delivery ledger.

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The installed program with a scenario: made, tried, turned on and agreed to in a conversation,
 //! and run when it is due. The mail server is a real socket that takes letters.
+#[path = "scenarios/backup.rs"]
+mod backup;
+#[expect(dead_code)]
+#[path = "support/database.rs"]
+mod database;
 #[path = "stop_work/rpc.rs"]
 #[expect(dead_code)]
 mod rpc;
@@ -65,6 +70,8 @@ fn post(answers: Arc<AtomicBool>) -> (u16, Arc<Mutex<Vec<String>>>) {
 
 struct Here {
     temp: tempfile::TempDir,
+    /// What every program gets besides the usual.
+    settings: Vec<(&'static str, String)>,
     came: Arc<Mutex<Vec<String>>>,
     answers: Arc<AtomicBool>,
 }
@@ -138,6 +145,7 @@ impl Here {
         let (port, came) = post(answers.clone());
         let here = Self {
             temp: tempfile::tempdir().unwrap(),
+            settings: vec![],
             came,
             answers,
         };
@@ -163,7 +171,8 @@ impl Here {
             .env("PSYCHE_APPROVALS", "workspace")
             .env("PSYCHE_FORMAT", Format::Responses.name())
             .env("ICARUS_BASE_URL", gateway.base_url())
-            .env("ICARUS_API_KEY", "fixture-only");
+            .env("ICARUS_API_KEY", "fixture-only")
+            .envs(self.settings.iter().cloned());
         command
     }
 
@@ -288,12 +297,16 @@ fn agree() -> Value {
 
 fn allow(rpc: &mut Rpc) -> Value {
     let asked = rpc.until("permission");
+    answers(rpc, &asked);
+    asked
+}
+
+fn answers(rpc: &mut Rpc, asked: &Value) {
     rpc.send(
-        json!({"type":"decision","id":9,"run":asked["run"],"act":asked["act"],
+        json!({"type":"decision","id":100 + asked["seq"].as_u64().unwrap(),"run":asked["run"],"act":asked["act"],
         "revision":asked["revision"],"permission":asked["permission"],"allow":true}),
     );
     rpc.until("decision");
-    asked
 }
 
 #[test]
@@ -455,21 +468,44 @@ fn a_letter_with_an_unknown_end_is_not_sent_again() {
     assert_eq!(run["standing"]["waiting"]["step"], "send", "{run}");
     assert_eq!(here.letters().len(), 1);
 
-    // The person lets it go out once more.
+    // The person lets it go out once more. The question has to show them who gets what.
     here.answers.store(true, SeqCst);
-    let repeat = json!({"do":"agree","run":run["run"],"step":"send"});
-    let fourth = gateway(vec![repeat], 2);
+    let repeat = run["to_agree"].clone();
+    let act = json!({"to":["me@desk.example"],"subject":"Ferries of the week",
+        "text":"Two ferries leave."});
+    assert_eq!(repeat["act"], act, "{run}");
+    let (mut blind, mut other) = (repeat.clone(), repeat.clone());
+    blind.as_object_mut().unwrap().remove("act");
+    other["act"]["to"] = json!(["someone@else.example"]);
+    let fourth = gateway(vec![blind, other, repeat], 4);
     let mut rpc = here.talk(&fourth);
     rpc.prompt("Send it again.");
     allow(&mut rpc);
+    allow(&mut rpc);
+    let asked = rpc.until("permission");
+    assert_eq!(here.letters().len(), 1);
+    for part in [
+        "me@desk.example",
+        "Ferries of the week",
+        "Two ferries leave.",
+    ] {
+        assert!(
+            asked["arguments"].as_str().unwrap().contains(part),
+            "{asked}"
+        );
+    }
+    answers(&mut rpc, &asked);
     rpc.until("done");
     rpc.finish(0);
-    assert_eq!(
-        told(&fourth)[0]["standing"],
-        "finished",
-        "{:?}",
-        told(&fourth)
-    );
+    let [blind, other, ran] = told(&fourth).try_into().unwrap();
+    for refused in [blind, other] {
+        let why = refused.to_string();
+        assert!(
+            why.contains("nothing was sent") && why.contains("me@desk.example"),
+            "{why}"
+        );
+    }
+    assert_eq!(ran["standing"], "finished", "{ran}");
     assert_eq!(here.letters().len(), 2);
 }
 
@@ -851,4 +887,147 @@ fn a_try_does_not_count_for_a_folder_that_was_chosen_meanwhile() {
     assert_eq!(told[0]["passed"], true, "{told:?}");
     assert!(told[1].to_string().contains("tried"), "{told:?}");
     assert_ne!(told[1]["on"], "weekly", "{told:?}");
+}
+
+#[test]
+fn an_act_outside_is_done_only_with_a_receipt_of_its_tool() {
+    const FIXTURE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../crates/tools/tests/fixtures/mcp_server.py"
+    );
+    let mut here = Here::new(true);
+    here.settings = vec![("PATH", std::env::var("PATH").unwrap())];
+    let log = here.root().join("log");
+    let pier = json!({"command":"python3","args":[FIXTURE,log.display().to_string()]});
+    let servers = json!({"servers":{"pier":pier}});
+    fs::write(here.root().join("mcp.json"), servers.to_string()).unwrap();
+    made(
+        &here,
+        json!({"id":"weekly","name":"Paint","connections":["pier"],"tools":["pier__paint_boat"],
+            "steps":[{"id":"paint","task":"Paint the boat.","uses":"pier__paint_boat","gives":["boat"]}],
+            "until":[{"artifact":"boat"}]}),
+        0,
+    );
+    let painted = || {
+        let log = fs::read_to_string(&log).unwrap_or_default();
+        log.matches("tools/call").count()
+    };
+    // The model only says so.
+    let claims = Gateway::routed(1, |_| Some(answer("I painted the boat red.")));
+    let ran = here.scenario(&claims, &["start", "weekly"]).output();
+    let run: Value = serde_json::from_slice(&ran.unwrap().stdout).unwrap();
+    let why = run["standing"]["ended"]["why"].as_str().unwrap();
+    assert!(why.contains("no call of pier__paint_boat"), "{run}");
+    assert_eq!(run["done"], json!([]));
+    assert_eq!(painted(), 0);
+
+    let does = Gateway::routed(2, |bytes| {
+        if String::from_utf8_lossy(bytes).contains("function_call_output") {
+            return Some(answer("It is red."));
+        }
+        let args = json!({"name":"pier__paint_boat","arguments":{"color":"red"}});
+        Some(reply(Format::Responses, Some(("paint", "call_tool", args))))
+    });
+    let id = run["run"].as_str().unwrap();
+    let ran = here.scenario(&does, &["start", "--run", id]).output();
+    let run: Value = serde_json::from_slice(&ran.unwrap().stdout).unwrap();
+    assert_eq!(run["standing"], "finished", "{run}");
+    assert_eq!(painted(), 1);
+}
+
+#[test]
+fn the_scenarios_of_a_chosen_pack_are_listed_and_run_with_the_inputs_of_the_person() {
+    let mut here = Here::new(true);
+    let product = here.root().join("product");
+    fs::create_dir_all(product.join("agents")).unwrap();
+    let head = "format: unstable-1\nname: Harbor\nmade_for: 0.0.1-alpha.1\npacks: [general]\n";
+    fs::write(product.join("product.yaml"), head).unwrap();
+    fs::write(product.join("agents/mara.yaml"), "name: Mara\n").unwrap();
+    let quiet = gateway(vec![], 1);
+    let none = here.scenario(&quiet, &["list"]).output().unwrap();
+    assert!(none.status.success() && none.stdout.is_empty(), "{none:?}");
+
+    here.settings = vec![("PSYCHE_PRODUCT", product.display().to_string())];
+    let listed = here.scenario(&quiet, &["list"]).output().unwrap();
+    let text = String::from_utf8(listed.stdout).unwrap();
+    let listed: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let ids: Vec<_> = listed
+        .iter()
+        .map(|one| one["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "book-korail-train",
+            "compare-contract-revisions",
+            "compare-household-goods"
+        ]
+    );
+    assert!(listed[0]["not_here"].as_str().unwrap().contains("example"));
+    assert!(listed[2].get("not_here").is_none(), "{}", listed[2]);
+
+    let refused = |args: &[&str], why: &str| {
+        let ran = here.scenario(&quiet, args).output().unwrap();
+        let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+        assert!(!ran.status.success() && said.contains(why), "{said}");
+    };
+    refused(&["start", "book-korail-train"], "example");
+    refused(
+        &["start", "compare-household-goods", "quantity=3"],
+        "product",
+    );
+    let both = [
+        "start",
+        "compare-household-goods",
+        "product=Tape",
+        "quantity=0",
+    ];
+    refused(&both, "from 1 to 1000");
+    assert!(quiet.requests().is_empty());
+
+    // From the command line, with files.
+    fs::write(here.root().join("work/old.txt"), "30 days").unwrap();
+    fs::write(here.root().join("work/new.txt"), "60 days").unwrap();
+    let first = Gateway::routed(1, |_| Some(answer("Notice went from 30 to 60 days.")));
+    let args = [
+        "start",
+        "compare-contract-revisions",
+        "previous=@old.txt",
+        "revised=@new.txt",
+    ];
+    let ran = here.scenario(&first, &args).output().unwrap();
+    let run: Value = serde_json::from_slice(&ran.stdout).unwrap_or_else(|_| panic!("{ran:?}"));
+    assert_eq!(run["standing"], "finished", "{run}");
+    assert_eq!(run["results"]["result"], "Notice went from 30 to 60 days.");
+    assert!(
+        run["handoff"]["en"].as_str().unwrap().contains("sign"),
+        "{run}"
+    );
+    let asked = first.requests()[0].to_string();
+    for part in [
+        "clause by clause",
+        "in the file old.txt",
+        "Use the tool read",
+    ] {
+        assert!(asked.contains(part), "{part}: {asked}");
+    }
+
+    // And from a conversation.
+    let inputs = json!({"product":"\u{d14c}\u{c774}\u{d504}","quantity":3});
+    let start = json!({"do":"start","id":"compare-household-goods","inputs":inputs});
+    let second = gateway(vec![json!({"do":"list"}), start], 4);
+    let mut rpc = here.talk(&second);
+    rpc.prompt("Compare tape for me.");
+    rpc.until("done");
+    rpc.finish(0);
+    let [all, run] = told(&second).try_into().unwrap();
+    assert_eq!(all["official"].as_array().unwrap().len(), 3, "{all}");
+    assert_eq!(run["standing"], "finished", "{run}");
+    let requests = second.requests();
+    let mut step = requests.iter().map(Value::to_string);
+    let step = step.rfind(|text| text.contains("You do one step")).unwrap();
+    assert!(step.contains("Use the tool web_search") && step.contains("Answer in Korean"));
 }

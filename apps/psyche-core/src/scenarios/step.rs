@@ -30,6 +30,8 @@ pub(super) struct Ask<'a> {
     pub tool: Option<&'a str>,
     /// Whether it may change something.
     pub acts: bool,
+    /// It acts outside, where only the end of a call of its tool shows that something happened.
+    pub outward: bool,
     /// The person said yes to this tool for this step.
     pub allowed: bool,
     pub inputs: BTreeMap<&'a str, &'a str>,
@@ -38,7 +40,11 @@ pub(super) struct Ask<'a> {
 }
 
 pub(super) enum Ended {
-    Done(String),
+    Done {
+        text: String,
+        /// What shows that an act outside happened.
+        receipt: Option<String>,
+    },
     Failed(String),
     /// Nobody knows what it did.
     Unknown(String),
@@ -139,6 +145,9 @@ fn words(ask: &Ask<'_>) -> String {
         Some(tool) => text += &format!("Use the tool {tool} for it.\n"),
         None => text += "It needs no tool.\n",
     }
+    if ask.outward {
+        text += "Call it yourself. The step only counts as done once such a call has done it.\n";
+    }
     if !ask.withheld.is_empty() {
         let names = ask.withheld.join(", ");
         text += &format!("This is a try, so these steps did not run: {names}.\n");
@@ -167,6 +176,10 @@ impl Steps {
             .stderr(Stdio::piped());
         if !ask.acts {
             command.args(["--mode", "plan"]);
+        }
+        if ask.outward {
+            // A call from inside a program would leave no receipt here.
+            command.env(psys_kit::code_mode::SWITCH, "off");
         }
         let (model, effort) = &self.model;
         for (flag, value) in [("--model", model), ("--effort", effort)] {
@@ -222,6 +235,11 @@ impl Steps {
         let (mut answer, mut cause) = (String::new(), String::new());
         // Calls that may have changed something, whatever the program says at its end.
         let mut acted = BTreeSet::new();
+        let mut looked = BTreeSet::new();
+        // Tools of external servers, by the calls that reach them.
+        let mut called = BTreeMap::new();
+        // Calls of the tool of this step that did what they were asked.
+        let mut receipts = Vec::new();
         let asking = async {
             // One that ended early says why by itself.
             let _ = stdin.write_all(words(ask).as_bytes()).await;
@@ -236,10 +254,24 @@ impl Steps {
                 match event["type"].as_str() {
                     Some("tool_started" | "tool_ended") => {
                         let text = |name: &str| event[name].as_str().unwrap_or_default();
+                        let (call, tool) = (text("call"), text("tool"));
+                        if event["looks"] == true {
+                            looked.insert(call.to_owned());
+                        }
+                        if let Some(name) = event["called"].as_str() {
+                            called.insert(call.to_owned(), name.to_owned());
+                        }
+                        let tool = called.get(call).map_or(tool, String::as_str);
+                        if looked.contains(call) || classify(tool) == Kind::Read {
+                            continue;
+                        }
                         if event["outcome"] == "blocked" {
-                            acted.remove(text("call"));
-                        } else if classify(text("tool")) != Kind::Read {
-                            acted.insert(text("call").to_owned());
+                            acted.remove(call);
+                            continue;
+                        }
+                        acted.insert(call.to_owned());
+                        if event["outcome"] == "done" && Some(tool) == ask.tool {
+                            receipts.push(call.to_owned());
                         }
                     }
                     Some("done") => answer = event["answer"].as_str().unwrap_or_default().into(),
@@ -266,10 +298,21 @@ impl Steps {
             cause.push('\n');
         }
         let cause = cause.trim();
+        let receipt = (!receipts.is_empty()).then(|| format!("{session}/{}", receipts.join(",")));
+        let done = |text| Ended::Done { text, receipt };
         Ok(match status.code() {
-            Some(0) => Ended::Done(answer),
+            // What the model says about an act is no proof of it.
+            Some(0) if ask.outward && receipts.is_empty() => {
+                let tool = ask.tool.unwrap_or_default();
+                let why = format!("no call of {tool} shows that it happened. It said: {answer}");
+                match acted.is_empty() {
+                    true => Ended::Failed(why),
+                    false => Ended::Unknown(why),
+                }
+            }
+            Some(0) => done(answer),
             // It was kept from changing something, and a try has to be.
-            Some(6) if !ask.acts && !answer.is_empty() => Ended::Done(answer),
+            Some(6) if !ask.acts && !answer.is_empty() => done(answer),
             Some(7) | None => Ended::Unknown(cause.into()),
             // A new try would do it again.
             Some(_) if ask.acts && !acted.is_empty() => Ended::Unknown(cause.into()),
@@ -294,6 +337,7 @@ impl Probe for Trying {
                 task: look.task(),
                 tool: look.tool(),
                 acts: false,
+                outward: false,
                 allowed: false,
                 inputs: look.inputs().clone(),
                 withheld: look.withheld(),
@@ -301,8 +345,10 @@ impl Probe for Trying {
             let session = super::session(&self.name, look.step(), 1);
             let used = AtomicU64::new(0);
             match self.steps.run(&self.folder, &session, &ask, &used).await {
-                Ended::Done(text) if text.trim().is_empty() => Err("it gave no result".into()),
-                Ended::Done(text) => Ok(text),
+                Ended::Done { text, .. } if text.trim().is_empty() => {
+                    Err("it gave no result".into())
+                }
+                Ended::Done { text, .. } => Ok(text),
                 Ended::Failed(cause) | Ended::Unknown(cause) => Err(cause),
             }
         })

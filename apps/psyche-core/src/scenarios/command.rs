@@ -1,22 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `psyche scenario`: see the scenarios, start one and run what is due, for a computer on which
 //! no conversation stays open. They are made and agreed to in a conversation.
-use super::{Here, Scenarios, failed};
+use super::{Here, Scenarios, failed, official::Input};
 use crate::{
     cli::Exit, connections::Connections, pieria::Product, program::Failure, signals::Stops,
 };
 use psys_outlets::BoxFuture;
 use std::{
+    collections::BTreeMap,
     io::Write,
     path::PathBuf,
     sync::{Arc, Mutex, PoisonError},
 };
 
-const USAGE: &str = "expected scenario list, start ID, start --run RUN, due or watch, each with an optional --sessions DIR";
+const USAGE: &str = "expected scenario list, start ID [INPUT=VALUE | INPUT=@FILE]..., start --run RUN, due or watch, each with an optional --sessions DIR";
 
 enum Asked {
     List,
-    Start(String),
+    Start(String, BTreeMap<String, Input>),
     Again(String),
     Due,
     Watch,
@@ -32,7 +33,17 @@ fn parse(args: &[String]) -> Option<(Asked, Option<PathBuf>)> {
     let asked = match *words {
         [] | ["list"] => Asked::List,
         ["start", "--run", run] => Asked::Again(run.into()),
-        ["start", id] if !id.starts_with('-') => Asked::Start(id.into()),
+        ["start", id, ref inputs @ ..] if !id.starts_with('-') => {
+            let inputs = inputs.iter().map(|input| {
+                let (key, value) = input.split_once('=')?;
+                let value = match value.strip_prefix('@') {
+                    Some(file) => Input::File { file: file.into() },
+                    None => Input::Text(value.into()),
+                };
+                Some((key.to_owned(), value))
+            });
+            Asked::Start(id.into(), inputs.collect::<Option<_>>()?)
+        }
         ["due"] => Asked::Due,
         ["watch"] => Asked::Watch,
         _ => return None,
@@ -46,7 +57,7 @@ pub fn looks(args: &[String]) -> bool {
     !matches!(
         parse(args),
         Some((
-            Asked::Start(_) | Asked::Again(_) | Asked::Due | Asked::Watch,
+            Asked::Start(..) | Asked::Again(_) | Asked::Due | Asked::Watch,
             _
         ))
     )
@@ -103,12 +114,14 @@ async fn work(
     match asked {
         Asked::List => {
             let all = scenarios.all().await.map_err(wrong)?;
-            for one in all["scenarios"].as_array().into_iter().flatten() {
-                writeln!(out, "{one}")?;
+            for kind in ["scenarios", "official"] {
+                for one in all[kind].as_array().into_iter().flatten() {
+                    writeln!(out, "{one}")?;
+                }
             }
         }
-        Asked::Start(id) => {
-            let run = scenarios.start(&id).await.map_err(wrong)?;
+        Asked::Start(id, inputs) => {
+            let run = scenarios.start(&id, inputs).await.map_err(wrong)?;
             writeln!(out, "{run}")?;
         }
         Asked::Again(run) => {

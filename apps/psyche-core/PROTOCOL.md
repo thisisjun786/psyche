@@ -346,7 +346,9 @@ Match concurrent tool starts and ends by `call`. Each `tool_ended` names
 the `tool` even when policy blocks it before `tool_started`.
 `about` in `tool_started` names the file, command or task in at most 48 characters
 for a status line. It leaves out environment values and anything that could be a
-credential, and is absent when there is nothing to name. For `work_list` it is the
+credential, and is absent when there is nothing to name. `looks` is true for a call
+that only looks with a tool that can also act, such as `browser`. `called` names the tool
+of an external server behind `call_tool`. For `work_list` it is the
 first open item, such as `2/4 Check the page`. `list` is then the whole list the
 model proposed, each item with its `text`, whether it is `done` and the `evidence`
 the model gave. The list stands once its `tool_ended` says `done`. `list` in `history`

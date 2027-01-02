@@ -460,6 +460,14 @@ pub fn execute(args: &[String]) -> std::result::Result<Exit, Failure> {
         writeln!(io::stdout(), "{message}")?;
         return Ok(Exit::Success);
     }
+    if matches!(args[0], "backup" | "restore")
+        && let Err(error) = psys::recovery_sessions::remember(Path::new(&path))
+    {
+        writeln!(
+            io::stderr(),
+            "psyche: a program without PSYCHE_RECOVERY will not find the ledger of what went out: {error}"
+        )?;
+    }
     if !watch {
         return tick(&runtime, &settings, &args);
     }

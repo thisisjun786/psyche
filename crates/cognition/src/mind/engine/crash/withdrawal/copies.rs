@@ -23,7 +23,7 @@ fn local_lines_fall_even_when_another_follower_advanced_the_view() {
     };
     block(worker.follow(&owner(), &Cancel::default())).unwrap();
     assert_eq!(hits("cats").len(), 1);
-    seat.withdraw("pets");
+    seat.withdraw("pets").unwrap();
     block(other.follow(&owner(), &Cancel::default())).unwrap();
     block(worker.follow(&owner(), &Cancel::default())).unwrap();
     assert!(hits("cats").is_empty());
@@ -87,7 +87,7 @@ fn following_a_withdrawal_erases_copies_even_without_selecting_more_work() {
     for kind in [kind::CLAIM, kind::VERDICT, kind::LEFT_OUT, kind::TURN_INPUT] {
         assert!(before.rows.iter().any(|r| r.proposal.kind == kind));
     }
-    seat.withdraw("pets");
+    seat.withdraw("pets").unwrap();
     block(worker.follow(&owner(), &Cancel::default())).unwrap();
     let live = snapshot(&seat);
     assert!(!format!("{live:?}").contains("cats"));

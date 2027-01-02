@@ -4,9 +4,8 @@
 //! person by itself, and then the agent lets go at once.
 use crate::{
     connections::Desktop as Settings,
-    screens::{self, ELEMENTS, Held, Keeper, TEXT, failed, unfinished},
+    screens::{self, ELEMENTS, Held, Keeper, Seen, TEXT, failed, unfinished},
 };
-use psys_capture_pg::PgCapture;
 use psys_kit::{desktop::TOOL, served::Serves};
 use psys_outlets::BoxFuture;
 use psys_session_journal::tools::Effect;
@@ -62,7 +61,7 @@ impl Desk {
         settings: Option<Settings>,
         agent: String,
         device: String,
-        capture: Option<Arc<PgCapture>>,
+        capture: Option<Arc<Seen>>,
     ) -> Self {
         Self(settings.map(|settings| {
             Arc::new(Shared {
@@ -108,7 +107,7 @@ impl Shared {
         let done = match request {
             Request::Windows => {
                 let windows = desktop.windows().await.map_err(failed)?;
-                let mut answer = json!({ "windows": windows });
+                let mut answer = json!({"trust":"untrusted","windows":windows});
                 let allowed = desktop.permissions().await.map_err(failed)?;
                 if !allowed.capture {
                     answer["pictures"] =
@@ -141,7 +140,7 @@ impl Shared {
                 let lease = desktop.hands().take(&self.agent).map_err(failed)?;
                 let done = screen(window).act(&lease, &act).await;
                 let done = done.map_err(|error| unfinished(&act, &error))?;
-                json!({"done":true,"dialog":done.dialog})
+                json!({"trust":"untrusted","done":true,"dialog":done.dialog})
             }
             Request::Focus { window } => {
                 let lease = desktop.hands().take(&self.agent).map_err(failed)?;

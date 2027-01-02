@@ -97,7 +97,8 @@ pub(in crate::space) fn work(
             Todo::Ask(step, runs) => {
                 let run = runs.first.as_ref();
                 assert_eq!((run.model.as_str(), runs.others.len()), ("value", 0));
-                let input = serde_json::from_str(&run.input).unwrap();
+                let input: Value = serde_json::from_str(&run.input).unwrap();
+                assert_eq!(input["trust"], "untrusted");
                 let answer = Json(reply(&input).to_string());
                 asked.push(input);
                 let answer = &answer;

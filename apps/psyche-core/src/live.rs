@@ -1092,7 +1092,7 @@ impl Backend for App {
             corpus,
             db,
             place,
-            collection: _,
+            collection: journal_place,
         } = rt
             .block_on(crate::seat::select_for_chat(
                 dir,
@@ -1652,6 +1652,14 @@ impl Backend for App {
         let hands =
             crate::originals::agent::wrap(hands, stores.clone(), seat.clone(), key.owner.clone());
         let seen = stores.as_ref().and_then(|stores| stores.capture.clone());
+        let seen = seen.zip(journal_place).map(|(store, place)| {
+            Arc::new(crate::screens::Seen {
+                store,
+                db: db.clone(),
+                key: key.clone(),
+                journal: place.seat,
+            })
+        });
         let screens = crate::screens::Screens::new(&connected, seen, &product.agent.id);
         let hands = screens.wrap(hands, &db, &key);
         let scenarios = crate::scenarios::Scenarios::open(&crate::scenarios::Here {

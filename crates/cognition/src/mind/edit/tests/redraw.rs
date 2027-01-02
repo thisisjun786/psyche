@@ -43,7 +43,7 @@ fn redraw_after(words: &str, withdraw: bool) -> (Fixture, Engine, Arc<MemoryView
     let corrected = block(f.edits.correct(&owner(), &f.journal, f.journal.edit(2, 3))).unwrap();
     assert_eq!(f.list().claims[1].replaced_by, Some(corrected));
     if withdraw {
-        f.seat.withdraw("removed");
+        f.seat.withdraw("removed").unwrap();
     }
     let mut revised = surviving;
     revised.0.source.revision += 1;
@@ -165,7 +165,7 @@ fn short_correction_is_compared_even_without_reflection_and_survives_exhaustion(
     assert_eq!(pairs[0]["fresh"]["text"], "서울");
     write(&*f.seat, &step.key.0, engine.give_up(&step));
     assert_eq!(f.list().claims.last().unwrap().undecided, [corrected]);
-    f.seat.withdraw("second");
+    f.seat.withdraw("second").unwrap();
     let current = f.list().claims.pop().unwrap();
     assert_eq!(current.claim.text, "I live in Oslo.");
     assert!(current.undecided.is_empty() && current.replaced_by.is_none());
@@ -181,7 +181,7 @@ fn fallen_middle_correction_redirects_the_question() {
             .correct(&owner(), &third, third.edit(corrected, f.list().through)),
     )
     .unwrap();
-    f.seat.withdraw("second");
+    f.seat.withdraw("second").unwrap();
     assert_eq!(f.list().claims[1].undecided, [last]);
     let Some(Todo::Ask(_, runs)) = block(engine.next(&owner(), At(70))).unwrap() else {
         panic!("missing comparison")
@@ -229,7 +229,7 @@ fn compatible_answer_in_a_normal_batch_is_not_asked_twice() {
 #[test]
 fn absence_of_a_live_successor_costs_no_comparison() {
     let (f, engine, _, _) = redraw("서울");
-    f.seat.withdraw("second");
+    f.seat.withdraw("second").unwrap();
     assert!(block(engine.next(&owner(), At(70))).unwrap().is_none());
     let old = f.list().claims.pop().unwrap();
     assert_eq!(old.claim.text, "I live in Oslo.");

@@ -3,9 +3,8 @@
 //! and ends with the conversation. What the agent saw goes into the store `capture` if it is on.
 use crate::{
     connections::Browser as Settings,
-    screens::{self, ELEMENTS, Held, Keeper, TEXT, failed, unfinished},
+    screens::{self, ELEMENTS, Held, Keeper, Seen, TEXT, failed, unfinished},
 };
-use psys_capture_pg::PgCapture;
 use psys_kit::{browser::TOOL, served::Serves};
 use psys_outlets::{BoxFuture, Cancel};
 use psys_session_journal::tools::Effect;
@@ -85,7 +84,7 @@ struct Shared {
 pub(crate) struct Desk(Option<Arc<Shared>>);
 
 impl Desk {
-    pub fn new(settings: Option<Settings>, agent: String, capture: Option<Arc<PgCapture>>) -> Self {
+    pub fn new(settings: Option<Settings>, agent: String, capture: Option<Arc<Seen>>) -> Self {
         Self(settings.map(|settings| {
             Arc::new(Shared {
                 settings,
@@ -156,7 +155,7 @@ impl Shared {
                 let tabs: Vec<_> = tabs
                     .map(|tab| json!({"tab":tab.id,"title":tab.title,"address":tab.address}))
                     .collect();
-                json!({ "tabs": tabs })
+                json!({"trust":"untrusted","tabs":tabs})
             }
             Request::Open { address } => {
                 let mut open = self.open.lock().await;
@@ -209,7 +208,7 @@ impl Shared {
                     .page(tab.as_deref())
                     .map_err(failed)?;
                 let dialog = self.act(&page, &act).await?;
-                json!({"done":true,"dialog":dialog})
+                json!({"trust":"untrusted","done":true,"dialog":dialog})
             }
             Request::Wait {
                 tab,

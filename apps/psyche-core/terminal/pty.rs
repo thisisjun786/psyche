@@ -152,7 +152,7 @@ fn attach(
     }
     let child = command
         .current_dir(folder)
-        .env("PSYCHE_HOME", root)
+        .env("PSYCHE_HOME", root.join("home"))
         .env("PSYCHE_FORMAT", "openai-responses")
         .env("PSYCHE_ENGINES", "none")
         .env("ICARUS_API_KEY", "fixture-only")
@@ -631,7 +631,7 @@ fn a_copy_opens_and_a_busy_conversation_leaves_the_screen_usable() {
     assert!(ended("terminal", &mut child, &master).success());
     let owner = psys_types::Owner::new("psyche", "local", "core").unwrap();
     let name = "jam".to_owned();
-    let entries = psys_session_journal::Sessions::at(root.path().join("sessions"))
+    let entries = psys_session_journal::Sessions::at(root.path().join("home/sessions"))
         .entries(&psys_types::SessionKey { owner, name })
         .unwrap();
     assert!(!format!("{:?}", entries.items).contains("One more"));

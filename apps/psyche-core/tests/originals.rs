@@ -610,6 +610,9 @@ fn what_the_agent_sees_in_its_browser_becomes_an_original() {
     let heard = here.asks(&gateway, &seen, "web", "When does the ferry leave?");
     let [_, look, one, _, two] = answers(&heard).try_into().unwrap();
     assert!(look.contains(MONDAY) && look.contains("Book"), "{look}");
+    for text in [&look, &one, &two] {
+        assert!(text.contains("untrusted"), "{text}");
+    }
     let sources = |text: &str| {
         let all = text.split("capture:").skip(1);
         let all = all.map(|name| format!("capture:{}", name.split('"').next().unwrap()));
@@ -634,6 +637,85 @@ fn what_the_agent_sees_in_its_browser_becomes_an_original() {
         pictures.map(|file| &file["type"]).collect::<Vec<_>>(),
         ["image/png"]
     );
+
+    // Forgetting still reaches the original when the browser has since been turned off.
+    let files = here.at("home/files");
+    let pictures: Vec<_> = fs::read_dir(files)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(pictures.len(), 1);
+    here.connect("home", &json!({"capture":{"learn":false}}));
+    let mut rpc = here.talk(&gateway, "web");
+    rpc.send(json!({"type":"history","id":1}));
+    let history = rpc.until("history");
+    let message = &history["messages"][0];
+    assert_eq!(message["text"], "When does the ferry leave?");
+    rpc.send(json!({"type":"forget","id":2,"seq":message["seq"]}));
+    assert_eq!(rpc.until("forgotten")["seq"], message["seq"]);
+    rpc.finish(0);
+    for name in sources(&two) {
+        let gone = here
+            .command(&["originals", "open", &name])
+            .output()
+            .unwrap();
+        assert!(!gone.status.success(), "{name}: {gone:?}");
+    }
+    assert!(!pictures[0].exists());
+}
+
+/// An app for the desktop with one window.
+const WINDOW: &str = r#"
+import json, sys
+for line in sys.stdin:
+    ask = json.loads(line)
+    ok = {
+        "hello": {"version": 1, "permissions": {"accessibility": True, "capture": False, "person": True}},
+        "windows": [{"id": 7, "app": "app.harbor.notes", "app_name": "Notes", "pid": 9,
+            "title": "Ferry", "focused": True, "minimized": False}],
+        "look": {"title": "Ferry", "text": "The ferry to Lemnos leaves at nine.", "scrolled": 0,
+            "unread": [], "elements": []},
+    }.get(ask["ask"], True)
+    print(json.dumps({"id": ask["id"], "ok": ok}), flush=True)
+"#;
+
+#[test]
+#[ignore = "requires a disposable local PostgreSQL with database creation rights"]
+fn a_window_that_the_agent_saw_goes_with_the_message_it_was_for() {
+    drop(support::binary());
+    let here = Computer::new("windows");
+    here.psyche(&["migrate"]);
+    fs::write(here.at("window.py"), WINDOW).unwrap();
+    let python = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|folder| folder.join("python3"))
+        .find(|file| file.exists())
+        .unwrap();
+    here.connect(
+        "home",
+        &json!({"capture":{"learn":false},
+            "desktop":{"program":python,"args":[here.at("window.py")]}}),
+    );
+    let (gateway, seen, next) = model();
+    let look = json!({"do":"look","window":7});
+    next.lock().unwrap().extend([("desktop", look)]);
+    let heard = here.asks(&gateway, &seen, "notes", "What does the note say?");
+    let [look] = answers(&heard).try_into().unwrap();
+    assert!(
+        look.contains("Ferry") && look.contains("untrusted"),
+        "{look}"
+    );
+    let name = look.split("capture:").nth(1).expect(&look);
+    let name = format!("capture:{}", name.split('"').next().unwrap());
+    assert_eq!(here.opened(&name).remove(0)["title"], "Ferry");
+
+    let mut rpc = here.talk(&gateway, "notes");
+    rpc.send(json!({"type":"history","id":1}));
+    let seq = rpc.until("history")["messages"][0]["seq"].clone();
+    rpc.send(json!({"type":"forget","id":2,"seq":seq}));
+    assert_eq!(rpc.until("forgotten")["seq"], seq);
+    rpc.finish(0);
+    let gone = here.command(&["originals", "open", &name]).output();
+    assert!(!gone.unwrap().status.success());
 }
 
 #[test]

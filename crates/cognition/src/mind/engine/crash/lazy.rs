@@ -313,7 +313,7 @@ fn a_repeated_statement_is_linked_without_a_model_and_survives_the_first() {
         .expect("repeats share an entry");
     assert_eq!(entry.as_array().unwrap().len(), 1);
 
-    run.seat.withdraw("one");
+    run.seat.withdraw("one").unwrap();
     run.settle(false);
     let left: Vec<_> = run.claims().into_iter().map(|(_, c)| c.text).collect();
     assert_eq!(left, ["Nia enjoys green tea.", "Nia has a grey cat."]);
@@ -413,7 +413,7 @@ fn a_move_answers_present_and_past_questions_and_falls_with_either_source() {
     );
 
     // Forgetting the later line restores the earlier state, and nothing else.
-    run.seat.withdraw("may");
+    run.seat.withdraw("may").unwrap();
     run.settle(true);
     assert!(run.verdicts().is_empty());
     let texts: Vec<_> = run.claims().into_iter().map(|(_, c)| c.text).collect();
@@ -429,7 +429,7 @@ fn a_noticed_pair_that_was_withdrawn_is_never_asked() {
     let mut run = open(moved(), false);
     run.settle(false);
     run.hear("a", "Where does Nia live now?");
-    run.seat.withdraw("jan");
+    run.seat.withdraw("jan").unwrap();
     assert!(block(run.engine.adjudicate(&owner())).unwrap().is_none());
     run.settle(false);
     assert_eq!(run.asked, ["form_draw"; 3]);

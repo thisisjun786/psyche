@@ -208,8 +208,12 @@ pub(super) fn work(text: &str) -> bool {
     });
     file || project(text)
         || text.contains("dead code")
+        || text.contains("::")
+        || text.contains("the port ")
+        || text.contains("set timeout ")
         || words(text).any(work_word)
         || [
+            "\u{d3ec}\u{d2b8}\u{b294}",
             "\u{c624}\u{b958}",
             "\u{c5d0}\u{b7ec}",
             "\u{d568}\u{c218}",
@@ -272,6 +276,7 @@ pub(super) fn work_word(word: &str) -> bool {
             | "footer"
             | "function"
             | "functions"
+            | "handler"
             | "header"
             | "helper"
             | "helpers"
@@ -303,11 +308,13 @@ pub(super) fn work_word(word: &str) -> bool {
             | "receipt"
             | "regex"
             | "repo"
+            | "results"
             | "schema"
             | "script"
             | "section"
             | "sentence"
             | "server"
+            | "sidebar"
             | "slide"
             | "slides"
             | "struct"
@@ -501,12 +508,12 @@ mod tests {
             "Don't keep it.",
             "I would like you to forget the trip message I sent.",
             "I'm pregnant. Don't keep it.",
-            // "The port is 3000. Don't record it."
-            "\u{d3ec}\u{d2b8}\u{b294} 3000\u{c774}\u{c57c}. \u{ae30}\u{b85d}\u{d558}\u{c9c0} \u{b9c8}.",
         ] {
             assert!(unmet(text), "{text}");
         }
         for text in [
+            // "The port is 3000. Don't record it."
+            "\u{d3ec}\u{d2b8}\u{b294} 3000\u{c774}\u{c57c}. \u{ae30}\u{b85d}\u{d558}\u{c9c0} \u{b9c8}.",
             "The current implementation is slow. Don't keep it, rewrite it.",
             "The retry logic is broken, don't keep it. Rewrite it.",
             // "This implementation is slow. Don't leave it."

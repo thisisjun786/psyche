@@ -452,6 +452,7 @@ impl Checkout {
             .current_dir(&self.dir)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_EDITOR", "true")
+            .args(["-c", "core.hooksPath=/dev/null"])
             .env("LC_ALL", "C")
             .args(args);
         run(command, self.limit)?.ok_or_else(|| SyncError::TimedOut {

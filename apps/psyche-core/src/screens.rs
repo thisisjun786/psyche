@@ -2,13 +2,13 @@
 //! What the tools for pages and for windows share: how a request is read, how a look is told and
 //! kept, and what an act that got no clean answer counts as.
 use crate::{browsing, connections::Connections, desktop, live::Wall};
-use psys_capture::{Batch, Kind as Seen, Original, Span, Store as _};
+use psys_capture::{Kind as Shown, Original, Span};
 use psys_capture_pg::PgCapture;
 use psys_model::Clock as _;
-use psys_outlets::{original::OriginalRef, store::Files as _};
+use psys_outlets::{original::OriginalRef, store::Files};
 use psys_session_journal::{Sessions, tools::Tools};
 use psys_surface::{Act, Hands, Look};
-use psys_types::{ActResult, Attachment, SessionKey};
+use psys_types::{ActResult, Attachment, FileRef, SessionKey, SourceRef};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::sync::{
@@ -20,6 +20,16 @@ use std::sync::{
 pub(crate) const ELEMENTS: usize = 400;
 pub(crate) const TEXT: usize = 24_000;
 
+/// Where a conversation keeps what it saw. Each look names the messages that it was for, and goes
+/// when one of them is withdrawn.
+pub(crate) struct Seen {
+    pub store: Arc<PgCapture>,
+    pub db: Sessions,
+    pub key: SessionKey,
+    /// The name of its journal.
+    pub journal: String,
+}
+
 /// The screens that one conversation can operate.
 #[derive(Clone)]
 pub(crate) struct Screens {
@@ -29,7 +39,7 @@ pub(crate) struct Screens {
 
 impl Screens {
     /// `seen` is the store for what the agent sees, if there is one.
-    pub fn new(connected: &Connections, seen: Option<Arc<PgCapture>>, agent: &str) -> Self {
+    pub fn new(connected: &Connections, seen: Option<Arc<Seen>>, agent: &str) -> Self {
         let kept = connected.capture.as_ref();
         let store = |on: Option<bool>| seen.clone().filter(|_| on == Some(true));
         let browser = browsing::Desk::new(
@@ -119,6 +129,7 @@ pub(crate) fn unfinished(act: &Act, error: &psys_surface::Error) -> ActResult {
 
 /// Everything that a look read, except its picture.
 pub(crate) fn tell(answer: &mut Value, look: &Look) {
+    answer["trust"] = json!("untrusted");
     answer["text"] = json!(look.text);
     answer["view"] = json!(look.view);
     answer["dialog"] = json!(look.dialog);
@@ -140,12 +151,12 @@ pub(crate) fn tell(answer: &mut Value, look: &Look) {
 pub(crate) struct Keeper {
     tool: &'static str,
     device: String,
-    store: Option<Arc<PgCapture>>,
+    store: Option<Arc<Seen>>,
     count: AtomicU64,
 }
 
 impl Keeper {
-    pub fn new(tool: &'static str, device: String, store: Option<Arc<PgCapture>>) -> Self {
+    pub fn new(tool: &'static str, device: String, store: Option<Arc<Seen>>) -> Self {
         Self {
             tool,
             device,
@@ -176,7 +187,14 @@ impl Keeper {
         });
         if let Some(store) = &self.store {
             match self.keep(store, &look, app, picture.clone()).await {
-                Ok(name) => answer["source"] = json!(name.to_string()),
+                Ok((name, from, files)) => {
+                    answer["source"] = json!(name.to_string());
+                    return ActResult::Quoted {
+                        text: answer.to_string(),
+                        from,
+                        files,
+                    };
+                }
                 // The look itself worked.
                 Err(cause) => answer["not_kept"] = json!(cause),
             }
@@ -193,18 +211,22 @@ impl Keeper {
 
     async fn keep(
         &self,
-        store: &PgCapture,
+        seen: &Seen,
         look: &Look,
         app: Option<String>,
         picture: Option<Attachment>,
-    ) -> Result<OriginalRef, String> {
+    ) -> Result<(OriginalRef, Vec<SourceRef>, Vec<FileRef>), String> {
+        let entries = seen.db.current(&seen.key);
+        let entries = entries.map_err(|_| "cannot read the request")?;
+        let from = crate::forget::screen_sources(&seen.key, &entries)?;
         let now = Wall.now();
         let count = self.count.fetch_add(1, Ordering::Relaxed);
         let id = format!("{}-{}-{}-{count}", self.tool, now.0, std::process::id());
-        // The store keeps a picture until the original that names it is there.
-        let (files, _hold) = match picture {
+        // The capture transaction gives the journal access to this picture.
+        // Keep the bytes pinned until both the original and its holder commit.
+        let (files, hold) = match picture {
             Some(picture) => {
-                let stored = store.files().put(vec![picture]).await;
+                let stored = seen.store.files().put(vec![picture]).await;
                 let (files, hold) = stored.map_err(|_| "the picture could not be stored")?;
                 (files, Some(hold))
             }
@@ -215,21 +237,21 @@ impl Keeper {
         let original = Original {
             id: id.clone(),
             device: self.device.clone(),
-            kind: Seen::Screen,
+            kind: Shown::Screen,
             span: Span::at(now),
             app: Some(app.unwrap_or_else(|| self.tool.into())),
             title: Some(words(&look.title)),
             address: Some(words(&look.address)).filter(|address| !address.is_empty()),
             text: words(&look.text),
             detail: None,
-            files,
+            files: files.clone(),
         };
-        let batch = Batch {
-            originals: vec![original],
-            ..Batch::default()
-        };
-        store.put(&batch).await.map_err(|error| error.to_string())?;
-        Ok(OriginalRef::Capture { id })
+        let kept = seen.store.put_browser(original, &seen.journal, &from);
+        kept.await.map_err(|error| error.to_string())?;
+        if let Some(hold) = hold {
+            hold.commit();
+        }
+        Ok((OriginalRef::Capture { id }, from, files))
     }
 }
 

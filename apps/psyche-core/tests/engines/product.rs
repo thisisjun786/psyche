@@ -249,6 +249,7 @@ fn moirai_keeps_working_and_talking_with_either_or_both_features_off() {
         // The village belongs to these words, so its engine is selected too.
         let turn = |prompt| {
             let mut command = run(root, &gateway, &id);
+            command.env("PSYCHE_HOME", root.join("home"));
             fs::write(root.join("work/note.txt"), "Tide at noon").unwrap();
             command
                 .env("PSYCHE_WORLD", world)
@@ -625,6 +626,7 @@ fn planning_keeps_definitions_but_blocks_writes_even_after_reopening() {
         (&["--mode", "default"], true),
     ] {
         let mut command = pieria(root.path(), &gateway, "modes");
+        command.env("PSYCHE_HOME", root.path().join("home"));
         let output = command
             .args(args)
             .args(["--allow", "all", "Write a note"])

@@ -34,6 +34,10 @@ fn key(s: &Step) -> Key {
     )
 }
 
+fn lease_id(k: &Key) -> io::Result<String> {
+    Ok(serde_json::to_string(k)?)
+}
+
 fn sources(refs: &[SourceRef]) -> Sources {
     refs.iter().map(|s| (s.id.clone(), s.revision)).collect()
 }
@@ -141,6 +145,8 @@ async fn yield_once() {
 pub struct Seat {
     dir: PathBuf,
     pause: bool,
+    /// Print what each durable write adds. Only the crash tests ask for it.
+    pub report_progress: bool,
     pub pause_after_commit: bool,
     pub earliest_read: std::sync::atomic::AtomicU64,
     pub fallen_calls: std::sync::atomic::AtomicUsize,
@@ -153,10 +159,10 @@ pub struct Seat {
 
 impl Seat {
     pub fn open(dir: &Path) -> Self {
-        fs::create_dir_all(dir).unwrap();
         Self {
             dir: dir.into(),
             pause: false,
+            report_progress: false,
             pause_after_commit: false,
             earliest_read: std::sync::atomic::AtomicU64::new(u64::MAX),
             fallen_calls: Default::default(),
@@ -173,7 +179,13 @@ impl Seat {
     }
 
     fn access<T>(&self, f: impl FnOnce(&mut State) -> T) -> Result<T, Unsure> {
+        self.try_access(|d| Ok(f(d)))
+    }
+
+    // An error from `f` leaves the durable state as it was.
+    fn try_access<T>(&self, f: impl FnOnce(&mut State) -> io::Result<T>) -> Result<T, Unsure> {
         let run = || -> io::Result<T> {
+            fs::create_dir_all(&self.dir)?;
             // Never rename the lock inode. A killed writer leaves only an ignored temp file.
             let lock = File::options()
                 .create(true)
@@ -187,7 +199,7 @@ impl Seat {
                 Err(e) => return Err(e),
             };
             let before = d.clone();
-            let result = f(&mut d);
+            let result = f(&mut d)?;
             if d != before {
                 let tmp = self.dir.join("seat.tmp");
                 let mut file = File::create(&tmp)?;
@@ -197,7 +209,7 @@ impl Seat {
                 if self.pause && d.4.len() > before.4.len() {
                     super::crash::pause(&self.dir);
                 }
-                let previous = if std::env::var_os("MOIRAI_CRASH_PROGRESS").is_some() {
+                let previous = if self.report_progress {
                     Some(match fs::metadata(&path) {
                         Ok(meta) => meta.len(),
                         Err(e) if e.kind() == ErrorKind::NotFound => 0,
@@ -222,7 +234,7 @@ impl Seat {
         run().map_err(|e| Unsure(e.to_string()))
     }
 
-    pub fn put(&self, s: &SourceRef) {
+    pub fn put(&self, s: &SourceRef) -> Result<(), Unsure> {
         self.access(|d| {
             // A replayed input cannot undo a tombstone or roll back a revision.
             let current = d.1.entry(s.id.clone()).or_insert(Some(s.revision));
@@ -230,10 +242,9 @@ impl Seat {
                 *r = (*r).max(s.revision);
             }
         })
-        .unwrap();
     }
 
-    pub fn withdraw(&self, id: &str) {
+    pub fn withdraw(&self, id: &str) -> Result<(), Unsure> {
         self.access(|d| {
             let revision = match d.1.insert(id.into(), None) {
                 Some(None) => return,
@@ -254,7 +265,6 @@ impl Seat {
                 }
             }
         })
-        .unwrap();
     }
 
     fn set<'a>(&'a self, engine: &'a str, on: bool) -> BoxFuture<'a, Result<u64, Unsure>> {
@@ -279,10 +289,10 @@ impl Bench for Seat {
         *self = Self::open(&self.dir);
     }
     fn put(&self, source: &SourceRef) {
-        Seat::put(self, source);
+        Seat::put(self, source).expect("the test seat stores a source");
     }
     fn withdraw(&self, id: &str) {
-        Seat::withdraw(self, id);
+        Seat::withdraw(self, id).expect("the test seat stores a withdrawal");
     }
 }
 
@@ -409,26 +419,26 @@ impl Commit for Seat {
         max_tries: u8,
     ) -> BoxFuture<'a, Result<Claimed, Unsure>> {
         Box::pin(async move {
-            self.access(|d| {
+            self.try_access(|d| {
                 let k = key(&step);
                 if d.5.iter().any(|(_, key)| *key == k) {
-                    return Claimed::Already;
+                    return Ok(Claimed::Already);
                 }
                 let Some(&(true, generation)) = d.0.get(&step.engine) else {
-                    return Claimed::No(Refusal::Stopped);
+                    return Ok(Claimed::No(Refusal::Stopped));
                 };
                 let basis = sources(&step.basis);
                 if let Err(r) = dependencies(d, &k, basis.clone()) {
-                    return Claimed::No(r);
+                    return Ok(Claimed::No(r));
                 }
-                let id = serde_json::to_string(&k).unwrap();
+                let id = lease_id(&k)?;
                 let (tries, lease) = d.2.entry(id).or_default();
                 if let Some((g, _, until, duration, _, _)) = lease.as_ref()
                     && *g == generation
                     && *until > now.0
                     && *until - now.0 <= duration.saturating_mul(2)
                 {
-                    return Claimed::Held(At(*until));
+                    return Ok(Claimed::Held(At(*until)));
                 }
                 d.3 += 1;
                 *tries += 1;
@@ -441,24 +451,27 @@ impl Commit for Seat {
                     step.seen,
                 ));
                 let c = Claim::issue(step, generation, d.3);
-                if *tries > u64::from(max_tries) {
+                Ok(if *tries > u64::from(max_tries) {
                     Claimed::GiveUp(c)
                 } else {
                     Claimed::Yours(c)
-                }
+                })
             })
         })
     }
 
     fn release<'a>(&'a self, claim: Claim) -> BoxFuture<'a, Result<(), Unsure>> {
         Box::pin(async move {
-            self.access(|d| {
-                let id = serde_json::to_string(&key(claim.step())).unwrap();
+            self.try_access(|d| {
+                let id = lease_id(&key(claim.step()))?;
                 if holds(d, &id, &claim) {
-                    let (tries, lease) = d.2.get_mut(&id).unwrap();
+                    let (tries, lease) =
+                        d.2.get_mut(&id)
+                            .ok_or_else(|| io::Error::other("the held lease is missing"))?;
                     *tries -= 1;
                     *lease = None;
                 }
+                Ok(())
             })?;
             if self.pending_release {
                 yield_once().await;
@@ -476,22 +489,22 @@ impl Commit for Seat {
             if self.pending_commit {
                 yield_once().await;
             }
-            let result = self.access(|d| {
+            let result = self.try_access(|d| {
                 let s = claim.step();
                 if d.0.get(&s.engine) != Some(&(true, claim.generation())) {
-                    return Committed::Refused(Refusal::Stopped);
+                    return Ok(Committed::Refused(Refusal::Stopped));
                 }
                 let k = key(s);
                 if d.5.iter().any(|(_, key)| *key == k) {
-                    return Committed::Already(
+                    return Ok(Committed::Already(
                         rows(d, &s.engine, &s.owner, 0)
                             .filter_map(|(seq, row)| (row.0 == k).then_some(seq))
                             .collect(),
-                    );
+                    ));
                 }
-                let id = serde_json::to_string(&k).unwrap();
+                let id = lease_id(&k)?;
                 if !holds(d, &id, &claim) {
-                    return Committed::Refused(Refusal::NotHeld);
+                    return Ok(Committed::Refused(Refusal::NotHeld));
                 }
                 let last =
                     d.5.iter()
@@ -499,7 +512,7 @@ impl Commit for Seat {
                         .find(|(_, key)| in_scope(key, &s.engine, &s.owner))
                         .map_or(0, |(seq, _)| *seq);
                 if s.seen.is_some_and(|n| n != last) {
-                    return Committed::Refused(Refusal::Changed);
+                    return Ok(Committed::Refused(Refusal::Changed));
                 }
                 // Check revisions together, but retain only each record's own dependencies.
                 let mut all = sources(&s.basis);
@@ -509,7 +522,7 @@ impl Commit for Seat {
                 let prior = d.1.clone();
                 if let Err(reason) = dependencies(d, &k, all) {
                     d.1 = prior;
-                    return Committed::Refused(reason);
+                    return Ok(Committed::Refused(reason));
                 }
                 d.2.remove(&id);
                 let mut numbers = Vec::with_capacity(proposals.len());
@@ -518,14 +531,16 @@ impl Commit for Seat {
                 }
                 for p in proposals {
                     let from = sources(&p.made_from);
-                    let deps = dependencies(d, &k, from.clone()).expect("batch already checked");
+                    let deps = dependencies(d, &k, from.clone()).map_err(|_| {
+                        io::Error::other("record dependencies changed during commit")
+                    })?;
                     d.4.push(Some((k.clone(), p.kind, p.at.0, p.body.0, from, deps)));
-                    let seq = u64::try_from(d.4.len()).unwrap();
+                    let seq = u64::try_from(d.4.len()).map_err(io::Error::other)?;
                     d.1.entry(format!("record:{seq}")).or_insert(Some(1));
                     numbers.push(seq);
                 }
-                d.5.push((u64::try_from(d.4.len()).unwrap(), k));
-                Committed::Written(numbers)
+                d.5.push((u64::try_from(d.4.len()).map_err(io::Error::other)?, k));
+                Ok(Committed::Written(numbers))
             })?;
             if self.pause_after_commit && matches!(result, Committed::Written(_)) {
                 super::crash::pause(&self.dir);

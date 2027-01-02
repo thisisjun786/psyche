@@ -311,14 +311,30 @@ impl Drop for Link {
         else {
             return;
         };
-        if seat.leave_now().is_some_and(|left| left.last) && started {
-            match running {
+        if let Some(left) = seat.leave_now().filter(|left| left.last && started) {
+            let asked = match running {
                 Some(mut running) => {
                     running.child.start_kill().ok();
+                    Some(running)
                 }
                 None => {
                     self.wire.send(None, "Browser.close", json!({})).ok();
+                    None
                 }
+            };
+            // Nobody may find the browser while it ends, so the turn is kept until then.
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                runtime.spawn(async move {
+                    match asked {
+                        Some(mut running) => {
+                            running.child.wait().await.ok();
+                        }
+                        None => {
+                            left.released(ENDS_WITHIN).await;
+                        }
+                    }
+                    drop(left);
+                });
             }
             return;
         }

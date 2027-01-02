@@ -63,6 +63,24 @@ async fn launches_with_one_profile_share_a_browser_until_the_last_one_closes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_launch_never_gets_a_browser_that_is_ending() {
+    let site = site::serve().await;
+    let profile = tempfile::tempdir().unwrap();
+    let here = || chrome(Some(profile.path().into()));
+    let Some(mut browser) = here().await else {
+        return;
+    };
+    for _ in 0..5 {
+        let endpoint = address(profile.path());
+        drop(browser);
+        browser = here().await.unwrap();
+        assert_ne!(address(profile.path()), endpoint);
+        assert_eq!(look(&visited(&browser, site).await).await.title, "Order");
+    }
+    browser.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_launch_that_is_given_up_leaves_no_browser() {
     let profile = tempfile::tempdir().unwrap();
     let port = profile.path().join("DevToolsActivePort");

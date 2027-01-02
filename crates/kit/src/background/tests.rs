@@ -16,6 +16,7 @@ use std::{
 };
 use tokio::{runtime::Handle, time::Instant};
 
+mod line;
 mod retry;
 
 #[test]

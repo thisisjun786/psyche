@@ -3,6 +3,7 @@
 pub mod dispatch;
 pub mod graph;
 pub mod history;
+pub mod line;
 pub(crate) mod outbound;
 pub mod preview;
 pub mod private;

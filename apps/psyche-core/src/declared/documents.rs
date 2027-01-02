@@ -270,7 +270,7 @@ impl Place {
         let may = |name: &str| self.exclusions.receipt(name.into()).as_deref() == Some(name);
         let settled =
             |time: u128| time <= self.since || u128::from(now.0).saturating_sub(time) >= SETTLED_MS;
-        let files = folder::list(&self.root)?.into_iter();
+        let files = folder::list(&self.root).ok()?.into_iter();
         let files = files.filter(|(name, _)| KINDS.contains(&&*kind(name)) && may(name));
         let files = files.take(MOST);
         Some(files.filter(|(_, (_, time))| settled(*time)).collect())

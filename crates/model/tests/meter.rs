@@ -89,13 +89,28 @@ fn a_judgment_never_waits_for_other_background_work() {
         let worker = meter.begin(task).unwrap();
         let judge = meter.begin(Task::Judgment).unwrap();
         assert_eq!(meter.begin(Task::Judgment).err(), Some(Deferred::Busy));
-        assert_eq!(meter.begin(Task::Memory).err(), Some(Deferred::Busy));
+        assert_eq!(meter.begin(task).err(), Some(Deferred::Busy));
         worker.finish(charge(2), Completion::Completed);
         assert!(meter.begin(Task::Memory).is_ok());
         judge.finish(charge(1), Completion::Interrupted);
         assert!(meter.begin(Task::Judgment).is_ok());
         assert_eq!(meter.totals(Task::Judgment).tokens, 1);
     }
+}
+
+/// The memory belongs to the conversation, which waits for no space.
+#[test]
+fn the_spaces_and_other_background_work_never_wait_for_each_other() {
+    let meter = Arc::new(Meter::default());
+    let space = meter.begin(Task::World).unwrap();
+    let memory = meter.begin(Task::Memory).unwrap();
+    for task in [Task::World, Task::Memory, Task::Periodic, Task::Summary] {
+        assert_eq!(meter.begin(task).err(), Some(Deferred::Busy));
+    }
+    drop(space);
+    assert!(meter.begin(Task::World).is_ok());
+    drop(memory);
+    assert!(meter.begin(Task::Summary).is_ok());
 }
 
 #[test]
@@ -144,12 +159,19 @@ fn racing_senders_get_exactly_one_place_each() {
         // Keep every permit until all competitors have tried.
         calls.map(|call| call.join().unwrap())
     });
-    let mut admitted = [0, 0];
+    let mut admitted = [0; 3];
     for (task, result) in tasks.into_iter().zip(&winners) {
         match result {
-            Ok(_) => admitted[usize::from(task == Task::Judgment)] += 1,
+            Ok(_) => {
+                let slot = match task {
+                    Task::World => 0,
+                    Task::Judgment => 1,
+                    _ => 2,
+                };
+                admitted[slot] += 1;
+            }
             Err(reason) => assert_eq!(*reason, Deferred::Busy),
         }
     }
-    assert_eq!(admitted, [1, 1]);
+    assert_eq!(admitted, [1, 1, 1]);
 }

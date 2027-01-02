@@ -205,6 +205,8 @@ pub struct Parts {
     pub routes: Option<Arc<dyn Routes>>,
     /// Direct private checks use the core's background route when provided.
     pub private_model: Option<Arc<dyn Model>>,
+    /// Background work of the core that stops while a run of this app goes on.
+    pub line: crate::host::line::Line,
     /// Total context tokens, whatever the model. None asks `known_window`.
     pub context_window: Option<u64>,
     /// Total context tokens of a model by name, asked again after a change of
@@ -300,6 +302,7 @@ impl Parts {
             summary_model: None,
             routes: None,
             private_model: None,
+            line: Default::default(),
             unfinished: None,
             turn_observer: None,
             advisor: None,

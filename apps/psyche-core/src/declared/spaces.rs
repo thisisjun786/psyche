@@ -14,7 +14,10 @@ use psys_outlets::{
 };
 use psys_world::{
     life::ledger::Rules,
-    space::{self as world, Kernel, Observer, Protocol, Reality, Room, board::Board},
+    space::{
+        self as world, Kernel, Observer, Protocol, Reality, Room,
+        board::{Board, Sieve},
+    },
 };
 use std::{
     path::{Path, PathBuf},
@@ -47,6 +50,8 @@ pub(crate) struct Ground<'a> {
     /// The folder of the conversation, if the agent may read it.
     pub folder: Option<&'a Path>,
     pub exclusions: Exclusions,
+    /// Who looks at a changed document before the background model does.
+    pub sieve: Option<Arc<dyn Sieve>>,
 }
 
 impl Ground<'_> {
@@ -88,8 +93,11 @@ impl Ground<'_> {
                     let board = Board::new(at, of, seat, watch, found, profile);
                     let bell = Arc::new(Notify::new());
                     all.watching.push((space.clone(), stream, bell.clone()));
-                    let board = board.map_err(refused)?;
-                    let board = board.on_landed(move || bell.notify_one());
+                    let mut board = board.map_err(refused)?;
+                    board = board.on_landed(move || bell.notify_one());
+                    if let Some(sieve) = &self.sieve {
+                        board = board.with_sieve(sieve.clone());
+                    }
                     kernel.attach(space, true, owner, board)
                 }
             } else {

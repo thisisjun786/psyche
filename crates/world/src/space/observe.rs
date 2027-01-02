@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Notices change. There is no way from here to a model: every step is ready as it is.
 use super::{Protocol, Space, Withdrawal};
-use crate::stream::{Fold, Stream};
+use crate::stream::{Fold, Seen, Stream};
 use psys_outlets::{
     At, BoxFuture, Json, Owner,
     commit::{Commit, Proposal, Record, Step, StepKey},
@@ -9,7 +9,7 @@ use psys_outlets::{
     run::{Asked, Private, Todo, Worker, WorkerError},
 };
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// How the surroundings look at one moment.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,10 +20,20 @@ pub struct Sight {
     pub sources: Vec<SourceRef>,
 }
 
+/// What came of one look.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Look {
+    Seen(Sight),
+    /// There is nothing to see.
+    Nothing,
+    /// It could not be seen, with the reason in a few words. Nobody knows whether anything
+    /// changed.
+    Unknown(String),
+}
+
 /// What a core lets a space watch.
 pub trait Surroundings: Send + Sync {
-    /// `None` when there is nothing to see or it could not be seen in time.
-    fn look(&self, now: At) -> BoxFuture<'_, Result<Option<Sight>, WorkerError>>;
+    fn look(&self, now: At) -> BoxFuture<'_, Result<Look, WorkerError>>;
     /// The last state that the space has on record, told before each look. What is
     /// seen can differ from it several times before it is written down.
     fn recorded(&self, _sight: &str) {}
@@ -41,6 +51,10 @@ struct Noticed {
     made: bool,
     /// The last state that still stands.
     last: Option<String>,
+    /// Whether the last look on record failed.
+    blind: bool,
+    /// The last look on record that did not.
+    ok: Option<At>,
 }
 
 impl Fold for Noticed {
@@ -50,6 +64,11 @@ impl Fold for Noticed {
         // A board writes into the same stream and says nothing about the surroundings.
         if let Some(sight) = body["sight"].as_str() {
             self.last = Some(sight.into());
+            (self.blind, self.ok) = (false, Some(record.proposal.at));
+        }
+        if let Some(watch) = body["watch"].as_str() {
+            self.blind = watch == "unknown";
+            self.ok = body["last_ok_at"].as_u64().map(At).or(self.ok);
         }
         Ok(())
     }
@@ -62,6 +81,8 @@ pub struct Observer {
     seat: Arc<dyn Commit>,
     stream: Stream<Noticed>,
     around: Arc<dyn Surroundings>,
+    /// The last look of this process that did not fail.
+    ok: Mutex<Option<At>>,
 }
 
 impl Observer {
@@ -80,6 +101,8 @@ impl Observer {
             space: space.clone(),
             made: false,
             last: None,
+            blind: false,
+            ok: None,
         };
         Ok(Self {
             name: space.engine(),
@@ -88,6 +111,7 @@ impl Observer {
             owner,
             seat,
             around,
+            ok: Mutex::default(),
         })
     }
 
@@ -96,20 +120,60 @@ impl Observer {
         if let Some(last) = &seen.state.last {
             self.around.recorded(last);
         }
-        let Some(sight) = self.around.look(now).await? else {
-            return Ok(None);
+        let sight = match self.around.look(now).await? {
+            Look::Seen(sight) => Some(sight),
+            Look::Nothing => None,
+            // Once is enough, however long it lasts.
+            Look::Unknown(_) if seen.state.blind => return Ok(None),
+            Look::Unknown(why) => {
+                let here = *self.ok.lock().unwrap_or_else(PoisonError::into_inner);
+                let body = json!({"watch":"unknown","why":why,
+                    "last_ok_at":here.max(seen.state.ok).map(|at| at.0)});
+                return self.say(&seen, "space_watch", body, vec![], now).map(Some);
+            }
+        };
+        *self.ok.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
+        let again = || {
+            let body = json!({"watch":"ok","last_ok_at":now.0});
+            let said = seen
+                .state
+                .blind
+                .then(|| self.say(&seen, "space_watch", body, vec![], now));
+            said.transpose()
+        };
+        let Some(sight) = sight else {
+            return again();
         };
         let fallen = self.seat.fallen(&sight.sources).await;
-        if !fallen.map_err(|e| WorkerError(e.0))?.is_empty() {
-            return Ok(None);
+        let fallen = !fallen.map_err(|e| WorkerError(e.0))?.is_empty();
+        if fallen || seen.state.last.as_ref() == Some(&sight.id) {
+            return again();
         }
-        if seen.state.last.as_ref() == Some(&sight.id) {
-            return Ok(None);
-        }
+        let stands = self.space.withdrawal() == Withdrawal::Keep;
+        let body = if stands && !sight.sources.is_empty() {
+            // The event outlives what was seen, so it only names it.
+            let ids: Vec<_> = sight.sources.iter().map(|source| &source.id).collect();
+            json!({"sight":sight.id,"basis":ids})
+        } else {
+            json!({"sight":sight.id,"text":sight.text})
+        };
+        self.say(&seen, "space_change", body, sight.sources, now)
+            .map(Some)
+    }
+
+    /// A step that puts one record down.
+    fn say(
+        &self,
+        seen: &Seen<Noticed>,
+        kind: &str,
+        body: Value,
+        sources: Vec<SourceRef>,
+        now: At,
+    ) -> Result<Todo, WorkerError> {
         // Counted in this space alone, so that no other space shows in what it writes. Records
         // from before are named after a number of the whole seat, which can be the same.
         let key = (seen.finished.len()..)
-            .map(|n| format!("change/{n}"))
+            .map(|n| format!("{}/{n}", kind.trim_start_matches("space_")))
             .find(|key| !seen.finished.contains(key))
             .ok_or_else(|| WorkerError("no step left".into()))?;
         let of = |more: Value| {
@@ -129,28 +193,23 @@ impl Observer {
                 made_from: vec![],
             });
         }
-        let stands = self.space.withdrawal() == Withdrawal::Keep;
-        let body = if stands && !sight.sources.is_empty() {
-            // The event outlives what was seen, so it only names it.
-            let ids: Vec<_> = sight.sources.iter().map(|source| &source.id).collect();
-            json!({"sight":sight.id,"basis":ids})
-        } else {
-            json!({"sight":sight.id,"text":sight.text})
-        };
         let step = Step {
             engine: self.name.clone(),
             owner: self.owner.clone(),
             key: StepKey(key),
-            basis: sight.sources.clone(),
+            basis: sources.clone(),
             seen: Some(seen.last),
         };
         proposals.push(Proposal {
-            kind: "space_change".into(),
+            kind: kind.into(),
             at: now,
             body: of(body),
-            made_from: if stands { vec![] } else { sight.sources },
+            made_from: match self.space.withdrawal() {
+                Withdrawal::Keep => vec![],
+                Withdrawal::RemoveDerived => sources,
+            },
         });
-        Ok(Some(Todo::Ready(step, proposals)))
+        Ok(Todo::Ready(step, proposals))
     }
 }
 

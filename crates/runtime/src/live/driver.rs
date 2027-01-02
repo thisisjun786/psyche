@@ -75,6 +75,8 @@ pub(super) struct Driver {
     pub(super) rest: Option<rest::Rest>,
     /// How many withdrawn sources the last completed rewrite covered.
     pub(super) purged: usize,
+    /// Held while the run goes on, so that background work stays out of its way.
+    pub(super) first: Option<crate::host::line::Person>,
 }
 
 /// What the plugs still have to hear about the end of a run.
@@ -640,6 +642,16 @@ impl Driver {
         result
     }
 
+    /// The person's work goes first from its start to its end, except while it only waits for
+    /// the person.
+    fn go_first(&mut self) {
+        if !self.active || self.run.state == State::Parked {
+            self.first = None;
+        } else if self.first.is_none() {
+            self.first = Some(self.app.parts.line.person());
+        }
+    }
+
     async fn drive(&mut self) -> Result<(), Error> {
         // Host permission and worker repair are independent. Neither can
         // release the other, even when a probe arrives before the first command.
@@ -656,6 +668,7 @@ impl Driver {
         self.tell().await?;
         loop {
             self.check_health()?;
+            self.go_first();
             if let Err(error) = self.effects().await {
                 if self.stopping(&error) {
                     // Drain any remaining effects under the old signal before
@@ -664,6 +677,7 @@ impl Driver {
                 }
                 return Err(error);
             }
+            self.go_first();
             if self.closing || self.app.child && !self.active {
                 self.end_early().await?;
                 return Ok(());

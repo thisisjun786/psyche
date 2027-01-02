@@ -342,15 +342,21 @@ fn a_source_deleted_in_the_middle_ends_the_round_without_another_question() {
 }
 
 struct Garden(AtomicU64);
+/// Nobody can see the garden.
+const FOG: u64 = 99;
 impl Surroundings for Garden {
-    fn look(&self, _: At) -> BoxFuture<'_, Result<Option<Sight>, WorkerError>> {
+    fn look(&self, _: At) -> BoxFuture<'_, Result<Look, WorkerError>> {
         Box::pin(async {
             let n = self.0.load(Ordering::SeqCst);
-            Ok((n > 0).then(|| Sight {
+            if n == FOG {
+                return Ok(Look::Unknown("fog".into()));
+            }
+            let sight = (n > 0).then(|| Sight {
                 id: format!("state-{}", n % 2),
                 text: "The gate is open.".into(),
                 sources: vec![src(if n < 10 { "gate" } else { "fence" })],
-            }))
+            });
+            Ok(sight.map_or(Look::Nothing, Look::Seen))
         })
     }
     fn expected(&self, now: At) -> Option<At> {
@@ -392,6 +398,69 @@ fn an_observer_records_a_change_once_and_never_asks_a_model() {
     let changed = watching(seat, "watch", Reality::Fiction, 11);
     let refused = block(changed.next(&owner, NOON));
     assert!(refused.is_err_and(|e| e.0.contains("settled")));
+}
+
+/// Each look with its time, and what the space then has on record about its own sight.
+#[test]
+fn a_look_that_fails_is_unknown_and_never_taken_for_no_change() {
+    let place = start(&["space/watch"]);
+    let seat = &place.1;
+    let watch = || {
+        let garden = Arc::new(Garden(AtomicU64::new(1)));
+        let space = space("watch", Reality::Real, Protocol::Observe);
+        let of = Arc::new(seat.clone());
+        let observer = Observer::new(space, support::owner(), of, garden.clone());
+        (observer.unwrap(), garden)
+    };
+    let (observer, garden) = watch();
+    let look = |observer: &Observer, garden: &Garden, state, at| {
+        garden.0.store(state, Ordering::SeqCst);
+        drive(seat, observer, At(at), &|_| panic!("asked a model"));
+        let rows = rows(seat, "space/watch");
+        let last: Value = serde_json::from_str(&rows.last().unwrap().proposal.body.0).unwrap();
+        (
+            rows.len(),
+            last["watch"].clone(),
+            last["last_ok_at"].clone(),
+        )
+    };
+    assert_eq!(look(&observer, &garden, 1, 10).0, 2);
+    // Nothing changed, which needs no record. It still counts as the last good look.
+    assert_eq!(look(&observer, &garden, 1, 20).0, 2);
+    let blind = (3, json!("unknown"), json!(20));
+    assert_eq!(look(&observer, &garden, FOG, 30), blind);
+    // However often it fails, it is said once and the last good look stays what it was.
+    assert_eq!(look(&observer, &garden, FOG, 40), blind);
+    let (next, garden) = watch();
+    assert_eq!(look(&next, &garden, FOG, 50), blind, "after a restart");
+    let back = (4, json!("ok"), json!(60));
+    assert_eq!(look(&next, &garden, 1, 60), back);
+    assert_eq!(look(&next, &garden, 1, 70), back);
+    assert_eq!(
+        look(&next, &garden, FOG, 80),
+        (5, json!("unknown"), json!(70))
+    );
+    // A change that came meanwhile says that it sees again.
+    assert_eq!(look(&next, &garden, 2, 90).0, 6);
+    assert_eq!(look(&next, &garden, 2, 91).0, 6);
+    assert_eq!(
+        look(&next, &garden, FOG, 92),
+        (7, json!("unknown"), json!(91))
+    );
+}
+
+#[test]
+fn a_space_that_never_saw_anything_says_so() {
+    let place = start(&["space/watch"]);
+    let observer = watching(&place.1, "watch", Reality::Real, FOG);
+    drive(&place.1, &observer, NOON, &|_| panic!("asked a model"));
+    let rows = rows(&place.1, "space/watch");
+    let last: Value = serde_json::from_str(&rows[1].proposal.body.0).unwrap();
+    assert_eq!(
+        (&last["watch"], &last["last_ok_at"]),
+        (&json!("unknown"), &Value::Null)
+    );
+    assert_eq!(last["why"], "fog");
 }
 
 fn watching(seat: &Seat, id: &str, reality: Reality, state: u64) -> Observer {
@@ -1096,8 +1165,13 @@ fn each_space_has_its_own_way_with_missed_time() {
         over
     };
     assert_eq!(missed(Missed::CatchUp, 1000), "abc");
-    assert_eq!(missed(Missed::Latest { after_ms: 100 }, 1000), "-a-bc");
-    assert_eq!(missed(Missed::Latest { after_ms: 100 }, 50), "abc");
+    // Once is once, whether the others are a moment or a year late.
+    for late in [21, 50, 1000, 400 * 24 * 60 * 60 * 1000] {
+        assert_eq!(missed(Missed::Once, late), "-a-bc");
+    }
+    // What is due now was not missed, so the newest of what was is still made up for.
+    assert_eq!(missed(Missed::Once, 20), "-abc");
+    assert_eq!(missed(Missed::Once, 10), "ab");
     assert_eq!(missed(Missed::Skip { after_ms: 100 }, 1000), "-a-b-c");
     assert_eq!(missed(Missed::Skip { after_ms: 100 }, 115), "-a-bc");
 }

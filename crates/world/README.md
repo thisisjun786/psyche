@@ -25,7 +25,7 @@ or an `Observer`. Every space has
   goes with it. A fictional space keeps its events, names their influences as
   `basis` only and quotes none of them, not even the question or what was observed. A fictional space for drafts can ask for
   `Withdrawal::RemoveDerived`. A real one cannot ask for the opposite.
-- its own answer to missed time: catch up, take only the latest, or skip.
+- its own answer to missed time: catch up, take only the latest of all that passed, or skip.
 
 | Protocol | What happens |
 | --- | --- |
@@ -68,7 +68,16 @@ which Psyche Core connects for a declared space with the protocol `observe`.
 `Materials`, which names each original and the version of its text. What was there at the first look is
 the baseline. A new version is pinned with its exact text, and then one cheap call says what it is
 about, which sentences are worth keeping and whether something needs a longer look. Code keeps only
-quotes that stand in the text. `with_per_day` caps the calls.
+quotes that stand in the text.
+
+A change that says nothing new costs no call. Empty lines and a second original with the same
+text are told apart by code. For the rest a core can bring a `Sieve` with `Board::with_sieve`,
+which sees the lines that differ from the version a model read last. Without a clear answer from
+it, the model reads.
+
+`Surroundings::look` tells three things apart: `Look::Seen`, `Look::Nothing` and `Look::Unknown` with
+the reason why nobody could look. An `Observer` records when its sight is lost and when it comes back,
+each as a `space_watch` with `last_ok_at`, the time of the last good look.
 
 Each record is made from the original itself: `external/<id>` for all of its versions and
 `external/<id>/<space>/<number>` for one, because each space counts for itself. So a memory or a notice can cite the original and never
@@ -76,7 +85,8 @@ Clotho's words. Withdrawing the first takes everything back, and it is not gathe
 `Reader` shows the board to others, and `Board::on_landed` tells them when to look.
 
 `space::research::Research` hands the open questions to a provider that answers hours later, through
-`psys_outlets::delayed`. A hand-in whose end is unknown is never sent again by itself. The answer
+`psys_outlets::delayed`. It asks the provider for `room` first, so waiting for other work of the host
+uses up no attempt. A hand-in whose end is unknown is never sent again by itself. The answer
 lies beside the original like everything else.
 
 Every worker follows its stream through `src/stream.rs`. A wake asks the seat what

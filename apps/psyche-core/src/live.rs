@@ -1535,6 +1535,8 @@ impl Backend for App {
                 files: config::home().map_err(|e| Failure::new(Exit::Config, e))?,
                 folder: may_read.then_some(folder),
                 exclusions: exclusions.clone(),
+                sieve: (adviser.clone())
+                    .map(|judge| Arc::new(crate::clotho::sieve::Sifter(judge)) as _),
             };
             let attaching = ground.attach(&mut kernel, &spaces, Wall.now());
             attached = rt.block_on(crate::seat::announced(attaching))?;
@@ -1586,6 +1588,7 @@ impl Backend for App {
                 .control(crate::stencil::control()),
         ));
         parts.private_model = Some(tiers.periodic());
+        parts.line = tiers.line.clone();
         if pieria {
             parts.selector = Some(Arc::new(crate::pieria::evidence::Selection {
                 key: key.clone(),
@@ -2543,7 +2546,7 @@ impl Backend for App {
                     tiers.receipts.clone(),
                     key.owner.clone(),
                 );
-                crate::clotho::later::plan(crate::cloud::services(), books)?
+                crate::clotho::later::plan(crate::cloud::services(), books, tiers.line.clone())?
             }
         };
         for (space, owner, landed) in attached.watching {
@@ -2607,7 +2610,9 @@ impl Backend for App {
                 psys_outlets::run::Worker::name(&space),
                 &owner,
             ));
-            background.start(&rt, tiers.world(), seat.clone(), owner, space);
+            let of = space.space();
+            let host = tiers.space(crate::clotho::rank(of), of.id());
+            background.start(&rt, host, seat.clone(), owner, space);
         }
         if let Some(room) = behaving.as_ref().and_then(|own| own.engine.room.clone())
             && !check_ins.is_empty()

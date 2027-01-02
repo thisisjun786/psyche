@@ -150,9 +150,9 @@ impl Walk {
                     asked = Duration::from_millis(after_ms);
                     "model busy"
                 }
-                Outcome::BudgetDeferred(BudgetStop::Busy) | Outcome::Yielded => {
-                    "background model busy"
-                }
+                Outcome::BudgetDeferred(BudgetStop::Busy)
+                | Outcome::Yielded
+                | Outcome::InLine(_) => "background model busy",
                 Outcome::BudgetDeferred(reason) => {
                     return Err(Failure::new(
                         Exit::Failed,

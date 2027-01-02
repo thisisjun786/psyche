@@ -438,14 +438,14 @@ impl Room {
         open.retain(|(m, ..)| m.source.as_ref().is_none_or(|s| !gone.contains(s)));
         // What was begun is finished first.
         open.sort_by_key(|(_, progress, ..)| !progress.begun());
-        let newest = open.iter().map(|(m, ..)| (m.at, m.id.clone())).max();
+        // A matter that is due right now was not missed.
+        let waits = open.iter().filter(|(_, progress, ..)| !progress.begun());
+        let newest = waits.map(|(m, ..)| m.at).filter(|at| *at < now).max();
         if let Some((mut matter, progress, mut stage, mut key)) = open.into_iter().next() {
             let late = |after_ms: u64| now.0.saturating_sub(matter.at.0) > after_ms;
             let missed = match self.space.missed() {
                 Missed::CatchUp => false,
-                Missed::Latest { after_ms } => {
-                    late(after_ms) && newest != Some((matter.at, matter.id.clone()))
-                }
+                Missed::Once => newest.is_some_and(|newest| matter.at < newest),
                 Missed::Skip { after_ms } => late(after_ms),
             };
             if !progress.begun() && missed {

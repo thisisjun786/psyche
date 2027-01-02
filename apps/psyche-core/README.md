@@ -605,6 +605,7 @@ behavior parts, check-ins and spaces it runs. Psyche Core then starts exactly th
 
 What a space does follows from its `protocol`. `observe` notices which files in the folder of
 the conversation changed, by name, size and time, without opening one or asking a model.
+If the folder cannot be read, the space records `unknown` with the time of the last good look.
 It needs an agent with the `read` tool. A real one also [reads what changed](#a-space-that-watches-your-documents).
 The other protocols take questions from
 `$PSYCHE_HOME/spaces/<id>.json`, a list in the format of
@@ -644,8 +645,14 @@ brings up no news by itself. News is for declared spaces only.
   named once in a notice.
   Another layout of the same words, such as line breaks, list marks or column widths, is no
   change. Folders that tools fill, such as `dist`, `build`, `coverage` and `target`, are left out.
-- **The quick look.** The [background model](#model-settings) reads each changed document
-  once and notes what it is about. While nothing changes, no model is called.
+- **The first look.** With an OMP Pass or a [dedicated judge](#model-settings), a fast judge
+  first compares a document with the version that was read last. If it is sure that
+  the document says nothing else, as with a typo or a time stamp, the change ends there. Without a judge or
+  a clear answer the document is read. A new copy of a document that is already known is not read twice.
+- **The quick look.** The [background model](#model-settings) reads what is left
+  and notes what it is about. While nothing changes, no model is called.
+- **Never in your way.** A turn of yours stops the model calls of every space at once. Afterwards
+  they begin again at the step where they were, what you asked for first and daily life in fiction last.
 - **The long look.** A question that needs more thinking goes to CoralBricks as a delayed batch, which
   answers within hours for less. `PSYCHE_RESEARCH_MODEL` chooses its
   model or `off`. Without a CoralBricks key there is none. Nothing waits for it.

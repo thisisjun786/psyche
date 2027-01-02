@@ -231,6 +231,13 @@ permanent refusals consume attempts. Wait until `Held` expires and recheck
 `Halted` reports three keys for one engine and owner. Correct the underlying
 problem before explicitly calling `DriverSeat::resume`.
 
+Several workers of one person belong in one `host::line::Line`. Give each its own host with
+`PrivateHost::in_line`, a `Rank` and a name, and pass the same line as `Parts::line`. A run of the
+person then stops all of them, and they go on by rank, those of one rank in turns. A step that
+has to wait ends as `InLine` before it is claimed, so it uses up no attempt. Call `turn` to wait for
+the place and `work` again with a fresh time. A provider that asks for time holds back
+everyone who wants the same model.
+
 The [file seat](src/drive/seat/README.md) is for tests and proofs. A
 replacement must pass both the Outlet seat kit and `drive::seat_test`.
 

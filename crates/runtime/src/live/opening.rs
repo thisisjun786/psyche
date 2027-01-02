@@ -345,6 +345,7 @@ impl Driver {
                 })
                 .unwrap_or_default(),
             purged: 0,
+            first: None,
             rest: None,
         };
         // Only a worker that exhausted its retries owes a probe. If a crash

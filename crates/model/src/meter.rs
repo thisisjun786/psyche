@@ -49,8 +49,10 @@ struct Streak {
 #[derive(Default)]
 struct Counts {
     tasks: BTreeMap<Task, Totals>,
-    /// A judgment and one other background send may be out at the same time.
+    /// A judgment, one send of the spaces and one of other background work may be out at the
+    /// same time. The spaces wait for each other in a line of their own.
     judging: bool,
+    living: bool,
     working: bool,
     streaks: BTreeMap<Task, Streak>,
     /// The sends whose late price is counted.
@@ -62,7 +64,8 @@ impl Counts {
         match task {
             Task::Foreground => None,
             Task::Judgment => Some(&mut self.judging),
-            Task::Memory | Task::World | Task::Periodic | Task::Summary => Some(&mut self.working),
+            Task::World => Some(&mut self.living),
+            Task::Memory | Task::Periodic | Task::Summary => Some(&mut self.working),
         }
     }
 }

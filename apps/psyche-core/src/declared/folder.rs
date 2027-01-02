@@ -3,7 +3,7 @@
 //! times. [`super::documents`] reads what people wrote there.
 use psys_kit::exclusions::Exclusions;
 use psys_outlets::{At, BoxFuture, run::WorkerError};
-use psys_world::space::{Sight, Surroundings};
+use psys_world::space::{Look, Sight, Surroundings};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -102,22 +102,24 @@ impl Folder {
     }
 }
 
-/// `None` if the folder is too large or cannot be read.
-pub(super) fn list(root: &Path) -> Option<Files> {
+/// An error says why nobody knows what is in the folder.
+pub(super) fn list(root: &Path) -> Result<Files, String> {
     let mut files = Files::new();
     let mut open = vec![root.to_path_buf()];
     let mut entries = 0;
     while let Some(folder) = open.pop() {
         let read = match std::fs::read_dir(&folder) {
             Ok(read) => read,
-            Err(_) if folder == root => return None,
+            Err(error) if folder == root => {
+                return Err(format!("the folder cannot be read: {}", error.kind()));
+            }
             // One closed folder does not hide the others.
             Err(_) => continue,
         };
         for entry in read.flatten() {
             entries += 1;
             if entries > MOST {
-                return None;
+                return Err(format!("the folder holds more than {MOST} entries"));
             }
             let name = entry.file_name();
             let name = name.to_string_lossy();
@@ -142,15 +144,19 @@ pub(super) fn list(root: &Path) -> Option<Files> {
             files.insert(path.to_string_lossy().into_owned(), is);
         }
     }
-    Some(files)
+    Ok(files)
 }
 
 impl Surroundings for Folder {
-    fn look(&self, _: At) -> BoxFuture<'_, Result<Option<Sight>, WorkerError>> {
+    fn look(&self, _: At) -> BoxFuture<'_, Result<Look, WorkerError>> {
         Box::pin(async move {
             let root = self.root.clone();
             let files = tokio::task::spawn_blocking(move || list(&root)).await;
-            Ok(files.ok().flatten().map(|files| self.sight(files)))
+            let files = files.unwrap_or_else(|_| Err("the look was cut off".into()));
+            Ok(match files {
+                Ok(files) => Look::Seen(self.sight(files)),
+                Err(why) => Look::Unknown(why),
+            })
         })
     }
 
@@ -170,6 +176,13 @@ impl Surroundings for Folder {
 mod tests {
     use super::*;
 
+    async fn seen(folder: &Folder, at: u64) -> Sight {
+        match folder.look(At(at)).await.unwrap() {
+            Look::Seen(sight) => sight,
+            other => panic!("{other:?}"),
+        }
+    }
+
     #[tokio::test]
     async fn a_folder_shows_which_files_changed_and_nothing_that_they_hold() {
         let root = tempfile::tempdir().unwrap();
@@ -183,7 +196,7 @@ mod tests {
             std::fs::write(path, text).unwrap();
         };
         write("plan.md", "the launch is in May");
-        let first = folder.look(At(1)).await.unwrap().unwrap();
+        let first = seen(&folder, 1).await;
         assert_eq!(first.text, "1 files");
         folder.recorded(&first.id);
         // What tools make and what is hidden does not count as a change.
@@ -196,23 +209,26 @@ mod tests {
             write(made, "x");
         }
         write(".git/index", "x");
-        let same = folder.look(At(2)).await.unwrap().unwrap();
+        let same = seen(&folder, 2).await;
         assert_eq!(same.id, first.id);
         write("notes/today.md", "call the harbor");
-        let next = folder.look(At(3)).await.unwrap().unwrap();
+        let next = seen(&folder, 3).await;
         assert_ne!(next.id, first.id);
         assert_eq!(next.text, "notes/today.md");
         // It was not written down, so the next look still tells it, with what came since.
-        assert_eq!(folder.look(At(3)).await.unwrap().unwrap(), next);
+        assert_eq!(seen(&folder, 3).await, next);
         write("notes/later.md", "buy rope");
-        let more = folder.look(At(3)).await.unwrap().unwrap();
+        let more = seen(&folder, 3).await;
         assert_eq!(more.text, "notes/later.md\nnotes/today.md");
         folder.recorded(&more.id);
         std::fs::remove_file(root.path().join("plan.md")).unwrap();
-        assert_eq!(folder.look(At(4)).await.unwrap().unwrap().text, "plan.md");
+        assert_eq!(seen(&folder, 4).await.text, "plan.md");
         // The next look is planned, so an idle conversation notices too.
         assert!(folder.expected(At(4)).unwrap() > At(4));
         let gone = Folder::new(&root.path().join("none"), folder.exclusions.clone());
-        assert_eq!(gone.look(At(5)).await.unwrap(), None);
+        let Look::Unknown(why) = gone.look(At(5)).await.unwrap() else {
+            panic!("saw a folder that is not there")
+        };
+        assert_eq!(why, "the folder cannot be read: entity not found");
     }
 }

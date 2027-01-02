@@ -313,6 +313,7 @@ impl Background {
                     }
                     run.doing(Doing::Working);
                     let result = driver.work(&worker, now, cancel).await;
+                    host.let_go();
                     if result.lost_receipts != 0 {
                         report(&format!(
                             "missing {} usage receipts for {}",
@@ -392,6 +393,28 @@ impl Background {
                             }
                             ("worker could not schedule work", false)
                         }
+                        // Nothing was tried. Look again once it is this worker's turn, so that
+                        // whatever came due meanwhile is one fresh scan.
+                        Outcome::InLine(ref model) => {
+                            run.doing(Doing::Waiting("other work goes first"));
+                            tokio::select! {
+                                _ = cancel.cancelled() => return,
+                                () = host.turn(model) => {}
+                                // Waiting for a limit to pass must not hold up exit.
+                                () = async {
+                                    while wakes.changed().await.is_ok() {}
+                                    while !host.resting(model) {
+                                        tokio::time::sleep(Duration::from_secs(1)).await;
+                                    }
+                                }, if report_wait => {
+                                    pending(&report, worker.name(), "model busy", failures, &advice);
+                                    return;
+                                }
+                            }
+                            continue;
+                        }
+                        // The person needed the place. The step begins again in its turn.
+                        Outcome::Yielded if host.lines_up() => continue,
                         Outcome::Yielded | Outcome::Cancelled
                             if repair && !cancel.is_cancelled() =>
                         {

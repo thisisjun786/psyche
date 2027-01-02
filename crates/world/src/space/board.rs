@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -58,6 +58,54 @@ pub trait Materials: Send + Sync {
         id: &'a str,
         version: &'a str,
     ) -> BoxFuture<'a, Result<Option<Original>, WorkerError>>;
+}
+
+/// How one original differs from the version of it that a model read last.
+#[derive(Clone, Copy, Debug)]
+pub struct Change<'a> {
+    pub title: &'a str,
+    /// The lines that are no longer there.
+    pub gone: &'a str,
+    /// The lines that are new.
+    pub new: &'a str,
+    pub sources: &'a [SourceRef],
+}
+
+/// Tells noise from news before a writing model is asked. The core brings one.
+pub trait Sieve: Send + Sync {
+    /// Whether nothing that the original says is different. `None` without a clear answer, and
+    /// the change is read then.
+    fn is_noise<'a>(&'a self, change: Change<'a>) -> BoxFuture<'a, Option<bool>>;
+}
+
+/// The longest change that a [`Sieve`] is asked about. More than this is worth reading.
+const SIFTED: usize = 6_000;
+
+/// What a text says line by line. Empty lines and spaces at the end of a line say nothing.
+fn lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+}
+
+/// The lines of each text that the other does not have, in their order. Both whole texts if what
+/// they share stands in another order, which can say something else.
+fn differing(before: &str, now: &str) -> (String, String) {
+    fn split<'a>(of: &'a str, other: &str) -> (Vec<&'a str>, Vec<&'a str>) {
+        let mut left = BTreeMap::<&str, usize>::new();
+        for line in lines(other) {
+            *left.entry(line).or_default() += 1;
+        }
+        lines(of).partition(|line| {
+            let shared = left.get_mut(line).filter(|n| **n > 0);
+            shared.map(|n| *n -= 1).is_some()
+        })
+    }
+    let ((stayed, gone), (stays, new)) = (split(before, now), split(now, before));
+    if stayed != stays {
+        return (before.into(), now.into());
+    }
+    (gone.join("\n"), new.join("\n"))
 }
 
 /// The version of each original, by its identity.
@@ -104,6 +152,9 @@ pub struct Grasp {
     /// not say, and count as news.
     #[serde(default = "yes")]
     pub news: bool,
+    /// No model read it, because nothing that it says was new.
+    #[serde(default)]
+    pub sifted: bool,
 }
 
 fn yes() -> bool {
@@ -154,6 +205,8 @@ pub(super) struct Looked {
     pub ticket: Option<String>,
     /// Ended for good, or not before this time.
     pub ended: Option<Option<At>>,
+    /// It ended before anything was sent.
+    pub unsent: bool,
     pub forgotten: bool,
 }
 
@@ -253,6 +306,10 @@ impl Fold for Shelf {
                     "begun" => looked.begun = Some(record.proposal.at),
                     "ticket" => looked.ticket = stage.ticket,
                     "later" => looked.ended = Some(stage.not_before.map(At)),
+                    "unsent" => {
+                        looked.unsent = true;
+                        looked.ended = Some(stage.not_before.map(At));
+                    }
                     "forgotten" => looked.forgotten = true,
                     _ => looked.ended = Some(None),
                 }
@@ -283,6 +340,33 @@ impl Shelf {
         let mut versions = self.pinned.get(id)?.values().rev();
         let last = versions.find(|pinned| pinned.place == place)?;
         Some(&last.digest)
+    }
+
+    /// Another original of this place whose text is the same, as it was last known.
+    fn twins<'a>(&'a self, pinned: &'a Pinned) -> impl Iterator<Item = &'a String> {
+        let first = self.baseline.get(&pinned.place).into_iter().flatten();
+        let first = first.filter(|(id, _)| !self.pinned.contains_key(*id));
+        let first = first.filter(|(_, version)| **version == pinned.digest);
+        let later = self.newest().filter(|other| {
+            (&other.place, &other.digest) == (&pinned.place, &pinned.digest)
+                // Of two copies that nobody read yet, the first one is read.
+                && other.grasp.as_ref().map_or(other.seq < pinned.seq, |(_, grasp)| {
+                    grasp.sifted || !grasp.topic.is_empty()
+                })
+        });
+        let all = first.map(|(id, _)| id).chain(later.map(|other| &other.id));
+        all.filter(|id| **id != pinned.id)
+    }
+
+    /// The version before this one that a model read last. Small changes that were let pass add
+    /// up from there.
+    fn read_before(&self, pinned: &Pinned) -> Option<&Pinned> {
+        let mut before = self.pinned.get(&pinned.id)?.range(..pinned.number).rev();
+        let read = before.find(|(_, one)| {
+            let grasp = one.grasp.as_ref().map(|(_, grasp)| grasp);
+            grasp.is_some_and(|grasp| !grasp.sifted && !grasp.topic.is_empty())
+        });
+        read.map(|(_, one)| one)
     }
 
     /// The quotes that hold as of the last version that was read before `number`.
@@ -415,6 +499,10 @@ pub struct Board {
     shelf: Reader,
     materials: Arc<dyn Materials>,
     profile: CallProfile,
+    sieve: Option<Arc<dyn Sieve>>,
+    /// What the sieve last said, by original and version, so that waiting for a turn asks it
+    /// only once.
+    sifted: Mutex<Option<(String, u64, bool)>>,
     landed: Box<dyn Fn() + Send + Sync>,
     /// A step was handed out, and nobody was told how it came out.
     handed: AtomicBool,
@@ -449,9 +537,18 @@ impl Board {
             watch,
             materials,
             profile,
+            sieve: None,
+            sifted: Mutex::default(),
             landed: Box::new(|| {}),
             handed: AtomicBool::new(false),
         })
+    }
+
+    /// Who looks at a change before the model does.
+    #[must_use]
+    pub fn with_sieve(mut self, sieve: Arc<dyn Sieve>) -> Self {
+        self.sieve = Some(sieve);
+        self
     }
 
     /// Calls `landed` after each step, so that whoever reads the board need not wait for a
@@ -552,6 +649,14 @@ impl Board {
         let Some(text) = self.shelf.text(pinned).await? else {
             return Ok(None);
         };
+        // Counted by reading and not by version, so that two processes never read two versions of
+        // one original side by side. The second would not know what the first found.
+        let turn = numbers(&seen.finished, "grasp", &pinned.id).max();
+        let turn = turn.unwrap_or_default() + 1;
+        let step = self.step(format!("grasp/{}/{turn}", pinned.id), pinned.sources());
+        if self.is_noise(shelf, pinned, &text).await? {
+            return Ok(Some(Todo::Ready(step, vec![self.unread(pinned, now)])));
+        }
         let before = shelf.standing(&pinned.id, pinned.number);
         let before: Vec<_> = before
             .iter()
@@ -595,12 +700,66 @@ impl Board {
             },
         };
         let run = crate::patience::wait(run, &self.profile);
-        // Counted by reading and not by version, so that two processes never read two versions of
-        // one original side by side. The second would not know what the first found.
-        let turn = numbers(&seen.finished, "grasp", &pinned.id).max();
-        let turn = turn.unwrap_or_default() + 1;
-        let step = self.step(format!("grasp/{}/{turn}", pinned.id), pinned.sources());
         Ok(Some(Todo::Ask(step, Runs::one(run))))
+    }
+
+    /// Whether this version says nothing that is not known. Any doubt lets the model read it.
+    async fn is_noise(
+        &self,
+        shelf: &Shelf,
+        pinned: &Pinned,
+        text: &str,
+    ) -> Result<bool, WorkerError> {
+        let Some(before) = shelf.read_before(pinned) else {
+            let twins: Vec<_> = shelf.twins(pinned).map(|id| root(id)).collect();
+            let fallen = self.seat.fallen(&twins).await;
+            let fallen = fallen.map_err(|e| WorkerError(e.0))?;
+            return Ok(twins.iter().any(|twin| !fallen.contains(twin)));
+        };
+        let told = || self.sifted.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((id, number, noise)) = &*told()
+            && (id, *number) == (&pinned.id, pinned.number)
+        {
+            return Ok(*noise);
+        }
+        let Some(old) = self.shelf.text(before).await? else {
+            return Ok(false);
+        };
+        if lines(&old).eq(lines(text)) {
+            return Ok(true);
+        }
+        let Some(sieve) = &self.sieve else {
+            return Ok(false);
+        };
+        let (gone, new) = differing(&old, text);
+        if gone.len() + new.len() > SIFTED {
+            return Ok(false);
+        }
+        let mut sources = before.sources();
+        sources.push(pinned.version());
+        let change = Change {
+            title: &pinned.title,
+            gone: &gone,
+            new: &new,
+            sources: &sources,
+        };
+        let noise = sieve.is_noise(change).await == Some(true);
+        *told() = Some((pinned.id.clone(), pinned.number, noise));
+        Ok(noise)
+    }
+
+    /// Says that no model was asked about this version. What was known before still stands.
+    fn unread(&self, pinned: &Pinned, now: At) -> Proposal {
+        Proposal {
+            kind: "space_grasp".into(),
+            at: pinned.at,
+            body: sealed(
+                &self.space,
+                json!({"id":pinned.id,"number":pinned.number,"asked":now.0,"topic":"","gist":"",
+                    "facts":[],"ended":[],"research":null,"news":false,"sifted":true}),
+            ),
+            made_from: pinned.sources(),
+        }
     }
 }
 
@@ -668,6 +827,7 @@ fn checked(shown: &Shown, answer: Answer) -> Grasp {
         gist: answer.gist.trim().into(),
         research: answer.research.filter(|_| answer.news).and_then(filled),
         news: answer.news,
+        sifted: false,
         facts,
         ended,
     }

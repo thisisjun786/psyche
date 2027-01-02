@@ -5,7 +5,7 @@ use crate::{
         owner,
         seat::{Place, Seat},
     },
-    space::{Sight, Surroundings},
+    space::{Look, Surroundings},
 };
 use psys_outlets::{
     commit::{Claimed, Committed},
@@ -54,8 +54,8 @@ impl Materials for Desk {
 
 struct Nothing;
 impl Surroundings for Nothing {
-    fn look(&self, _: At) -> BoxFuture<'_, Result<Option<Sight>, WorkerError>> {
-        Box::pin(async { Ok(None) })
+    fn look(&self, _: At) -> BoxFuture<'_, Result<Look, WorkerError>> {
+        Box::pin(async { Ok(Look::Nothing) })
     }
 }
 
@@ -216,7 +216,7 @@ fn each_step_rings_for_whoever_reads_the_board() {
     let board = board.on_landed(move || *bell.lock().unwrap() += 1);
     work(seat, &board, &|_| panic!());
     for id in ["a", "b", "c"] {
-        desk.write(id, MONDAY);
+        desk.write(id, &format!("{MONDAY} {id}"));
     }
     let before = *rang.lock().unwrap();
     let asked = work(seat, &board, &|_| grasped(json!([])));
@@ -353,6 +353,135 @@ fn two_versions_of_one_original_are_never_read_side_by_side() {
     assert!(work(seat, &fast, &|_| panic!()).is_empty());
 }
 
+/// Says what the test lined up and remembers what it was shown.
+#[derive(Default)]
+struct Judge {
+    says: Mutex<Vec<Option<bool>>>,
+    shown: Mutex<Vec<(String, String)>>,
+}
+impl Sieve for Judge {
+    fn is_noise<'a>(&'a self, change: Change<'a>) -> BoxFuture<'a, Option<bool>> {
+        let shown = (change.gone.to_owned(), change.new.to_owned());
+        self.shown.lock().unwrap().push(shown);
+        let says = self.says.lock().unwrap().pop().expect("an unplanned look");
+        Box::pin(async move { says })
+    }
+}
+
+#[test]
+fn noise_never_reaches_the_model_and_a_silent_judge_hides_no_change() {
+    let place = place();
+    let seat = &place.1;
+    let desk = Arc::new(Desk::default());
+    let judge = Arc::new(Judge::default());
+    let board = board(seat, &desk).with_sieve(judge.clone());
+    work(seat, &board, &|_| panic!());
+    let write = |stamp: &str, day: &str| desk.write("ferry", &format!("{stamp}\n{day}\n{BERTH}"));
+    let fact = json!([{"quote":MONDAY,"replaces":null}]);
+    // There is no earlier version to compare the first one with.
+    write("Saved at 1", MONDAY);
+    assert_eq!(work(seat, &board, &|_| grasped(fact.clone())).len(), 1);
+
+    write("Saved at 2", MONDAY);
+    judge.says.lock().unwrap().push(Some(true));
+    assert!(work(seat, &board, &|_| panic!("noise")).is_empty());
+    let pinned = block(reader(seat).pinned()).unwrap();
+    let (_, grasp) = pinned[1].grasp.as_ref().unwrap();
+    assert!(grasp.sifted && !grasp.news && grasp.ended.is_empty());
+
+    // Nobody has to judge empty lines, nor a return to what was read.
+    write("Saved at 1  \n\n", MONDAY);
+    assert!(work(seat, &board, &|_| panic!("the same")).is_empty());
+
+    // What was let pass is compared again with the last version that was read.
+    for (stamp, day, says, stood) in [
+        ("Saved at 3", TUESDAY, Some(false), json!(MONDAY)),
+        (
+            "Saved at 4",
+            "The ferry leaves on Sunday.",
+            None,
+            Value::Null,
+        ),
+    ] {
+        write(stamp, day);
+        judge.says.lock().unwrap().push(says);
+        let asked = work(seat, &board, &|input| {
+            // The quote still stood after the noise.
+            assert_eq!(input["before"][0]["quote"], stood);
+            grasped(json!([]))
+        });
+        assert_eq!(asked.len(), 1, "{says:?}");
+    }
+    let shown = judge.shown.lock().unwrap();
+    let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    assert_eq!(shown[0], pair("Saved at 1", "Saved at 2"));
+    assert_eq!(
+        shown[1],
+        pair(
+            &format!("Saved at 1\n{MONDAY}"),
+            &format!("Saved at 3\n{TUESDAY}")
+        )
+    );
+    // Whoever has to wait for a turn is not judged again.
+    drop(shown);
+    write("Saved at 5", MONDAY);
+    judge.says.lock().unwrap().push(Some(false));
+    let Todo::Ready(step, proposals) = block(board.next(&owner(), At(9))).unwrap().unwrap() else {
+        panic!("a change is pinned first")
+    };
+    let Claimed::Yours(claim) = block(seat.claim(step, At(9), 10, 3)).unwrap() else {
+        panic!()
+    };
+    block(seat.commit(claim, proposals)).unwrap();
+    for _ in 0..3 {
+        let next = block(board.next(&owner(), At(9))).unwrap();
+        assert!(matches!(next, Some(Todo::Ask(..))));
+    }
+    // A large change is read without asking anyone else.
+    desk.write("ferry", &"All is new here. ".repeat(SIFTED));
+    assert_eq!(work(seat, &board, &|_| grasped(json!([]))).len(), 1);
+}
+
+#[test]
+fn a_moved_line_is_shown_even_beside_another_change() {
+    let before = "Saved at 1\n# Approved\nPier\n# Rejected\nKiosk";
+    let only = differing(before, &before.replace("at 1", "at 2"));
+    assert_eq!(only, ("Saved at 1".into(), "Saved at 2".into()));
+    let moved = "Saved at 2\n# Approved\nKiosk\n# Rejected\nPier";
+    let whole = (before.to_owned(), moved.to_owned());
+    assert_eq!(differing(before, moved), whole);
+}
+
+#[test]
+fn a_copy_of_what_is_known_is_no_news_until_it_says_something_else() {
+    let place = place();
+    let seat = &place.1;
+    let desk = Arc::new(Desk::default());
+    desk.write("form", "Name: Date:");
+    let board = board(seat, &desk);
+    work(seat, &board, &|_| panic!());
+    // A copy of something from before anyone watched, and two copies of something new.
+    desk.write("copy", "Name: Date:");
+    assert!(work(seat, &board, &|_| panic!()).is_empty());
+    desk.write("ferry", MONDAY);
+    desk.write("old-ferry", MONDAY);
+    assert_eq!(work(seat, &board, &|_| grasped(json!([]))).len(), 1);
+    // A document that says something else now is read, even if another one says the same. What
+    // it said before has to end.
+    desk.write("ferry", TUESDAY);
+    assert_eq!(work(seat, &board, &|_| grasped(json!([]))).len(), 1);
+    desk.write("old-ferry", "The old ferry is gone.");
+    assert_eq!(work(seat, &board, &|_| grasped(json!([]))).len(), 1);
+    desk.write("old-ferry", TUESDAY);
+    assert_eq!(work(seat, &board, &|_| grasped(json!([]))).len(), 1);
+    desk.write("copy", "Name: Ada Date: Monday");
+    assert_eq!(work(seat, &board, &|_| grasped(json!([]))).len(), 1);
+    // What the person wanted forgotten says nothing about a file that is still there.
+    place.withdraw("external/form");
+    desk.write("other", "Name: Date:");
+    assert_eq!(work(seat, &board, &|_| grasped(json!([]))).len(), 1);
+}
+
 #[test]
 fn a_forgotten_original_takes_its_copies_along_and_never_comes_back() {
     let place = place();
@@ -362,7 +491,7 @@ fn a_forgotten_original_takes_its_copies_along_and_never_comes_back() {
     let say = |_: &Value| grasped(json!([]));
     for text in [MONDAY, TUESDAY] {
         desk.write("ferry", text);
-        desk.write("crane", text);
+        desk.write("crane", &format!("{text} Twice."));
         work(seat, &board(seat, &desk), &say);
     }
     let gone = block(reader(seat).sources("ferry")).unwrap();

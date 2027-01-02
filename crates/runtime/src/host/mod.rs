@@ -2,6 +2,7 @@
 //! Host-controlled boundaries for plugs and private runs.
 pub mod dispatch;
 pub mod history;
+pub mod line;
 pub(crate) mod outbound;
 pub mod preview;
 pub mod private;

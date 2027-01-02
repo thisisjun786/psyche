@@ -17,9 +17,15 @@ struct Slow {
     looks: Mutex<VecDeque<Result<Progress, DelayedError>>>,
     handed: Mutex<Vec<DelayedWork>>,
     forgotten: Mutex<Vec<String>>,
+    /// Other work of the host goes first.
+    full: std::sync::atomic::AtomicBool,
 }
 
 impl Delayed for Slow {
+    fn room<'a>(&'a self, _: &'a Cancel) -> BoxFuture<'a, Option<Box<dyn Send + Sync + 'a>>> {
+        let full = self.full.load(std::sync::atomic::Ordering::Relaxed);
+        Box::pin(async move { (!full).then(|| Box::new(()) as _) })
+    }
     fn submit<'a>(
         &'a self,
         work: &'a DelayedWork,
@@ -182,6 +188,49 @@ fn a_busy_provider_is_asked_again_and_no_day_has_a_limit() {
     slow.looks.lock().unwrap().push_back(Ok(Progress::Queued));
     go(&research(seat, &slow), 2_000);
     assert_eq!(slow.handed.lock().unwrap().len(), 22);
+}
+
+#[test]
+fn waiting_for_a_place_is_no_attempt_however_long_it_lasts() {
+    let place = place();
+    let (seat, desk, slow) = (
+        &place.1,
+        Arc::new(Desk::default()),
+        Arc::new(Slow::default()),
+    );
+    work(seat, &board(seat, &desk), &|_| panic!());
+    open_question(seat, &desk, "ferry");
+    let looked = || {
+        let owner = owner();
+        let rows = psys_outlets::commit::RecordReader::read(seat, "space/lab", &owner, 0, 100);
+        let rows = block(rows).unwrap().into_iter();
+        rows.filter(|row| row.proposal.kind == "space_research")
+            .count()
+    };
+    slow.full.store(true, std::sync::atomic::Ordering::Relaxed);
+    for now in 1..100 {
+        assert!(go(&research(seat, &slow), now * HOUR).is_some());
+    }
+    assert_eq!((looked(), slow.handed.lock().unwrap().len()), (0, 0));
+    // The host holds it back at the last moment, or the person closes the program. Both are
+    // written down, and neither left.
+    slow.full.store(false, std::sync::atomic::Ordering::Relaxed);
+    let mut now = 100 * HOUR;
+    for n in 0..20 {
+        let kept = [DelayedError::Held, DelayedError::Cancelled][n % 2].clone();
+        slow.submits.lock().unwrap().push_back(Err(kept));
+        go(&research(seat, &slow), now);
+        now += HOUR;
+    }
+    // Only what the provider turned down counts.
+    for _ in 0..TRIES {
+        let busy = Err(DelayedError::Later { after_ms: None });
+        slow.submits.lock().unwrap().push_back(busy);
+        go(&research(seat, &slow), now);
+        now += 2 * HOUR;
+    }
+    assert_eq!(slow.handed.lock().unwrap().len(), 20 + TRIES);
+    assert_eq!(go(&research(seat, &slow), now + DAY), None, "given up");
 }
 
 #[test]

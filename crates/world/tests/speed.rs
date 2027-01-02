@@ -17,7 +17,7 @@ use psys_world::{
         ledger::{Body, Character, In, Place, Rules, Setting, VERSION},
     },
     space::{
-        Attached, Evidence, Kernel, Matter, Observer, Protocol, Reality, Room, Sight, Space,
+        Attached, Evidence, Kernel, Look, Matter, Observer, Protocol, Reality, Room, Sight, Space,
         Surroundings,
         board::{Board, Materials, Original, Versions},
     },
@@ -40,10 +40,10 @@ fn owner() -> Owner {
 
 struct Weather(AtomicU64);
 impl Surroundings for Weather {
-    fn look(&self, _: At) -> BoxFuture<'_, Result<Option<Sight>, WorkerError>> {
+    fn look(&self, _: At) -> BoxFuture<'_, Result<Look, WorkerError>> {
         let n = self.0.load(Ordering::Relaxed);
         Box::pin(async move {
-            Ok(Some(Sight {
+            Ok(Look::Seen(Sight {
                 id: format!("state-{n}"),
                 text: format!("The water stands at {n} centimetres."),
                 sources: vec![src(&format!("gauge/{n}"))],

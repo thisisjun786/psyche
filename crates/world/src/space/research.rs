@@ -27,7 +27,10 @@ const HOUR: u64 = 60 * 60 * 1000;
 /// A hand-in takes at most a minute. One older than this without a ticket was cut off.
 const CUT_OFF: u64 = 10 * 60 * 1000;
 const LOOK_AGAIN: u64 = 10 * 60 * 1000;
-const TRIES: u64 = 5;
+/// How often one question is sent. What never left is not counted.
+const TRIES: usize = 5;
+/// The next look for a place, if nobody calls sooner.
+const FULL: u64 = 10 * 1000;
 
 /// How longer looks are made.
 #[derive(Clone, Debug)]
@@ -119,12 +122,14 @@ impl Research {
             };
             let id = || pinned.id.clone();
             let tries = (id(), pinned.number, 0)..=(id(), pinned.number, u64::MAX);
-            let last = shelf.looked.range(tries).next_back();
+            let tries = shelf.looked.range(tries);
+            let sent = tries.clone().filter(|(_, looked)| !looked.unsent).count();
+            let last = tries.last();
             let count = match last {
                 None => 1,
                 Some(((_, _, count), looked)) => match looked.ended {
-                    Some(Some(at)) if *count < TRIES && at <= now => count + 1,
-                    Some(Some(at)) if *count < TRIES => {
+                    Some(Some(at)) if sent < TRIES && at <= now => count + 1,
+                    Some(Some(at)) if sent < TRIES => {
                         come_back(at.0);
                         continue;
                     }
@@ -134,6 +139,10 @@ impl Research {
             if cancel.is_cancelled() {
                 return Ok(None);
             }
+            let Some(_room) = self.provider.room(cancel).await else {
+                come_back(now.0 + FULL);
+                break;
+            };
             if let Some(at) = self.hand_in(pinned, question, count, now, cancel).await? {
                 come_back(at);
             }
@@ -192,7 +201,7 @@ impl Research {
                     return wait(after_ms.unwrap_or(LOOK_AGAIN), true);
                 }
                 // A look is safe to repeat.
-                Err(DelayedError::Unknown | DelayedError::Refused(_)) => {
+                Err(DelayedError::Unknown | DelayedError::Refused(_) | DelayedError::Held) => {
                     return wait(HOUR, false);
                 }
             };
@@ -250,7 +259,11 @@ impl Research {
                 let at = now.0 + after_ms.unwrap_or(HOUR);
                 ("later", json!({"not_before":at}), Some(at))
             }
-            Err(DelayedError::Cancelled) => ("later", json!({"not_before":now.0}), None),
+            Err(DelayedError::Cancelled) => ("unsent", json!({"not_before":now.0}), None),
+            Err(DelayedError::Held) => {
+                let at = now.0 + LOOK_AGAIN;
+                ("unsent", json!({"not_before":at}), Some(at))
+            }
             Err(DelayedError::Refused(why)) => ("failed", json!({"code":why}), None),
             Err(DelayedError::Gone) => ("failed", json!({"code":"gone"}), None),
             // It may have arrived all the same.

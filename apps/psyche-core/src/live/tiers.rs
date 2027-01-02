@@ -8,7 +8,10 @@ use psys_outlets::{budget::Task, usage::MeasuredModel};
 use psys_runtime::{
     SummaryModel,
     drive::receipts::{FileReceipts, Recorded, Source},
-    host::private::PrivateHost,
+    host::{
+        line::{Line, Rank},
+        private::PrivateHost,
+    },
 };
 use psys_types::{CallProfile, Owner};
 use std::{ffi::OsString, sync::atomic::AtomicBool};
@@ -23,6 +26,8 @@ pub(super) const MEMORY: [CallKind; 4] = [
 
 pub(super) struct Tiers {
     pub meter: Arc<Meter>,
+    /// Where the work of every space waits for its turn.
+    pub line: Line,
     /// What every send of this session used, for good.
     pub receipts: Arc<FileReceipts>,
     plan: Plan,
@@ -121,6 +126,7 @@ impl Tiers {
         Ok(Self {
             connections: Connections::open(&plan, affinity)?,
             meter: Arc::new(meter(std::env::var_os(RETRIES))?),
+            line: Line::default(),
             plan,
             routes: Arc::new(Routes::new(affinity)),
             receipts: Arc::new(FileReceipts::at(dir)),
@@ -132,6 +138,7 @@ impl Tiers {
     pub fn beside(&self, plan: Plan, affinity: &str) -> Result<Self, Failure> {
         Ok(Self {
             meter: self.meter.clone(),
+            line: self.line.clone(),
             connections: Connections::open(&plan, affinity)?,
             plan,
             routes: self.routes.clone(),
@@ -301,10 +308,20 @@ impl Tiers {
     }
 
     pub fn memory(&self) -> Arc<PrivateHost> {
-        self.host(Task::Memory, calls::MEMORY, &MEMORY)
+        Arc::new(self.host(Task::Memory, calls::MEMORY, &MEMORY))
     }
 
+    /// For a step that the person runs by hand, which waits for nobody.
     pub fn world(&self) -> Arc<PrivateHost> {
+        Arc::new(self.worlds())
+    }
+
+    /// For one space that lives beside a conversation. It waits in the line with all others.
+    pub fn space(&self, rank: Rank, id: &str) -> Arc<PrivateHost> {
+        Arc::new(self.worlds().in_line(self.line.clone(), rank, id))
+    }
+
+    fn worlds(&self) -> PrivateHost {
         let kinds = [CallKind::World, CallKind::WorldMeeting];
         self.host(Task::World, calls::WORLD, &kinds)
     }
@@ -318,15 +335,15 @@ impl Tiers {
         Arc::new(host)
     }
 
-    fn host(&self, task: Task, max_output: u32, kinds: &[CallKind]) -> Arc<PrivateHost> {
+    fn host(&self, task: Task, max_output: u32, kinds: &[CallKind]) -> PrivateHost {
         let host = PrivateHost::recording(
             self.metered(task, &self.plan.background),
             max_output,
             self.receipts.clone(),
         );
-        Arc::new(kinds.iter().fold(host, |host, &call| {
+        kinds.iter().fold(host, |host, &call| {
             host.with_route(call, self.metered(task, self.plan.route(call)))
-        }))
+        })
     }
 }
 

@@ -60,10 +60,19 @@ pub enum DelayedError {
     Gone,
     /// The caller stopped before anything was sent.
     Cancelled,
+    /// The host held it back, so nobody was asked. It is no attempt.
+    Held,
 }
 
 /// A provider of delayed work. The host chooses it.
 pub trait Delayed: Send + Sync {
+    /// Leave to hand in, kept until the hand-in is over. The host may let it wait for its turn
+    /// here. `None` if other work of the host still goes first. Ask before writing anything
+    /// down, since waiting is no attempt.
+    fn room<'a>(&'a self, _: &'a Cancel) -> BoxFuture<'a, Option<Box<dyn Send + Sync + 'a>>> {
+        Box::pin(async { Some(Box::new(()) as _) })
+    }
+
     /// Hand in work. Record the ticket before anything else.
     fn submit<'a>(
         &'a self,

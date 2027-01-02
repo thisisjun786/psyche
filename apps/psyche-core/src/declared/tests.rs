@@ -162,7 +162,7 @@ fn a_space_keeps_what_its_author_declared() {
     let village = space(&of("village"), 6).unwrap();
     assert_eq!(village.protocol(), Protocol::Turns { limit: 6 });
     assert_eq!(village.withdrawal(), space::Withdrawal::Keep);
-    assert_eq!(village.missed(), Missed::Latest { after_ms: LATE_MS });
+    assert_eq!(village.missed(), Missed::Once);
     let mut attic = of("attic");
     attic.withdrawal = Some(Withdrawal::RemoveDerived);
     assert_eq!(attic.protocol, Way::DraftCritiqueRevise);

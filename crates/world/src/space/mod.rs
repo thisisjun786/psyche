@@ -16,7 +16,7 @@ mod room;
 mod tests;
 
 pub use alone::{alone, read_alone};
-pub use observe::{Observer, Sight, Surroundings};
+pub use observe::{Look, Observer, Sight, Surroundings};
 /// Every record of a space carries whether it counts as real, and a real one lets whatever
 /// was made from a withdrawn source go too. The ledger has the same two words for both.
 pub use psys_outlets::canon::{Reality, Withdrawal};
@@ -52,8 +52,8 @@ pub enum Protocol {
 pub enum Missed {
     /// It is still taken up, in order.
     CatchUp,
-    /// Of those later than this, only the newest is.
-    Latest { after_ms: u64 },
+    /// Of all whose time has passed, only the newest is, however long ago that was.
+    Once,
     /// None later than this is.
     Skip { after_ms: u64 },
 }

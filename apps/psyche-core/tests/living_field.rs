@@ -124,6 +124,18 @@ fn of(seen: &Seen, name: &str) -> Vec<String> {
     named.map(|(_, body)| body.to_string()).collect()
 }
 
+/// How many versions of documents the model was shown. One that a turn of the person cut off is
+/// shown again, and that is the same reading.
+fn versions_read(seen: &Seen) -> usize {
+    let seen = seen.lock().unwrap();
+    let inputs = seen.iter().filter(|(kind, _)| kind == "space_grasp");
+    let versions = inputs.map(|(_, body)| {
+        let input = input(body);
+        format!("{} {}", input["id"], input["number"])
+    });
+    versions.collect::<std::collections::BTreeSet<_>>().len()
+}
+
 fn product(home: &Path) {
     let folder = home.join("product");
     fs::create_dir_all(folder.join("agents")).unwrap();
@@ -295,6 +307,55 @@ fn a_changed_document_reaches_the_memory_and_the_person_until_it_is_forgotten() 
     a_changed_document(tempfile::tempdir().unwrap().path());
 }
 
+/// The first reading of the document never ends by itself. Only what the person says frees it.
+#[test]
+fn a_turn_of_the_person_stops_a_space_at_its_model_which_reads_again_afterwards() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    product(home);
+    let seen = Seen::default();
+    let log = seen.clone();
+    let gateway = MockGateway::concurrent(move |request: &Request| {
+        let body = &request.body;
+        let name = body["text"]["format"]["name"].as_str().unwrap_or("chat");
+        let mut log = log.lock().unwrap();
+        log.push((name.into(), body.clone()));
+        let reply = match name {
+            "space_grasp" if log.iter().filter(|(kind, _)| kind == name).count() == 1 => {
+                return Reply::Hold(vec![]);
+            }
+            "chat" => "DONE".to_owned(),
+            "space_grasp" => grasp(body).to_string(),
+            "judgment" => judgment(body).to_string(),
+            _ => "{}".into(),
+        };
+        let event = json!({"type":"response.completed","response":{"output":[
+            {"type":"message","role":"assistant","content":[{"type":"output_text","text":reply}]}]}});
+        Reply::Raw(format!("data: {event}\n\n"))
+    });
+    let grasped = || {
+        let kept = kept(home, &gateway);
+        kept.iter()
+            .filter(|one| one["kind"] == "space_grasp")
+            .count()
+    };
+    let mut open = Open::new(home, &gateway, "first");
+    open.say("Good morning.");
+    wait("the first look", || {
+        let kept = kept(home, &gateway);
+        kept.iter().any(|one| one["kind"] == "space_baseline")
+    });
+    write(home, &format!("# Ferry\n{MONDAY}\n"), 20);
+    open.say("I am making coffee.");
+    // Either of these turns may be the one that frees it.
+    wait("the first reading", || !of(&seen, "space_grasp").is_empty());
+    open.say("Are you there?");
+    wait("a reading that ends", || grasped() == 1);
+    assert!(of(&seen, "space_grasp").len() > 1);
+    assert_eq!(versions_read(&seen), 1);
+    open.close();
+}
+
 /// The same with the records in PostgreSQL.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires PSYCHE_RECOVERY_TEST_URL for disposable local PostgreSQL 18 with pgvector"]
@@ -336,7 +397,7 @@ fn a_changed_document(home: &Path) {
         news.contains("Trusts tide tables") && news.contains(PLAN),
         "{news}"
     );
-    assert_eq!(of(&seen, "space_grasp").len(), 1);
+    assert_eq!(versions_read(&seen), 1);
 
     // Another layout, what a build wrote and a version that says nothing new bring none.
     let told = of(&seen, "news").len();
@@ -351,7 +412,7 @@ fn a_changed_document(home: &Path) {
     wait("the draft", || has("space_grasp", 2));
     assert!(open.close().is_empty(), "nothing to tell");
     assert_eq!(of(&seen, "news").len(), told);
-    assert_eq!(of(&seen, "space_grasp").len(), 2);
+    assert_eq!(versions_read(&seen), 2);
 
     // The words of the document come back in another session, with the document as their source.
     let (heard, answer) = asks(home, &gateway, &seen, "second");
@@ -389,7 +450,7 @@ fn a_changed_document(home: &Path) {
         !heard.contains(MONDAY) && !heard.contains(TUESDAY),
         "{heard}"
     );
-    assert_eq!(of(&seen, "space_grasp").len(), 3);
+    assert_eq!(versions_read(&seen), 3);
     let unknown = ["space", "forget", "watch", "nothing.md"];
     let unknown = psyche(home, &gateway).args(unknown).output().unwrap();
     assert!(!unknown.status.success());

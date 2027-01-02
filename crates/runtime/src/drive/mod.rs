@@ -3,7 +3,7 @@
 pub mod receipts;
 pub mod seat;
 pub mod worker_test;
-use crate::host::private::PrivateHost;
+use crate::host::{line::Place, private::PrivateHost};
 pub use psys_outlets::driver_seat_test as seat_test;
 pub use psys_outlets::seat::{Disposition, DriverSeat};
 use psys_outlets::{
@@ -79,6 +79,8 @@ pub enum Outcome {
     Halted([StepKey; 3]),
     Cancelled,
     Yielded,
+    /// Others go first. Nothing was claimed or sent. The worker wants this model.
+    InLine(String),
     LocalPolicyBlock,
     ModelFailed(String),
     /// The provider asked for this wait. Asking again sooner only prolongs it.
@@ -151,6 +153,17 @@ impl Driver<'_> {
         if cancel.is_cancelled() {
             return Ok(Outcome::Cancelled);
         }
+        // A step that has to wait for its turn is not claimed, so waiting is no attempt.
+        let place = match (&todo, &self.host) {
+            (Todo::Ask(_, runs), Runner::Private(host)) => {
+                let model = &runs.first.model;
+                match host.admit(model) {
+                    Ok(place) => place,
+                    Err(()) => return Ok(Outcome::InLine(model.clone())),
+                }
+            }
+            _ => None,
+        };
         let hold = lease(&todo, self.hold_ms);
         let until = At(now.0.saturating_add(hold));
         let budget = Budget {
@@ -176,7 +189,10 @@ impl Driver<'_> {
         let batch = match todo {
             Todo::Ready(_, proposals) => (proposals, Disposition::Ready),
             Todo::Ask(_, run) => {
-                match self.draw(worker, &claim, run, cancel, tally, budget).await {
+                match self
+                    .draw(worker, &claim, run, cancel, (tally, place.as_ref()), budget)
+                    .await
+                {
                     Ok(batch) => batch,
                     // Leave the counted attempt in place until the lease expires.
                     Err(
@@ -224,7 +240,7 @@ impl Driver<'_> {
         claim: &Claim,
         runs: Runs,
         cancel: &Cancel,
-        tally: &mut Tally,
+        (tally, place): (&mut Tally, Option<&Place>),
         budget: Budget,
     ) -> Result<(Vec<Proposal>, Disposition), Outcome> {
         let step = claim.step();
@@ -233,7 +249,8 @@ impl Driver<'_> {
         let mut guarded;
         let host = match self.host {
             Runner::Private(host) => {
-                guarded = host.guarded(self.seat.clone(), step.basis.clone());
+                let sources = step.basis.clone();
+                guarded = host.guarded(self.seat.clone(), sources).with_place(place);
                 tally.log = guarded.bind_receipts(claim);
                 Runner::Private(&guarded)
             }

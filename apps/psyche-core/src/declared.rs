@@ -32,7 +32,7 @@ pub(crate) mod spaces;
 
 /// The village has a worker of its own. Its days come from `cradle.json`.
 pub(crate) const VILLAGE: &str = projection::VILLAGE;
-/// A time that passed longer ago than this was missed.
+/// A space that skips what it missed still takes what is no later than this.
 const LATE_MS: u64 = 60 * 60 * 1000;
 /// Records read at once.
 const PAGE: usize = 64;
@@ -228,7 +228,7 @@ pub(crate) fn space(
     };
     let missed = match declared.missed_time {
         MissedTime::Skip => Missed::Skip { after_ms: LATE_MS },
-        MissedTime::Once => Missed::Latest { after_ms: LATE_MS },
+        MissedTime::Once => Missed::Once,
         MissedTime::Each => Missed::CatchUp,
     };
     space::Space::new(&declared.id, reality, protocol)

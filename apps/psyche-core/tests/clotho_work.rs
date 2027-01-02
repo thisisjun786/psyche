@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Work comes out the same whether or not a village runs beside it.
+#[allow(dead_code)]
 mod support;
 
 use serde_json::{Value, json};
@@ -50,14 +51,17 @@ fn work(engines: &str, cradle: Option<String>, allow: &[&str]) -> Worked {
         std::fs::create_dir(root.join("home")).unwrap();
         std::fs::write(root.join("home/cradle.json"), text).unwrap();
     }
-    let gateway = Gateway::new(vec![
+    let replies = [
         response(
             json!({"type":"function_call","call_id":"note","name":"write",
             "arguments":json!({"path":"note.txt","content":"Water the pear tree."}).to_string()}),
         ),
         response(json!({"type":"message","role":"assistant",
             "content":[{"type":"output_text","text":"DONE"}]})),
-    ]);
+    ];
+    // The village asks only once the work is done, and has to be refused then as well.
+    let mut replies = replies.into_iter();
+    let gateway = Gateway::routed(usize::MAX, move |_| replies.next());
     let output = support::binary()
         .current_dir(root.join("work"))
         .env("PSYCHE_HOME", root.join("home"))

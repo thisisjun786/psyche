@@ -16,8 +16,8 @@ use psys_world::{
         ledger::{Character, Place, Rules, Seed, Setting, Tie},
     },
     space::{
-        Advice, Attached, Evidence, Kernel, Matter, Missed, Observer, Protocol, Reality, Room,
-        Sight, Space, Surroundings, Withdrawal,
+        Advice, Attached, Evidence, Kernel, Look, Matter, Missed, Observer, Protocol, Reality,
+        Room, Sight, Space, Surroundings, Withdrawal,
     },
 };
 use serde_json::{Value, json};
@@ -93,15 +93,16 @@ struct Weather {
     state: AtomicU64,
 }
 impl Surroundings for Weather {
-    fn look(&self, _: At) -> BoxFuture<'_, Result<Option<Sight>, WorkerError>> {
+    fn look(&self, _: At) -> BoxFuture<'_, Result<Look, WorkerError>> {
         let n = self.state.load(Ordering::Relaxed);
         let source = format!("{}/{n}", self.name);
         Box::pin(async move {
-            Ok((n > 0).then(|| Sight {
+            let sight = (n > 0).then(|| Sight {
                 id: format!("state-{n}"),
                 text: format!("Seen: {}.", token(&source)),
                 sources: vec![src(&source)],
-            }))
+            });
+            Ok(sight.map_or(Look::Nothing, Look::Seen))
         })
     }
 }
@@ -202,7 +203,7 @@ fn made(dice: &mut Dice, n: u64) -> Made {
     space = space.with_missed(*dice.pick(&[
         Missed::CatchUp,
         Missed::CatchUp,
-        Missed::Latest { after_ms },
+        Missed::Once,
         Missed::Skip { after_ms },
     ]));
     let weather = (protocol == Protocol::Observe).then(|| {

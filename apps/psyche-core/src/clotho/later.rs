@@ -15,11 +15,14 @@ use psys_outlets::{
     model::Format,
     usage::Measurement,
 };
-use psys_runtime::drive::receipts::{Attempt, FileReceipts};
+use psys_runtime::{
+    drive::receipts::{Attempt, FileReceipts},
+    host::line::{Errand, Line, Rank},
+};
 use psys_types::Usage;
 use psys_world::space::research::Plan;
 use sha2::{Digest, Sha256};
-use std::{ffi::OsString, sync::Arc};
+use std::{ffi::OsString, sync::Arc, time::Duration};
 
 /// `off`, or a model of the provider. Unset takes the provider's ordinary one.
 const SETTING: &str = "PSYCHE_RESEARCH_MODEL";
@@ -27,6 +30,8 @@ const SETTING: &str = "PSYCHE_RESEARCH_MODEL";
 const ENGINE: &str = "space/research";
 /// Output tokens of one answer, thinking included.
 const OUTPUT: u32 = 32_768;
+/// How long a hand-in waits for its turn before the other looks go on.
+const TURN: Duration = Duration::from_secs(30);
 
 /// Who answers later, and with what.
 pub(crate) type Later = (Arc<dyn Delayed>, Plan);
@@ -35,14 +40,19 @@ pub(crate) type Later = (Arc<dyn Delayed>, Plan);
 pub(crate) type Books = (Arc<Meter>, Arc<FileReceipts>, Owner);
 
 /// How longer looks are made, or `None` if they are off or nobody offers them.
-pub(crate) fn plan(services: &[Service], books: Books) -> Result<Option<Later>, Failure> {
-    chosen(std::env::var_os(SETTING), services, books)
+pub(crate) fn plan(
+    services: &[Service],
+    books: Books,
+    line: Line,
+) -> Result<Option<Later>, Failure> {
+    chosen(std::env::var_os(SETTING), services, books, line)
 }
 
 fn chosen(
     setting: Option<OsString>,
     services: &[Service],
     books: Books,
+    line: Line,
 ) -> Result<Option<Later>, Failure> {
     let config = |why: &str| Failure::new(Exit::Config, format!("{SETTING} {why}"));
     let text = setting.map(|text| text.into_string().map_err(|_| config("must be UTF-8")));
@@ -76,6 +86,7 @@ fn chosen(
         provider: flex,
         model: plan.model.clone(),
         books,
+        line,
     };
     Ok(Some((Arc::new(metered), plan)))
 }
@@ -85,6 +96,7 @@ struct Metered<D> {
     provider: D,
     model: String,
     books: Books,
+    line: Line,
 }
 
 /// The name of a hand-in in the receipts.
@@ -94,6 +106,12 @@ fn send(ticket: &Ticket) -> String {
 }
 
 impl<D> Metered<D> {
+    /// What this waits for in the line. Delayed work has a queue of its own at the provider, so
+    /// its rest says nothing about direct calls of the same model.
+    fn queue(&self) -> String {
+        format!("{ENGINE}/{}", self.model)
+    }
+
     /// Whether the use of this hand-in is written down, also by an earlier process.
     fn is_settled(&self, send: &str) -> bool {
         let (meter, receipts, owner) = &self.books;
@@ -129,20 +147,50 @@ impl<D> Metered<D> {
 }
 
 impl<D: Delayed> Delayed for Metered<D> {
+    /// It waits in the line with the everyday work of the spaces. A hand-in that is on its way
+    /// when the person begins to speak still ends, or nobody would know whether it arrived.
+    fn room<'a>(&'a self, cancel: &'a Cancel) -> BoxFuture<'a, Option<Box<dyn Send + Sync + 'a>>> {
+        Box::pin(async move {
+            let errand = Errand {
+                rank: Rank::Everyday,
+                who: ENGINE.into(),
+                model: self.queue(),
+            };
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => None,
+                place = self.line.enter(errand) => Some(Box::new(place) as _),
+                () = tokio::time::sleep(TURN) => None,
+            }
+        })
+    }
+
     fn submit<'a>(
         &'a self,
         work: &'a DelayedWork,
         cancel: &'a Cancel,
     ) -> BoxFuture<'a, Result<Ticket, DelayedError>> {
         Box::pin(async move {
+            // The person can begin to speak between the place and this.
+            if self.line.is_held() {
+                return Err(DelayedError::Held);
+            }
             // Nothing was sent, so it is safe to hand in again later.
             let Ok(permit) = self.books.0.begin(Task::World) else {
-                return Err(DelayedError::Later { after_ms: None });
+                return Err(DelayedError::Held);
             };
             let handed = self.provider.submit(work, cancel).await;
+            if let Err(DelayedError::Later {
+                after_ms: Some(wait),
+            }) = &handed
+            {
+                self.line.rest(&self.queue(), Duration::from_millis(*wait));
+            }
             let end = match &handed {
                 Ok(_) | Err(DelayedError::Later { .. }) => Completion::Completed,
-                Err(DelayedError::Cancelled | DelayedError::Unknown) => Completion::Interrupted,
+                Err(DelayedError::Cancelled | DelayedError::Held | DelayedError::Unknown) => {
+                    Completion::Interrupted
+                }
                 // A full or unwilling provider says nothing about the calls of others.
                 Err(_) => Completion::Completed,
             };
@@ -260,6 +308,7 @@ mod tests {
             provider,
             model: "deep".into(),
             books: books(dir),
+            line: Line::default(),
         }
     }
 
@@ -282,8 +331,8 @@ mod tests {
         let spent = first.books.0.totals(Task::World);
         assert_eq!((spent.tokens, spent.calls), (120, 1), "one send");
         // That is for now, so the hand-in is only put off.
-        let later = Err(DelayedError::Later { after_ms: None });
-        assert_eq!(block(first.submit(&work, &cancel)), later);
+        let held = Err(DelayedError::Held);
+        assert_eq!(block(first.submit(&work, &cancel)), held);
         drop(busy);
         for _ in 0..600 {
             block(first.submit(&work, &cancel)).unwrap();
@@ -303,6 +352,35 @@ mod tests {
             (receipt.plain, receipt.output, receipt.model.as_str()),
             (Some(70), Some(50), "deep")
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_hand_in_waits_for_its_turn_behind_the_person_and_other_spaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let metered = metered(dir.path(), Provider::default());
+        let cancel = Cancel::default();
+        let person = metered.line.person();
+        assert!(metered.room(&cancel).await.is_none());
+        // Nor does one leave that had its place when the person began.
+        let handed = metered.submit(&DelayedWork::default(), &cancel).await;
+        assert_eq!(handed, Err(DelayedError::Held));
+        assert_eq!(metered.provider.0.load(Ordering::Relaxed), 0);
+        // It gets the place as soon as there is one, without another look.
+        let (room, ()) = tokio::join!(metered.room(&cancel), async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            drop(person);
+        });
+        let fiction = || Errand {
+            rank: Rank::Fiction,
+            who: "village".into(),
+            model: "small".into(),
+        };
+        assert!(room.is_some() && metered.line.try_enter(fiction()).is_none());
+        drop(room);
+        assert!(metered.line.try_enter(fiction()).is_some());
+        let busy = metered.line.try_enter(fiction());
+        cancel.cancel();
+        assert!(busy.is_some() && metered.room(&cancel).await.is_none());
     }
 
     #[test]
@@ -337,8 +415,8 @@ mod tests {
         assert_eq!(written(dir.path()).len(), 1);
     }
 
-    #[test]
-    fn a_hand_in_that_was_not_taken_costs_nothing_and_blocks_nobody() {
+    #[tokio::test(start_paused = true)]
+    async fn a_hand_in_that_was_not_taken_costs_nothing_and_blocks_nobody() {
         struct Full;
         impl Delayed for Full {
             fn submit<'a>(
@@ -346,7 +424,11 @@ mod tests {
                 _: &'a DelayedWork,
                 _: &'a Cancel,
             ) -> BoxFuture<'a, Result<Ticket, DelayedError>> {
-                Box::pin(async { Err(DelayedError::Later { after_ms: Some(1) }) })
+                Box::pin(async {
+                    Err(DelayedError::Later {
+                        after_ms: Some(5_000),
+                    })
+                })
             }
             fn look<'a>(
                 &'a self,
@@ -372,8 +454,19 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let metered = metered(dir.path(), Full);
-        let full = block(metered.submit(&DelayedWork::default(), &Cancel::default()));
-        assert_eq!(full, Err(DelayedError::Later { after_ms: Some(1) }));
+        let (work, cancel) = (DelayedWork::default(), Cancel::default());
+        let full = metered.submit(&work, &cancel).await;
+        assert_eq!(
+            full,
+            Err(DelayedError::Later {
+                after_ms: Some(5_000)
+            })
+        );
+        // The next question waits as long, and a direct call of that model does not.
+        assert!(!metered.line.resting("deep"));
+        let begun = tokio::time::Instant::now();
+        assert!(metered.room(&cancel).await.is_some());
+        assert!(begun.elapsed() >= Duration::from_secs(5));
         let meter = &metered.books.0;
         assert!(!meter.totals(Task::World).unknown_cost);
         assert!(meter.begin(Task::Memory).is_ok(), "others go on");
@@ -383,7 +476,12 @@ mod tests {
     fn its_model_is_chosen_apart_from_the_one_that_reads_every_change() {
         let dir = tempfile::tempdir().unwrap();
         let model = |setting: Option<&str>, services: &[Service]| {
-            let found = chosen(setting.map(Into::into), services, books(dir.path()));
+            let found = chosen(
+                setting.map(Into::into),
+                services,
+                books(dir.path()),
+                Line::default(),
+            );
             found.map(|found| found.map(|(_, plan)| plan.model)).ok()
         };
         let all = [pass(), bricks()];

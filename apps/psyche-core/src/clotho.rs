@@ -12,6 +12,7 @@ use psys_outlets::{
     outlets::{Cx, Heard, HeardIn, Note, Plug, PlugError, Plugs, Required, SourceRef},
     run::{Asked, CallProfile, Private, Todo, Worker, WorkerError},
 };
+use psys_runtime::host::line::Rank;
 use psys_world::{
     Activity, Day, Meeting, Participant, Schedule, World,
     life::{
@@ -27,7 +28,18 @@ pub(crate) mod field;
 pub(crate) mod later;
 pub(crate) mod minutes;
 mod remembered;
+pub(crate) mod sieve;
 pub(crate) use remembered::{Fresh, Recollection};
+
+/// Who goes first when several spaces want a model. A question in a room on real work comes from
+/// a file of the person, so somebody waits for it. Nothing tells yet that a change is pressing.
+pub(crate) fn rank(space: &Space) -> Rank {
+    match (space.reality(), space.protocol()) {
+        (Reality::Fiction, _) => Rank::Fiction,
+        (Reality::Real, Protocol::Observe) => Rank::Everyday,
+        (Reality::Real, _) => Rank::Asked,
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -553,6 +565,19 @@ mod tests {
     use psys_runtime::drive::seat::FileSeat;
     use serde_json::json;
     use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+    #[test]
+    fn what_the_person_asked_for_goes_before_everyday_work_and_that_before_fiction() {
+        let of = |reality, protocol| rank(&Space::new("one", reality, protocol).unwrap());
+        let ranks = [
+            of(Reality::Real, Protocol::BlindRound),
+            of(Reality::Real, Protocol::Observe),
+            of(Reality::Fiction, Protocol::Observe),
+        ];
+        assert_eq!(ranks, [Rank::Asked, Rank::Everyday, Rank::Fiction]);
+        assert!(ranks.is_sorted());
+        assert_eq!(rank(&space()), Rank::Fiction, "the village");
+    }
 
     fn profile() -> CallProfile {
         CallProfile {

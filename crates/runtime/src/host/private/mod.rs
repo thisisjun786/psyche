@@ -5,11 +5,12 @@ mod looks;
 mod priority;
 mod stream;
 
+use super::line::{Errand, Line, Place, Rank};
 use crate::drive::receipts::{ClaimLog, Outlet};
 use std::{
     collections::BTreeMap,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -35,6 +36,19 @@ pub struct PrivateHost {
     recording: Option<(Arc<dyn MeasuredModel>, Arc<dyn Outlet>)>,
     routes: BTreeMap<CallKind, Route>,
     log: Option<ClaimLog>,
+    queue: Option<Queue>,
+    /// Set in the line once the person needs the place of this step.
+    place: Option<Cancel>,
+}
+
+/// Where a worker of this host waits for its turn.
+#[derive(Clone)]
+struct Queue {
+    line: Line,
+    rank: Rank,
+    who: String,
+    /// The place it waited for, until its next step takes it.
+    kept: Arc<Mutex<Option<Place>>>,
 }
 
 /// `source` stays unbound, so each claim can observe it afresh.
@@ -42,6 +56,20 @@ pub struct PrivateHost {
 struct Route {
     model: Arc<dyn Model>,
     source: Arc<dyn MeasuredModel>,
+}
+
+impl Queue {
+    fn errand(&self, model: &str) -> Errand {
+        Errand {
+            rank: self.rank,
+            who: self.who.clone(),
+            model: model.into(),
+        }
+    }
+
+    fn kept(&self) -> std::sync::MutexGuard<'_, Option<Place>> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 impl PrivateHost {
@@ -54,6 +82,8 @@ impl PrivateHost {
             recording: None,
             routes: BTreeMap::new(),
             log: None,
+            queue: None,
+            place: None,
         }
     }
 
@@ -83,6 +113,61 @@ impl PrivateHost {
         self
     }
 
+    /// Ask only when it is this worker's turn. `who` names it among those of its rank. A driver
+    /// then claims no step before there is a place for it, so waiting uses up no attempt.
+    #[must_use]
+    pub fn in_line(mut self, line: Line, rank: Rank, who: &str) -> Self {
+        self.queue = Some(Queue {
+            line,
+            rank,
+            who: who.into(),
+            kept: Arc::default(),
+        });
+        self
+    }
+
+    /// Whether its steps wait in a [`Line`].
+    #[must_use]
+    pub fn lines_up(&self) -> bool {
+        self.queue.is_some()
+    }
+
+    /// Waits until a step may ask `model`. The place is kept for the next step.
+    pub async fn turn(&self, model: &str) {
+        if let Some(queue) = &self.queue {
+            let place = queue.line.enter(queue.errand(model)).await;
+            *queue.kept() = Some(place);
+        }
+    }
+
+    /// Gives back a place that no step took.
+    pub fn let_go(&self) {
+        drop(self.queue.as_ref().and_then(|queue| queue.kept().take()));
+    }
+
+    /// Whether the provider of `model` asked for time that is not over.
+    #[must_use]
+    pub fn resting(&self, model: &str) -> bool {
+        (self.queue.as_ref()).is_some_and(|queue| queue.line.resting(model))
+    }
+
+    /// The place for a step. An error means that it is not this worker's turn.
+    pub(crate) fn admit(&self, model: &str) -> Result<Option<Place>, ()> {
+        let Some(queue) = &self.queue else {
+            return Ok(None);
+        };
+        let kept = queue.kept().take();
+        // It was given for the model of an earlier scan. The next step can want another one.
+        let place = kept.filter(|place| !place.cancel.is_cancelled() && !self.resting(model));
+        let place = place.or_else(|| queue.line.try_enter(queue.errand(model)));
+        place.map(Some).ok_or(())
+    }
+
+    pub(crate) fn with_place(mut self, place: Option<&Place>) -> Self {
+        self.place = place.map(|place| place.cancel.clone());
+        self
+    }
+
     pub(crate) fn bind_receipts(&mut self, claim: &Claim) -> Option<ClaimLog> {
         let (model, outlet) = self.recording.take()?;
         let log = ClaimLog::default();
@@ -104,6 +189,8 @@ impl PrivateHost {
             recording: self.recording.clone(),
             routes: self.routes.clone(),
             log: None,
+            queue: self.queue.clone(),
+            place: None,
         }
     }
 
@@ -304,6 +391,7 @@ struct Control<'a> {
     direct: bool,
     caller: &'a Cancel,
     admission: Admission<'a>,
+    place: Option<&'a Cancel>,
     started: Instant,
     limit: Duration,
     attempt: Option<Duration>,
@@ -320,7 +408,9 @@ impl Control<'_> {
     fn stopped(&self) -> Option<PrivateEnd> {
         if self.caller.is_cancelled() {
             Some(PrivateEnd::Cancelled)
-        } else if self.admission.cancel.is_cancelled() && !self.admission.cancel.expired() {
+        } else if self.place.is_some_and(Cancel::is_cancelled)
+            || self.admission.cancel.is_cancelled() && !self.admission.cancel.expired()
+        {
             Some(PrivateEnd::Yielded)
         } else if self.started.elapsed() >= self.limit {
             self.admission.cancel.expire();
@@ -344,6 +434,12 @@ impl Control<'_> {
             tokio::select! {
                 _ = self.caller.cancelled() => {}
                 _ = self.admission.cancel.cancelled() => {}
+                _ = async {
+                    match self.place {
+                        Some(place) => place.cancelled().await,
+                        None => std::future::pending().await,
+                    }
+                } => {}
                 _ = sleep(left) => {}
             }
         }
@@ -388,6 +484,7 @@ impl PrivateHost {
                 direct: driver_start.is_none(),
                 caller: cancel,
                 admission,
+                place: self.place.as_ref(),
                 started,
                 limit: Duration::from_millis(run.limits.ms),
                 attempt: run.attempt_ms.map(Duration::from_millis),
@@ -395,11 +492,17 @@ impl PrivateHost {
                 terminal: AtomicBool::new(false),
                 cut: AtomicBool::new(false),
             };
+            let model = self.queue.as_ref().map(|_| run.model.clone());
             let end = tokio::select! {
                 biased;
                 end = control.interrupted() => end,
                 end = self.execute(run, looks, &control, &mut usage) => control.stopped().unwrap_or(end),
             };
+            if let (PrivateEnd::ModelLater { after_ms }, Some(queue), Some(model)) =
+                (&end, &self.queue, &model)
+            {
+                queue.line.rest(model, Duration::from_millis(*after_ms));
+            }
             Finished { end, usage }
         })
     }

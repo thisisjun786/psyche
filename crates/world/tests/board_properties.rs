@@ -12,7 +12,7 @@ use psys_outlets::{
     seat_test::block,
 };
 use psys_world::space::{
-    Advice, Observer, Protocol, Reality, Sight, Space, Surroundings,
+    Advice, Look, Observer, Protocol, Reality, Space, Surroundings,
     board::{Board, Materials, Original, Reader, Versions},
     research::{Plan, Research},
 };
@@ -79,8 +79,8 @@ impl Materials for Desk {
 
 struct Nothing;
 impl Surroundings for Nothing {
-    fn look(&self, _: At) -> BoxFuture<'_, Result<Option<Sight>, WorkerError>> {
-        Box::pin(async { Ok(None) })
+    fn look(&self, _: At) -> BoxFuture<'_, Result<Look, WorkerError>> {
+        Box::pin(async { Ok(Look::Nothing) })
     }
 }
 
@@ -123,7 +123,7 @@ fn more_than_a_hundred_entries_are_taken_in_one_day() {
     let board = board(&seat, &desk);
     settle(&seat, &board, &|_| panic!("nothing was there"));
     for n in 0..250 {
-        desk.write(&format!("d{n}"), WORDS[n % WORDS.len()]);
+        desk.write(&format!("d{n}"), &format!("{} {n}", WORDS[n % WORDS.len()]));
     }
     let asked = settle(
         &seat,

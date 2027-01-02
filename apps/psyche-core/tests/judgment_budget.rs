@@ -132,7 +132,7 @@ async fn interrupted_judgments_spend_one_call_each_and_leave_the_worker_alone() 
     );
     assert_eq!(before.elapsed(), std::time::Duration::from_millis(25));
     assert_eq!(meter.totals(Task::Judgment).calls, 2);
-    assert_eq!(meter.begin(Task::World).err(), Some(Deferred::Busy));
+    assert_eq!(meter.begin(Task::Periodic).err(), Some(Deferred::Busy));
     assert!(normal.judge(batch(3), &active).await.unwrap()[0].is_ok());
 
     assert_eq!(*host.sends.lock().unwrap(), [1, 2, 3]);

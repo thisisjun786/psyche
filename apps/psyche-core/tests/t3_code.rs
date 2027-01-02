@@ -36,6 +36,7 @@ serve*)
   Kept*) echo new > kept.txt; echo "$done" | sed 's/OUT/null/' ;;
   Force*) echo made > done.log; echo made > staged.log; git add -f done.log; git -c user.name=t -c user.email=t@t commit -qm x
     git add -f staged.log; echo own > own.log; echo "$done" | sed 's/OUT/null/' ;;
+  Build*) mkdir build; echo made > build/out; echo made > note.tmp; echo new > a.txt; echo "$done" | sed 's/OUT/null/' ;;
   Large*) seq 200000 > large.txt; echo "$done" | sed 's/OUT/null/' ;;
   Idle*) echo "$done" | sed 's/OUT/null/' ;;
   Ask*) exit 2 ;;
@@ -182,6 +183,25 @@ fn an_ignored_file_that_t3_code_adds_itself_is_in_the_patch() {
     );
     assert!(
         !patch.contains("own.log") && !patch.contains("secret"),
+        "{patch}"
+    );
+}
+
+#[test]
+fn what_only_the_repository_ignores_stays_out_of_the_patch() {
+    let site = Site::new();
+    let project = site.at("project");
+    fs::write(project.join(".git/info/exclude"), "build/\n").unwrap();
+    fs::write(site.at("rules"), "*.tmp\n").unwrap();
+    let rules = site.at("rules");
+    let named = ["config", "core.excludesFile", rules.to_str().unwrap()];
+    git(&project, &named);
+    let built = site.ask("patch", "built", "Build");
+    assert!(built.status.success(), "{}", said(&built));
+    let patch = String::from_utf8(built.stdout).unwrap();
+    assert!(patch.contains("+new"), "{patch}");
+    assert!(
+        !patch.contains("build/") && !patch.contains("note.tmp"),
         "{patch}"
     );
 }

@@ -227,6 +227,7 @@ fn clone(top: &Path, tree: &Path) -> io::Result<Vec<u8>> {
     clone.args(["clone", "-q", "--shared", "--no-checkout", "--"]);
     output(clone.arg(top).arg(tree))?;
     output(git(tree).args(["remote", "remove", "origin"]))?;
+    exclusions(top, tree)?;
     let list = ["ls-files", "-z", "--cached", "--others", "--deduplicate"];
     let files = output(git(top).args(list).arg("--exclude-standard"))?;
     let mut copied = Vec::new();
@@ -262,6 +263,25 @@ fn clone(top: &Path, tree: &Path) -> io::Result<Vec<u8>> {
         output(git(tree).args(["reset", "-q"]))?;
     }
     Ok(copied)
+}
+
+/// What only this repository ignores, without a file of its own in the tree. A clone leaves it out.
+fn exclusions(top: &Path, tree: &Path) -> io::Result<()> {
+    let listed = ["rev-parse", "--path-format=absolute", "--git-path"];
+    let listed = trimmed(output(git(top).args(listed).arg("info/exclude"))?)?;
+    if Path::new(&listed).is_file() {
+        let info = tree.join(".git/info");
+        fs::create_dir_all(&info)?;
+        fs::copy(listed, info.join("exclude"))?;
+    }
+    let mut named = git(top);
+    named.args(["config", "--local", "--type=path", "core.excludesFile"]);
+    let named = named.stderr(Stdio::null()).output()?;
+    if named.status.success() {
+        let file = top.join(trimmed(named.stdout)?);
+        output(git(tree).args(["config", "core.excludesFile"]).arg(file))?;
+    }
+    Ok(())
 }
 
 /// A T3 Code with data of its own. It uses the sign-ins of the user.

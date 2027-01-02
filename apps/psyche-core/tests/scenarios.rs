@@ -791,3 +791,64 @@ fn a_new_version_from_another_folder_does_not_move_the_one_that_is_on() {
     assert!(here.root().join("work/count").exists());
     assert!(!here.root().join("other/count").exists());
 }
+
+#[test]
+fn a_try_does_not_count_for_a_folder_that_was_chosen_meanwhile() {
+    let here = Here::new(true);
+    let scenario = json!({"id":"weekly","name":"Ferries",
+        "steps":[{"id":"short","task":"Shorten the list.","gives":["digest"]}],
+        "until":[{"artifact":"digest"}]});
+    made(&here, scenario.clone(), 1);
+    fs::create_dir(here.root().join("other")).unwrap();
+
+    // The step of the try answers only after the other conversation has saved.
+    let (begun, saved) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (begins, waits) = (begun.clone(), saved.clone());
+    let wait = |flag: &AtomicBool| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !flag.load(SeqCst) {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let mut calls = vec![
+        json!({"do":"on","id":"weekly"}),
+        json!({"do":"try","id":"weekly"}),
+    ];
+    let trying = Gateway::routed(4, move |bytes| {
+        if String::from_utf8_lossy(bytes).contains("You do one step of a scenario") {
+            begins.store(true, SeqCst);
+            wait(&waits);
+            return Some(answer("Two ferries leave."));
+        }
+        Some(match calls.pop() {
+            Some(call) => {
+                let id = format!("call-{}", calls.len());
+                reply(Format::Responses, Some((&*id, "scenario", call)))
+            }
+            None => answer("Good."),
+        })
+    });
+    let mut rpc = here.talk(&trying);
+    rpc.prompt("Try it again and turn it on.");
+    wait(&begun);
+
+    let save = gateway(vec![json!({"do":"save","scenario":scenario})], 2);
+    let mut command = here.conversation(&save);
+    let mut other = Rpc::spawn(command.current_dir(here.root().join("other")));
+    other.until("ready");
+    other.prompt("Do it in this folder.");
+    other.until("done");
+    other.finish(0);
+    saved.store(true, SeqCst);
+
+    rpc.until("done");
+    rpc.finish(0);
+    let told = told(&trying);
+    assert_eq!(told[0]["passed"], true, "{told:?}");
+    assert!(told[1].to_string().contains("tried"), "{told:?}");
+    assert_ne!(told[1]["on"], "weekly", "{told:?}");
+}

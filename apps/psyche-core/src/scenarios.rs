@@ -293,8 +293,11 @@ impl Scenarios {
         let tried = studio.dry_run(id, &usable, &trying).await.map_err(failed)?;
         let passed = tried.passed();
         // A revision made meanwhile is not the one that was tried, and `on` notices.
+        // The same version can also work in another folder by now, where it was not tried.
         self.change(id, |_, saved| {
-            saved.rehearsal = Some(tried.clone());
+            if saved.folder == trying.folder {
+                saved.rehearsal = Some(tried.clone());
+            }
             Ok(())
         })
         .await?;

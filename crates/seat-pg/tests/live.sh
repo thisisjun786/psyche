@@ -126,7 +126,7 @@ if [[ ${1:-} == plans ]]; then
     exit 0
 fi
 run migrations cargo test --locked -p psys-ledger-pg --test migrations -- --ignored --nocapture
-run selection cargo test --locked -p psys --lib seat::selection::tests::local_journal_identity_and_kind_policy -- --exact --ignored
+run selection cargo test --locked -p psys --lib seat::selection::tests -- --ignored
 run cli-storage cargo test --locked -p psys --test gateway_keys engine_setting_is_hidden_on_creation_and_reopen -- --exact --ignored
 run erasure cargo test --locked -p psys-ledger-pg --test erase -- --ignored --nocapture --test-threads=1
 run contracts cargo test --locked -p psys-ledger-pg --test conformance -- --ignored --nocapture --test-threads=1

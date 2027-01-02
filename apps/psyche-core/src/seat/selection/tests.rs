@@ -150,11 +150,212 @@ async fn default_shares_file_and_excludes_switch_until_last_drop() {
         Committed::Refused(Refusal::NotAllowed)
     );
     drop(second);
+    // A server that does not answer leaves the folder as it was.
     let file = dir.join("engines.json");
     let before = fs::read(&file).unwrap();
-    assert!(refused(dir, pg).await.contains("new sessions folder"));
+    assert!(refused(dir, pg).await.contains("engine storage"));
     assert_eq!(fs::read(file).unwrap(), before);
     assert!(!dir.join(MARKER).exists());
+}
+
+fn local_database() -> String {
+    ["host", "user", "dbname", "port"]
+        .into_iter()
+        .zip(["PGHOST", "PGUSER", "PGDATABASE", "PGPORT"])
+        .map(|(key, var)| format!("{key}={}", env::var(var).expect(var)))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A seat with something in every field: records from records, a withdrawal that
+/// took two of them, a step without a result, a halted engine and a live claim.
+async fn lived_in(path: &Path) -> FileSeat {
+    use psys_outlets::{
+        commit::{Claimed, Commit, Proposal, Step, StepKey},
+        seat::{Disposition, DriverSeat},
+    };
+    use psys_types::{At, Json, Owner, SourceRef};
+    let seat = FileSeat::open(path).unwrap();
+    let owner = Owner::new("desk", "지우", "core").unwrap();
+    let source = |id: &str, revision| SourceRef {
+        id: id.into(),
+        revision,
+    };
+    let steps = [
+        (
+            "moirai",
+            "one",
+            vec![source("line:1", 1)],
+            Disposition::Answer,
+        ),
+        (
+            "moirai",
+            "two",
+            vec![source("record:1", 1)],
+            Disposition::Ready,
+        ),
+        (
+            "pieria",
+            "rule",
+            vec![source("line:2", u64::MAX)],
+            Disposition::Ready,
+        ),
+        ("pieria", "none", vec![], Disposition::Ready),
+        ("world", "a", vec![], Disposition::GiveUp),
+        ("world", "b", vec![], Disposition::GiveUp),
+        ("world", "c", vec![], Disposition::GiveUp),
+        (
+            "moirai",
+            "held",
+            vec![source("line:2", u64::MAX)],
+            Disposition::Ready,
+        ),
+    ];
+    for (engine, key, basis, end) in steps {
+        seat.start(engine).await.unwrap();
+        let step = Step {
+            engine: engine.into(),
+            owner: owner.clone(),
+            key: StepKey(key.into()),
+            basis: basis.clone(),
+            seen: (key == "two").then_some(1),
+        };
+        let claimed = seat.claim(step, At(5), 100, 3).await.unwrap();
+        let Claimed::Yours(claim) = claimed else {
+            panic!("{key}: {claimed:?}");
+        };
+        let body = Json(format!("{{\"text\":\"{key} \\u0000 말\"}}"));
+        let written = match key {
+            "held" => continue,
+            "none" => vec![],
+            _ => vec![Proposal {
+                kind: "memory".into(),
+                at: At(u64::MAX),
+                body,
+                made_from: basis,
+            }],
+        };
+        let done = seat.finish_step(claim, written, end).await.unwrap();
+        assert!(matches!(done, Committed::Written(_)), "{key}: {done:?}");
+    }
+    seat.stop("pieria").await.unwrap();
+    seat.withdraw("line:1").unwrap();
+    seat
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated local PostgreSQL test database"]
+async fn a_folder_of_files_moves_whole_however_often_it_is_interrupted() {
+    let setting = local_database();
+    let value = Some(OsStr::new(&setting));
+    let (config, _) = local_config(&setting).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let path = dir.join("engines.json");
+    let file = lived_in(&path).await;
+    // Other files of the folder are nobody's business here.
+    fs::create_dir(dir.join("goals")).unwrap();
+    fs::write(dir.join("goals/board.json"), "{}").unwrap();
+
+    // Stopped after the records are saved and before the folder is bound. The
+    // file still counts, so a session on files can go on with it.
+    let begun = open_journal(&config, None, None).await.unwrap();
+    let journal = begun.journal().unwrap().clone();
+    stage(dir, &journal).unwrap();
+    let moved = moving::engines(dir, &begun).await.unwrap();
+    assert_eq!(moved, Some(6));
+    assert_eq!(begun.contents().await.unwrap(), file.contents().unwrap());
+    drop(begun);
+    drop(select(dir, None, &mut vec![]).await.unwrap());
+    file.withdraw("line:2").unwrap();
+    let contents = file.contents().unwrap();
+    let original = fs::read(&path).unwrap();
+
+    // The next start takes the same seat and leaves nothing twice.
+    let look = async |id: &str| {
+        let token = binding(&dir.join(MARKER)).unwrap().unwrap().token;
+        let journal = Journal {
+            id: id.into(),
+            token,
+        };
+        let seat = open_journal(&config, Some(journal), None).await.unwrap();
+        seat.contents().await.unwrap()
+    };
+    let selected = select_for_chat(dir, value, &mut vec![]).await.unwrap();
+    assert_eq!(binding(&dir.join(MARKER)).unwrap().unwrap().id, journal.id);
+    assert_eq!(look(&journal.id).await, contents);
+    assert!(!path.exists());
+    let kept = dir.join("engines.json.imported.2");
+    assert_eq!(fs::read(&kept).unwrap(), original);
+    // What fell stays fallen, and a later step gets the next number.
+    let fallen = selected.seat.fallen_since(0, 9).await.unwrap();
+    assert_eq!(fallen.len(), 5, "{fallen:?}");
+    let next = propose(selected.seat.as_ref(), "moirai", &["memory"]).await;
+    assert_eq!(next, Committed::Written(vec![contents.last + 1]));
+    drop(selected);
+
+    // Stopped after the folder was bound and before the file was put away. The
+    // records written since then stay.
+    let later = look(&journal.id).await;
+    fs::hard_link(&kept, &path).unwrap();
+    drop(select(dir, value, &mut vec![]).await.unwrap());
+    assert!(!path.exists() && kept.exists());
+    assert_eq!(look(&journal.id).await, later);
+
+    // A file that never belonged to the move is left alone and not read.
+    fs::write(&path, &original[..original.len() - 1]).unwrap();
+    drop(select(dir, value, &mut vec![]).await.unwrap());
+    assert_eq!(fs::read(&path).unwrap(), original[..original.len() - 1]);
+    assert_eq!(look(&journal.id).await, later);
+    assert!(dir.join("goals/board.json").exists());
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated local PostgreSQL test database"]
+async fn records_that_postgres_cannot_hold_leave_the_folder_in_its_file() {
+    use psys_types::SourceRef;
+    let setting = local_database();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let path = dir.join("engines.json");
+    let file = lived_in(&path).await;
+    file.put(&SourceRef {
+        id: "a\0b".into(),
+        revision: 1,
+    })
+    .unwrap();
+    let before = fs::read(&path).unwrap();
+    let cause = refused(dir, Some(setting.as_ref())).await;
+    assert!(cause.contains("their file is unchanged"), "{cause}");
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert!(!dir.join(MARKER).exists());
+    assert!(!dir.join("engines.json.imported").exists());
+    drop(select(dir, None, &mut vec![]).await.unwrap());
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated local PostgreSQL test database"]
+async fn starts_at_the_same_time_bind_a_folder_once() {
+    let setting = local_database();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let contents = lived_in(&dir.join("engines.json"))
+        .await
+        .contents()
+        .unwrap();
+    let start = || async {
+        let mut hidden = vec![];
+        select(dir, Some(setting.as_ref()), &mut hidden).await
+    };
+    let (one, two, three) = tokio::join!(start(), start(), start());
+    for seat in [one, two, three] {
+        let fallen = seat.unwrap().fallen_since(0, 9).await.unwrap();
+        assert_eq!(fallen.len(), 3);
+    }
+    let (config, _) = local_config(&setting).unwrap();
+    let bound = binding(&dir.join(MARKER)).unwrap();
+    let seat = open_journal(&config, bound, None).await.unwrap();
+    assert_eq!(seat.contents().await.unwrap(), contents);
 }
 
 #[tokio::test]
@@ -178,12 +379,7 @@ async fn a_binding_or_damaged_marker_prevents_fallback() {
 #[tokio::test]
 #[ignore = "requires an isolated local PostgreSQL test database"]
 async fn local_journal_identity_and_kind_policy() {
-    let setting = ["host", "user", "dbname", "port"]
-        .into_iter()
-        .zip(["PGHOST", "PGUSER", "PGDATABASE", "PGPORT"])
-        .map(|(key, var)| format!("{key}={}", env::var(var).expect(var)))
-        .collect::<Vec<_>>()
-        .join(" ");
+    let setting = local_database();
     let value = Some(OsStr::new(&setting));
     let temp = tempfile::tempdir().unwrap();
     let a = temp.path().join("first");

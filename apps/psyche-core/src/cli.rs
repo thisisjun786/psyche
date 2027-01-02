@@ -74,8 +74,9 @@ Give work to other computers (psyche fleet --help tells more):
   psyche worker join URL | psyche worker run
                                        Join a hub and work for it
 
-PSYCHE_SEAT_POSTGRES selects the database: \"managed\" for the one Psyche runs, or
-the address of a local PostgreSQL server. Neither replaces the other on failure.
+Psyche keeps everything in the PostgreSQL database that it runs itself. Set
+PSYCHE_SEAT_POSTGRES to the address of a local server to use that one instead, or
+PSYCHE_SEAT_STORAGE=file to keep a new folder in files without a database.
 Maintenance requires PSYCHE_RECOVERY. See the recovery guide in the Core README.
 Live commands use a ChatGPT or Claude sign-in found on this computer. To choose
 another model service, set ICARUS_BASE_URL and ICARUS_API_KEY. PSYCHE_GATEWAY=RIYA takes

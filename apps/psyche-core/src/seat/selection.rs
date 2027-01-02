@@ -14,8 +14,11 @@ use std::{
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
+use tokio_postgres::Config;
+
+mod moving;
 
 pub(crate) const MARKER: &str = "engines.postgres";
 const INVALID: &str = database::INVALID;
@@ -127,8 +130,12 @@ pub(crate) fn binding(path: &Path) -> Result<Option<Journal>, Failure> {
     Ok(Some(Journal { id, token }))
 }
 
-pub(crate) fn publish(dir: &Path, journal: &Journal) -> io::Result<()> {
-    let stage = dir.join("engines.postgres.new");
+/// Where the binding waits until everything the folder had in files is saved. Only
+/// its final name binds the folder.
+const STAGE: &str = "engines.postgres.new";
+
+fn stage(dir: &Path, journal: &Journal) -> io::Result<()> {
+    let stage = dir.join(STAGE);
     match fs::remove_file(&stage) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -142,8 +149,25 @@ pub(crate) fn publish(dir: &Path, journal: &Journal) -> io::Result<()> {
     let bytes = serde_json::to_vec(&[&journal.id, &journal.token])?;
     file.write_all(&bytes)?;
     file.sync_all()?;
-    fs::rename(stage, dir.join(MARKER))?;
     File::open(dir)?.sync_all()
+}
+
+fn bind(dir: &Path) -> io::Result<()> {
+    fs::rename(dir.join(STAGE), dir.join(MARKER))?;
+    File::open(dir)?.sync_all()
+}
+
+pub(crate) fn publish(dir: &Path, journal: &Journal) -> io::Result<()> {
+    stage(dir, journal)?;
+    bind(dir)
+}
+
+/// The folder is bound, and the database in use is not the one it is bound to.
+pub(crate) fn foreign() -> Failure {
+    Failure::new(
+        Exit::Session,
+        "cannot open PostgreSQL engine storage; check the local server and folder binding. If this folder was used with another server, set PSYCHE_SEAT_POSTGRES to it",
+    )
 }
 
 /// Call before opening a session, even with all background engines disabled.
@@ -196,31 +220,45 @@ pub(crate) struct Selected {
     pub place: Option<crate::originals::Place>,
 }
 
+/// Open the storage that `value` names. Without one it is PostgreSQL wherever Psyche
+/// can run it, and a folder that is still in files moves there. As long as it has
+/// not, a database that does not start leaves it as it was.
 pub(crate) async fn select_for_chat(
     dir: &Path,
     value: Option<&OsStr>,
     hidden: &mut Vec<String>,
 ) -> Result<Selected, Failure> {
-    let managed = match value {
-        Some(value) if value == database::MANAGED => {
-            let server = database::server()?;
-            Some(database::lease(server).await?)
-        }
-        _ => None,
+    let chosen = match value {
+        Some(value) if !database::files_asked()? => return postgres(dir, value, hidden).await,
+        _ => database::chosen()?,
     };
-    let (address, lease) = managed.unzip();
-    let lease = lease.map(|held| Arc::new(held) as Lease);
-    let value = address.as_deref().map(OsStr::new).or(value);
-    let config = value
-        .map(|value| {
-            value
-                .to_str()
-                .and_then(|text| local_config(text).ok())
-                .ok_or_else(|| Failure::new(Exit::Config, INVALID))
-        })
-        .transpose()?;
-    let collects = crate::live::switch_or(crate::corpus::SETTING, true)?;
-    let ledger = recovery(config.is_some())?;
+    let Some(chosen) = chosen else {
+        // Said once, when the folder begins.
+        if !database::files_asked()? && !connected(dir) && !dir.join("engines.json").exists() {
+            eprintln!("{NO_PROGRAMS}");
+        }
+        return files(dir).await;
+    };
+    match postgres(dir, &chosen, hidden).await {
+        Err(Failure(_, cause)) if !connected(dir) => {
+            eprintln!(
+                "psyche: PostgreSQL cannot be used now ({cause}). This folder stays in files and moves at a later start"
+            );
+            files(dir).await
+        }
+        result => result,
+    }
+}
+
+const NO_PROGRAMS: &str = "psyche: this installation has no PostgreSQL, so conversations and memory stay in files. They move into the database once it has: see \"Engine storage\" in the README";
+
+/// Storage for a folder that is thrown away with its work, so it needs no database.
+pub(crate) async fn select_scratch(dir: &Path) -> Result<Selected, Failure> {
+    files(dir).await
+}
+
+/// Keep others from changing where the folder is while this one looks.
+fn enter(dir: &Path) -> Result<(File, File), Failure> {
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -237,78 +275,139 @@ pub(crate) async fn select_for_chat(
         .mode(0o600)
         .open(dir.join("engines.backend.lock"))
         .map_err(unavailable)?;
-    let marker = dir.join(MARKER);
+    Ok((sessions, gate))
+}
+
+async fn files(dir: &Path) -> Result<Selected, Failure> {
+    recovery(false)?;
+    let (sessions, gate) = enter(dir)?;
     let path = dir.join("engines.json");
-    let Some((config, secrets)) = config else {
-        gate.try_lock_shared().map_err(unavailable)?;
-        if binding(&marker)?.is_some() {
-            return Err(Failure::new(
-                Exit::Config,
-                "this folder uses PostgreSQL engine storage; set PSYCHE_SEAT_POSTGRES",
-            ));
-        }
-        let opening = tokio::task::spawn_blocking(move || FileSeat::open(path));
-        let result = super::announced(opening).await;
-        let file = result.map_err(unavailable)?.map_err(|error| {
-            if error.0 == FileSeat::LOCK_TIMEOUT {
-                Failure::new(Exit::Session, FileSeat::LOCK_TIMEOUT)
-            } else {
-                unavailable(error)
-            }
-        })?;
-        // Keep the shared lock until the last consumer drops the file seat.
-        let engines = engines();
-        return Ok(Selected {
-            seat: Arc::new(file.with_kind_policy(move |engine, owner, kind| {
-                let _guard = (&gate, &sessions);
-                engines.allows(engine, owner, kind)
-            })),
-            policy: None,
-            index: None,
-            views: Views::memory(),
-            corpus: None,
-            collection: None,
-            db: Sessions::at(dir),
-            place: None,
-        });
-    };
-    // The address of the managed server is no secret, only a private folder.
-    let secrets = if lease.is_some() { vec![] } else { secrets };
-    hidden.extend(secrets.into_iter().filter(|secret| {
-        value == Some(OsStr::new(secret)) || crate::config::mask_credential(secret)
-    }));
-    // Only first publication requires exclusivity. A live file handle can
-    // start writing at any moment, even if its snapshot is currently empty.
-    let mut saved = binding(&marker)?;
-    if saved.is_none() {
-        gate.try_lock().map_err(|_| {
-            Failure::new(
-                Exit::Session,
-                "engine storage is in use; close other sessions first",
-            )
-        })?;
-        saved = binding(&marker)?;
-    }
-    if FileSeat::has_state(path).map_err(unavailable)? {
+    gate.try_lock_shared().map_err(unavailable)?;
+    if binding(&dir.join(MARKER))?.is_some() {
         return Err(Failure::new(
-            Exit::Session,
-            "engines.json already contains engine state; use a new sessions folder for PostgreSQL",
+            Exit::Config,
+            "this folder uses PostgreSQL engine storage; set PSYCHE_SEAT_POSTGRES",
         ));
     }
-    let fresh = saved.is_none();
-    let ledger_id = ledger.as_ref().map(|log| log.id().to_string());
-    let seat = tokio::time::timeout(
-        Duration::from_secs(8),
-        PostgresSeat::open_journal_with_recovery(config.clone(), saved, ledger_id.as_deref()),
-    )
-    .await
-    .map_err(|_| Failure::new(Exit::Session, "engine storage connection timed out"))?
-    .map_err(|_| {
+    let opening = tokio::task::spawn_blocking(move || FileSeat::open(path));
+    let result = super::announced(opening).await;
+    let file = result.map_err(unavailable)?.map_err(|error| {
+        if error.0 == FileSeat::LOCK_TIMEOUT {
+            Failure::new(Exit::Session, FileSeat::LOCK_TIMEOUT)
+        } else {
+            unavailable(error)
+        }
+    })?;
+    // Keep the shared lock until the last consumer drops the file seat.
+    let engines = engines();
+    Ok(Selected {
+        seat: Arc::new(file.with_kind_policy(move |engine, owner, kind| {
+            let _guard = (&gate, &sessions);
+            engines.allows(engine, owner, kind)
+        })),
+        policy: None,
+        index: None,
+        views: Views::memory(),
+        corpus: None,
+        collection: None,
+        db: Sessions::at(dir),
+        place: None,
+    })
+}
+
+/// The binding of the folder. Without one, the caller alone holds `gate` and binds it.
+async fn claim(gate: &File, marker: &Path) -> Result<Option<Journal>, Failure> {
+    let in_use = || {
         Failure::new(
             Exit::Session,
-            "cannot open PostgreSQL engine storage; check the local server and folder binding",
+            "engine storage is in use; close other sessions first",
         )
-    })?;
+    };
+    let started = Instant::now();
+    let mut shared = 0;
+    loop {
+        if let Some(saved) = binding(marker)? {
+            return Ok(Some(saved));
+        }
+        match gate.try_lock() {
+            Ok(()) => return binding(marker),
+            Err(fs::TryLockError::WouldBlock) => {}
+            Err(fs::TryLockError::Error(error)) => return Err(unavailable(error)),
+        }
+        // A session on the file shares the lock for as long as it is open. Another
+        // start that binds the folder shares it with nobody and is soon done. Ask
+        // again, because a start that looks like this one shares it for a moment.
+        if gate.try_lock_shared().is_ok() {
+            gate.unlock().map_err(unavailable)?;
+            shared += 1;
+        } else {
+            shared = 0;
+        }
+        if shared == 3 || started.elapsed() > BINDING {
+            return Err(in_use());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// How long a start waits for another one that moves the folder.
+const BINDING: Duration = Duration::from_secs(120);
+
+async fn open_journal(
+    config: &Config,
+    binding: Option<Journal>,
+    ledger: Option<&str>,
+) -> Result<PostgresSeat, Failure> {
+    let opening = PostgresSeat::open_journal_with_recovery(config.clone(), binding, ledger);
+    tokio::time::timeout(Duration::from_secs(8), opening)
+        .await
+        .map_err(|_| Failure::new(Exit::Session, "engine storage connection timed out"))?
+        .map_err(|_| foreign())
+}
+
+async fn postgres(
+    dir: &Path,
+    value: &OsStr,
+    hidden: &mut Vec<String>,
+) -> Result<Selected, Failure> {
+    let managed = if value == database::MANAGED {
+        Some(database::lease(database::server()?).await?)
+    } else {
+        None
+    };
+    let (address, lease) = managed.unzip();
+    let lease = lease.map(|held| Arc::new(held) as Lease);
+    let value = address.as_deref().map_or(value, OsStr::new);
+    let (config, secrets) = value
+        .to_str()
+        .and_then(|text| local_config(text).ok())
+        .ok_or_else(|| Failure::new(Exit::Config, INVALID))?;
+    let collects = crate::live::switch_or(crate::corpus::SETTING, true)?;
+    let ledger = recovery(true)?;
+    let (sessions, gate) = enter(dir)?;
+    // The address of the managed server is no secret, only a private folder.
+    let secrets = if lease.is_some() { vec![] } else { secrets };
+    hidden.extend(
+        secrets
+            .into_iter()
+            .filter(|secret| value == OsStr::new(secret) || crate::config::mask_credential(secret)),
+    );
+    // Only first publication requires exclusivity. A live file handle can
+    // start writing at any moment, even if its snapshot is currently empty.
+    let saved = claim(&gate, &dir.join(MARKER)).await?;
+    let ledger_id = ledger.as_ref().map(|log| log.id().to_string());
+    let ledger_id = ledger_id.as_deref();
+    let fresh = saved.is_none();
+    // A start that ended before it bound the folder left its seat to this one.
+    let begun = binding(&dir.join(STAGE)).ok().flatten();
+    let begun = match begun.filter(|_| fresh) {
+        Some(begun) => open_journal(&config, Some(begun), ledger_id).await.ok(),
+        None => None,
+    };
+    let seat = match begun {
+        Some(seat) => seat,
+        None => open_journal(&config, saved, ledger_id).await?,
+    };
     let journal = seat.journal().ok_or_else(|| unavailable(()))?;
     let policy = ledger.as_ref().map(|log| -> Arc<dyn RuleLog> {
         Arc::new(PolicyLog {
@@ -317,8 +416,16 @@ pub(crate) async fn select_for_chat(
         })
     });
     if fresh {
-        publish(dir, journal).map_err(unavailable)?;
+        stage(dir, journal).map_err(unavailable)?;
+        let moved = moving::engines(dir, &seat).await?;
+        bind(dir).map_err(unavailable)?;
+        if let Some(records) = moved {
+            eprintln!(
+                "psyche: moved {records} engine records into PostgreSQL. Their file stays with the ending .imported"
+            );
+        }
     }
+    moving::put_away(dir).map_err(unavailable)?;
     // The folder is bound. A session that never uses the index must not keep
     // others from it.
     gate.unlock().map_err(unavailable)?;

@@ -35,10 +35,10 @@ Ubuntu 24.04, so its archives need glibc 2.39 and the system's `libstdc++`.
 ## Install
 
 Unpack the archive, rename the folder if you like and add it to your `PATH`.
-Select the database with one setting, then start it.
+Psyche uses the PostgreSQL in it without any setting. To use a server of your own,
+set `PSYCHE_SEAT_POSTGRES` to its address.
 
 ```sh
-export PSYCHE_SEAT_POSTGRES=managed   # or the address of a running server
 psyche start                          # "database ready", then "core ready"
 psyche stop
 ```

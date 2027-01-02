@@ -152,7 +152,7 @@ impl Sessions for RecoverySessions {
             regular(&file)?;
             if psys_runtime::drive::seat::FileSeat::has_state(file).map_err(|_| invalid())? {
                 return Err(Error::Mismatch(
-                    "migrate file engine state before backup".into(),
+                    "the engine records are still in a file; open a conversation once to move them into PostgreSQL".into(),
                 ));
             }
         }

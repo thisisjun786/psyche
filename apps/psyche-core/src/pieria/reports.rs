@@ -14,7 +14,6 @@ use psys_backend::{
     channel::{Channels, Outbound, Place, Sends},
     clock::{Clock, Misfire, Plan, When},
     delivery::{Deliveries, Delivery, Found, Receipt, Sent, State},
-    store::SharedStore,
 };
 use psys_behavior::{
     contacts::{Promised, Room, Shown},
@@ -65,8 +64,8 @@ impl Outside {
         if let Some(ledger) = self.ledger.get() {
             return Ok(ledger);
         }
-        let postgres = std::env::var_os(crate::database::SETTING).is_some();
-        let ledger = match crate::seat::recovery(postgres) {
+        let chosen = crate::database::chosen();
+        let ledger = match chosen.and_then(|value| crate::seat::recovery(value.is_some())) {
             Ok(Some(ledger)) => ledger,
             Ok(None) => return Err(Unsure("no recovery ledger is configured".into())),
             Err(Failure(_, cause)) => return Err(Unsure(cause)),
@@ -94,15 +93,18 @@ impl Attempts for Outside {
     }
 }
 
+mod book;
+use book::Book;
+
 /// The clock and the ledger for the reports of one person.
 pub(crate) struct Mail {
-    pub store: SharedStore,
+    pub store: Book,
 }
 
 impl Mail {
     pub fn at(sessions: &Path, owner: &Owner) -> Self {
         let name = Self::name(owner);
-        let store = SharedStore::at(sessions.join(&name));
+        let store = Book::at(sessions, &name);
         let configured = ["PSYCHE_RECOVERY", "PSYCHE_RECOVERY_DIR"]
             .iter()
             .any(|name| std::env::var_os(name).is_some());

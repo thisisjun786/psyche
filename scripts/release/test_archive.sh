@@ -75,5 +75,8 @@ expect "external status" "$(psyche "$work/three" "$external" status)" "external 
 [[ ! -e $work/three/postgres ]] || fail "an external server also started the managed one"
 
 expect "managed stop" "$(psyche "$work/one" managed stop)" "database stopped"
+plain() { env -i PATH=/usr/bin:/bin PSYCHE_HOME="$work/one" "$place/psyche" "$@"; }
+expect "start without a setting" "$(plain start)" $'database ready\ncore ready'
+expect "stop without a setting" "$(plain stop)" "database stopped"
 if stopped=$(psyche "$work/one" managed status); then fail "status succeeds without a database"; fi
 expect "stopped status" "$stopped" "database stopped"

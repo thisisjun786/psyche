@@ -30,7 +30,7 @@ pub(crate) async fn announced<T>(work: impl Future<Output = T>) -> T {
 mod selection;
 pub(crate) use selection::recovery;
 pub(crate) use selection::{
-    MARKER, Selected, binding, connected, publish, select, select_for_chat,
+    MARKER, Selected, binding, connected, foreign, publish, select, select_for_chat, select_scratch,
 };
 
 /// What each bundled engine may write, and the part of a run its worker is.

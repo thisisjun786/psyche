@@ -2,15 +2,12 @@
 //! Starts and stops the database and says when it and the core are ready.
 use psys::{
     cli::Exit,
-    database::{self, Database, MANAGED, SETTING},
+    database::{self, Database, MANAGED},
     product,
     program::Failure,
 };
 use psys_ledger_pg::PostgresSeat;
-use std::{
-    env,
-    io::{self, Write},
-};
+use std::io::{self, Write};
 
 pub const COMMANDS: [&str; 4] = ["start", "stop", "status", "migrate"];
 
@@ -26,7 +23,7 @@ fn say(line: &str) -> Result<(), Failure> {
 }
 
 pub fn setting() -> Result<String, Failure> {
-    let text = env::var_os(SETTING).ok_or_else(|| {
+    let text = database::chosen()?.ok_or_else(|| {
         Failure::new(
             Exit::Config,
             "set PSYCHE_SEAT_POSTGRES to \"managed\" or to a running local PostgreSQL server",

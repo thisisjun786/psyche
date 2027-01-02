@@ -288,7 +288,12 @@ impl PgStore {
         Self::open_as(config, name, restored, Some(attempts)).await
     }
 
-    async fn open_as(
+    /// As [`Self::open_with_ledger`] with attempts under a name of their own. That
+    /// keeps them for a store whose rows were elsewhere before.
+    ///
+    /// # Errors
+    /// As there.
+    pub async fn open_as(
         config: Config,
         name: &str,
         restored: &dyn Settle,

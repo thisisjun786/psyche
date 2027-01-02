@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Which PostgreSQL this installation uses. The one setting names either the
 //! managed server or a server that a person runs, so neither can stand in for
-//! the other. Without it, engine storage stays in a file.
+//! the other. Without it, the managed server is used wherever its programs are
+//! installed. Only without them, or on request, does a folder stay in files.
 use crate::{cli::Exit, config, program::Failure};
 use psys_ledger_pg::local_config;
 use psys_storage::server::{Error, Lease, Server};
 use std::{
     env,
+    ffi::OsString,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
 };
@@ -15,6 +17,9 @@ use tokio_postgres::Config;
 pub const SETTING: &str = "PSYCHE_SEAT_POSTGRES";
 /// The value of [`SETTING`] that selects the server Psyche runs itself.
 pub const MANAGED: &str = "managed";
+/// Keeps folders in files, without any database, if its value is [`FILE`].
+pub const STORAGE: &str = "PSYCHE_SEAT_STORAGE";
+pub const FILE: &str = "file";
 pub const INVALID: &str =
     "PSYCHE_SEAT_POSTGRES must be \"managed\" or specify a running local PostgreSQL server";
 pub const PROGRAMS: &str = "PSYCHE_POSTGRES_PROGRAMS";
@@ -98,6 +103,38 @@ pub fn programs(installed: &Path) -> Result<PathBuf, Failure> {
             .ok_or_else(|| Failure::new(Exit::Config, format!("set {PROGRAMS}")))?
             .join("postgres")),
     }
+}
+
+/// Whether the person asked for files instead of a database.
+///
+/// # Errors
+/// Fails on another value, and if a database is named as well.
+pub fn files_asked() -> Result<bool, Failure> {
+    let wrong = |cause: &str| Err(Failure::new(Exit::Config, cause));
+    match env::var_os(STORAGE).filter(|value| !value.is_empty()) {
+        None => Ok(false),
+        Some(value) if value != FILE => wrong(
+            "PSYCHE_SEAT_STORAGE can only be \"file\"; PSYCHE_SEAT_POSTGRES selects a database",
+        ),
+        Some(_) if env::var_os(SETTING).is_some() => wrong(
+            "PSYCHE_SEAT_STORAGE=file and PSYCHE_SEAT_POSTGRES contradict each other; unset one",
+        ),
+        Some(_) => Ok(true),
+    }
+}
+
+/// The value of [`SETTING`], or what holds without one: the managed server, if its
+/// programs are installed. `None` leaves files.
+///
+/// # Errors
+/// Fails if the settings contradict each other.
+pub fn chosen() -> Result<Option<OsString>, Failure> {
+    if files_asked()? {
+        return Ok(None);
+    }
+    // A unit test must never start the database of whoever runs it.
+    let installed = || !cfg!(test) && server().is_ok_and(|server| server.installed());
+    Ok(env::var_os(SETTING).or_else(|| installed().then(|| MANAGED.into())))
 }
 
 /// The managed server of this installation, running or not.

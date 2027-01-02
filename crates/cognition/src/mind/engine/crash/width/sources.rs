@@ -5,6 +5,7 @@ use super::*;
 use crate::mind::{
     claim::{Layer, Quote, Ref},
     engine::ExtractSourceFilter::{self, All, PersonAndActions, PersonOnly},
+    recall::Limits,
     workspace::{Workspace, WorkspaceScope, Workspaces},
 };
 use psys_outlets::{
@@ -360,6 +361,33 @@ fn heard(engine: &Engine, words: &str) -> Vec<Note> {
 }
 
 #[test]
+fn a_greeting_or_a_command_brings_nothing_along() {
+    let (_dir, seat) = started();
+    let said = |by, text: &str| What::Said {
+        by,
+        text: text.into(),
+    };
+    let small = ["헬로", "/exit", "여기까지 할게", "안녕!", "뭐하니", "hello"];
+    let mut lines: Vec<_> = small.map(|text| said(By::Person, text)).into();
+    lines.push(said(By::Agent, "헬로! 무엇을 도와드릴까요?"));
+    lines.push(said(By::Person, "헬로 월드 예제는 examples 폴더에 있어"));
+    let talk = talk(lines);
+    let engine = worker(&seat, &talk, ExtractSourceFilter::None, "alpha");
+    for engine in [engine.clone(), engine.with_short_facts()] {
+        engine.show(&owner(), "asked", &[], &[]);
+        for words in small {
+            assert_eq!(heard(&engine, words), [], "{words}");
+        }
+        let notes = heard(&engine, "헬로 월드 예제가 어디 있지?");
+        let text = &notes[0].text;
+        assert!(text.contains("examples"), "{text}");
+        for words in &small[..5] {
+            assert!(!text.contains(&format!("\"{words}\"")), "{text}");
+        }
+    }
+}
+
+#[test]
 fn a_fact_is_told_once_until_its_note_is_gone() {
     const QUESTION: &str = "Which port does the Aurora build use?";
     let filler = "The weather was fine all week. ".repeat(100);
@@ -396,8 +424,9 @@ fn a_fact_is_told_once_until_its_note_is_gone() {
     let engine = worker(&seat, &talk, All, "alpha");
     let first = heard(&engine, QUESTION);
     assert_eq!(first.len(), 1);
-    assert!(first[0].text.contains("listen on port"), "{first:?}");
+    // One copy is enough, and only the original says what "uses" the port.
     assert!(first[0].text.contains(PROJECT), "{first:?}");
+    assert!(!first[0].text.contains("listen on port"), "{first:?}");
     // Neither the statement nor the rest of its long original comes again.
     for question in [QUESTION, "Is the Aurora port of the build still 8123?"] {
         assert_eq!(heard(&engine, question), [], "{question}");
@@ -424,7 +453,14 @@ fn a_running_conversation_can_have_a_smaller_note_than_an_opening() {
     };
     let talk = talk((0..60).map(said).collect());
     let size = |engine: &Engine| asked(engine, "Aurora build port").chars().count();
-    let engine = || worker(&seat, &talk, ExtractSourceFilter::None, "alpha");
+    let engine = || {
+        let limits = Limits {
+            items: Some(usize::MAX),
+            ..Limits::default()
+        };
+        worker(&seat, &talk, ExtractSourceFilter::None, "alpha")
+            .with_recall_limits(usize::MAX, limits)
+    };
     assert!(size(&engine()) > 24_000);
     let small = size(&engine().with_heard_chars(12_000));
     assert!((9_000..=12_000).contains(&small), "{small}");

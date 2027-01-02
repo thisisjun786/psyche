@@ -4,7 +4,7 @@ use super::{
     limits::{GAP, shares},
     record, wording,
 };
-use crate::mind::ports::ACTION;
+use crate::mind::ports::{ACTION, Said};
 use psys_outlets::commit::Unsure;
 use std::collections::BTreeMap;
 
@@ -19,7 +19,7 @@ pub(super) fn told(seq: u64, text: &str) -> Quote {
 
 /// Whether the rest of an original answers a part of the question that its
 /// visible part does not mention. It was found by the words of the whole.
-fn adds(question: &str, visible: &str, rest: &str) -> bool {
+pub(super) fn adds(question: &str, visible: &str, rest: &str) -> bool {
     let (visible, rest) = (wording::words(visible), wording::words(rest));
     wording::subjects(question)
         .iter()
@@ -46,6 +46,22 @@ impl Evidence {
         }
         for spans in visible.values_mut() {
             spans.sort_unstable();
+        }
+        if query.once {
+            // The conversation still shows what was drawn from these.
+            let told = self.claims.iter().filter(|(id, row)| {
+                visible.contains_key(&record(**id)) && row.claim.derived_from.is_empty()
+            });
+            for row in told.map(|(_, row)| row) {
+                for quote in &row.claim.evidence {
+                    let more = |line: &Said| adds(query.question, &row.claim.text, &line.text);
+                    if !visible.contains_key(&quote.line)
+                        && self.lines.get(&quote.line).is_some_and(|line| !more(line))
+                    {
+                        self.lines.remove(&quote.line);
+                    }
+                }
+            }
         }
         for (id, line) in &mut self.lines {
             let end = u32::try_from(line.text.len())

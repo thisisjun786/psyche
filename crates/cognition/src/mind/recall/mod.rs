@@ -45,6 +45,7 @@ pub use rank::{Path, Ranked, Ranking, Status};
 
 use super::{
     claim::{Moment, Quote, Ref, number, record},
+    idle::idle,
     ports::{Item, Judge, Said, Scope, View},
 };
 use evidence::Evidence;
@@ -82,6 +83,8 @@ impl<T: RecordReader + ?Sized> Withdrawals for T {
 pub struct Query<'a> {
     pub owner: &'a Owner,
     pub question: &'a str,
+    /// What the host calls the person, if not by their identity.
+    pub person_label: &'a str,
     pub now: Moment,
     /// The asker's current minutes east of UTC, independent of recalled speakers.
     pub utc_offset_min: Option<i32>,
@@ -121,6 +124,7 @@ impl<'a> Query<'a> {
         Self {
             owner,
             question,
+            person_label: owner.person(),
             now,
             utc_offset_min: None,
             // An old value may be the only wording in the question. It
@@ -148,13 +152,19 @@ impl<'a> Query<'a> {
     }
 
     /// Whether the line was said, not printed by a tool, within the period and
-    /// cutoff in question.
+    /// cutoff in question. A running conversation is not told of a greeting.
     fn covers(&self, line: &Said) -> bool {
         !line.action()
+            && !(self.once && idle(&line.text, &self.names()))
             && self.scope.known_by.is_none_or(|cut| line.at <= cut)
             && self.scope.within.is_none_or(|s| {
                 s.from.is_none_or(|t| t <= line.at) && s.to.is_none_or(|t| line.at < t)
             })
+    }
+
+    /// What the participants may be called.
+    fn names(&self) -> [&'a str; 3] {
+        [self.owner.agent(), self.owner.person(), self.person_label]
     }
 
     async fn check(&self, refs: &[SourceRef]) -> Result<(), Unsure> {
@@ -186,7 +196,7 @@ pub struct Recall {
 /// the best matches found so far still make a smaller note. Failure to verify
 /// evidence aborts delivery. Hosts must also check Note.from on later reuse.
 pub async fn recall(view: &dyn View, query: &Query<'_>) -> Result<Recall, Unsure> {
-    let view = &spoken::Spoken::new(view);
+    let view = &spoken::Spoken::new(view, query.once, query.names());
     let start = super::now();
     let budget = query.timeout;
     let deadline = start

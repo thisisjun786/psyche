@@ -95,6 +95,13 @@ pub(super) fn convert(
             }
             What::Noted { .. } => continue,
         };
+        // PostgreSQL keeps no NUL, which output such as that of `find -print0` has. A
+        // space is as long, so every quote stays where it was.
+        let text = if text.contains('\0') {
+            text.replace('\0', " ")
+        } else {
+            text
+        };
         lines.push(Said {
             of: line.of,
             source: Ref::from(&line.source),
@@ -406,6 +413,37 @@ mod tests {
         assert_eq!(lines[1].text, " 없음\n");
         assert_eq!(lines[1].source.revision, 2);
         assert_eq!((lines[0].place, lines[1].place, place), (5, 6, 7));
+    }
+
+    /// `git ls-files -z` separates names with NUL, which PostgreSQL cannot keep.
+    #[test]
+    fn a_nul_in_an_output_becomes_a_space_and_moves_no_quote() {
+        let owner = Owner::new("p", "Vexa", "A").unwrap();
+        let source = |id: &str| SourceRef {
+            id: id.into(),
+            revision: 1,
+        };
+        let text = "src/main.rs\0기록.md\0";
+        let line = Line {
+            of: None,
+            utc_offset_min: None,
+            source: source("line"),
+            at: At(42),
+            what: What::Did {
+                tool: "shell".into(),
+                args: Json(r#"{"command":"git ls-files -z"}"#.into()),
+                how: How::Done,
+                text: text.into(),
+            },
+        };
+        let stretch = Stretch {
+            source: source("run"),
+            session: "session".into(),
+            lines: vec![line],
+        };
+        let rows = convert(&owner, owner.person(), Moment(0), stretch, &mut 0).unwrap();
+        assert_eq!(rows[0].text, "src/main.rs 기록.md ");
+        assert_eq!(rows[0].text.find("기록"), text.find("기록"));
     }
 
     #[test]

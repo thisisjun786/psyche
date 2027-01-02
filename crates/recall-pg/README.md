@@ -49,6 +49,13 @@ Migration 016 cuts Korean particles from names and search words, by the rules of
 `mind::korean::stem` in [`psys-cognition`](../cognition/README.md). It gives existing
 Korean rows new search keys and keeps their text and vectors.
 
+Migration 018 keeps one extreme row from stopping the view. A text is found by its
+first 128 KiB and a name by its first 128 letters, because PostgreSQL refuses a larger
+index entry. Existing rows keep their text, vectors and search words. A NUL, which
+PostgreSQL cannot store, becomes a space.
+
+A search that its caller drops is cancelled, and its connection leaves the pool.
+
 Migration 012 keeps peer entries outside search. The pool role should be a
 non-superuser without `BYPASSRLS`. Forced row security uses the authenticated
 owner and its agent as transaction-local settings. `peer_entries` reads the

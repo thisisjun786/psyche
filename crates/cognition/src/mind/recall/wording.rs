@@ -680,9 +680,9 @@ pub(super) fn compound(text: &str) -> bool {
         })
 }
 
-/// Pairs of neighbouring words such as "biscuit tin", which single out a
+/// Pairs of neighbouring words in their order, such as "biscuit tin", which single out a
 /// thing where either word alone would not.
-pub(super) fn pairs(text: &str) -> BTreeSet<[String; 2]> {
+pub(super) fn pairs(text: &str) -> Vec<[String; 2]> {
     content(text)
         .windows(2)
         .filter_map(|pair| Some([pair[0].clone()?, pair[1].clone()?]))
@@ -974,7 +974,7 @@ mod tests {
         let pair = |a: &str, b: &str| [a.to_owned(), b.to_owned()];
         assert_eq!(
             pairs("I hid it in the blue tea chest, locked."),
-            BTreeSet::from([pair("blue", "tea"), pair("tea", "chest")])
+            [pair("blue", "tea"), pair("tea", "chest")]
         );
     }
 

@@ -31,6 +31,9 @@ pub use trace::trace;
 const ORIGINAL: &str = "mind_original";
 // A file seat reads its whole file for every page.
 const PAGE: usize = 4096;
+/// The most letters of a title that name a memory, as for a name that a model gives. The
+/// title of a page can hold a whole address, which is longer than an index takes.
+const LONGEST_NAME: usize = 128;
 /// Another writer of the same step moved first. Its result counts as much.
 const RACES: usize = 3;
 
@@ -370,6 +373,14 @@ fn words_key(source: &SourceRef) -> String {
     format!("form/external/{id}/{}/0", source.revision)
 }
 
+/// The first letters of a title. The index cuts the whole title in the same way, so a memory
+/// is found by either.
+fn start(title: &str, letters: usize) -> &str {
+    let title = title.trim_matches(' ');
+    let end = title.char_indices().nth(letters);
+    title[..end.map_or(title.len(), |(at, _)| at)].trim_end_matches(' ')
+}
+
 /// The space whose version a step of [`words_key`] tells.
 fn space_of(key: &str) -> String {
     key.rsplit_once("%2F")
@@ -419,7 +430,10 @@ impl Originals {
         let mut version = version.clone();
         match (&from.author, from.kind) {
             (Author::Agent(name), SourceKind::Published) => {
-                version.title = format!("{} (written by the agent {name})", version.title);
+                // The name of a memory is cut at its end, and whose words it has must stay.
+                let by = format!(" (written by the agent {name})");
+                let room = LONGEST_NAME.saturating_sub(by.chars().count());
+                version.title = format!("{}{by}", start(&version.title, room));
             }
             (Author::Agent(_), _) => return Ok(None),
             (Author::Person, SourceKind::Published) => {}
@@ -576,6 +590,7 @@ impl Originals {
         // An original that never changes has one source for both.
         let mut own = vec![version.root.clone(), version.source.clone()];
         own.dedup();
+        let title = start(&version.title, LONGEST_NAME);
         let mut basis = own.clone();
         let mut proposals = vec![];
         let claim = |text: String, evidence, derived_from| Claim {
@@ -590,7 +605,7 @@ impl Originals {
             origin: Some(version.address.clone()),
             text,
             relation: None,
-            about: vec![version.title.clone()],
+            about: vec![title.to_owned()],
             held: Span {
                 from: Some(moment(version.at)),
                 to: None,
@@ -661,7 +676,7 @@ impl Originals {
                 continue;
             }
             basis.extend(old.iter().map(SourceRef::from));
-            let text = format!("{} no longer says: {quote}", version.title);
+            let text = format!("{title} no longer says: {quote}");
             claims.push(claim(text, vec![], old));
         }
         for claim in &claims {

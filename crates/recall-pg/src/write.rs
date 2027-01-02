@@ -5,9 +5,29 @@ use super::{
 use deadpool_postgres::Transaction;
 use psys_outlets::past::Of;
 use serde_json::{Value, json};
+use std::borrow::Cow;
 
 pub(super) const LOCK: &str = "INSERT INTO psyche_atropos.marks(owner) VALUES($1)
     ON CONFLICT(owner) DO UPDATE SET owner=excluded.owner RETURNING record,withdrawal,has_peers";
+
+/// PostgreSQL keeps no NUL, neither as text nor in JSON, and one alone would stop an
+/// owner's view for good. A space is as long, so every quote stays where it was.
+pub(super) fn storable(text: &str) -> Cow<'_, str> {
+    if text.contains('\0') {
+        Cow::Owned(text.replace('\0', " "))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+fn clean(value: &mut Value) {
+    match value {
+        Value::String(text) if text.contains('\0') => *text = storable(text).into_owned(),
+        Value::Array(items) => items.iter_mut().for_each(clean),
+        Value::Object(fields) => fields.values_mut().for_each(clean),
+        _ => {}
+    }
+}
 
 pub(super) fn line(l: &Said) -> Value {
     let mut body = json!({"source":l.source,"session":l.session,"place":l.place,
@@ -28,6 +48,7 @@ pub(super) fn line(l: &Said) -> Value {
         };
         body["of"] = json!({"kind":kind,"source":Ref::from(source)});
     }
+    clean(&mut body);
     body
 }
 
@@ -109,7 +130,9 @@ impl PgView {
             if *n > b.upto.record {
                 return Err(unsure("claim beyond batch mark"));
             }
-            rows.push(json!({"r":record(*n),"pos":position(v)?,"n":n,"b":c}));
+            let mut body = json!(c);
+            clean(&mut body);
+            rows.push(json!({"r":record(*n),"pos":position(v)?,"n":n,"b":body}));
         }
         Ok((Value::Array(rows), vectors))
     }

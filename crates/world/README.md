@@ -56,9 +56,10 @@ procedures to Themis, times to the core's scheduler, and goals, permission and
 the final word to the core. `Advice::of` reads nothing from a fictional space.
 
 `space::alone` asks one model with all of the evidence, so that a core can
-compare a room with it at the same cost. `psyche advise pair` does. No further
-competing room is added. Real spaces grow as a domain zone that watches
-([0012](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#clotho-is-one-living-field)),
+compare a room with it at the same cost. `psyche advise pair` does. Review and
+what-if rooms whose members differ in evidence or model are decided but not built
+([0012](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#review-rooms-drafts-and-suppositions)).
+Real spaces also watch, as a domain zone,
 which Psyche Core connects for a declared space with the protocol `observe`.
 
 ## The board

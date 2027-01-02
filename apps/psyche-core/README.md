@@ -2021,9 +2021,9 @@ never reported is `null`, and a send without a report adds nothing.
 to 1.25 the case is `comparable`. The last line adds up the results and costs of those cases
 only, with the cost of the whole run in `spent`. The three
 bundled [cases](evaluation/advisory/cases.json) are a pilot for the runner and no
-basis for a verdict. Nothing of a comparison is kept. The larger comparison once planned and any
-further advisory room are stopped
-([0012](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#no-more-competing-rooms)).
+basis for a verdict. Nothing of a comparison is kept. The larger comparison once planned is
+cancelled. Review and what-if rooms that open in the background are decided but not built
+([0012](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#review-rooms-drafts-and-suppositions)).
 
 ### Moving the world without a conversation
 

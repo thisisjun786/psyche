@@ -43,5 +43,6 @@ name = "slots"
 required-features = ["tools"]
 
 [dev-dependencies]
+proptest.workspace = true
 psys-world = { path = "../world" }
 tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }

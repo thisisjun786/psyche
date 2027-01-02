@@ -13,6 +13,8 @@ mod process;
 pub mod repeat;
 #[doc(hidden)]
 pub mod searches;
+#[doc(hidden)]
+pub mod shell;
 pub mod spotlight;
 #[doc(hidden)]
 pub mod stencil;

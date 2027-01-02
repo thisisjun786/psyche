@@ -245,7 +245,7 @@ impl<'a> TaskEnds<'a> {
                 }
                 vec![]
             }
-            Entry::ToolResult { id, text, .. } => {
+            Entry::ToolResult { id, text, .. } | Entry::LateTool { id, text, .. } => {
                 let lines = self.looks.remove(id.as_str()).unwrap_or_default();
                 text.lines().take(lines).filter_map(task_end).collect()
             }

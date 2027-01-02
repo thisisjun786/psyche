@@ -341,13 +341,24 @@ impl Driver {
         }
         // The work can belong to another step by now. The host checks it as it
         // would for a fresh child with what this one keeps.
+        // The grant tells this even after the first call was withdrawn.
         let mut kept = spec.clone();
-        if let Some(opened) = opened {
-            kept.folder = kept.folder.or_else(|| opened.folder.clone());
-            kept.kit = kept.kit.or_else(|| opened.kit.clone());
-            // One that can also change things may still be asked to only look.
-            let looks = |mode: &crate::WorkerMode| *mode == crate::WorkerMode::ReadOnly;
-            kept.mode = kept.mode.or_else(|| opened.mode.filter(looks));
+        kept.kit = kept
+            .kit
+            .or_else(|| opened.and_then(|first| first.kit.clone()));
+        if kept.folder.is_none() {
+            let within = std::path::Path::new(&grant.folder).strip_prefix(&opening.grant.folder);
+            let within = within.ok().and_then(std::path::Path::to_str);
+            kept.folder = within.filter(|f| !f.is_empty()).map(Into::into);
+        }
+        // One that can also change things may still be asked to only look.
+        if kept.mode.is_none()
+            && grant
+                .tools
+                .iter()
+                .all(|t| (parts.classify)(t) == Kind::Read)
+        {
+            kept.mode = Some(crate::WorkerMode::ReadOnly);
         }
         let brief = self.brief(&kept).await?;
         Ok(Offer {

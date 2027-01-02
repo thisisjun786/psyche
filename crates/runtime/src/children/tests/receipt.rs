@@ -55,6 +55,30 @@ fn a_command_in_the_background_shows_how_it_ended_and_not_that_it_started() {
             let args = r#"{"id":"task-3"}"#;
             called(&mut worker, "task_output", args, ActResult::Completed(text));
         }
+        // An answer that came after a later one is as good.
+        let late = match worker.last().unwrap().event.clone() {
+            Entry::ToolResult {
+                id,
+                text,
+                how,
+                view,
+                from,
+                gaps,
+                repeats,
+                files,
+            } => Entry::LateTool {
+                id,
+                text,
+                how,
+                view,
+                from,
+                gaps,
+                repeats,
+                files,
+            },
+            _ => unreachable!(),
+        };
+        worker.last_mut().unwrap().event = late;
         let call = WorkerReceipt::started(&parent).next().unwrap();
         let receipt = WorkerReceipt::read(&parent, call, &worker);
         assert_eq!(receipt.evidence[0].tool, "shell");

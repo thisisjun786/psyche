@@ -173,7 +173,7 @@ fn newest(items: &[Item], command: &str, since: At, until: Option<At>) -> Option
                     }
                 }
             }
-            Entry::ToolResult { id, how, text, .. } => {
+            Entry::ToolResult { id, how, text, .. } | Entry::LateTool { id, how, text, .. } => {
                 let Some(args) = calls.remove(id) else {
                     continue;
                 };
@@ -1228,6 +1228,37 @@ mod tests {
             let run = newest(&items, CHECK, At(0), None).unwrap();
             assert!(run.shown.is_none(), "{answer}");
         }
+    }
+
+    #[test]
+    fn a_run_answered_late_counts_like_any_other() {
+        let [call, answer] = launched("Started task-3 in the background.");
+        let Entry::ToolResult {
+            id,
+            text,
+            how,
+            view,
+            from,
+            gaps,
+            repeats,
+            files,
+        } = answer
+        else {
+            unreachable!()
+        };
+        let late = Entry::LateTool {
+            id,
+            text,
+            how,
+            view,
+            from,
+            gaps,
+            repeats,
+            files,
+        };
+        let items = journal(vec![call, late]);
+        let run = newest(&items, CHECK, At(0), None).unwrap();
+        assert_eq!(run.task.as_deref(), Some("task-3"));
     }
 
     #[test]

@@ -15,10 +15,10 @@ use psys_outlets::corpus::{
     Reference, Step, StepKind, Target,
 };
 use psys_types::{At, Json, Owner, SessionKey};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     fs,
-    io::{Read as _, Write as _},
+    io::Read as _,
     path::Path,
     process::{Command, Output, Stdio},
     sync::{Arc, Mutex},

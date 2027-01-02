@@ -852,7 +852,8 @@ mod compacted {
                     answer: None,
                 },
             ];
-            let items = journal.record_batch(turn).await.unwrap();
+            // Several short runs can end in the same clock tick.
+            let items = journal.record_batch_at(At(100), turn).await.unwrap();
             lines.push(journal.line_source(&items[0], 0));
         }
         let ended = sessions.ended(owner).await.unwrap();

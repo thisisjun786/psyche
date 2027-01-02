@@ -9,7 +9,6 @@ use crate::{bridge::Bridge, config, hands, index, input, listing, session, subsc
 pub(crate) mod books;
 mod current;
 mod depth;
-#[cfg(any(test, feature = "evaluation-clock"))]
 mod evaluation;
 pub(crate) mod judgments;
 pub(crate) mod noted;
@@ -250,7 +249,6 @@ fn switch_set(name: &str) -> Result<Option<bool>, Failure> {
 
 #[derive(Default)]
 pub struct App {
-    #[cfg(any(test, feature = "evaluation-clock"))]
     evaluation_time: Option<At>,
     signals: bool,
     bridge_scope: Option<crate::t3::Scope>,
@@ -282,7 +280,6 @@ impl App {
         &self,
         plugs: psys_outlets::outlets::Plugs,
     ) -> Result<Dispatcher, psys_runtime::host::dispatch::AssemblyError> {
-        #[cfg(any(test, feature = "evaluation-clock"))]
         if let Some(at) = self.evaluation_time {
             return Dispatcher::with_clock(plugs, Arc::new(evaluation::Timeline::new(at)));
         }

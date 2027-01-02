@@ -46,6 +46,7 @@ members = [
     "crates/second-core",
     "crates/psyche-system",
     "apps/psyche-core",
+    "apps/psyche-core/evaluation",
 ]
 resolver = "3"
 

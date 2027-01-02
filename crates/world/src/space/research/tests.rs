@@ -333,3 +333,42 @@ fn the_provider_keeps_an_answer_until_its_record_stands() {
     let pinned = block(reader(seat).pinned()).unwrap();
     assert_eq!(pinned[0].answer.as_ref().unwrap().1, "Deep enough.");
 }
+
+#[test]
+fn a_space_that_rests_hands_in_nothing_new_and_still_takes_what_was_paid_for() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let place = place();
+    let (seat, desk, slow) = (
+        &place.1,
+        Arc::new(Desk::default()),
+        Arc::new(Slow::default()),
+    );
+    work(seat, &board(seat, &desk), &|_| panic!());
+    open_question(seat, &desk, "ferry");
+    slow.submits.lock().unwrap().push_back(ticket("t1"));
+    let open = Arc::new(AtomicBool::new(true));
+    let look = || {
+        let open = open.clone();
+        let stands = move || -> BoxFuture<'static, _> {
+            let stands = open.load(Ordering::Relaxed);
+            Box::pin(async move { Ok(stands) })
+        };
+        research(seat, &slow).with_standing(Arc::new(stands))
+    };
+    let next = go(&look(), 1_000_000).unwrap();
+    open_question(seat, &desk, "crane");
+    open.store(false, Ordering::Relaxed);
+    let done = Progress::Done {
+        text: "Deep enough.".into(),
+        usage: Default::default(),
+    };
+    slow.looks.lock().unwrap().push_back(Ok(done));
+    go(&look(), next + HOUR);
+    assert_eq!(slow.handed.lock().unwrap().len(), 1);
+    assert_eq!(*slow.forgotten.lock().unwrap(), ["t1"]);
+    // It was started again.
+    open.store(true, Ordering::Relaxed);
+    slow.submits.lock().unwrap().push_back(ticket("t2"));
+    go(&look(), next + 2 * HOUR);
+    assert_eq!(slow.handed.lock().unwrap().len(), 2);
+}

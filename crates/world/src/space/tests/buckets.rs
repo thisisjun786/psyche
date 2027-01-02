@@ -419,36 +419,51 @@ fn a_cause_that_comes_back_to_a_space_goes_no_further() {
     assert_eq!(asked[0].evidence[0].text, MONDAY);
 }
 
-/// A room without one shared answer hands on what each member proposes.
+/// What a room hands on keeps what qualifies it, and a room without one shared answer hands on
+/// what each member proposes.
 #[test]
-fn drafts_reach_the_next_space_as_proposals() {
-    let (place, docs) = place();
-    let seat = &place.1;
-    docs.write("ferry", MONDAY);
-    work(seat, &board(seat, &docs), &|_| grasped(json!([])));
-    let desk = || space("desk", Reality::Real, Protocol::DraftCritiqueRevise);
-    let none = || Arc::new(Vec::<Matter>::new());
-    let asks = Linked::new("desk", none()).from("lab", "What now?", Arc::new(reader(seat)));
-    let asks = Arc::new(asks);
-    let room = Room::new(
-        desk(),
-        support::owner(),
-        vec!["ada".into(), "ben".into()],
-        Arc::new(seat.clone()),
-        CallProfile::new("scripted", "low"),
-        asks.clone(),
-    );
-    let sent = drive(seat, &room.unwrap(), NOON, &reply);
-    assert!(!sent.is_empty());
-    let all = block(minutes(seat, desk()).all()).unwrap();
-    assert!(matches!(all[0].end, Some(End::Drafts(_))), "{all:?}");
-    let concluded = Arc::new(Concluded::new("desk", minutes(seat, desk()), asks));
-    let last = Linked::new("last", none()).from("desk", "And then?", concluded);
-    let asked = block(last.matters(NOON)).unwrap();
-    let question = &asked[0].question;
-    assert!(question.contains("no fact and no evidence"), "{question}");
-    assert!(question.contains("ada: ada-again") && question.contains("ben: ben-again"));
-    assert_eq!(asked[0].evidence[0].text, MONDAY);
+fn a_proposal_reaches_the_next_space_whole() {
+    let advice = "evidence: Leave on the 15th.\nOn condition: ";
+    for (protocol, says) in [
+        (
+            Protocol::DraftCritiqueRevise,
+            ["ada: ada-again", "ben: ben-again"],
+        ),
+        (
+            Protocol::BlindRound,
+            [advice, "\nStill open: The new price."],
+        ),
+    ] {
+        let (place, docs) = place();
+        let seat = &place.1;
+        docs.write("ferry", MONDAY);
+        work(seat, &board(seat, &docs), &|_| grasped(json!([])));
+        let desk = || space("desk", Reality::Real, protocol);
+        let none = || Arc::new(Vec::<Matter>::new());
+        let asks = Linked::new("desk", none()).from("lab", "What now?", Arc::new(reader(seat)));
+        let asks = Arc::new(asks);
+        let room = Room::new(
+            desk(),
+            support::owner(),
+            vec!["ada".into(), "ben".into()],
+            Arc::new(seat.clone()),
+            CallProfile::new("scripted", "low"),
+            asks.clone(),
+        );
+        let sent = drive(seat, &room.unwrap(), NOON, &reply);
+        assert!(!sent.is_empty());
+        let all = block(minutes(seat, desk()).all()).unwrap();
+        assert!(all[0].end.is_some(), "{all:?}");
+        let concluded = Arc::new(Concluded::new("desk", minutes(seat, desk()), asks));
+        let last = Linked::new("last", none()).from("desk", "And then?", concluded);
+        let asked = block(last.matters(NOON)).unwrap();
+        let question = &asked[0].question;
+        assert!(question.contains("no fact and no evidence"), "{question}");
+        for part in says {
+            assert!(question.contains(part), "{question}");
+        }
+        assert_eq!(asked[0].evidence[0].text, MONDAY);
+    }
 }
 
 #[test]

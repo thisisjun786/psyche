@@ -6,7 +6,7 @@
 //! A cause is an original that changed or a question that was answered, with the originals behind
 //! it. What a model made of them never counts as evidence in the next space.
 use super::{
-    End, Evidence, Matter, Minutes, Passed,
+    Advice, End, Evidence, Matter, Minutes, Passed,
     board::{self, Reader},
     room::Agenda,
 };
@@ -91,6 +91,23 @@ impl Concluded {
     }
 }
 
+/// The answer with what it depends on. Without that it would read as a plain yes.
+fn qualified(advice: &Advice) -> String {
+    let mut text = advice.answer.trim().to_owned();
+    let conditions = advice.conditions.iter().map(|one| one.claim.trim());
+    let conditions: Vec<_> = conditions.collect();
+    if !conditions.is_empty() {
+        text.push_str(&format!("\nOn condition: {}", conditions.join(" / ")));
+    }
+    let open = advice.disputes.iter().map(|one| one.about.trim());
+    let open = open.chain(advice.unknowns.iter().map(|one| one.trim()));
+    let open: Vec<_> = open.collect();
+    if !open.is_empty() {
+        text.push_str(&format!("\nStill open: {}", open.join(" / ")));
+    }
+    text
+}
+
 impl Upstream for Concluded {
     fn causes(&self, now: At) -> BoxFuture<'_, Result<Vec<Cause>, WorkerError>> {
         Box::pin(async move {
@@ -98,7 +115,7 @@ impl Upstream for Concluded {
             let mut causes = vec![];
             for minute in self.minutes.all().await? {
                 let proposed = match &minute.end {
-                    Some(End::Advice(advice)) => advice.answer.clone(),
+                    Some(End::Advice(advice)) => qualified(advice),
                     Some(End::Drafts(drafts)) => {
                         let each = drafts.iter().map(|(by, draft)| format!("\n{by}: {draft}"));
                         each.collect()

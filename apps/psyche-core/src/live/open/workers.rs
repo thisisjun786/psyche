@@ -208,7 +208,13 @@ fn spaces(
     for (space, owner, landed) in attached.watching {
         use psys_world::space::{board::Reader, research::Research};
         let research = later.clone().map(|(provider, plan)| {
+            let gate = Arc::new(Gate::new(seat.clone(), owner.clone()));
+            let stands = move || -> psys_outlets::BoxFuture<'static, _> {
+                let gate = gate.clone();
+                Box::pin(async move { Ok(gate.now().await?.ended.is_none()) })
+            };
             Research::new(space.clone(), owner.clone(), seat.clone(), provider, plan)
+                .with_standing(Arc::new(stands))
         });
         let field = crate::clotho::field::Field {
             space: space.id().into(),

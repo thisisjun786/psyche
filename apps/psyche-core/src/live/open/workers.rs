@@ -61,7 +61,7 @@ pub(super) fn start(
     } = world;
     let tiers = &base.models.tiers;
     if let Some((owner, engine)) = village.worker {
-        use crate::clotho::{Engine, Recollection, Shifted, space};
+        use crate::clotho::{Recollection, space};
         let shift = base.models.shift;
         let memories =
             mind.map(|engine| Arc::new(Recollection::new(engine, key.owner.clone(), shift)));
@@ -70,10 +70,7 @@ pub(super) fn start(
             .with_memories(memories);
         // Its events are fiction, whatever a plan or a resident says.
         let on = base.settings.village_on;
-        let attached = match engine {
-            Engine::Planned(world) => kernel.attach(space(), on, owner, Shifted(*world, shift)),
-            Engine::Living(world) => kernel.attach(space(), on, owner, Shifted(*world, shift)),
-        };
+        let attached = engine.attach(&mut kernel, space(), on, owner, shift);
         attached.map_err(|_| Failure::new(Exit::Session, Module::CRADLE.cause()))?;
     }
     let told = Arc::new(Notify::new());

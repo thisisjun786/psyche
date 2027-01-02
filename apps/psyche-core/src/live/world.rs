@@ -389,7 +389,7 @@ pub(super) fn signals(cancel: Cancel, reading: Arc<AtomicBool>) -> std::io::Resu
 }
 
 /// Whether the characters bring along what Moirai remembers, as in a conversation.
-fn remembers(product: &Product) -> Result<bool, Failure> {
+pub(super) fn remembers(product: &Product) -> Result<bool, Failure> {
     let engines = product.engines(None)?;
     Ok(engines.iter().any(|name| name == "moirai") && super::switch_or("PSYCHE_MIND", true)?)
 }

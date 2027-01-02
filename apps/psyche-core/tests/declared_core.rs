@@ -649,3 +649,72 @@ fn two_lives_keep_their_days_and_their_switches_apart() {
         );
     }
 }
+
+/// Ends with the test, also if that fails.
+struct Runner(std::process::Child);
+
+impl Drop for Runner {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The runner of a machine without a window: it takes up a question that is added later, and the
+/// village lives on.
+#[test]
+fn what_is_always_on_takes_up_new_questions_and_runs_the_village() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let core = "core:
+  engines: {required: [lachesis], optional: [clotho]}
+  spaces:
+    - {id: village, reality: fiction, protocol: turns, missed_time: once, run: always_on}
+    - {id: desk, reality: real, protocol: blind_round, missed_time: each, run: always_on}
+";
+    product(home, core);
+    let (gateway, seen) = gateway();
+    // Without its people there is no village to run.
+    let output = alone(home, &gateway);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cradle.json"));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let hour = 3_600_000;
+    let begin = (now.unwrap().as_millis() as u64 - 10 * hour) / 60_000 * 60_000;
+    let minute = |at: u64| at / 60_000 % 1440;
+    let person = |id: &str| {
+        json!({"id":id,"name":id,"home":"pier","wakes":minute(begin),
+            "sleeps":minute(begin + 9 * hour)})
+    };
+    let village = json!({"begin":begin,"utc_offset_min":0,
+        "cast":[person("mara"), person("reed")],"places":[{"id":"pier","name":"The pier"}]});
+    fs::write(home.join("cradle.json"), village.to_string()).unwrap();
+
+    let mut command = psyche(home, &gateway);
+    command.env("PSYCHE_MODEL", "fixture");
+    let _runner = Runner(command.args(["space", "run"]).spawn().unwrap());
+    let until = |what: &str, holds: &dyn Fn() -> bool| {
+        for _ in 0..300 {
+            if holds() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        panic!("{what}");
+    };
+    // Nobody ran their day, and that is on record.
+    until("the village does not live", &|| {
+        let all = fs::read_to_string(home.join("sessions/engines.json"));
+        all.is_ok_and(|all| all.contains("life_gap"))
+    });
+    assert_eq!(count(&seen, "space_opinion"), 0);
+    questions(
+        home,
+        "desk",
+        &json!([{"id":"move","question":"Do we leave?",
+            "evidence":[{"id":"contract","text":FEE},{"id":"load","text":LOAD}]}]),
+    );
+    until("nobody took up the question", &|| {
+        count(&seen, "space_opinion") == 2
+    });
+}

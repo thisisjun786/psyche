@@ -2,7 +2,7 @@
 //! `psyche space`: read what a declared space noted or advised, withdraw a question or an
 //! original from it, stop a matter or the whole space, and run the spaces that are always on
 //! without a conversation.
-use super::{Wall, steps, tiers::Tiers};
+use super::{JournalTalks, Wall, steps, tiers::Tiers};
 use crate::{
     cli::Exit,
     config,
@@ -25,7 +25,13 @@ use psys_outlets::{
 };
 use psys_world::space::{self as world, board::Reader};
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, io::Write, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::Write,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 use tokio::signal::unix::{SignalKind, signal};
 
 const USAGE: &str = "expected space ID, space stop ID [MATTER], space start ID, space forget ID [MATTER] \
@@ -304,6 +310,39 @@ async fn change(
     })
 }
 
+/// How often it looks whether somebody changed the questions.
+const EDITED: Duration = Duration::from_secs(2);
+
+/// Every file in a folder and below it, with what tells that it changed.
+fn stamps(folder: &Path, all: &mut BTreeMap<PathBuf, (Option<SystemTime>, u64)>) {
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        // A link is not followed, or a circle would have no end.
+        match entry.metadata() {
+            Ok(meta) if meta.is_dir() => stamps(&entry.path(), all),
+            Ok(meta) => drop(all.insert(entry.path(), (meta.modified().ok(), meta.len()))),
+            Err(_) => {}
+        }
+    }
+}
+
+/// Tells each time a file of the questions changed. It opens none and asks no model.
+async fn edited(folder: &Path, tell: impl Fn()) {
+    let now = || {
+        let mut all = BTreeMap::new();
+        stamps(folder, &mut all);
+        all
+    };
+    let mut before = now();
+    loop {
+        tokio::time::sleep(EDITED).await;
+        let after = now();
+        if after != before {
+            before = after;
+            tell();
+        }
+    }
+}
+
 /// Runs the spaces that the product keeps always on, until a signal, or with `once` until
 /// nothing is due. An open conversation may run them at the same time: each step is claimed.
 fn run(
@@ -343,6 +382,7 @@ fn run(
         seat,
         policy,
         views,
+        db,
         ..
     } = rt.block_on(crate::seat::select_for_chat(
         &sessions,
@@ -360,6 +400,53 @@ fn run(
     let may_read = product.agent.tools.as_ref().is_none_or(reads);
     let models = tiers.members(&spaces);
     let pictures = Arc::new(Pictures::new(&home));
+    let shift = crate::clotho::Shift::default();
+    let village = || {
+        let declared = |space: &&psys_contract::core::Space| {
+            space.id == declared::VILLAGE && space.run == always
+        };
+        if !spaces.iter().any(|space| declared(&space)) {
+            return Ok(None);
+        }
+        let talks = JournalTalks {
+            db: db.clone(),
+            key: crate::index::session(&product.owner, "world"),
+            // Nobody talks through this process.
+            writer: std::sync::Weak::new(),
+        };
+        let engine = crate::clotho::worker(
+            &home,
+            &product.owner,
+            seat.clone(),
+            &tiers.profile(CallKind::World),
+            Some(Arc::new(talks)),
+            shift,
+            &cast,
+        );
+        let engine = engine.map_err(|why| Failure::new(Exit::Config, why))?;
+        let Some((owner, engine)) = engine else {
+            let why = "the declared space village needs its people in cradle.json";
+            return Err(Failure::new(Exit::Config, why));
+        };
+        let memories = super::world::remembers(product)?.then(|| {
+            let mind = super::memory_engine(
+                seat.clone(),
+                Arc::new(db.clone()),
+                Arc::new(psys_cognition::mind::recall::MemoryView::default()),
+                // It only reads and never asks a model.
+                String::new(),
+            );
+            let mind = crate::clotho::Recollection::new(mind, product.owner.clone(), shift);
+            Arc::new(mind)
+        });
+        if let Some(memories) = &memories {
+            rt.block_on(memories.open(&psys_outlets::Cancel::default()));
+        }
+        let engine = engine
+            .with_meetings(tiers.profile(CallKind::WorldMeeting))
+            .with_memories(memories);
+        Ok(Some((owner, engine)))
+    };
     let begin = || {
         let mut background =
             psys_kit::background::Background::new(once, crate::seat::engines(), crate::report());
@@ -383,6 +470,11 @@ fn run(
             wake: Arc::downgrade(&background.wake),
         };
         rt.block_on(ground.attach(&mut kernel, &spaces, Wall.now()))?;
+        if let Some((owner, engine)) = village()? {
+            let space = crate::clotho::space().with_running(world::Running::AlwaysOn);
+            let attached = engine.attach(&mut kernel, space, true, owner, shift);
+            attached.map_err(|cause| Failure::new(Exit::Session, cause.0))?;
+        }
         for space in kernel.unattended() {
             let (owner, of) = (space.owner().clone(), space.space());
             let host = tiers.space(crate::clotho::rank(of), of.id(), pictures.clone(), &models);
@@ -404,9 +496,15 @@ fn run(
         })
     };
     if !once {
+        let asked = home.join("spaces");
         let (stop, background) = (signals()?, begin()?);
         rt.block_on(async {
-            stop.await;
+            tokio::select! {
+                () = stop => {}
+                () = edited(&asked, || {
+                    let _ = background.wake.send(());
+                }) => {}
+            }
             background.finish(true).await;
         });
         return Ok(Exit::Success);

@@ -607,6 +607,7 @@ behavior parts, check-ins and spaces it runs. Psyche Core then starts exactly th
 
 - **When a space runs.** With `run: when_open`, or without `run`, a space works while a conversation is open.
   One with `run: always_on` also works without one, as long as `psyche space run` runs.
+  It takes up a question that you add while it runs, and it runs the village too if that is always on.
   `psyche space run --once` ends when nothing is due, for a timer of your system. Both take the folder
   they watch from `--folder` or from where they start. Two that run at once do no step twice.
 - **Limits.** There is none unless the product writes one: `limit: {calls: 20, every_hours: 24}` lets

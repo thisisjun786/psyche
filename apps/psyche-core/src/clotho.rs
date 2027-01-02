@@ -543,6 +543,23 @@ pub(crate) fn space() -> Space {
     Space::new(VILLAGE, Reality::Fiction, turns).expect("a valid space")
 }
 
+impl Engine {
+    /// Lets the village run in this kernel, if it is on.
+    pub fn attach(
+        self,
+        kernel: &mut psys_world::space::Kernel,
+        space: Space,
+        on: bool,
+        owner: Owner,
+        shift: Shift,
+    ) -> Result<(), WorkerError> {
+        match self {
+            Self::Planned(world) => kernel.attach(space, on, owner, Shifted(*world, shift)),
+            Self::Living(world) => kernel.attach(space, on, owner, Shifted(*world, shift)),
+        }
+    }
+}
+
 /// `None` means idle. The caller drives the returned worker under the returned
 /// owner on the same seat, using the worker's engine name `world`.
 pub(crate) fn worker(

@@ -97,8 +97,13 @@ impl Upstream for Concluded {
             let matters = self.agenda.matters(now).await?;
             let mut causes = vec![];
             for minute in self.minutes.all().await? {
-                let Some(End::Advice(advice)) = &minute.end else {
-                    continue;
+                let proposed = match &minute.end {
+                    Some(End::Advice(advice)) => advice.answer.clone(),
+                    Some(End::Drafts(drafts)) => {
+                        let each = drafts.iter().map(|(by, draft)| format!("\n{by}: {draft}"));
+                        each.collect()
+                    }
+                    _ => continue,
                 };
                 let matter = matters.iter().find(|matter| matter.id == minute.matter);
                 let Some(matter) = matter else { continue };
@@ -116,7 +121,7 @@ impl Upstream for Concluded {
                     at: minute.at,
                     about: format!(
                         "{}\nAnother room proposed this, which is no fact and no evidence: {}",
-                        matter.question, advice.answer
+                        matter.question, proposed
                     ),
                     source: matter.source.clone(),
                     evidence: matter.evidence.iter().map(everyone).collect(),

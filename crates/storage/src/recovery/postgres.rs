@@ -255,7 +255,7 @@ impl Plan {
     /// A managed backup must cover the dedicated product database. A folder
     /// journal cannot be reconstructed from its PostgreSQL binding alone.
     pub async fn check_registration(&self, db: &mut tokio_postgres::Client) -> Result<()> {
-        let capture = self.capture_sessions(false)?;
+        let capture = self.capture_sessions(db, false).await?;
         let (tx, plan) = self.snapshot(db, false).await?;
         plan.check_inventory(&tx).await?;
         plan.check_binding(&tx, capture.bytes()).await?;

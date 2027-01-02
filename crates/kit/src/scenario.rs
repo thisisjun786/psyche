@@ -93,8 +93,8 @@ pub fn tool() -> Tool {
     Tool {
         name: TOOL.into(),
         about: "Make something the person wants done again and again, and run it without them. \
-            list comes first: it shows every scenario, what can be used here and the form that \
-            save takes. try goes through a scenario, and steps that would write, send or act are \
+            list comes first: it shows every scenario, the official ones that start can run at once \
+            with their inputs, what can be used here and the form that save takes. try goes through a scenario, and steps that would write, send or act are \
             only shown. Show the person what it found before you turn it on. on starts its \
             schedule, off ends that, and start runs it now or goes on with a run that waits. \
             agree asks the person to let a step send, for every later run or a waiting one."
@@ -106,7 +106,9 @@ pub fn tool() -> Tool {
                 "scenario":{"type":"object","description":"For save."},
                 "step":{"type":"string","description":"For agree and take_back."},
                 "delivery":{"type":"object","description":"For agree, as the step has it."},
-                "run":{"type":"string","description":"A run that waits."}
+                "run":{"type":"string","description":"A run that waits."},
+                "inputs":{"type":"object","description":"To start an official one: each input by its key, as text or {\"file\":PATH}."},
+                "act":{"type":"object","description":"For agree with a run, copied from its to_agree. The person sees it."}
             }})
             .to_string(),
         ),

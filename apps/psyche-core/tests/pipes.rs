@@ -706,6 +706,8 @@ fn stop_keeps_the_run_busy_until_the_runtime_confirms_it_stopped() {
             call: "c1".into(),
             tool: "read".into(),
             about: None,
+            looks: false,
+            called: None,
             list: None,
         })])
         .chain(commands(wire))

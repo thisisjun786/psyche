@@ -141,6 +141,13 @@ impl Packs {
             .collect()
     }
 
+    /// The pack that brings this scenario.
+    #[must_use]
+    pub fn brings(&self, scenario: &str) -> Option<&'static str> {
+        let has = |pack: &&Pack| pack.scenarios.iter().any(|(id, _)| *id == scenario);
+        self.each().find(|pack| has(pack)).map(|pack| pack.name)
+    }
+
     /// A skill that only a person opens. A door's old name also finds its page.
     pub(crate) fn requested(&self, name: &str) -> Option<&'static Skill> {
         let name = Door::parse(name).map_or(name, |door| door.name());

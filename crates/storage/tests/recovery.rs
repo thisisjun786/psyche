@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use psys_storage::{
     large_files::{Bucket, LargeFiles, Sha256},
-    recovery::{Checkpoint, Error, Ledger, Plan, Role},
+    recovery::{Checkpoint, Error, Ledger, Plan, Role, Sessions},
 };
 use sha2::Digest;
 use std::{
@@ -1747,4 +1747,75 @@ async fn check_corpus(mut source: Client, mut target: Client, dir: Temp) {
         matches!(&left_out, Err(Error::Mismatch(why)) if why.contains("psyche_corpus.later")),
         "{left_out:?}"
     );
+}
+
+/// Somebody opens a conversation in a new folder just after the folders were read.
+struct Bound(Config);
+
+impl Sessions for Bound {
+    fn lock(&self) -> Result<Box<dyn Send>, Error> {
+        Ok(Box::new(()))
+    }
+
+    fn capture(
+        &self,
+        _: bool,
+        journals: &[(String, String)],
+    ) -> Result<(Vec<u8>, Box<dyn Send>), Error> {
+        let config = self.0.clone();
+        let bind = async move {
+            let sql = "INSERT INTO psyche_seat.journals(seat) VALUES (2) ON CONFLICT DO NOTHING";
+            connect(&config).await.batch_execute(sql).await.unwrap();
+        };
+        let runtime = || tokio::runtime::Runtime::new().unwrap().block_on(bind);
+        std::thread::scope(|scope| scope.spawn(runtime).join().unwrap());
+        Ok((serde_json::to_vec(journals).unwrap(), Box::new(())))
+    }
+
+    fn bindings(&self, bytes: &[u8]) -> Result<Vec<(String, String)>, Error> {
+        Ok(serde_json::from_slice(bytes).unwrap())
+    }
+
+    fn restore(
+        &self,
+        _: Option<&[u8]>,
+        _: &std::path::Path,
+        _: &[(String, String)],
+        _: &[(String, String, String)],
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_folder_bound_during_the_capture_is_in_no_set_without_its_files() {
+    databases(|mut source, mut target, dir| async move {
+        let (log, files, _) = seed(&mut source, &dir).await;
+        let name = source.query_one("SELECT current_database()", &[]).await;
+        let url = env::var("PSYCHE_RECOVERY_TEST_URL").unwrap();
+        let mut config: Config = url.parse().unwrap();
+        config.dbname(name.unwrap().get::<_, &str>(0));
+        let plan = plan().with_sessions(std::sync::Arc::new(Bound(config)));
+        let first =
+            "DELETE FROM psyche_seat.journals; INSERT INTO psyche_seat.journals(seat) VALUES (1)";
+
+        source.batch_execute(first).await.unwrap();
+        let set = dir.0.join("backup");
+        let early = plan.capture(&mut source, &files, &set, &log).await;
+        assert!(matches!(early, Err(Error::Busy)), "{early:?}");
+
+        source.batch_execute(first).await.unwrap();
+        let set = dir.0.join("update");
+        let start = async |_: &tokio_postgres::Transaction<'_>| -> Result<(), Error> {
+            panic!("the update began")
+        };
+        let early = plan.upgrade(&mut source, &mut target, &files, &set, &log, start);
+        let early = early.await;
+        assert!(matches!(early, Err(Error::Busy)), "{early:?}");
+
+        // The next one knows the folder.
+        let set = dir.0.join("again");
+        plan.capture(&mut source, &files, &set, &log).await.unwrap();
+    })
+    .await;
 }

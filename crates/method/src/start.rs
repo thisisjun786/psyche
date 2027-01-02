@@ -149,6 +149,16 @@ impl Registration<'_> {
     }
 }
 
+/// What a good result of this playbook has, for work outside a conversation.
+pub(crate) fn playbook(how: &str, what: Option<&str>) -> Option<String> {
+    let mut text = criteria(how_part(how)?).ok()?;
+    if let Some(target) = what {
+        text += "\n\n";
+        text += &criteria(what_part(target)?).ok()?;
+    }
+    Some(text)
+}
+
 // Use the portable criteria from each reviewed part for both opening types.
 // Whole turn scripts also refer to tools and routing owned by another host.
 fn criteria(file: &str) -> Result<String, Error> {

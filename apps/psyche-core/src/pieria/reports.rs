@@ -71,7 +71,7 @@ impl Outside {
             return Ok(ledger);
         }
         let chosen = crate::database::chosen();
-        let ledger = match chosen.and_then(|value| crate::seat::recovery(value.is_some())) {
+        let ledger = match chosen.and_then(|value| crate::seat::deliveries(value.is_some())) {
             Ok(Some(ledger)) => ledger,
             Ok(None) => return Err(Unsure("no recovery ledger is configured".into())),
             Err(Failure(_, cause)) => return Err(Unsure(cause)),
@@ -133,10 +133,7 @@ impl Mail {
     pub fn at(sessions: &Path, owner: &Owner) -> Self {
         let name = Self::name(owner);
         let store = Book::at(sessions, &name);
-        let configured = ["PSYCHE_RECOVERY", "PSYCHE_RECOVERY_DIR"]
-            .iter()
-            .any(|name| std::env::var_os(name).is_some());
-        if !configured {
+        if !crate::seat::keeps_deliveries() {
             return Self { store };
         }
         let attempts = Outside {

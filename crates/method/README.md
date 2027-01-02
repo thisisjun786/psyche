@@ -109,12 +109,14 @@ A step is required unless it says `optional: true`. It needs only steps above it
 | Record that a person agreed to the recipients and content of a regular delivery or a promised report | `agree`, `take_back` |
 | Pin the version to run when the clock fires | `begin` |
 | Ask before each act whether it can go ahead | `clear` |
+| Start an official scenario of a pack with the inputs a person gave | `Scenario::filled`, `Run::once` |
 
 - **Turning a scenario on approves nothing** ([0002](../../docs/decisions/0002-approve-the-exact-act.md)). Each act follows the product's own rule for its tool, and the studio adds none.
 - Where the product asks before a tool sends, an agreed delivery goes out without a question. Another recipient or other content returns `NeedsApproval`. So does a changed schedule, or a change to the delivery or to a step before it. Where the product asks nothing, an agreement adds no question.
 - The host says what each tool does. The studio hands a probe no tool that writes, sends or acts.
 - A revision waits until it is tried and turned on. The version that is on keeps running until then.
 - A scenario has as many steps as it needs. A limit of zero, or one left out, is no limit. A core asks `Limits::reached` whether a run has come to one.
+- An official scenario starts without a try only if it is made to run once and only reads. The others say why they do not start.
 - The core runs the steps, enforces the limits the person set and keeps the clock. [One test](../second-core/tests/studio.rs) joins it with the shared clock, the delivery ledger and Daedalus.
 
 ## Files for hosts

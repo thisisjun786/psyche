@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Where the clock and the deliveries of one person are: in PostgreSQL for a folder
-//! that is bound to it, and in a file beside the conversations otherwise.
+//! Where the clock, the deliveries and the scenarios of one person are: in PostgreSQL for
+//! a folder that is bound to it, and in a file beside the conversations otherwise.
 use crate::{
     database::{self, Database},
     program::Failure,
@@ -65,6 +65,11 @@ impl Book {
         }
     }
 
+    /// The same rows, for one look that leaves no connection behind.
+    pub fn apart(&self) -> Self {
+        Self::at(&self.sessions, &self.name)
+    }
+
     pub fn with_attempts(mut self, attempts: Arc<dyn Attempts>) -> Self {
         self.attempts = Some(attempts);
         self
@@ -120,7 +125,7 @@ impl Book {
         let id = binding.id.clone();
         let proof = PostgresSeat::open_journal(config.clone(), Some(binding)).await;
         drop(proof.map_err(|_| cause(seat::foreign()))?);
-        let ledger = seat::recovery(true).map_err(cause)?;
+        let ledger = seat::deliveries(true).map_err(cause)?;
         let store = open(&self.sessions, &self.name, config, &id, ledger).await?;
         Ok(Opened {
             store,
@@ -146,22 +151,31 @@ async fn open(
     Ok(store)
 }
 
-/// Whose reports are still in files: the names of their folders.
+/// What [`Scenarios`](crate::scenarios::Scenarios) names its folder with.
+pub(crate) const SCENARIOS: &str = "scenarios-";
+/// The runs are apart from the clock of the scenarios, in a folder inside theirs.
+pub(crate) const RUNS: &str = "runs";
+
+/// The stores that are still in files, by the names of their folders.
 pub(crate) fn waiting(sessions: &Path) -> io::Result<Vec<String>> {
     let mut names = vec![];
+    let filled = |name: &str| {
+        let log = fs::metadata(sessions.join(name).join("log.jsonl"));
+        log.is_ok_and(|log| log.len() > 0)
+    };
     for entry in fs::read_dir(sessions)? {
-        let entry = entry?;
-        let name = entry.file_name().into_string().unwrap_or_default();
-        let log = fs::metadata(entry.path().join("log.jsonl"));
-        if name.starts_with("reports-") && log.is_ok_and(|log| log.len() > 0) {
-            names.push(name);
-        }
+        let name = entry?.file_name().into_string().unwrap_or_default();
+        let runs = name
+            .starts_with(SCENARIOS)
+            .then(|| format!("{name}/{RUNS}"));
+        let own = (runs.is_some() || name.starts_with("reports-")).then_some(name);
+        names.extend(own.into_iter().chain(runs).filter(|name| filled(name)));
     }
     Ok(names)
 }
 
-/// Move the reports of everyone into the database that the folder is bound to, so
-/// that a backup of it has them all.
+/// Move the reports and scenarios of everyone into the database that the folder is bound
+/// to, so that a backup of it has them all.
 pub(crate) async fn move_all(
     sessions: &Path,
     config: &Config,

@@ -266,7 +266,8 @@ ledger directory and the core's latest `Checkpoint` outside every restore set.
    manifest against the separate ledger and reads every part. Prepare a fresh
    database with `PostgresSeat::prepare` and the matching product migrations.
    Attach the core's `Sessions` adapter with `Plan::with_sessions` when
-   the database has a journal binding. The adapter holds writers out of
+   the database has a journal binding. It captures every session folder that the
+   database serves and returns all their bindings. The adapter holds writers out of
    the snapshot and scrubs withdrawn sources before publication. Only
    one copy of a journal can be active. Retry an interrupted restore with
    the same set, database and folder. The sealed directory and PostgreSQL

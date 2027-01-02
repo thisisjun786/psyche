@@ -53,7 +53,10 @@ pub(crate) fn recovery(postgres: bool) -> Result<Option<Ledger>, Failure> {
                 "use PSYCHE_RECOVERY with PostgreSQL and no separate checkpoint settings",
             ));
         }
-        return tracked(Path::new(&path)).map(Some);
+        let ledger = tracked(Path::new(&path))?;
+        // A home that came back from a backup learns the place from its first use.
+        let _ = remember_recovery(Path::new(&path));
+        return Ok(Some(ledger));
     }
     let (dir, checkpoint) = match (
         env::var_os("PSYCHE_RECOVERY_DIR"),
@@ -77,6 +80,67 @@ pub(crate) fn recovery(postgres: bool) -> Result<Option<Ledger>, Failure> {
             "cannot verify the PostgreSQL recovery ledger",
         )
     })
+}
+
+/// Where the home says which settings its backups have.
+const BACKED_UP: &str = "backups.path";
+
+/// Keep the place of the backup settings, so that a program started without them still
+/// finds the ledger that no restore takes back.
+///
+/// # Errors
+/// The home cannot be written to.
+pub fn remember_recovery(settings: &Path) -> io::Result<()> {
+    remember_in(&crate::config::home().map_err(io::Error::other)?, settings)
+}
+
+/// The same for a folder that can become the home.
+///
+/// # Errors
+/// The folder cannot be written to.
+pub fn remember_in(home: &Path, settings: &Path) -> io::Result<()> {
+    let settings = std::path::absolute(settings)?;
+    let text = settings.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+    let note = home.join(BACKED_UP);
+    if fs::read_to_string(&note).is_ok_and(|known| known == text) {
+        return Ok(());
+    }
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(home)?;
+    let draft = home.join(format!(".{BACKED_UP}-{}", std::process::id()));
+    fs::write(&draft, text)?;
+    fs::rename(draft, note)
+}
+
+/// The settings that the home remembers, unless they or their ledger are gone.
+fn remembered() -> Option<PathBuf> {
+    #[derive(serde::Deserialize)]
+    struct Place {
+        ledger: PathBuf,
+    }
+    let note = crate::config::home().ok()?.join(BACKED_UP);
+    let settings = PathBuf::from(fs::read_to_string(note).ok()?);
+    let place: Place = serde_json::from_slice(&fs::read(&settings).ok()?).ok()?;
+    place.ledger.is_dir().then_some(settings)
+}
+
+/// Whether there is a ledger of what went out.
+pub(crate) fn keeps_deliveries() -> bool {
+    ["PSYCHE_RECOVERY", "PSYCHE_RECOVERY_DIR"]
+        .iter()
+        .any(|name| env::var_os(name).is_some())
+        || remembered().is_some()
+}
+
+/// The ledger of what went out. Unlike [`recovery`] this also finds it in a program that was
+/// started without `PSYCHE_RECOVERY`.
+pub(crate) fn deliveries(postgres: bool) -> Result<Option<Ledger>, Failure> {
+    match recovery(postgres)? {
+        None => remembered().as_deref().map(tracked).transpose(),
+        found => Ok(found),
+    }
 }
 
 /// Where the operator keeps live data, if `PSYCHE_RECOVERY` names it.
@@ -451,6 +515,7 @@ async fn postgres(
         }
     }
     moving::put_away(dir).map_err(unavailable)?;
+    super::folders::note(dir, &journal.id);
     // The folder is bound. A session that never uses the index must not keep
     // others from it.
     gate.unlock().map_err(unavailable)?;
@@ -474,9 +539,10 @@ async fn postgres(
     let db = opening.await.map_err(unavailable)??;
     // Everyone's, not only those of the person who is here: a backup of a bound
     // folder looks for them in the database.
-    if let Err(cause) = book::move_all(dir, &config, &journal.id, ledger.as_ref()).await {
+    let sent = deliveries(true)?;
+    if let Err(cause) = book::move_all(dir, &config, &journal.id, sent.as_ref()).await {
         eprintln!(
-            "psyche: promised reports are still in their files, so there is no backup until the next start moves them ({cause})"
+            "psyche: promised reports or scenarios are still in their files, so there is no backup until the next start moves them ({cause})"
         );
     }
     let db = db.with_library(Some(library));

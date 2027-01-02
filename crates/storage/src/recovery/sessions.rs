@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{Error, Plan, Result, archive::Manifest, ledger::Locked};
 use std::{path::Path, sync::Arc};
-use tokio_postgres::Transaction;
+use tokio_postgres::{Client, GenericClient, Transaction};
 
 /// The core owns journal format, writer exclusion and policy replay.
 /// Only the allowlisted payload crosses the storage boundary.
@@ -9,8 +9,15 @@ pub trait Sessions: Send + Sync {
     fn lock(&self) -> Result<Box<dyn Send>>;
     /// `alone` also keeps every conversation out until the guard is dropped, as an
     /// update needs. A backup leaves open conversations alone wherever it can.
-    fn capture(&self, alone: bool) -> Result<(Vec<u8>, Box<dyn Send>)>;
-    fn binding(&self, bytes: &[u8]) -> Result<Option<(String, String)>>;
+    /// `journals` are the names and tokens of the database that is captured. One
+    /// database can serve several folders, and all of them go into the same set.
+    fn capture(
+        &self,
+        alone: bool,
+        journals: &[(String, String)],
+    ) -> Result<(Vec<u8>, Box<dyn Send>)>;
+    /// The journals of every folder in the set.
+    fn bindings(&self, bytes: &[u8]) -> Result<Vec<(String, String)>>;
     fn restore(
         &self,
         bytes: Option<&[u8]>,
@@ -20,11 +27,33 @@ pub trait Sessions: Send + Sync {
     ) -> Result<()>;
 }
 
-pub(super) struct Capture(Option<(Vec<u8>, Box<dyn Send>)>);
+async fn journals(db: &impl GenericClient) -> Result<Vec<(String, String)>> {
+    let rows = db.query(
+        "SELECT s.name,j.token::text FROM psyche_seat.journals j JOIN psyche_seat.seats s ON s.id=j.seat ORDER BY j.seat", &[]
+    ).await?;
+    Ok(rows.iter().map(|row| (row.get(0), row.get(1))).collect())
+}
+
+pub(super) struct Capture(Option<(Vec<u8>, Box<dyn Send>)>, Vec<(String, String)>);
+
+/// A folder that was bound since would be in the snapshot without its files.
+pub(super) async fn whole(tx: &Transaction<'_>, before: Option<&[(String, String)]>) -> Result<()> {
+    match before {
+        Some(before) if journals(tx).await?.iter().any(|one| !before.contains(one)) => {
+            Err(Error::Busy)
+        }
+        _ => Ok(()),
+    }
+}
 
 impl Capture {
     pub fn bytes(&self) -> Option<&[u8]> {
         self.0.as_ref().map(|(bytes, _lock)| bytes.as_slice())
+    }
+
+    /// The journals that the database had when the folders were read.
+    pub fn journals(&self) -> Option<&[(String, String)]> {
+        self.0.as_ref().map(|_| self.1.as_slice())
     }
 }
 
@@ -34,13 +63,13 @@ impl Plan {
         self
     }
 
-    pub(super) fn capture_sessions(&self, alone: bool) -> Result<Capture> {
-        Ok(Capture(
-            self.sessions
-                .as_ref()
-                .map(|s| s.capture(alone))
-                .transpose()?,
-        ))
+    pub(super) async fn capture_sessions(&self, db: &Client, alone: bool) -> Result<Capture> {
+        let Some(sessions) = &self.sessions else {
+            return Ok(Capture(None, vec![]));
+        };
+        let journals = journals(db).await?;
+        let captured = sessions.capture(alone, &journals)?;
+        Ok(Capture(Some(captured), journals))
     }
 
     pub(super) async fn check_binding(
@@ -48,19 +77,19 @@ impl Plan {
         tx: &Transaction<'_>,
         bytes: Option<&[u8]>,
     ) -> Result<()> {
-        let binding = match bytes {
+        let bound = match bytes {
             Some(bytes) => self
                 .sessions
                 .as_ref()
                 .ok_or_else(|| Error::Mismatch("session adapter".into()))?
-                .binding(bytes)?,
+                .bindings(bytes)?,
             None if self.set_id.is_none() => return Ok(()),
-            None => None,
+            None => vec![],
         };
-        let rows = tx.query(
-            "SELECT s.name,j.token::text FROM psyche_seat.journals j JOIN psyche_seat.seats s ON s.id=j.seat LIMIT 2", &[]
-        ).await?;
-        if rows.iter().map(|r| (r.get(0), r.get(1))).ne(binding) {
+        let known = journals(tx).await?;
+        // A folder that is gone leaves its journal in the database, where the set
+        // has it. Without any folder at all, the set was made from the wrong place.
+        if bound.iter().any(|one| !known.contains(one)) || (bound.is_empty() && !known.is_empty()) {
             return Err(Error::Mismatch(
                 "sessions and PostgreSQL journal binding".into(),
             ));

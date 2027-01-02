@@ -325,12 +325,16 @@ impl Projection {
                 ..
             } => {
                 let child = worker(&call.tool, &call.args);
+                let called = psys_kit::external::named(&call.tool, &call.args);
                 let started = Event::ToolStarted {
+                    called: (*called != *call.tool).then(|| called.clone().into_owned()),
                     seq,
                     run: run.clone(),
                     call: call_id.clone(),
                     about: psys_kit::glance::about(&call.tool, &call.args),
                     list: psys_kit::work_list::proposed(&call.tool, &call.args),
+                    looks: call.act.kind == psys_types::Kind::Read
+                        && crate::hands::classify(&call.tool) != psys_types::Kind::Read,
                     tool: call.tool.clone(),
                 };
                 let child = child.map(|(name, task)| Event::ChildStarted {

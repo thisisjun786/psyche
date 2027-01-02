@@ -111,6 +111,8 @@ wait "$later_pid" || result=$?
 if ((result)); then exit "$result"; fi
 export PSYCHE_EARLIER_ARCHIVE="$work/earlier-archive" PSYCHE_LATER_ARCHIVE="$work/later-archive"
 
+# Nothing here may reach the home of the person who runs it.
+export PSYCHE_HOME="$work/home"
 # Run the two suites side by side.
 cargo test -q --locked -p psys --test update -- --ignored &
 suite=$!

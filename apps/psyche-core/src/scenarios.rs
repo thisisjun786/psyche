@@ -3,6 +3,7 @@
 //! Themis keeps what they say and what was agreed, the shared clock says when one is due, and a
 //! run goes through the steps of Daedalus.
 pub mod command;
+mod official;
 mod step;
 mod walk;
 
@@ -12,20 +13,23 @@ use crate::{
     connections::{self, Connections},
     hands::{Reach, classify, worker_tool},
     live::Wall,
-    pieria::{Approvals, Product},
+    pieria::{
+        Approvals, Product,
+        reports::book::{self, Book},
+    },
     program::Failure,
     protocol::Event,
     screens,
     session::Input,
 };
-use psys_backend::{
-    clock::{Clock, Misfire, Plan, When},
-    store::SharedStore,
-};
+use psys_backend::clock::{Clock, Misfire, Plan, Schedule, When};
 use psys_kit::{scenario::TOOL, served::Serves};
-use psys_method::studio::{
-    Available, Definition, Delivery, Effect, Kept, Part, Problem, Refused, Rehearsal, State,
-    Studio, Tool,
+use psys_method::{
+    pack::Packs,
+    studio::{
+        Available, Definition, Delivery, Effect, Kept, Part, Problem, Refused, Rehearsal, State,
+        Studio, Tool,
+    },
 };
 use psys_model::Clock as _;
 use psys_outlets::{
@@ -40,8 +44,12 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
     path::{Path, PathBuf},
-    sync::{Arc, mpsc::SyncSender},
-    time::Duration,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+        mpsc::SyncSender,
+    },
+    time::{Duration, SystemTime},
 };
 use step::{Steps, Trying};
 use walk::{Progress, Standing};
@@ -95,15 +103,21 @@ type Told = dyn Fn(u64, String) -> BoxFuture<'static, ()> + Send + Sync;
 
 /// The scenarios of one person.
 pub(crate) struct Scenarios {
-    store: SharedStore,
+    store: Book,
     /// Apart from the clock, which is read often.
-    runs: SharedStore,
+    runs: Book,
+    /// How the store looked when nothing in it had a time to wait for.
+    idle: Mutex<Option<(SystemTime, u64)>>,
+    /// Something had a time to wait for. Until then no connection stays open for it.
+    awake: AtomicBool,
     locks: PathBuf,
     sessions: PathBuf,
     owner: Owner,
     agent: String,
     folder: PathBuf,
     available: Available,
+    /// What they bring can be started as it is.
+    packs: Packs,
     /// Whether the person wants a question before every act.
     asks: bool,
     mail: Option<connections::Mail>,
@@ -156,6 +170,13 @@ fn available(here: &Here<'_>) -> Result<Available, Failure> {
     Ok(all)
 }
 
+/// Until something changes, nothing can become due.
+async fn rests(clock: &Clock<'_>) -> Result<bool, String> {
+    let schedules = clock.schedules().await.map_err(failed)?;
+    let waits = |one: &Schedule| one.standing == psys_backend::clock::Standing::Active;
+    Ok(!schedules.iter().any(waits) && clock.unfinished().await.map_err(failed)?.is_empty())
+}
+
 /// Lasts until the last step of the run is gone, also if nobody waits for the run any more.
 struct Lock {
     file: Option<File>,
@@ -176,16 +197,20 @@ impl Scenarios {
         let person = sha256(format!("{}\0{}", owner.product(), owner.person()).as_bytes());
         // A step runs in the folder of its scenario, where a relative path would mean another place.
         let sessions = std::path::absolute(here.sessions)?;
-        let root = sessions.join(format!("scenarios-{}", &person[..16]));
+        let name = format!("{}{}", book::SCENARIOS, &person[..16]);
+        let root = sessions.join(&name);
         Ok(Self {
-            store: SharedStore::at(root.clone()),
-            runs: SharedStore::at(root.join("runs")),
+            store: Book::at(&sessions, &name),
+            runs: Book::at(&sessions, &format!("{name}/{}", book::RUNS)),
+            idle: Mutex::default(),
+            awake: AtomicBool::default(),
             locks: root.join("locks"),
             sessions,
             owner,
             agent: here.product.agent.id.clone(),
             folder: here.folder.clone(),
             available: available(here)?,
+            packs: here.product.packs.clone(),
             asks: here.approvals == Approvals::Every,
             mail: here.connected.mail.clone(),
             steps: Steps {
@@ -432,8 +457,15 @@ impl Scenarios {
     }
 
     /// Start a scenario now.
-    async fn start(&self, id: &str) -> Result<Value, String> {
-        let run = format!("{id}@now-{}-{}", Wall.now().0, std::process::id());
+    async fn start(
+        &self,
+        id: &str,
+        inputs: BTreeMap<String, official::Input>,
+    ) -> Result<Value, String> {
+        if let Some(scenario) = self.official(id).await? {
+            return self.start_official(&scenario, inputs).await;
+        }
+        let run = self.now(id);
         let Some(_lock) = self.lock(&run)? else {
             return Err("this run has just begun elsewhere".into());
         };
@@ -441,7 +473,11 @@ impl Scenarios {
     }
 
     /// Go on with a run that waits, failed or was cut off.
-    async fn go_on(&self, run: &str, approve: Option<&str>) -> Result<Value, String> {
+    async fn go_on(
+        &self,
+        run: &str,
+        approve: Option<(&str, Option<Value>)>,
+    ) -> Result<Value, String> {
         let Some(_lock) = self.lock(run)? else {
             return Err("this run is under way".into());
         };
@@ -450,9 +486,19 @@ impl Scenarios {
         if progress.standing == Standing::Finished {
             return Err("this run has finished. Start the scenario for a new one".into());
         }
-        if let Some(step) = approve {
+        if let Some((step, seen)) = approve {
             match &progress.standing {
                 Standing::Waiting { step: waits, .. } if waits == step => {
+                    // The question showed the person the arguments of this call, and nothing else.
+                    if let Some(act) = progress.act(step)
+                        && seen.as_ref().map(walk::sealed) != Some(walk::sealed(&act))
+                    {
+                        let call = json!({"do":"agree","run":run,"step":step,"act":act});
+                        return Err(format!(
+                            "nothing was sent or done. The person has to see what they agree to. \
+                             Call it again exactly like this: {call}"
+                        ));
+                    }
                     self.approve(&mut progress, step).await?;
                 }
                 _ => return Err(format!("the run does not wait at the step {step:?}")),
@@ -466,8 +512,19 @@ impl Scenarios {
     /// Run everything that is due. `told` gets the end of each run.
     pub async fn due(&self, told: &Told) -> Result<(), String> {
         // Looking would already make the store, and most people have no scenario.
-        if !self.locks.with_file_name("log.jsonl").exists() {
+        let Some(stamp) = self.store.stamp() else {
             return Ok(());
+        };
+        let idle = || self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+        if *idle() == Some(stamp) {
+            return Ok(());
+        }
+        if !self.awake.load(Ordering::Relaxed) {
+            if rests(&Clock::new(&self.store.apart())).await? {
+                *idle() = Some(stamp);
+                return Ok(());
+            }
+            self.awake.store(true, Ordering::Relaxed);
         }
         let clock = Clock::new(&self.store);
         clock.poll(Wall.now()).await.map_err(failed)?;
@@ -498,6 +555,9 @@ impl Scenarios {
                 told(fire.scheduled_ms, text).await;
             }
             clock.finish(&fire.id).await.map_err(failed)?;
+        }
+        if rests(&clock).await? {
+            *idle() = Some(stamp);
         }
         Ok(())
     }
@@ -562,11 +622,15 @@ impl Scenarios {
         let tools: BTreeMap<_, _> = (self.available.tools.iter())
             .map(|(name, tool)| (name, tool.effect))
             .collect();
-        Ok(json!({"scenarios":scenarios.collect::<Vec<_>>(),
+        let official = self.packs.scenarios().map_err(failed)?;
+        let official: Vec<_> = official.iter().map(official::brief).collect();
+        Ok(
+            json!({"scenarios":scenarios.collect::<Vec<_>>(),"official":official,
             "can_use":{"connections":self.available.connections,"tools":tools,
                 "packs":self.available.packs,
                 "servers":"A tool of a connected server is named as your own tools show it."},
-            "form":psys_kit::scenario::form()}))
+            "form":psys_kit::scenario::form()}),
+        )
     }
 
     async fn one(&self, id: &str) -> Result<Value, String> {
@@ -590,19 +654,33 @@ impl Scenarios {
     async fn answer(&self, request: Request) -> Result<Value, String> {
         match request {
             Request::List => self.all().await,
-            Request::Show { id } => self.one(&id).await,
+            Request::Show { id } => match self.official(&id).await? {
+                Some(scenario) => {
+                    let mut whole = official::whole(&scenario);
+                    let runs = self.all_runs().await?;
+                    let runs = runs.iter().filter(|run| run.definition().id == id);
+                    whole["runs"] = runs.take(RUNS).map(view).collect();
+                    Ok(whole)
+                }
+                None => self.one(&id).await,
+            },
             Request::Save { scenario } => self.save(*scenario).await,
             Request::Try { id } => self.rehearse(&id).await,
             Request::On { id } => self.turn_on(&id).await,
             Request::Off { id } => self.turn_off(&id).await,
             Request::Start { run: Some(run), .. } => self.go_on(&run, None).await,
-            Request::Start { id: Some(id), .. } => self.start(&id).await,
+            Request::Start {
+                id: Some(id),
+                inputs,
+                ..
+            } => self.start(&id, inputs.unwrap_or_default()).await,
             Request::Start { .. } => Err("name a scenario or a run".into()),
             Request::Agree {
                 run: Some(run),
                 step,
+                act,
                 ..
-            } => self.go_on(&run, Some(&step)).await,
+            } => self.go_on(&run, Some((&step, act))).await,
             Request::Agree {
                 id: Some(id),
                 step,
@@ -675,8 +753,16 @@ fn view(run: &Progress) -> Value {
         .iter()
         .map(|(id, text)| (id, short(text)))
         .collect();
-    json!({"run":run.id,"scenario":run.definition().id,"started":time(run.started_ms),
-        "standing":run.standing,"done":run.done(),"results":results})
+    let mut view = json!({"run":run.id,"scenario":run.definition().id,
+        "started":time(run.started_ms),"standing":run.standing,"done":run.done(),
+        "results":results});
+    if let Standing::Waiting { step, .. } = &run.standing
+        && run.cut.is_none()
+        && let Some(act) = run.act(step)
+    {
+        view["to_agree"] = json!({"do":"agree","run":run.id,"step":step,"act":act});
+    }
+    view
 }
 
 /// The end of a run in words for the person.
@@ -685,7 +771,19 @@ fn said(run: &Progress) -> String {
     match &run.standing {
         Standing::Running => format!("{name}: under way."),
         Standing::Waiting { step, why } => {
-            format!("{name} waits at the step {step}: {why}. Run: {}", run.id)
+            let act = match run.act(step) {
+                Some(act) if act["to"].is_array() => {
+                    let to = act["to"].as_array().into_iter().flatten();
+                    let to: Vec<_> = to.filter_map(Value::as_str).collect();
+                    let text = act["text"].as_str().unwrap_or_default();
+                    format!("\nTo: {}\n{text}", to.join(", "))
+                }
+                _ => String::new(),
+            };
+            format!(
+                "{name} waits at the step {step}: {why}. Run: {}{act}",
+                run.id
+            )
         }
         Standing::Ended { why } => format!("{name} did not finish: {why}"),
         Standing::Finished => {
@@ -721,12 +819,16 @@ enum Request {
     Start {
         id: Option<String>,
         run: Option<String>,
+        /// For an official one.
+        inputs: Option<BTreeMap<String, official::Input>>,
     },
     Agree {
         id: Option<String>,
         run: Option<String>,
         step: String,
         delivery: Option<Delivery>,
+        /// What the waiting run is about to do, as it shows it.
+        act: Option<Value>,
     },
     TakeBack {
         id: String,

@@ -152,6 +152,14 @@ macro_rules! choices {
                     _ => Err(Invalid(stringify!($ty))),
                 }
             }
+
+            /// The word that a file writes for it.
+            #[must_use]
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $value,)+
+                }
+            }
         }
     };
 }

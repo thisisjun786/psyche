@@ -1,0 +1,8 @@
+{
+  "ref": "mock-gateway-formats",
+  "kind": "Repository tests",
+  "date": "2027-01-02",
+  "finding": "At 44517f003 psyche-mock-gateway answered /v1/responses and /v1/messages with chat completion chunks, so an installed psyche failed on both direct formats. Each endpoint now answers in its own events, and the same program ran a tool call and an answer on both with exact receipts. model-gateway/smoke.py was out of date too: a resumed session finishes the interrupted turn first.",
+  "takeaway": "Test a stand-in with the real client on every format it claims to answer.",
+  "limit": "Text, calls, stop reasons and token counts only. The stand-in makes no reasoning blocks in these two formats."
+}

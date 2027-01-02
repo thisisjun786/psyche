@@ -31,8 +31,9 @@ def exercise(binaries: Path, root: Path) -> None:
         }
     }
     script = root / "replies.json"
-    # Four failures exhaust the core's three retries. Only the next run may see success.
-    script.write_text(json.dumps([busy] * 4 + [ok]))
+    # Four failures exhaust the core's three retries. The next run first finishes the
+    # interrupted turn and then answers its own message.
+    script.write_text(json.dumps([busy] * 4 + [ok] * 2))
     work = root / "work"
     work.mkdir()
     env = {"PATH": os.defpath, "HOME": str(root), "PSYCHE_HOME": str(root / "home")}
@@ -63,13 +64,13 @@ def exercise(binaries: Path, root: Path) -> None:
             cache = core("cache", "--session", "route", "--jsonl")
             assert cache.returncode == 0
             rows = [json.loads(line) for line in cache.stdout.splitlines()]
-            assert [r["output"] for r in rows] == [2, 2, 2, 2, 4]
+            assert [r["output"] for r in rows] == [2, 2, 2, 2, 4, 4]
             assert all(r["model"] == model and r["account"] == "research" for r in rows)
-            assert (rows[-1]["plain"], rows[-1]["read"]) == (9, 3)
+            assert all((r["plain"], r["read"]) == (9, 3) for r in rows[4:])
             assert all(key.encode() not in path.read_bytes() for path in root.rglob("*") if path.is_file() and path != key_file)
         finally:
             mock.terminate()
-    print("RIYA stopped after four failed attempts, recovered on request and journaled five receipts.")
+    print("RIYA stopped after four failed attempts, recovered on request and journaled six receipts.")
 
 
 if __name__ == "__main__":

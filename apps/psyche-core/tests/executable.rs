@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+use psys_mock_gateway::{MockGateway, Part, Reply};
 use std::process::{Command, Output};
 
 fn binary(args: &[&str]) -> Command {
@@ -262,4 +263,38 @@ fn storage_leaves_engine_state_alone_while_its_server_is_unreachable() {
         4,
         "engine storage",
     );
+}
+
+/// Both formats that `PSYCHE_FORMAT` names, read from the mock gateway as from a provider.
+#[test]
+fn the_mock_gateway_answers_in_either_direct_format() {
+    for format in ["openai-responses", "anthropic-messages"] {
+        let home = tempfile::tempdir().unwrap();
+        let parts = vec![Part::Text("Noted, ".into()), Part::Text("Skipper.".into())];
+        let usage = serde_json::json!({"prompt_tokens": 12, "completion_tokens": 4});
+        let server = MockGateway::start(vec![Reply::Named("m-1".into(), parts, Some(usage))]);
+        let run = |args: &[&str]| {
+            let mut command = binary(args);
+            command
+                .current_dir(home.path())
+                .env("PSYCHE_HOME", home.path().join("home"))
+                .env("PSYCHE_SEAT_STORAGE", "file")
+                .env("PSYCHE_ENGINES", "none")
+                .env("PSYCHE_FORMAT", format)
+                .env("ICARUS_BASE_URL", server.base_url())
+                .env("ICARUS_API_KEY", "fixture-only");
+            let output = command.output().unwrap();
+            assert!(output.status.success(), "{format}: {output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let said = run(&["run", "--model", "m-1", "--session", "s", "Hello"]);
+        assert_eq!(said, "Noted, Skipper.\n", "{format}");
+        let receipt: serde_json::Value =
+            serde_json::from_str(&run(&["cache", "--session", "s", "--jsonl"])).unwrap();
+        assert_eq!(receipt["used"], "m-1", "{format}");
+        assert_eq!(
+            (&receipt["plain"], &receipt["output"]),
+            (&12.into(), &4.into())
+        );
+    }
 }

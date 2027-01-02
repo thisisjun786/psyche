@@ -16,6 +16,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 pub mod lanes;
+mod wire;
+
+use wire::Wire;
 
 pub enum Reply {
     Status(u16, String),
@@ -57,17 +60,19 @@ pub enum Part {
 }
 
 pub fn started(path: &str) -> Reply {
-    let p = path.split('?').next().unwrap_or(path);
-    let raw = if p.ends_with("/responses") {
-        let ev = json!({"type": "response.created", "response": {"id": "resp_cut", "status": "in_progress"}});
-        format!("data: {ev}\n\n")
-    } else if p.ends_with("/v1/messages") {
-        let ev = json!({"type": "message_start", "message": {"id": "msg_cut", "usage": {"input_tokens": 1, "output_tokens": 0}}});
-        format!("event: message_start\ndata: {ev}\n\n")
-    } else {
-        let ev =
-            json!({"choices": [{"index": 0, "delta": {"content": "x"}, "finish_reason": null}]});
-        format!("data: {ev}\n\n")
+    let raw = match Wire::of(path) {
+        Wire::Responses => {
+            let ev = json!({"type": "response.created", "response": {"id": "resp_cut", "status": "in_progress"}});
+            format!("data: {ev}\n\n")
+        }
+        Wire::Messages => {
+            let ev = json!({"type": "message_start", "message": {"id": "msg_cut", "usage": {"input_tokens": 1, "output_tokens": 0}}});
+            format!("event: message_start\ndata: {ev}\n\n")
+        }
+        Wire::Chat => {
+            let ev = json!({"choices": [{"index": 0, "delta": {"content": "x"}, "finish_reason": null}]});
+            format!("data: {ev}\n\n")
+        }
     };
     Reply::Raw(raw)
 }
@@ -271,19 +276,20 @@ fn handle_conn(
     let Ok((socket, req)) = socket.and_then(read_request) else {
         return;
     };
+    let wire = Wire::of(&req.path);
     if req.path.ends_with("/embeddings") {
         state.embedding_requests.lock().unwrap().push(req.clone());
         let answer = state.embedding_answer.lock().unwrap().clone();
         if let Some(answer) = answer {
-            let _ = write_reply(socket, answer(&req));
+            let _ = write_reply(socket, wire, answer(&req));
             return;
         }
         if let Some(body) = &*state.embedding_reply.lock().unwrap() {
-            let _ = write_reply(socket, Reply::Status(200, body.to_string()));
+            let _ = write_reply(socket, wire, Reply::Status(200, body.to_string()));
             return;
         }
         let usage = state.embedding_usage.lock().unwrap().clone();
-        let _ = write_reply(socket, embedded(&state.embedder, usage, &req));
+        let _ = write_reply(socket, wire, embedded(&state.embedder, usage, &req));
         return;
     }
     if req.path.contains("/gateway/quotas") {
@@ -292,7 +298,7 @@ fn handle_conn(
             Some(body) => Reply::Status(200, body.to_string()),
             None => err_reply(404, "no quotas"),
         };
-        let _ = write_reply(socket, reply);
+        let _ = write_reply(socket, wire, reply);
         return;
     }
     if req.path.ends_with("/gateway/accounts") {
@@ -300,11 +306,11 @@ fn handle_conn(
             Some(body) => Reply::Status(200, body.to_string()),
             None => err_reply(404, "no accounts"),
         };
-        let _ = write_reply(socket, reply);
+        let _ = write_reply(socket, wire, reply);
         return;
     }
     if let Some(reply) = models_reply(&req.path, &state.catalog, later) {
-        let _ = write_reply(socket, reply);
+        let _ = write_reply(socket, wire, reply);
         return;
     }
     let background = state.background.and_then(|answer| answer(&req));
@@ -313,7 +319,7 @@ fn handle_conn(
         state.requests.lock().unwrap().push(req.clone());
         respond(&req)
     });
-    if let Ok(open) = write_reply(socket, reply) {
+    if let Ok(open) = write_reply(socket, wire, reply) {
         state.held.lock().unwrap().extend(open);
         if scripted {
             state.written.fetch_add(1, Ordering::SeqCst);
@@ -465,12 +471,13 @@ const SSE_HDR: &[u8] =
 
 fn send_streamed(
     socket: &mut TcpStream,
+    wire: Wire,
     chunks: &[String],
     pause: Option<Duration>,
     gate: Option<Receiver<()>>,
 ) -> io::Result<Option<TcpStream>> {
     socket.write_all(SSE_HDR)?;
-    let parts = sse_events(&text(chunks, None), true);
+    let parts = wire.parts(&text(chunks, None), true);
     let (deltas, end) = parts.split_at(chunks.len());
     for part in deltas {
         send_parts(socket, std::slice::from_ref(part))?;
@@ -485,22 +492,22 @@ fn send_streamed(
     Ok(None)
 }
 
-fn write_reply(mut socket: TcpStream, reply: Reply) -> io::Result<Option<TcpStream>> {
+fn write_reply(mut socket: TcpStream, wire: Wire, reply: Reply) -> io::Result<Option<TcpStream>> {
     const SSE: &str = "text/event-stream";
     const JSON: &str = "application/json";
-    let sse = |ev: &[Value], done| (200, SSE, sse_events(ev, done));
+    let sse = |ev: &[Value], done| (200, SSE, wire.parts(ev, done));
     let mut extra = String::new();
     let (status, content_type, parts) = match reply {
         Reply::Hold(chunks) => {
             socket.write_all(SSE_HDR)?;
-            send_parts(&mut socket, &sse_events(&deltas(&chunks), false))?;
+            send_parts(&mut socket, &wire.parts(&deltas(&chunks), false))?;
             return Ok(Some(socket));
         }
         Reply::HoldNamed(model, chunks) => {
             socket.write_all(SSE_HDR)?;
             let mut events = deltas(&chunks);
             events.iter_mut().for_each(|e| e["model"] = json!(model));
-            send_parts(&mut socket, &sse_events(&events, false))?;
+            send_parts(&mut socket, &wire.parts(&events, false))?;
             return Ok(Some(socket));
         }
         Reply::Gone => return Ok(None),
@@ -513,10 +520,12 @@ fn write_reply(mut socket: TcpStream, reply: Reply) -> io::Result<Option<TcpStre
             socket.write_all(&bytes)?;
             return Ok(None);
         }
-        Reply::Gated(chunks, gate) => return send_streamed(&mut socket, &chunks, None, Some(gate)),
+        Reply::Gated(chunks, gate) => {
+            return send_streamed(&mut socket, wire, &chunks, None, Some(gate));
+        }
         Reply::BetweenDeltas(first, gate, last) => {
             socket.write_all(SSE_HDR)?;
-            let parts = sse_events(&text(&[first, last], None), true);
+            let parts = wire.parts(&text(&[first, last], None), true);
             send_parts(&mut socket, &parts[..1])?;
             let _ = gate.recv();
             send_parts(&mut socket, &parts[1..])?;
@@ -531,7 +540,7 @@ fn write_reply(mut socket: TcpStream, reply: Reply) -> io::Result<Option<TcpStre
         }
         Reply::Stepped(chunks, gate) => {
             socket.write_all(SSE_HDR)?;
-            let parts = sse_events(&text(&chunks, None), true);
+            let parts = wire.parts(&text(&chunks, None), true);
             send_parts(&mut socket, &parts[..1])?;
             for part in &parts[1..chunks.len()] {
                 let _ = gate.recv();
@@ -541,12 +550,12 @@ fn write_reply(mut socket: TcpStream, reply: Reply) -> io::Result<Option<TcpStre
             return Ok(None);
         }
         Reply::Slow(chunks, pause) => {
-            return send_streamed(&mut socket, &chunks, Some(pause), None);
+            return send_streamed(&mut socket, wire, &chunks, Some(pause), None);
         }
         Reply::PausedCall(id, name, args, gate) => {
             socket.write_all(SSE_HDR)?;
             let events = said(Vec::new(), vec![(id, name, args)], None);
-            let parts = sse_events(&events, true);
+            let parts = wire.parts(&events, true);
             send_parts(&mut socket, &parts[..2])?;
             let _ = gate.recv();
             send_parts(&mut socket, &parts[2..])?;
@@ -554,7 +563,7 @@ fn write_reply(mut socket: TcpStream, reply: Reply) -> io::Result<Option<TcpStre
         }
         Reply::GatedCalls(calls, gate) => {
             let _ = gate.recv();
-            return write_reply(socket, Reply::Calls(calls));
+            return write_reply(socket, wire, Reply::Calls(calls));
         }
         Reply::Status(status, body) => (status, JSON, vec![body]),
         Reply::Headed(status, headers, body) => {
@@ -666,14 +675,6 @@ fn text(chunks: &[String], usage: Option<Value>) -> Vec<Value> {
     let mut events = deltas(chunks);
     finish(&mut events, "stop", usage);
     events
-}
-fn sse_events(events: &[Value], done: bool) -> Vec<String> {
-    let tail = done.then(|| "data: [DONE]\n\n".into());
-    events
-        .iter()
-        .map(|e| format!("data: {e}\n\n"))
-        .chain(tail)
-        .collect()
 }
 
 #[cfg(test)]

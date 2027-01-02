@@ -120,7 +120,9 @@ pub(crate) async fn deleted(
     index: Option<&RecallIndex>,
 ) -> Result<(), Unsure> {
     // A step that read the text before its deletion can no longer be stored.
-    for line in lines {
+    // A line that was withdrawn before is closed already, and the seat refuses it.
+    let fallen = seat.fallen(lines).await?;
+    for line in lines.iter().filter(|line| !fallen.contains(line)) {
         seat.register_source(line).await?;
     }
     withdraw_deleted(seat.as_ref(), &past, owner).await?;
@@ -316,6 +318,29 @@ mod tests {
             replay.await,
             Err("engine storage could not confirm the memory source".into())
         );
+    }
+
+    #[tokio::test]
+    async fn a_line_that_was_forgotten_before_does_not_hold_up_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let seat = Arc::new(crate::seat::open(dir.path().join("seat")).unwrap());
+        let line = |seq, revision| SourceRef {
+            id: format!("line/{{}}/{seq}/0"),
+            revision,
+        };
+        seat.withdraw_source(&line(1, 1).id).await.unwrap();
+        let past = Sessions::at(dir.path().join("sessions"));
+        let owner = crate::index::owner();
+        let lines = [line(1, 2), line(2, 2)];
+        // Deleting them again works as well.
+        for _ in 0..2 {
+            deleted(seat.clone(), past.clone(), &owner, &lines, None)
+                .await
+                .unwrap();
+        }
+        let fallen = seat.fallen(&lines).await.unwrap();
+        assert_eq!(fallen, [line(1, 2)]);
+        assert!(seat.register_source(&line(2, 1)).await.is_err());
     }
 
     #[tokio::test]

@@ -45,6 +45,7 @@ pub(crate) fn wall() -> At {
 const MAX_FAILURES: u32 = Live::WORKER_FAILURE_LIMIT;
 
 const MODEL_REFUSED: &str = "model refused the request";
+const MODEL_UNAVAILABLE: &str = "model unavailable";
 
 async fn planned_wake(at: At, scanned_at: At, clock: &Clock, overdue_secs: &mut u64) {
     if at <= scanned_at {
@@ -65,10 +66,19 @@ async fn planned_wake(at: At, scanned_at: At, clock: &Clock, overdue_secs: &mut 
     }
 }
 
-fn pending(report: &Report, worker: &str, reason: &str, attempts: u32) {
+fn pending(report: &Report, worker: &str, reason: &str, attempts: u32, advice: &str) {
+    let advice = about_model(reason, advice);
     report(&format!(
-        "{worker} could not finish its step ({reason}, attempts: {attempts}). Leaving work pending."
+        "{worker} could not finish its step ({reason}, attempts: {attempts}). Leaving work pending.{advice}"
     ));
+}
+
+/// The product's advice, if the model is the reason.
+fn about_model(reason: &str, advice: &str) -> String {
+    if advice.is_empty() || ![MODEL_REFUSED, MODEL_UNAVAILABLE].contains(&reason) {
+        return String::new();
+    }
+    format!(" {advice}")
 }
 
 /// The workers that still run, by the part each stands for. One part can have several: every
@@ -159,6 +169,9 @@ pub struct Background {
     /// A model that cannot answer never stops the conversation. The worker
     /// leaves its work pending and asks again later.
     pub outlive_outage: bool,
+    /// Follows a report that the model refused or did not answer, like which
+    /// setting names it. Empty adds nothing.
+    pub model_advice: String,
     pub live: Option<Live>,
     engines: Engines,
     report: Report,
@@ -175,6 +188,7 @@ impl Background {
             cancel: Cancel::default(),
             wait,
             outlive_outage: false,
+            model_advice: String::new(),
             live: None,
             engines,
             report,
@@ -233,6 +247,7 @@ impl Background {
     ) {
         let mut wakes = self.wake.subscribe();
         let report_wait = self.wait;
+        let advice = self.model_advice.clone();
         let outlive_outage = self.outlive_outage;
         let (engines, report) = (self.engines.clone(), self.report.clone());
         let (cancel, all) = (Cancel::default(), self.cancel.clone());
@@ -419,7 +434,7 @@ impl Background {
                                         wake
                                     }
                                 } => if wake.is_err() {
-                                    pending(&report, worker.name(), MODEL_REFUSED, failures);
+                                    pending(&report, worker.name(), MODEL_REFUSED, failures, &advice);
                                     return;
                                 } else {
                                     overdue_secs = 1;
@@ -466,7 +481,7 @@ impl Background {
                             break;
                         }
                         // Nobody waits for a model that this conversation outlives.
-                        Outcome::ModelFailed(_) => ("model unavailable", outlive_outage),
+                        Outcome::ModelFailed(_) => (MODEL_UNAVAILABLE, outlive_outage),
                         // Waiting for a limit to pass must not hold up exit.
                         Outcome::ModelLater { after_ms } => {
                             asked = Duration::from_millis(after_ms);
@@ -535,8 +550,9 @@ impl Background {
                     }
                     if failures == 0 {
                         report(&format!(
-                            "{} could not finish its step ({reason}). Will ask again.",
-                            worker.name()
+                            "{} could not finish its step ({reason}). Will ask again.{}",
+                            worker.name(),
+                            about_model(reason, &advice)
                         ));
                     }
                     let delay = Duration::from_secs((1 << failures.min(6)).min(60)).max(asked);
@@ -547,7 +563,7 @@ impl Background {
                         _ = cancel.cancelled() => return,
                         _ = async { while wakes.changed().await.is_ok() { overdue_secs = 1; } },
                             if report_wait && stop_on_close => {
-                            pending(&report, worker.name(), reason, failures);
+                            pending(&report, worker.name(), reason, failures, &advice);
                             return;
                         }
                         _ = sleep_until(Instant::now() + delay) => {}

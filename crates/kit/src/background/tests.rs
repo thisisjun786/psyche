@@ -46,6 +46,15 @@ fn stderr_reports_only_the_first_failure_of_each_streak() {
     }
 }
 
+#[test]
+fn advice_about_the_model_follows_only_a_failure_of_the_model() {
+    for reason in [MODEL_REFUSED, MODEL_UNAVAILABLE] {
+        assert_eq!(about_model(reason, "Use plum."), " Use plum.");
+        assert_eq!(about_model(reason, ""), "");
+    }
+    assert_eq!(about_model("model busy", "Use plum."), "");
+}
+
 /// The report on stderr that the first test reads back, as a program prints it.
 pub(super) fn supervise(wait: bool) -> Background {
     use crate::engines::{Engine, Kinds};

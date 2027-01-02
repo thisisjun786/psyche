@@ -61,7 +61,10 @@ that has it. `psyche accounts` lists every sign-in it finds, and `/model`
 [moves a conversation](../../model-gateway/README.md#change-the-provider-in-a-conversation)
 between them. `PSYCHE_GATEWAY` keeps to one, and `PSYCHE_MODEL` replaces the
 model. For a compatible external gateway, set `ICARUS_BASE_URL`,
-`ICARUS_API_KEY`, `PSYCHE_MODEL` and a [request format](#model-settings).
+`ICARUS_API_KEY`, `PSYCHE_MODEL` and a [request format](#model-settings). Also set
+`PSYCHE_BACKGROUND_MODEL` to a small model of that gateway. Memory and other
+background work use it, and otherwise ask for `deepseek-flash-latest`, which your
+gateway may not have. `psyche doctor` checks this.
 Missing required settings cause exit 3. For the built-in gateway, see
 [Rhea](../../model-gateway/README.md). `psyche --version` works without
 settings. `sessions`, `cache` and `fork` work offline.
@@ -111,7 +114,9 @@ Every private chat, group and forum topic has its own session. In a group the ag
 reads each message with the sender's name and user ID, so several allowed users never
 read as one person. Memory keeps what each of them said under that name. It takes the
 words in a group as yours only if you are the only allowed user. In a group outside a
-topic, mention the bot, reply to it or write `/command@your_bot`. The sessions are
+topic, mention the bot, reply to it or write `/command@your_bot`. A message that you
+forward keeps the name of whoever first wrote it, and memory never takes it as
+yours. A command in it is only read. The sessions are
 ordinary ones: `psyche resume ID` continues them on the computer. `/resume ID` does
 the reverse and keeps the session's own folder. Only one program can hold a session.
 The gateway lets go of it after 10 quiet minutes, or as `--idle-minutes N` says.
@@ -854,7 +859,10 @@ The core sends chat and delegated turns to the session model. Set
 account for memory, world activity, periodic checks and summaries. The
 default is `deepseek-flash-latest`, or the small model of the subscription that
 serves the conversation. With a [CoralBricks](#coralbricks) key, its Value tier
-comes first. An unavailable route never switches to the chat model. With Rhea, both profiles must support Chat Completions.
+comes first. An unavailable route never switches to the chat model. The report
+about it names the model and the setting. `psyche doctor` asks each gateway for its list of
+models, without calling one, and warns about a background or decision route that is
+missing there, does not answer or refuses the key. With Rhea, both profiles must support Chat Completions.
 To give one kind of work its own model or provider, see
 [Settings for each kind of call](#settings-for-each-kind-of-call).
 

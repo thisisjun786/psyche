@@ -170,6 +170,8 @@ impl Driver {
         if let Some(hold) = hold {
             hold.commit();
         }
+        // The caller can ask about it before the next events are told.
+        self.feed.follow(self.session.items()?);
         Ok(id)
     }
     pub(super) async fn command(&mut self, cmd: Command) -> Result<(), Error> {
@@ -364,6 +366,7 @@ impl Driver {
             return Err(Error::Busy);
         }
         self.session.record(event).await?;
+        self.feed.follow(self.session.items()?);
         self.recheck_tasks();
         Ok(())
     }

@@ -12,7 +12,7 @@ use psys_method::pack::Packs;
 use psys_method::{Asset, Layer, Library, Package, Pinned, Publisher, STEPS};
 use psys_outlets::envelope::{Reach, Step};
 use psys_runtime::{Error, Live};
-use psys_types::{Door, Item, Note, Seen};
+use psys_types::{Door, Note, Seen};
 use rustix::fs::{Mode, OFlags};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -203,9 +203,10 @@ impl Workflow {
 
     /// Tell the model what changed about the goals since it last heard of them.
     /// The person's words go through either way.
-    pub async fn follow_goals(&self, live: &Live, items: &[Item]) {
+    pub async fn follow_goals(&self, live: &Live) {
+        let last = live.last_note(crate::goals::NOTE);
         let told = match self.goals.load().await {
-            Ok(Some(text)) if crate::goals::news(items, &text) => {
+            Ok(Some(text)) if crate::goals::news(last.as_deref(), &text) => {
                 let added = add(live, crate::goals::NOTE, text).await;
                 added.map_err(|e| e.to_string())
             }

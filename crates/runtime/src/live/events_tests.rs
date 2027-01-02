@@ -1350,3 +1350,107 @@ async fn text_with_a_journal_sequence_is_never_a_disposable_preview() {
     assert_eq!(live.events_after(0).recv().await, Some(saved.clone()));
     assert_eq!(persisted_events(&feed), [saved]);
 }
+
+#[tokio::test]
+async fn the_last_message_and_its_end_are_known_without_the_journal() {
+    let stores = MemStores::default();
+    let k = key("arrival");
+    let op = opening(&k, "/tmp/equiv", vec![]);
+    let text = |live: &Live| match live.arrival().map(|last| last.item.event) {
+        Some(Entry::Words(message)) => message.text,
+        other => panic!("{other:?}"),
+    };
+    let note = |text: &str, from| psys_types::Note {
+        text: text.into(),
+        from,
+        seen: psys_types::Seen::ModelOnly,
+    };
+    let ended = {
+        let app = make_app(
+            Script::new(|_, _| done_pieces("answer")),
+            Box::new(AllowAll),
+            None,
+            None,
+            &stores,
+        );
+        let first = Some(("one".into(), Delivery::Immediate));
+        let live = app.open(k.clone(), op.clone(), How::Create, first).await;
+        let live = live.unwrap();
+        assert_eq!(text(&live), "one");
+        let mut ev = live.events();
+        for (run, words) in [(1, "one"), (2, "two"), (3, "three")] {
+            if run > 1 {
+                let said = live.say(words, Delivery::Immediate).await.unwrap();
+                // It is there as soon as the caller knows its number.
+                let last = live.arrival().unwrap();
+                assert_eq!((last.message, last.item.run), (said, RunId(run)));
+                assert_eq!(text(&live), words);
+            }
+            let end = wait_ended(&mut ev).await;
+            assert_eq!(live.arrival().unwrap().ended, end.seq);
+        }
+        assert_eq!(live.last_note("goal"), None);
+        for words in ["old", "new"] {
+            let added = live.add_note("goal".into(), note(words, vec![])).await;
+            added.unwrap();
+            assert_eq!(live.last_note("goal").as_deref(), Some(words));
+        }
+        // A note that falls with its source is not kept here.
+        let source = psys_types::SourceRef {
+            id: "record:1".into(),
+            revision: 1,
+        };
+        live.add_note("recall".into(), note("memory", vec![source]))
+            .await
+            .unwrap();
+        assert_eq!(live.last_note("recall"), None);
+        live.close().await.unwrap();
+        live.arrival().unwrap().ended
+    };
+    assert!(ended.is_some());
+    let app = make_app(
+        Script::new(|_, _| done_pieces("answer")),
+        Box::new(AllowAll),
+        None,
+        None,
+        &stores,
+    );
+    let live = app.open(k, op, How::Resume, None).await.unwrap();
+    assert_eq!(text(&live), "three");
+    assert_eq!(live.arrival().unwrap().ended, ended);
+    assert_eq!(live.last_note("goal").as_deref(), Some("new"));
+    live.close().await.unwrap();
+}
+
+#[test]
+fn only_new_lines_are_read_for_the_last_message() {
+    let words = |seq, run, text: &str| psys_types::Item {
+        seq,
+        revision: 1,
+        at: psys_types::At(0),
+        run: RunId(run),
+        event: Entry::Words(psys_types::Message {
+            id: psys_types::MessageId(seq),
+            delivery: Delivery::Immediate,
+            text: text.into(),
+            files: vec![],
+            speaker: None,
+        }),
+    };
+    let feed = Feed::new();
+    let live = live_over(&feed, 0, 0);
+    let mut items = vec![words(1, 1, "one"), words(2, 1, "more")];
+    feed.follow(&items);
+    feed.push(ended(1, 3));
+    assert_eq!(live.arrival().unwrap().ended, Some(3));
+    // A line that was read already is not read again.
+    items[1] = words(2, 9, "changed");
+    feed.follow(&items);
+    assert_eq!(live.arrival().unwrap().item, words(2, 1, "more"));
+    items.push(words(4, 2, "two"));
+    feed.follow(&items);
+    // The end of the earlier run says nothing about this one.
+    feed.push(ended(1, 5));
+    let last = live.arrival().unwrap();
+    assert_eq!((last.item, last.ended), (words(4, 2, "two"), None));
+}

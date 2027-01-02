@@ -374,6 +374,7 @@ impl Driver {
     }
     pub(super) fn publish_open(&mut self) -> Result<usize, Error> {
         let items = self.session.items()?;
+        self.feed.follow(items);
         let history = self.projector.advance(items, self.session.read());
         let start = history
             .iter()

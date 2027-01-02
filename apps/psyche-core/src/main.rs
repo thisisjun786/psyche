@@ -171,9 +171,6 @@ fn start() -> Result<Exit, Failure> {
     if args.first().is_some_and(|first| first == "corpus") {
         return psys::corpus::command::execute(&args, &mut io::stdout().lock());
     }
-    if args.first().is_some_and(|first| first == "doctor") {
-        return psys::doctor::execute(&args, &mut io::stdout().lock());
-    }
     if args
         .first()
         .is_some_and(|first| first == "fleet" || first == "worker")
@@ -197,6 +194,9 @@ fn start() -> Result<Exit, Failure> {
         return psys::t3_worker::command::execute(&args, &mut io::stdout().lock());
     }
     with_sign_in(&args)?;
+    if args.first().is_some_and(|first| first == "doctor") {
+        return psys::doctor::execute(&args, &mut io::stdout().lock());
+    }
     if args.first().is_some_and(|first| first == "scenario") {
         if !psys::scenarios::command::looks(&args) {
             connected()?;

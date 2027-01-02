@@ -1401,6 +1401,7 @@ impl Backend for App {
         };
         let affinity = affinity(dir, &opening.affinity.name)?;
         let windows = windows.through(routes.chat.as_ref());
+        let model_advice = routes.advice();
         let tiers = Arc::new(tiers::Tiers::open(dir, routes, &affinity)?);
         let collection = corpus.map(crate::corpus::Collection::new);
         let witness = collection
@@ -1770,7 +1771,13 @@ impl Backend for App {
             eprintln!("psyche: The open goals cannot be read. {cause}");
             None
         });
-        let goal_note = goal_note.filter(|text| crate::goals::news(&items, text));
+        let goal_note = goal_note.filter(|text| {
+            let last = items.iter().rev().find_map(|item| match &item.event {
+                Entry::Note(name, note) if name == crate::goals::NOTE => Some(note.text.as_str()),
+                _ => None,
+            });
+            crate::goals::news(last, text)
+        });
         parts.hands = Some(external.wrap(hands, key.clone()));
         let pieria_error = |cause: &str| Failure::new(Exit::Session, cause);
         let desk: Arc<dyn psys_behavior::host::Host> =
@@ -2314,6 +2321,7 @@ impl Backend for App {
             crate::report(),
         );
         background.outlive_outage = outlive_outage;
+        background.model_advice = model_advice;
         let watch = Arc::new(crate::debug::Watch {
             activities: background.activities(),
             receipts: psys_runtime::drive::receipts::FileReceipts::at(dir),

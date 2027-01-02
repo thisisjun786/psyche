@@ -208,6 +208,20 @@ fn keyboard() -> Receiver<io::Result<Keyboard>> {
     rx
 }
 
+/// Wait until the terminal takes more output. A terminal that stands still shows
+/// nothing, so no key that is pressed meanwhile can answer what comes next.
+fn wait_for_room() -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use rustix::event::{PollFd, PollFlags, poll};
+
+        let stdout = io::stdout();
+        let mut fds = [PollFd::new(&stdout, PollFlags::OUT)];
+        rustix::io::retry_on_intr(|| poll(&mut fds, None))?;
+    }
+    Ok(())
+}
+
 fn terminal_disconnected() -> io::Result<bool> {
     let stdin = io::stdin();
     #[cfg(unix)]
@@ -348,9 +362,15 @@ fn drive(
             if asking && (fresh || matches!(review_keys, ReviewKeys::WaitingUntil(_))) {
                 frame.hold_keys();
             }
-            frame.draw(&previous, theme, &mut io::stdout())?;
+            let draw = || frame.draw(&previous, theme, &mut io::stdout());
             if asking {
-                review_keys.painted(fresh, Instant::now());
+                let ready = !fresh && matches!(review_keys, ReviewKeys::Repainting);
+                if ready {
+                    wait_for_room()?;
+                }
+                review_keys.paint(fresh, draw)?;
+            } else {
+                draw()?;
             }
             previous = frame;
             dirty = false;

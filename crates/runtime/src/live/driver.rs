@@ -116,6 +116,7 @@ impl Driver {
     }
     pub(super) fn publish(&mut self) -> Result<(), Error> {
         let items = self.session.items()?;
+        self.feed.follow(items);
         let latest = self.session.read().len() as u64;
         if let Some(parent) = &self.feed.parent {
             for item in items[items.partition_point(|i| i.seq <= self.published)..].iter() {

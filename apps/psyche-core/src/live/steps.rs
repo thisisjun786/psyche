@@ -28,6 +28,8 @@ pub(super) struct Walk {
     pub seat: Arc<dyn DriverSeat>,
     pub host: Arc<PrivateHost>,
     pub cancel: Cancel,
+    /// Follows a report that the model refused or did not answer.
+    pub advice: String,
     /// What the provider reported for each send, in order.
     pub usage: Vec<Usage>,
     /// The end of the last claim that a try of this process left behind.
@@ -60,6 +62,7 @@ impl Walk {
             seat,
             host,
             cancel: Cancel::default(),
+            advice: String::new(),
             usage: vec![],
             leased: 0,
             counted: false,
@@ -175,13 +178,23 @@ impl Walk {
                 Outcome::Refused(_) | Outcome::Committed(Committed::Refused(_)) => "step refused",
             };
             failures += 1;
+            let advice = match reason {
+                "model refused the request" | "model unavailable" if !self.advice.is_empty() => {
+                    format!(". {}", self.advice)
+                }
+                _ => ".".into(),
+            };
             if failures >= MAX_FAILURES {
                 return Err(Failure::new(
                     Exit::Failed,
-                    format!("{name} could not finish its step ({reason}). It stays pending"),
+                    format!(
+                        "{name} could not finish its step ({reason}). It stays pending{advice}"
+                    ),
                 ));
             }
-            eprintln!("psyche: {name} could not finish its step ({reason}). Will ask again.");
+            eprintln!(
+                "psyche: {name} could not finish its step ({reason}). Will ask again{advice}"
+            );
             let wait = Duration::from_secs(1 << (failures - 1)).max(asked);
             self.rest(wait).await?;
         }

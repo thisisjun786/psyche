@@ -193,6 +193,22 @@ impl JudgmentGateway {
         self.key.as_ref().map(|(key, _)| key.as_str())
     }
 
+    /// Whether anything answers at the address. This sends one `HEAD` without
+    /// the key or a question, and any answer counts.
+    pub async fn reachable(&self) -> bool {
+        let sent = self.client.head(self.endpoint.clone()).send();
+        matches!(
+            tokio::time::timeout(Duration::from_secs(5), sent).await,
+            Ok(Ok(_))
+        )
+    }
+
+    /// The model that answers here.
+    #[must_use]
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
     /// Describe this route for a registration.
     ///
     /// # Errors

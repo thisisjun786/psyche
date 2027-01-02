@@ -94,11 +94,7 @@ fn told(error: BookError) -> String {
 }
 
 /// Whether the conversation does not end on this state of the goals yet.
-pub(crate) fn news(items: &[Item], text: &str) -> bool {
-    let last = items.iter().rev().find_map(|item| match &item.event {
-        Entry::Note(name, note) if name == NOTE => Some(note.text.as_str()),
-        _ => None,
-    });
+pub(crate) fn news(last: Option<&str>, text: &str) -> bool {
     if last.is_none() && text == GONE {
         return false;
     }

@@ -44,7 +44,7 @@ pub enum Scope {
 
 impl Scope {
     pub fn of(message: &Message) -> Option<Self> {
-        let Chat { id, kind } = &message.chat;
+        let Chat { id, kind, .. } = &message.chat;
         match (kind.as_str(), message.message_thread_id) {
             ("private" | "group" | "supergroup", Some(topic)) if message.is_topic_message => {
                 Some(Self::Topic(*id, topic))

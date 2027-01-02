@@ -190,6 +190,22 @@ fn an_empty_set_predating_the_first_journal_keeps_later_exclusions() {
 }
 
 #[test]
+fn a_backup_waits_until_the_reports_of_everyone_are_in_the_database() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("sessions");
+    fs::create_dir(&dir).unwrap();
+    bind(&dir);
+    let log = dir.join("reports-b/log.jsonl");
+    fs::create_dir(log.parent().unwrap()).unwrap();
+    fs::write(&log, "[]\n").unwrap();
+    let sessions = RecoverySessions::new(dir);
+    let cause = sessions.capture().err().unwrap().to_string();
+    assert!(cause.contains("promised reports"), "{cause}");
+    fs::rename(&log, log.with_added_extension("imported")).unwrap();
+    assert!(sessions.capture().is_ok());
+}
+
+#[test]
 fn missing_rules_and_links_fail_closed() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("sessions");

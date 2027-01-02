@@ -28,7 +28,7 @@ use crate::{
     maintenance::{Held, Result, Settings, connect, offline},
     update::{self, at, copy, digest, reached, rename, sync},
 };
-use psys::database::{Database, MANAGED, PROGRAMS, SETTING, programs, server_of};
+use psys::database::{Database, FILE, MANAGED, PROGRAMS, SETTING, STORAGE, programs, server_of};
 use psys_storage::recovery::{Databases, Error, Ledger};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -708,6 +708,7 @@ impl Release<'_> {
             // database can already be closed by an interrupted switch.
             // switch() drains it and rechecks the ledger before activation.
             .env_remove(SETTING)
+            .env(STORAGE, FILE)
             .env("PSYCHE_TARGET_POSTGRES", session.source.beside(&restored))
             .output()
             .map_err(at(&earlier))?;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Small synchronous file seat for proof runs. See README.md for storage assumptions.
+mod contents;
 mod finish;
 mod snapshot;
 

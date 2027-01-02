@@ -7,6 +7,8 @@ use crate::{
     outlets::SourceRef,
 };
 
+pub mod contents;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Disposition {
     Answer,

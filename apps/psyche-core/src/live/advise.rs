@@ -558,7 +558,7 @@ pub fn execute(
         .worker_threads(2)
         .enable_all()
         .build()?;
-    let database = std::env::var_os(crate::database::SETTING).filter(|_| scratch.is_none());
+    let database = std::env::var_os(crate::database::SETTING);
     if let Action::Forget(matter) = &request.action {
         // Nothing here needs a model, so it works without one.
         let mut hidden = vec![];
@@ -592,11 +592,12 @@ pub fn execute(
         policy,
         views,
         ..
-    } = rt.block_on(crate::seat::select_for_chat(
-        &dir,
-        database.as_deref(),
-        &mut hidden,
-    ))?;
+    } = rt.block_on(async {
+        match &scratch {
+            Some(_) => crate::seat::select_scratch(&dir).await,
+            None => crate::seat::select_for_chat(&dir, database.as_deref(), &mut hidden).await,
+        }
+    })?;
     let cast = super::cast(&product, &dir, seat.clone(), policy, views)?;
     let tiers = Tiers::open(&dir, plan, "advisory")?;
     let mut desk = Desk {

@@ -3,7 +3,7 @@
 use crate::{release::Release, service};
 use psys::{
     cli::Exit,
-    database::{Database, PROGRAMS},
+    database::{self, Database, PROGRAMS},
     product,
     program::Failure,
 };
@@ -221,10 +221,9 @@ impl Settings {
             }
             ["restore", "inspect"] | ["restore", "confirm", _] => {
                 let (_lease, mut target) = target(false).await?;
-                let live = if env::var_os("PSYCHE_SEAT_POSTGRES").is_some() {
-                    Some(source().await?)
-                } else {
-                    None
+                let live = match has_live()? {
+                    true => Some(source().await?),
+                    false => None,
                 };
                 let mut db = match &live {
                     Some(live) => Some(client(live).await?),
@@ -259,7 +258,7 @@ impl Settings {
                 if dest.try_exists()? && !dest.join(".psyche-restore-pending").try_exists()? {
                     return Err("restore requires a new folder".into());
                 }
-                if env::var_os("PSYCHE_SEAT_POSTGRES").is_some() {
+                if has_live()? {
                     let live = source().await?;
                     offline(&client(&live).await?).await?;
                 }
@@ -308,6 +307,17 @@ async fn collect(
         sets.collect(source, &catalog).await?;
     }
     Ok(())
+}
+
+/// Whether there is a database beside the target of a restore. On a replacement
+/// machine there is none, and nothing starts one for the question.
+fn has_live() -> Result<bool> {
+    if env::var_os(database::SETTING).is_some() {
+        return Ok(true);
+    }
+    let unset = database::chosen().map_err(|e| e.1)?.is_some();
+    let other = env::var_os(TARGET).is_none_or(|target| target != database::MANAGED);
+    Ok(unset && other && database::server().map_err(|e| e.1)?.exists())
 }
 
 async fn source() -> Result<Database> {

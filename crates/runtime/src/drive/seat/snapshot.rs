@@ -143,6 +143,11 @@ impl Snapshot {
         self.load()
     }
 
+    pub(super) fn read_blocking(&self) -> Result<State, Unsure> {
+        let _lock = self.lock()?;
+        self.load()
+    }
+
     pub(super) async fn update<T>(
         &self,
         change: impl FnOnce(&mut State) -> Result<T, Unsure>,

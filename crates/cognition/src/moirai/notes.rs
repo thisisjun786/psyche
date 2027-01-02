@@ -77,7 +77,44 @@ fn words(text: &str) -> impl Iterator<Item = String> + '_ {
         .filter(|word| !word.is_empty())
         .map(str::to_lowercase)
         .filter(|word| !STOP_WORDS.contains(&word.as_str()))
-        .map(|word| key(&word).to_owned())
+        .flat_map(|word| {
+            let mut keys = past(&word);
+            keys.push(key(&word).to_owned());
+            keys
+        })
+}
+
+/// More keys for a Korean verb in the past whose ending has grown into its
+/// stem. 태어났어 is also 태어나, 태어난 and 태어날, and 기다렸어 is 기다린. Only
+/// the verb gets them, because 김민준 must not become 김민주.
+fn past(word: &str) -> Vec<String> {
+    const VOWELS: u32 = 21;
+    const FINALS: u32 = 28;
+    for (at, c) in word.char_indices() {
+        // ㅆ closes the syllable. 있 and 겠 are no such stem, and `verbless`
+        // knows the others.
+        if word[..at].chars().count() < 2
+            || !matches!(c, '가'..='힣')
+            || (c as u32 - '가' as u32) % FINALS != 20
+            || "았었였했있겠".contains(c)
+        {
+            continue;
+        }
+        let open = c as u32 - 20;
+        let vowel = (open - '가' as u32) / FINALS % VOWELS;
+        // ㅕ comes from ㅣ, ㅘ from ㅗ and ㅝ from ㅜ.
+        let full = match vowel {
+            6 => open + (20 - 6) * FINALS,
+            9 | 14 => open - FINALS,
+            _ => open,
+        };
+        return [0, 4, 8]
+            .into_iter()
+            .filter_map(|last| char::from_u32(full + last))
+            .map(|c| format!("{}{c}", &word[..at]))
+            .collect();
+    }
+    Vec::new()
 }
 
 /// The same key for a Korean word whatever particle or ending follows it, and
@@ -92,7 +129,19 @@ fn key(word: &str) -> &str {
 /// A Korean word without the ending of a verb: 좋아해 and 좋아하는 are 좋아, and
 /// 금요일이야 is 금요일이. What is left has at least two syllables.
 fn verbless(word: &str) -> &str {
-    /// What can follow each form of 하다. 지하철 and 유통기한 have none of it.
+    /// Nouns that only end like 결혼한 and 결혼할.
+    const NOUNS: &[&str] = &[
+        "기한",
+        "제한",
+        "권한",
+        "상한",
+        "하한",
+        "최대한",
+        "최소한",
+        "역할",
+        "분할",
+    ];
+    /// What can follow each form of 하다. 지하철 has none of it.
     const DO: &[(char, &[&str])] = &[
         (
             '하',
@@ -106,8 +155,8 @@ fn verbless(word: &str) -> &str {
             '했',
             &["", "다", "어", "던", "는", "지", "고", "으", "습", "네"],
         ),
-        ('한', &["다", "데"]),
-        ('할', &["게", "까", "래", "수", "지"]),
+        ('한', &["", "다", "데"]),
+        ('할', &["", "게", "까", "래", "수", "지"]),
         ('합', &["니"]),
         ('함', &[""]),
     ];
@@ -135,8 +184,15 @@ fn verbless(word: &str) -> &str {
     ];
     let long =
         |stem: &str| stem.chars().count() > 1 && stem.ends_with(|c| matches!(c, '가'..='힣'));
+    if NOUNS.iter().any(|noun| word.ends_with(noun)) {
+        return word;
+    }
     for (at, c) in word.char_indices() {
         let rest = &word[at + c.len_utf8()..];
+        // 재미있는 and 재미있어 are 재미있.
+        if matches!(c, '있' | '없') && long(&word[..at]) {
+            return &word[..at + c.len_utf8()];
+        }
         let follows = |ends: &[&str]| {
             ends.iter().any(|end| {
                 if end.is_empty() {
@@ -710,8 +766,23 @@ mod tests {
             ("고양이 이름", "그건 고양이다"),
             ("고속도로에서", "고속도로를 탄다"),
             ("만들었던 것", "빵을 만들었다"),
+            ("결혼한 날짜가 언제야?", "나는 2020년에 결혼했어."),
+            ("운동할 시간", "아침마다 운동했어"),
+            ("언제 태어난 거야", "1990년에 태어났어"),
+            ("태어나는 날", "1990년에 태어났습니다"),
+            ("오래 기다린 버스", "버스를 기다렸어"),
+            ("돌아온 날", "집에 돌아왔다"),
+            ("재미있는 영화", "그 책은 재미있어"),
         ] {
             assert!(matches(query, fact), "{query} / {fact}");
+        }
+        for (query, fact) in [
+            ("김민준", "김민주"),
+            ("결혼식", "결혼했어"),
+            ("유통기", "유통기한"),
+            ("최대", "최대한"),
+        ] {
+            assert!(!matches(query, fact), "{query} / {fact}");
         }
         assert!(matches("I prefer TEA", "the tea."));
     }

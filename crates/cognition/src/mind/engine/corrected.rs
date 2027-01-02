@@ -117,12 +117,54 @@ fn verb(word: &str) -> bool {
                 .is_some_and(|rest| ends(rest, &[4, 20])))
 }
 
-/// What a statement says beyond who it is about. Its Korean verb is left out,
-/// because a paraphrase nearly always changes the ending.
-fn said(claim: &Claim) -> Vec<BTreeSet<String>> {
-    let text = claim.text.trim_end();
-    let (head, last) = text.rsplit_once(char::is_whitespace).unwrap_or(("", text));
-    let text = if verb(last) { head } else { text };
+/// The last word of a statement that is not an auxiliary, what comes before
+/// it, and whether an auxiliary follows.
+fn closing(text: &str) -> (&str, &str, bool) {
+    let mut rest = text.trim_end();
+    let mut auxiliary = false;
+    loop {
+        let (head, last) = rest.rsplit_once(char::is_whitespace).unwrap_or(("", rest));
+        if head.is_empty() || !AUXILIARY.iter().any(|verb| last.starts_with(verb)) {
+            return (head, last, auxiliary);
+        }
+        rest = head.trim_end();
+        auxiliary = true;
+    }
+}
+
+/// How much two Korean verbs look like the same one. The ending can change the
+/// first syllable as well: 살고 and 산다, 봐 and 본다, 해 and 한다.
+fn alike(a: &str, b: &str) -> usize {
+    let first = |word: &str| {
+        let c = word.chars().next().filter(|c| matches!(c, '가'..='힣'))?;
+        let at = c as u32 - '가' as u32;
+        // ㅐ comes from ㅏ, ㅕ from ㅣ, ㅘ from ㅗ and ㅝ from ㅜ.
+        let vowel = match at / 28 % 21 {
+            1 => 0,
+            6 => 20,
+            9 => 8,
+            14 => 13,
+            other => other,
+        };
+        Some((at / 588, vowel))
+    };
+    let same = a.chars().zip(b.chars()).take_while(|(a, b)| a == b).count();
+    2 * same + usize::from(first(a).is_some() && first(a) == first(b))
+}
+
+/// What a statement says beyond who it is about, and its Korean verb. A
+/// paraphrase nearly always changes the ending, so that is compared apart.
+fn said(claim: &Claim) -> (Vec<BTreeSet<String>>, Option<&str>) {
+    let (head, last, auxiliary) = closing(&claim.text);
+    let (text, verb) = if verb(last) || (auxiliary && last.ends_with('고')) {
+        (head, Some(last))
+    } else if auxiliary {
+        // "고양이가 있다" says no more than "고양이".
+        let end = last.as_ptr() as usize - claim.text.as_ptr() as usize + last.len();
+        (&claim.text[..end], None)
+    } else {
+        (claim.text.as_str(), None)
+    };
     // "2마리" is "2 마리".
     let mut spaced = String::with_capacity(text.len());
     let mut digit = false;
@@ -133,7 +175,7 @@ fn said(claim: &Claim) -> Vec<BTreeSet<String>> {
         digit = c.is_ascii_digit();
         spaced.push(c);
     }
-    only(content(&spaced), &content(&claim.holder))
+    (only(content(&spaced), &content(&claim.holder)), verb)
 }
 
 fn shares(a: &[BTreeSet<String>], b: &[BTreeSet<String>]) -> bool {
@@ -258,7 +300,18 @@ pub(super) fn corrected(claim: &Claim, (change, words): &Correction, line: Optio
     }
     // A paraphrase stands only if the other facts account for every word of it.
     // Any other word may be the old value in other words, as Norway is for Oslo.
-    let says = said(claim);
+    let (says, verb) = said(claim);
+    // The verb can be what was corrected: 싫어하고 to 좋아하고.
+    let near = |verb: &str, chosen: bool| {
+        (parts.iter())
+            .filter(|part| touched.contains(part) == chosen)
+            .map(|part| alike(verb, closing(&line[part.clone()]).1))
+            .max()
+            .unwrap_or_default()
+    };
+    if verb.is_some_and(|verb| near(verb, false) == 0 || near(verb, false) < near(verb, true)) {
+        return true;
+    }
     !only(says.clone(), &left).is_empty() || !shares(&says, &only(left, &taken))
 }
 
@@ -320,6 +373,8 @@ mod tests {
     fn a_correction_takes_back_only_the_fact_it_is_about() {
         let english = "I live in Oslo and have two cats.";
         let korean = "나는 서울에 살고 고양이를 두 마리 키워.";
+        let feeling = "나는 고양이를 싫어하고 고양이 두 마리를 키워.";
+        let drinks = "나는 커피를 좋아하고 고양이를 좋아해.";
         let value = "I live in Oslo and I work in Rome.";
         let value_ko = "나는 서울에 살고 부산에서 일해.";
         for (line, old, new, text, expected) in [
@@ -372,6 +427,38 @@ mod tests {
                 "사용자는 고양이 2마리를 키우는 수도권 시민이다.",
                 true,
             ),
+            // The verb itself was corrected.
+            (
+                feeling,
+                "싫어하고",
+                "좋아하고",
+                "사용자는 고양이 두 마리를 싫어한다.",
+                true,
+            ),
+            (
+                feeling,
+                "싫어하고",
+                "좋아하고",
+                "사용자는 고양이 두 마리를 미워한다.",
+                true,
+            ),
+            (
+                feeling,
+                "싫어하고",
+                "좋아하고",
+                "사용자는 고양이 두 마리를 키우고 있다.",
+                false,
+            ),
+            (
+                feeling,
+                "키워",
+                "키웠어",
+                "사용자는 고양이를 싫어한다.",
+                false,
+            ),
+            (drinks, "커피", "홍차", "사용자는 고양이를 좋아한다.", false),
+            (drinks, "커피", "홍차", "사용자는 커피를 좋아한다.", true),
+            (korean, "서울", "부산", "사용자는 고양이가 있다.", false),
             // It says both, so it is half wrong.
             (english, "Oslo", "Rome", "The cats live in Oslo.", true),
             (

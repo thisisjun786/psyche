@@ -552,7 +552,8 @@ impl Editor {
         units[units.partition_point(|(_, raw)| *raw < at)].0
     }
 
-    /// The row of the cursor and its cells before the cursor.
+    /// Where the cursor stands on the screen. Past a full row it goes on below it,
+    /// on a row that may have no text.
     fn place(
         &self,
         (text, units): &(String, Vec<(usize, usize)>),
@@ -561,7 +562,12 @@ impl Editor {
         let cursor = Self::seen(units, self.at);
         let rows = wrap_rows(text, columns, width);
         let row = rows.partition_point(|row| row.start <= cursor) - 1;
-        (row, width(&text[rows[row].start..cursor]))
+        let column = width(&text[rows[row].start..cursor]);
+        if column >= columns.max(1) {
+            (row + 1, 0)
+        } else {
+            (row, column)
+        }
     }
 
     fn vertical(&self, down: bool, columns: usize) -> Option<usize> {
@@ -594,7 +600,7 @@ impl Editor {
     pub fn layout(&self, columns: usize) -> Layout {
         let columns = columns.max(1);
         let shown = self.shown();
-        let (mut row, mut column) = self.place(&shown, columns);
+        let (row, column) = self.place(&shown, columns);
         let (text, units) = shown;
         let ranges = wrap_rows(&text, columns, width);
         let selected = self.selection().map_or_else(Vec::new, |range| {
@@ -610,12 +616,8 @@ impl Editor {
             rows.collect()
         });
         let mut rows: Vec<_> = ranges.into_iter().map(|row| text[row].to_owned()).collect();
-        // Past a full row the cursor goes on below it.
-        if column >= columns {
-            (row, column) = (row + 1, 0);
-            if row == rows.len() {
-                rows.push(String::new());
-            }
+        if row == rows.len() {
+            rows.push(String::new());
         }
         Layout {
             rows,
@@ -925,6 +927,21 @@ mod tests {
         }
         assert_eq!(places, [(2, 0), (1, 2), (0, 6), (1, 2), (2, 0), (3, 7)]);
         assert!(editor.moves(false, 80) && !editor.moves(true, 80));
+        // So does the empty row that the cursor takes after a full one.
+        editor.set("abcd");
+        assert_eq!(layout(&editor, 4).1, 1);
+        assert!(editor.moves(false, 4) && !editor.moves(true, 4));
+        editor.set("ab\n가나");
+        for row in [1, 0] {
+            editor.apply(
+                Edit::Move {
+                    to: Step::Up,
+                    select: false,
+                },
+                4,
+            );
+            assert_eq!((layout(&editor, 4).1, layout(&editor, 4).2), (row, 0));
+        }
         // Rows that only wrap count as rows.
         editor.set("abcdef");
         assert!(editor.moves(false, 4) && !editor.moves(false, 80));

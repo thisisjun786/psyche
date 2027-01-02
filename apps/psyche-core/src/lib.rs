@@ -51,6 +51,7 @@ mod opengateway;
 pub mod originals;
 mod packs;
 mod pieria;
+mod prices;
 pub mod product;
 pub mod program;
 mod project;

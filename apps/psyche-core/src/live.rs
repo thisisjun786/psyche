@@ -18,6 +18,7 @@ mod routes;
 mod spare;
 pub(crate) mod switch;
 mod tiers;
+pub(crate) mod titles;
 use crate::calls::{Calls, Endpoint};
 use psys_cognition::mind::{
     engine::{
@@ -975,6 +976,7 @@ impl Backend for App {
             session.enter_run(&key, last.run, &gate).map_err(storage)?;
         }
         let withdraw = |session: &mut Session<SessionStore>, seq| {
+            let before = db.entries(&key);
             let result = requested
                 .begin(seq)
                 .map_err(|e| psys_runtime::Error::Failure(e.to_string()))
@@ -985,6 +987,9 @@ impl Backend for App {
                     Some(index) => rt.block_on(index.erase(&key.owner, seat.clone(), db.clone())),
                     None => Ok(()),
                 });
+            if let (Ok(()), Ok(before)) = (&result, &before) {
+                titles::drop_for(&db, &key, seq, before);
+            }
             if result.is_ok() && requested.verified(seq).is_err() {
                 eprintln!("psyche: The removal is complete, but its progress note remains.");
             }
@@ -1559,6 +1564,8 @@ impl Backend for App {
         // One command ends with its answer. Anyone else stays to choose again.
         let outlive_outage = !matches!(start, Start::Run(_));
         parts.outlive_outage = outlive_outage;
+        let interactive = options.interactive && !bridged;
+        parts.interactive_preview = interactive;
         // It also has no later request that a prepared summary could serve.
         parts.early_summary = outlive_outage;
         let lanes = crate::accessory::receipts(dir, &key.owner);
@@ -2684,6 +2691,11 @@ impl Backend for App {
         if let Some(name) = options.name {
             db.set_title(&key, &name)?;
         }
+        let titles = interactive.then(|| {
+            let writers = tiers.titles(&key.owner, |model| calls.usual(model));
+            let (here, events) = ((db.clone(), key.clone()), events.clone());
+            titles::Titles::new(here, recorded.as_ref(), writers, events)
+        });
         let workflow = self
             .bridge_scope
             .is_none()
@@ -2722,6 +2734,7 @@ impl Backend for App {
                 switch: connections,
                 via,
                 watch,
+                titles,
             },
             interrupted,
         )

@@ -8,6 +8,9 @@ Follow the [installation guide](README.md).
 Launch `psyche rpc` for a new session or `psyche rpc --session SESSION` to
 open or create a known ID. One process serves one session. Wait for `ready`. Write one UTF-8
 JSON object per line to stdin and read flushed lines from stdout continuously.
+Add `--interactive` only for a person at a screen that can mark an unfinished answer and
+replace text. Then `text` arrives while the model writes, also beside the engines, and
+`session_title` names the conversation. Never forward such text anywhere before `done`.
 Diagnostics go to stderr. End each request with LF. The limit is 1 MiB
 including LF. A malformed line produces an error without echoing its contents.
 
@@ -186,6 +189,11 @@ not know it. The `tally` in `status` totals this session's own calls up to the
 `parent` and are not `rejected`. `context` is the size of the conversation after
 the latest call. The share of input that came from the cache is
 `read / (read + plain + written)`.
+With `--interactive`, `cost_usd` in `usage` is what the provider charged for that call, and is absent if it
+did not say. `cost` in the `tally` adds these up in billionths of a dollar as `nanos`. A
+call without a charge counts at the list price of its model, and `estimated` is then
+true. `partial` says that a call of a model without a known price is missing. Without
+any known price there is no `cost`.
 
 `Models` lists what `ChangeModel` can choose from, without starting a run. The
 answer can take a few seconds and arrive after later events. The `active` route
@@ -347,7 +355,14 @@ nothing is open.
 `progress` carries what the model said beside the tools it called, once that turn
 is recorded. It never holds reasoning and is no part of the answer in `done`, so
 show it apart and drop any `text` streamed before it. Answer text itself arrives
-only when the run has ended safely.
+only when the run has ended safely. With `--interactive` it arrives as it is written
+instead. Only `done` then makes it an answer. After `retrying`, drop the `text` of
+that run, because the model is asked again. If the run ends with `stopped` or `error`,
+mark what was shown as unfinished.
+`session_title` also comes only with `--interactive`: after `ready` if the conversation has
+a title or a first message, with the first message, and once more when a background
+model has worded it. An empty `title` means that the message behind it was withdrawn and
+none is left.
 `placed` names a message that arrived during the run and that the next model
 request now carries. Until then it waits. `child_started` and `child_ended`
 frame each delegated worker, matched by `call` with the tool call that asked for
@@ -392,6 +407,7 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 
 ```jsonl
 {"type":"ready","version":1,"session":"s1","resumed":false}
+{"type":"session_title","title":"Read the guide"}
 {"type":"accepted","id":1,"run":"r1","message":"m1"}
 {"type":"taken_back","id":2}
 {"type":"text","run":"r1","text":"Reading…\n"}
@@ -411,7 +427,7 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"tool_ended","seq":24,"run":"r1","call":"c2","tool":"write","outcome":"blocked"}
 {"type":"retrying","run":"r1","after_ms":500,"reason":"unavailable"}
 {"type":"status","id":7,"run":"r1","model":"example","effort":"high"}
-{"type":"status","id":7,"run":null,"model":"example","window":200000,"tally":{"through":26,"context":16100,"plain":2300,"read":13700,"written":0,"output":410}}
+{"type":"status","id":7,"run":null,"model":"example","window":200000,"tally":{"through":26,"context":16100,"plain":2300,"read":13700,"written":0,"output":410,"cost":{"nanos":21000000,"estimated":true}}}
 {"type":"placed","seq":28,"run":"r1","message":"m2"}
 {"type":"child_started","seq":29,"run":"r1","call":"c5","name":"counter","task":"Count the jars"}
 {"type":"child_activity","run":"r1","call":"c5","tool":"read"}
@@ -441,7 +457,7 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"skill_added","id":26,"skill":"deploy","project":true}
 {"type":"map","id":29,"ok":true,"text":"The design map is valid: 3 cards, 12 decisions, 1 evidence files."}
 {"type":"goal","id":36,"ok":true,"text":"No goal is open in this project. Start one with /goal open NAME CARD... for cards of the design map.\n"}
-{"type":"usage","seq":26,"run":"r1","request":1,"attempt":1,"rejected":false,"model":"example","used":null,"format":"openai-responses","account":null,"sent_ms":1700000000000,"first_ms":1700000000150,"ended_ms":1700000000400,"front_length":4100,"front":"abc","reset":null,"plain":64,"read":0,"written":1024,"output":8,"miss":"first"}
+{"type":"usage","seq":26,"run":"r1","request":1,"attempt":1,"rejected":false,"model":"example","used":null,"format":"openai-responses","account":null,"sent_ms":1700000000000,"first_ms":1700000000150,"ended_ms":1700000000400,"front_length":4100,"front":"abc","reset":null,"plain":64,"read":0,"written":1024,"output":8,"miss":"first","cost_usd":"0.0031"}
 {"type":"usage","session":"s1-child","parent":"s1","seq":5,"run":"1","request":1,"attempt":1,"rejected":false,"model":"example","used":null,"format":"openai-responses","account":null,"sent_ms":1700000000000,"first_ms":1700000000150,"ended_ms":1700000000400,"front_length":4100,"front":"abc","reset":null,"plain":64,"read":0,"written":1024,"output":8,"miss":"first"}
 {"type":"answered","run":"r1","before":"m2","text":"The guide has three parts."}
 {"type":"done","seq":27,"run":"r1","answer":"Build steps follow."}

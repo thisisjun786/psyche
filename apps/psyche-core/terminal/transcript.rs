@@ -2,10 +2,13 @@
 //! Only visible messages, public tool outcomes and local status belong here.
 use crate::{
     answer,
-    editor::{printable, width, wrap},
+    editor::{printable, width},
+    markdown,
+    selection::{self, Place, Selection},
     style::{Ink, Line, keys},
 };
 use psys::protocol::{Outcome, Role};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 struct Step {
     call: String,
@@ -49,9 +52,7 @@ fn work(steps: &[Step], folded: bool, expanded: bool, cols: usize) -> Vec<Line> 
     for (n, step) in steps.iter().filter(shown).enumerate() {
         let mut rail = if n == 0 { "\u{256d} " } else { "\u{251c} " };
         for part in step.row(!folded).wrap(cols.saturating_sub(width(rail))) {
-            let mut line = Line::new(Ink::Muted, rail);
-            line.append(&part);
-            rows.push(line);
+            rows.push(Line::after(Line::new(Ink::Muted, rail), &part));
             rail = "\u{2502} ";
         }
     }
@@ -93,16 +94,17 @@ fn sheet(entries: &[Entry], cols: usize) -> Vec<Line> {
                     let mut line = Line::new(Ink::Text, " ".repeat(INDENT));
                     line.append(&names.next().unwrap_or_default());
                     line.push(Ink::Text, &" ".repeat(indent - line.width()));
-                    line.append(&about.next().unwrap_or_default());
+                    let about = about.next().unwrap_or_default();
+                    line.append(&about);
+                    line.soft = about.soft;
                     rows.push(line);
                 }
                 for (indent, line) in names
                     .map(|line| (INDENT, line))
                     .chain(about.map(|line| (indent, line)))
                 {
-                    let mut row = Line::new(Ink::Text, " ".repeat(indent));
-                    row.append(&line);
-                    rows.push(row);
+                    let margin = Line::new(Ink::Text, " ".repeat(indent));
+                    rows.push(Line::after(margin, &line));
                 }
             }
         }
@@ -132,6 +134,9 @@ fn steer(text: &str, state: Steer, cols: usize) -> Vec<Line> {
     banded(line.wrap(cols), "\u{21aa} ")
 }
 
+/// Below an answer that never reached its end.
+const UNFINISHED: &str = "[interrupted]";
+
 /// A quiet note about the work, a mark before its first row.
 fn note(text: &str, cols: usize) -> Vec<Line> {
     let room = cols.saturating_sub(2).max(1);
@@ -140,7 +145,9 @@ fn note(text: &str, cols: usize) -> Vec<Line> {
     let rows = rows.iter().flat_map(|row| row.wrap_words(room));
     let rows = rows.enumerate().map(|(n, row)| {
         let mark = if n == 0 { "\u{203a} " } else { "  " };
-        Line::new(Ink::Muted, mark).with(Ink::Muted, row.text().trim_end())
+        let mut text = Line::new(Ink::Muted, row.text().trim_end());
+        text.soft = row.soft;
+        Line::after(Line::new(Ink::Muted, mark), &text)
     });
     spaced(rows.collect())
 }
@@ -148,8 +155,8 @@ fn note(text: &str, cols: usize) -> Vec<Line> {
 /// Rows on the highlight band, with the mark of the speaker before the first.
 fn banded(rows: Vec<Line>, mark: &str) -> Vec<Line> {
     let rows = rows.into_iter().enumerate().map(|(n, text)| {
-        let mut line = Line::new(Ink::Accent, if n == 0 { mark } else { "  " });
-        line.append(&text);
+        let mark = Line::new(Ink::Accent, if n == 0 { mark } else { "  " });
+        let mut line = Line::after(mark, &text);
         line.tint = true;
         line
     });
@@ -159,6 +166,8 @@ fn banded(rows: Vec<Line>, mark: &str) -> Vec<Line> {
 enum Content {
     Sheet(Vec<Entry>),
     Message(Role, String),
+    /// An answer that was still being written when its run ended.
+    Unfinished(String),
     Notice(String),
     Failure(String),
     /// Words that redirect a run while it goes on.
@@ -187,11 +196,23 @@ enum Content {
     },
 }
 
-#[derive(Default)]
 struct Block {
+    /// Stays with the entry when its text takes another form.
+    id: u64,
     rows: Vec<Line>,
     // None invalidates the cache on resize or when a step changes.
     width: Option<usize>,
+}
+
+impl Default for Block {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            rows: Vec::new(),
+            width: None,
+        }
+    }
 }
 
 /// A blank row before a block keeps it apart from what came before.
@@ -203,8 +224,7 @@ fn spaced(mut rows: Vec<Line>) -> Vec<Line> {
 }
 
 fn plain_rows(text: &str, cols: usize) -> Vec<Line> {
-    let rows = wrap(text, cols).into_iter();
-    rows.map(|row| Line::new(Ink::Text, row)).collect()
+    Line::new(Ink::Text, text).wrap(cols)
 }
 
 impl Block {
@@ -226,6 +246,11 @@ impl Block {
         } else if fresh {
             self.rows = match content {
                 Content::Message(Role::Assistant, text) => spaced(answer::render(text, cols)),
+                Content::Unfinished(text) => {
+                    let mut rows = spaced(answer::render(text, cols));
+                    rows.push(Line::new(Ink::Waiting, UNFINISHED).clip(cols));
+                    rows
+                }
                 Content::Message(Role::User, text) | Content::Queued { text, .. } => {
                     banded(Line::new(Ink::Mark, printable(text)).wrap(cols), "( ")
                 }
@@ -245,11 +270,28 @@ impl Block {
     }
 }
 
+/// The code blocks of a parsed answer, in order.
+fn code(node: markdown::Node, found: &mut Vec<String>) {
+    if let markdown::Kind::Code { text, .. } = node.kind {
+        found.push(text);
+    }
+    for child in node.children {
+        code(child, found);
+    }
+}
+
 #[derive(Default)]
 pub struct Transcript {
     blocks: Vec<(Content, Block)>,
     expanded: bool,
     pub scroll: usize,
+    /// Messages that came while the end was out of sight.
+    pub unseen: usize,
+    /// The entry and the row of it on each row of the last view.
+    seen: Vec<(u64, usize)>,
+    /// The columns of the last view.
+    cols: usize,
+    selection: Option<Selection>,
     /// Rows below the last view, before anything new arrived.
     shown: usize,
     /// Show the last block from its first row in the next view.
@@ -258,6 +300,15 @@ pub struct Transcript {
 
 impl Transcript {
     fn push(&mut self, content: Content) {
+        let message = matches!(
+            content,
+            Content::Message(..)
+                | Content::Progress(_)
+                | Content::Stream { .. }
+                | Content::Queued { .. }
+                | Content::Failure(_)
+        );
+        self.unseen += usize::from(message && self.scroll > 0);
         self.blocks.push((content, Block::default()));
     }
 
@@ -292,8 +343,10 @@ impl Transcript {
         // The recorded answer replaces what was streamed since the last message.
         for before in (0..at).rev() {
             match self.blocks[before].0 {
-                Content::Message(Role::Assistant, _) => {
+                Content::Message(Role::Assistant, _) | Content::Unfinished(_) => {
+                    let id = self.blocks[before].1.id;
                     self.blocks[before] = answer;
+                    self.blocks[before].1.id = id;
                     return;
                 }
                 Content::Message(..) | Content::Steer { .. } | Content::Queued { .. } => break,
@@ -331,6 +384,11 @@ impl Transcript {
     /// The run reads a message now. What it says next belongs below that message,
     /// so everything it said before becomes a part of its own.
     pub fn settle(&mut self, run: &str, message: &str) {
+        // Words that redirect it cut off what it was saying. Others waited for the
+        // end of it. Should it have been whole, `answered` still puts that right.
+        let cut = self.blocks.iter().any(
+            |(content, _)| matches!(content, Content::Steer { message: held, .. } if held == message),
+        );
         for (content, block) in &mut self.blocks {
             match content {
                 Content::Steer {
@@ -356,7 +414,11 @@ impl Transcript {
                 } if current == run => {
                     text.push_str(pending);
                     let text = std::mem::take(text);
-                    *content = Content::Message(Role::Assistant, text);
+                    *content = if cut && !text.trim().is_empty() {
+                        Content::Unfinished(text)
+                    } else {
+                        Content::Message(Role::Assistant, text)
+                    };
                     block.width = None;
                 }
                 _ => (),
@@ -383,6 +445,23 @@ impl Transcript {
             text: String::new(),
             pending: piece,
         });
+    }
+
+    /// The model is asked again, so what it said of this answer is void.
+    pub fn restart(&mut self, run: &str) {
+        for (content, block) in &mut self.blocks {
+            if let Content::Stream {
+                run: current,
+                text,
+                pending,
+            } = content
+                && current == run
+            {
+                text.clear();
+                pending.clear();
+                block.width = None;
+            }
+        }
     }
 
     /// A note replaces what was streamed of it. The steps that follow belong
@@ -470,6 +549,24 @@ impl Transcript {
     pub fn finish(&mut self, run: &str, answer: Option<String>) {
         let mut streamed = Block::default();
         let mut below_stream = false;
+        for (content, block) in &mut self.blocks {
+            if let Content::Stream {
+                run: current,
+                text,
+                pending,
+            } = content
+                && current == run
+                && answer.is_none()
+            {
+                text.push_str(pending);
+                *content = Content::Unfinished(std::mem::take(text));
+                block.width = None;
+            }
+        }
+        // Nothing was said after the last try, so nothing is unfinished.
+        self.blocks.retain(
+            |(content, _)| !matches!(content, Content::Unfinished(text) if text.trim().is_empty()),
+        );
         self.blocks.retain_mut(|(content, block)| {
             // The answer lands below what came after its stream. Count those rows
             // as part of what it replaces, so a scrolled view follows the text.
@@ -479,11 +576,10 @@ impl Transcript {
             }
             match content {
                 Content::Stream { run: current, .. } if current == run => {
-                    if answer.is_some() {
-                        streamed.rows.append(&mut block.rows);
-                        below_stream = true;
-                    }
-                    return answer.is_none();
+                    streamed.id = block.id;
+                    streamed.rows.append(&mut block.rows);
+                    below_stream = true;
+                    return false;
                 }
                 Content::Work {
                     run: current,
@@ -506,6 +602,7 @@ impl Transcript {
             true
         });
         if let Some(text) = answer {
+            self.unseen += usize::from(!below_stream && self.scroll > 0);
             // Remember the height of the text this replaces to hold a scrolled view.
             self.blocks
                 .push((Content::Message(Role::Assistant, text), streamed));
@@ -531,8 +628,13 @@ impl Transcript {
                 break; // Older text that was never shown, not new text.
             }
             let resized = block.width.is_some_and(|width| width != cols);
+            // Another form of the same text has other rows, so find the words again.
+            let before = (below < old && block.width.is_none()).then(|| block.rows.clone());
             let new = block.render(content, cols, self.expanded).len();
-            let (was, now) = if below < old && resized {
+            let (was, now) = if let Some(before) = before {
+                let edge = selection::same_row(&before, &block.rows, old - below);
+                (below, new - edge)
+            } else if below < old && resized {
                 (below, below * new / old)
             } else {
                 (old, new)
@@ -558,19 +660,18 @@ impl Transcript {
             self.scroll = rows.saturating_sub(height);
         }
         self.shown = self.scroll;
+        self.cols = cols;
+        self.seen.clear();
         let mut visible = Vec::new();
         let mut skip = self.scroll;
         for (content, block) in self.blocks.iter_mut().rev() {
+            let id = block.id;
             let rows = block.render(content, cols, self.expanded);
             let end = rows.len().saturating_sub(skip);
             skip = skip.saturating_sub(rows.len());
-            visible.extend(
-                rows[..end]
-                    .iter()
-                    .rev()
-                    .take(height - visible.len())
-                    .cloned(),
-            );
+            let from = end.saturating_sub(height - visible.len());
+            visible.extend(rows[from..end].iter().rev().cloned());
+            self.seen.extend((from..end).rev().map(|row| (id, row)));
             if visible.len() == height {
                 break;
             }
@@ -581,7 +682,134 @@ impl Transcript {
             return self.view(cols, height);
         }
         visible.reverse();
+        self.seen.reverse();
+        if self.scroll == 0 {
+            self.unseen = 0;
+        }
+        self.mark(&mut visible);
         visible
+    }
+
+    /// The laid out entries that a selection can reach into.
+    fn entries(&self) -> Vec<selection::Entry<'_>> {
+        let blocks = self.blocks.iter();
+        blocks.map(|(_, b)| (b.id, b.rows.as_slice())).collect()
+    }
+
+    /// Show what is selected in the rows of this view.
+    fn mark(&mut self, visible: &mut [Line]) {
+        let Some(mut selection) = self.selection.take() else {
+            return;
+        };
+        let entries = self.entries();
+        if !selection.settle(&entries) {
+            return;
+        }
+        for (id, part) in selection.parts(&entries) {
+            let rows = entries.iter().find(|(own, _)| *own == id);
+            let rows = rows.map_or(&[][..], |(_, rows)| rows);
+            // The rows of an entry stand together.
+            let Some(top) = self.seen.iter().position(|(own, _)| *own == id) else {
+                continue;
+            };
+            let mut start = selection::start(rows, self.seen[top].1);
+            for (line, _) in visible[top..]
+                .iter_mut()
+                .zip(&self.seen[top..])
+                .take_while(|(_, (own, _))| *own == id)
+            {
+                let end = start + line.words().len();
+                let (from, to) = (part.start.max(start), part.end.min(end));
+                let next = end + line.soft.unwrap_or(1);
+                if from < to {
+                    *line = line.select(from - start..to - start);
+                }
+                start = next;
+            }
+        }
+        self.selection = Some(selection);
+    }
+
+    /// What stands in a cell of the last view. A tinted row starts at its edge, and
+    /// any other one after `margin` cells.
+    fn place(&self, row: usize, column: usize, margin: usize) -> Option<Place> {
+        let (id, at) = *self.seen.get(row).or(self.seen.last())?;
+        let (_, block) = self.blocks.iter().find(|(_, block)| block.id == id)?;
+        let margin = if block.rows.get(at)?.tint { 0 } else { margin };
+        // Below the last row is the end of it.
+        let below = row >= self.seen.len();
+        let x = if below {
+            usize::MAX
+        } else {
+            column.saturating_sub(margin)
+        };
+        Some(Place::hit(id, &block.rows, at, x))
+    }
+
+    /// Start over at this cell. Nothing is selected until the pointer moves.
+    pub fn press(&mut self, row: usize, column: usize, margin: usize) {
+        self.selection = self.place(row, column, margin).map(Selection::at);
+    }
+
+    /// Select from where the button was pressed through this cell.
+    pub fn stretch(&mut self, row: usize, column: usize, margin: usize) {
+        let Some(head) = self.place(row, column, margin) else {
+            return;
+        };
+        if let Some(mut selection) = self.selection.take() {
+            selection.extend(head, &self.entries());
+            self.selection = Some(selection);
+        }
+    }
+
+    pub fn selecting(&self) -> bool {
+        self.selection.as_ref().is_some_and(Selection::is_open)
+    }
+
+    pub fn deselect(&mut self) {
+        self.selection = None;
+    }
+
+    /// The selected text as it was written, without the breaks of the layout.
+    pub fn selected(&mut self) -> Option<String> {
+        let (a, b) = self.selection.as_ref()?.ends()?;
+        let index = |id| self.blocks.iter().position(|(_, block)| block.id == id);
+        let (a, b) = (index(a)?, index(b)?);
+        // An entry out of sight may have changed since it was last laid out.
+        for (content, block) in &mut self.blocks[a.min(b)..=a.max(b)] {
+            if block.width.is_none() {
+                block.render(content, self.cols, self.expanded);
+            }
+        }
+        let entries = self.entries();
+        let text = self.selection.as_ref()?.text(&entries);
+        let text = text.trim_matches('\n');
+        (!text.is_empty()).then(|| text.to_owned())
+    }
+
+    /// The answers as the model wrote them, the last one first.
+    fn answers(&self) -> impl Iterator<Item = &str> {
+        let blocks = self.blocks.iter().rev();
+        blocks.filter_map(|(content, _)| match content {
+            Content::Message(Role::Assistant, text) | Content::Unfinished(text) => {
+                Some(text.as_str())
+            }
+            _ => None,
+        })
+    }
+
+    pub fn last_answer(&self) -> Option<&str> {
+        self.answers().next()
+    }
+
+    /// The last block of code, from the last answer that has one.
+    pub fn last_code(&self) -> Option<String> {
+        self.answers().find_map(|text| {
+            let mut found = Vec::new();
+            code(markdown::parse(text)?, &mut found);
+            let text = found.pop()?;
+            Some(text.strip_suffix('\n').unwrap_or(&text).to_owned())
+        })
     }
 }
 
@@ -676,12 +904,13 @@ mod tests {
         let settled = [
             "",
             "First plan. More.",
+            "[interrupted]",
             "",
             "\u{21aa} steer  Skip the tests",
             "",
             "New plan. Done.",
         ];
-        assert_eq!(plain(&log.view(60, 9)), settled);
+        assert_eq!(plain(&log.view(60, 10)), settled);
         log.toggle();
         let steps = plain(&log.view(60, 20)).join("\n");
         assert_eq!(steps.matches("delegate").count(), 1, "{steps}");
@@ -748,6 +977,30 @@ mod tests {
         assert_eq!(*log.view(40, 6).last().unwrap(), "line 29");
         log.notice("Newest");
         assert_eq!(*log.view(40, 6).last().unwrap(), "Newest");
+    }
+
+    #[test]
+    fn scrolled_text_stays_put_when_its_layout_drops_rows_above_it() {
+        for start in [
+            "start",
+            &"<https://x.org/ab> [x.org/cd](x.org/cd) ".repeat(20),
+        ] {
+            let mut log = Transcript::default();
+            let mut text = format!("{start}{}", "\n".repeat(60));
+            for n in 0..30 {
+                text += &format!("**line {n}**\n\n\n");
+            }
+            log.chunk("r", &text);
+            log.view(40, 9);
+            log.scroll = 20;
+            let last = |view: Vec<Line>| {
+                let rows = view.iter().rev().map(|row| row.text().replace('*', ""));
+                rows.into_iter().find(|row| !row.is_empty()).unwrap()
+            };
+            let reading = last(log.view(40, 9));
+            log.finish("r", Some(text));
+            assert_eq!(last(log.view(40, 9)), reading);
+        }
     }
 
     #[test]

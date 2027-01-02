@@ -2,6 +2,7 @@
 use crate::{
     accounts::{self, Step},
     activity::pulse,
+    clipboard::Copied,
     commands::{self, Choices, Known},
     editor::{Draft, Editor, printable},
     files::Files,
@@ -25,6 +26,7 @@ use psys_model::Provider;
 use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::ops::Range;
+use std::time::Duration;
 
 /// From this width the board stands beside the conversation.
 const WIDE: usize = 140;
@@ -35,6 +37,10 @@ const MIN_SIDEBAR: usize = 26;
 const MIN_CONVERSATION: usize = 60;
 /// Rows that one notch of the mouse wheel moves.
 const NOTCH: usize = 3;
+/// How often a selection that is held at an edge scrolls by one row.
+const CREEP: Duration = Duration::from_millis(40);
+/// How long the status line says what became of a copy.
+const SAID: Duration = Duration::from_secs(4);
 /// Waiting messages shown above the composer.
 const TRAY: usize = 3;
 /// Items of the model's list shown above the composer.
@@ -99,6 +105,21 @@ pub struct Screen {
     pub lookup: Option<String>,
     /// Lines entered while the conversation was still opening, oldest first.
     pub held: VecDeque<Draft>,
+    /// The button is down over the conversation, and the pointer is here now.
+    pub grip: Option<Grip>,
+    /// Text on its way to the clipboard, taken by the main loop.
+    pub copies: Option<String>,
+    /// A short word about what was just done, and when it leaves.
+    pub said: Option<(Line, Duration)>,
+}
+
+pub struct Grip {
+    column: usize,
+    row: usize,
+    /// When an edge last scrolled the conversation.
+    crept: Duration,
+    /// Other rows stand under the pointer since it last moved.
+    moved: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,6 +146,7 @@ pub enum Finished {
     Sessions(Result<Vec<Recent>, String>, bool),
     Sheet(Result<Vec<Entry>, String>),
     Said(Result<String, String>),
+    Copied(Copied),
 }
 
 /// Where the last frame put what the wheel can move.
@@ -138,6 +160,8 @@ pub struct Regions {
     board: usize,
     /// The row of the status and the columns of the effort in it.
     effort: (usize, Range<usize>),
+    /// The row and the columns of the way back to the latest message.
+    latest: Option<(usize, Range<usize>)>,
 }
 
 /// What became of a line.
@@ -249,6 +273,8 @@ impl Screen {
         }
         facts.extend(panel::context(&s.tally, s.window).map(muted));
         facts.extend(panel::cache(&s.tally).map(muted));
+        facts.extend(panel::spent(&s.tally).map(muted));
+        facts.extend(panel::cost(&s.tally).map(muted));
         let hint = s.effort_hint.as_ref().filter(|_| s.model.is_some());
         let hint = hint.filter(|hint| s.next_effort.as_ref() != Some(hint));
         facts.extend(hint.map(|effort| muted(format!("try /effort {effort}"))));
@@ -267,7 +293,9 @@ impl Screen {
             badges.push(Line::new(Ink::Accent, format!("agents {agents}")));
         }
         // What the person can do now stands at the end.
-        let hint = if self.picker.is_some() && s.run.is_none() {
+        let hint = if let Some((said, _)) = &self.said {
+            said.clone()
+        } else if self.picker.is_some() && s.run.is_none() {
             keys(&[("esc", "close")], usize::MAX)
         } else if s.stopping.is_some() {
             Line::new(Ink::Waiting, "Stopping...")
@@ -456,7 +484,14 @@ impl Screen {
     /// Put the conversation in the rows above `bottom`.
     fn conversation(&mut self, frame: &mut Frame, bottom: usize) {
         let room = frame.split.saturating_sub(MARGIN * 2);
-        let view = self.session.log.view(room, bottom);
+        let mut view = self.session.log.view(room, bottom);
+        // The selection follows the rows that came under the pointer.
+        if let Some(grip) = self.grip.as_mut().filter(|grip| grip.moved) {
+            grip.moved = false;
+            let row = grip.row.min(bottom.saturating_sub(1));
+            self.session.log.stretch(row, grip.column, MARGIN);
+            view = self.session.log.view(room, bottom);
+        }
         self.regions.rows = bottom;
         for (row, line) in frame.rows.iter_mut().zip(view) {
             if line.tint {
@@ -466,6 +501,24 @@ impl Screen {
                 row.left = line.clip(room);
             }
         }
+    }
+
+    /// The way back to the latest message, in the free row below the conversation.
+    fn way_back(&mut self, frame: &mut Frame, at: usize) {
+        if self.session.log.scroll == 0 {
+            return;
+        }
+        let mut line = Line::new(Ink::Accent, "\u{2193} Jump to latest");
+        let new = self.session.log.unseen;
+        if new > 0 {
+            let unit = if new == 1 { "message" } else { "messages" };
+            line.push(Ink::Mark, &format!(" \u{b7} {new} new {unit}"));
+        }
+        let line = line.clip(frame.split.saturating_sub(MARGIN * 2));
+        let x = (frame.split - line.width()) / 2;
+        self.regions.latest = Some((at, x..x + line.width()));
+        frame.rows[at].x = x;
+        frame.rows[at].left = line;
     }
 
     /// Put the board, or the files it lists, beside the conversation in the rows
@@ -588,9 +641,82 @@ impl Screen {
         self.editor.clear();
     }
 
-    /// Ctrl+C. It stops work, then closes what is open, then clears the input, and
+    /// Text that is selected in the conversation or in the composer.
+    fn selected(&mut self) -> Option<String> {
+        let typed = || Some(self.editor.text()[self.editor.selection()?].to_owned());
+        let typed = typed();
+        self.session.log.selected().or(typed)
+    }
+
+    fn say(&mut self, ink: Ink, text: impl AsRef<str>) {
+        let line = Line::new(ink, text.as_ref().replace('\n', " "));
+        self.said = Some((line, self.session.now + SAID));
+    }
+
+    /// What time alone changes. Returns whether the screen looks different now.
+    pub fn tick(&mut self) -> bool {
+        let now = self.session.now;
+        let over = self.said.take_if(|(_, until)| now >= *until).is_some();
+        let rows = self.regions.rows;
+        let Some(grip) = self.grip.as_mut() else {
+            return over;
+        };
+        let up = grip.row == 0;
+        let edge = up || grip.row >= rows;
+        if !edge || !self.session.log.selecting() || now < grip.crept + CREEP {
+            return over;
+        }
+        let scroll = &mut self.session.log.scroll;
+        if !up && *scroll == 0 {
+            return over;
+        }
+        *scroll = if up { *scroll + 1 } else { *scroll - 1 };
+        grip.crept = now;
+        grip.moved = true;
+        true
+    }
+
+    /// Mark words of the conversation while the left button is held, and copy them
+    /// once it is let go.
+    pub fn select(&mut self, kind: MouseEventKind, column: usize, row: usize) {
+        let Regions { rows, split, .. } = self.regions;
+        match kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                self.session.log.deselect();
+                self.grip = None;
+                if row < rows && column < split {
+                    self.session.log.press(row, column, MARGIN);
+                    self.grip = Some(Grip {
+                        column,
+                        row,
+                        crept: self.session.now,
+                        moved: false,
+                    });
+                }
+            }
+            MouseEventKind::Drag(MouseButton::Left) => {
+                if let Some(grip) = &mut self.grip {
+                    (grip.column, grip.row) = (column.min(split.saturating_sub(1)), row);
+                    let row = row.min(rows.saturating_sub(1));
+                    self.session.log.stretch(row, grip.column, MARGIN);
+                }
+            }
+            MouseEventKind::Up(MouseButton::Left) if self.grip.take().is_some() => {
+                self.copies = self.session.log.selected().or(self.copies.take());
+            }
+            _ => (),
+        }
+    }
+
+    /// Ctrl+C. Selected text is copied and let go. Without any, it stops work, then closes what is open, then clears the input, and
     /// only then asks to leave.
     pub fn interrupt(&mut self) -> Option<Request> {
+        if let Some(text) = self.selected() {
+            self.copies = Some(text);
+            self.session.log.deselect();
+            self.editor.deselect();
+            return None;
+        }
         if self.session.run.is_some() {
             self.leaving = None;
             return self.session.stop_or_close();
@@ -636,6 +762,13 @@ impl Screen {
         if self.session.question().is_some() || column >= self.regions.split {
             return;
         }
+        if let Some((latest, cells)) = &self.regions.latest
+            && *latest == row
+            && cells.contains(&column)
+        {
+            self.session.log.scroll = 0;
+            return;
+        }
         let (status, cells) = &self.regions.effort;
         if *status == row && cells.contains(&column) {
             if self.picker.take_if(|p| p.kind == Kind::Effort).is_none() {
@@ -673,6 +806,9 @@ impl Screen {
             }
         } else if row < rows {
             self.session.log.scroll = by(self.session.log.scroll, !up);
+            if let Some(grip) = &mut self.grip {
+                grip.moved = true;
+            }
         } else if self.session.question().is_some() {
             // Reading the whole question comes before any answer.
             let key = if up { KeyCode::Up } else { KeyCode::Down };
@@ -838,6 +974,9 @@ impl Screen {
                 row.left = line;
             }
             self.conversation(&mut frame, end - gap);
+            if gap > 0 {
+                self.way_back(&mut frame, end - gap);
+            }
         } else if !menu.is_empty() {
             // Never show half a logo or half a list of sessions beside it.
             let covered = if under { bottom..height - 1 } else { 0..above };
@@ -930,6 +1069,20 @@ impl Screen {
     /// Show what a job found. A `/resume` that waited for the list goes on,
     /// unless the person has changed the line or started work since.
     pub fn finished(&mut self, work: Finished) -> Option<Request> {
+        if let Finished::Copied(copied) = work {
+            match copied {
+                Copied::Done { characters: 1 } => self.say(Ink::Added, "Copied 1 character"),
+                Copied::Done { characters } => {
+                    self.say(Ink::Added, format!("Copied {characters} characters"));
+                }
+                // It never says whether it did.
+                Copied::Ask(_) => self.say(Ink::Waiting, "Asked the terminal to copy"),
+                Copied::Failed(cause) => {
+                    self.say(Ink::Failed, format!("Not copied ({})", printable(&cause)));
+                }
+            }
+            return None;
+        }
         let listed = matches!(work, Finished::Sessions(..));
         let failed = matches!(work, Finished::Sessions(Err(_), _));
         let text = self.lookup.take_if(|_| listed);
@@ -965,6 +1118,8 @@ impl Screen {
                     log.failure(cause);
                 }
             }
+            // `finished` has shown it.
+            Finished::Copied(_) => (),
         }
     }
 
@@ -1078,6 +1233,7 @@ impl Screen {
                 self.with_message = true;
                 outcome
             }
+            "/copy" => self.copy(""),
             name => self.session.workflow(name).into(),
         };
         let request = match outcome {
@@ -1225,6 +1381,7 @@ impl Screen {
                 self.session.log.sheet(commands::help());
                 Outcome::Done
             }
+            "/copy" => self.copy(args),
             "/debug" => {
                 self.debug = match args {
                     "" => !self.debug,
@@ -1260,6 +1417,24 @@ impl Screen {
                 request.into()
             }
         }
+    }
+
+    /// Copy the last answer in Markdown as the model wrote it, or its code.
+    fn copy(&mut self, what: &str) -> Outcome {
+        let log = &self.session.log;
+        let (found, none) = match what {
+            "" => (
+                log.last_answer().map(str::to_owned),
+                "There is no answer to copy yet.",
+            ),
+            "code" => (log.last_code(), "No answer has a block of code yet."),
+            _ => return self.notice("Use /copy, or /copy code for the last block of code."),
+        };
+        match found {
+            Some(text) => self.copies = Some(text),
+            None => self.session.log.notice(none),
+        }
+        Outcome::Done
     }
 
     fn sign_in(&mut self, args: &str) -> Outcome {
@@ -1355,6 +1530,18 @@ impl Screen {
     pub fn key(&mut self, key: KeyEvent, cols: usize, height: usize) -> Option<Request> {
         use KeyCode::*;
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        // Most terminals keep Cmd+C for themselves. It stops nothing, so the
+        // selection can stay.
+        if key.modifiers == KeyModifiers::SUPER && key.code == Char('c') {
+            self.copies = self.selected().or(self.copies.take());
+            return None;
+        }
+        if self.session.log.selecting() && !matches!(key.code, PageUp | PageDown) {
+            self.session.log.deselect();
+            if key.code == Esc && self.session.question().is_none() {
+                return None;
+            }
+        }
         // Only the very next Enter confirms a held line.
         let text = self.editor.text();
         self.unsure.take_if(|held| held != text);
@@ -1388,6 +1575,15 @@ impl Screen {
             && let Char(c @ (',' | '.')) = key.code
         {
             return self.turn_effort(c == '.');
+        }
+        if !self.in_files
+            && key.code == End
+            && key.modifiers.is_empty()
+            && self.editor.text().is_empty()
+            && self.session.log.scroll > 0
+        {
+            self.session.log.scroll = 0;
+            return None;
         }
         if !self.in_files
             && let Some(request) = self.choose(key)
@@ -1466,7 +1662,7 @@ mod tests {
     use super::*;
     use crate::editor::width;
     use crate::session::Close;
-    use psys::protocol::{Event, QuestionReason, WorkMode};
+    use psys::protocol::{Cost, Event, QuestionReason, Role, WorkMode};
 
     fn recent(id: &str) -> Recent {
         Recent {
@@ -2091,13 +2287,399 @@ mod tests {
             screen.session.log.scroll = 9;
             screen.editor.set("");
             let frame = screen.frame(cols, height);
-            assert!(frame.rows[height - 3].left.is_empty());
+            // Only the way back stands there.
+            assert!(
+                frame.rows[height - 3]
+                    .left
+                    .text()
+                    .contains("Jump to latest")
+            );
+        }
+    }
+
+    const LEFT: MouseButton = MouseButton::Left;
+
+    /// Hold the left button from one cell to another, and let go there.
+    fn mark(screen: &mut Screen, from: (usize, usize), to: (usize, usize)) {
+        screen.select(MouseEventKind::Down(LEFT), from.0, from.1);
+        screen.select(MouseEventKind::Drag(LEFT), to.0, to.1);
+        screen.select(MouseEventKind::Up(LEFT), to.0, to.1);
+    }
+
+    fn marked(frame: &Frame) -> Vec<String> {
+        let rows = frame.rows.iter().map(|row| row.left.selected());
+        rows.filter(|text| !text.is_empty()).collect()
+    }
+
+    fn row_of(frame: &Frame, text: &str) -> usize {
+        let found = |row: &Row| row.left.text().contains(text);
+        frame.rows.iter().position(found).unwrap()
+    }
+
+    #[test]
+    fn letting_go_copies_wrapped_korean_text_as_it_was_written() {
+        let mut screen = ready();
+        let line = "\u{d55c}\u{ae00}\u{c740} \u{b450} \u{ce78}\u{c774}\u{b2e4} ".repeat(8);
+        let line = line.trim_end();
+        let text = format!("{line}\n\n- {line}\n- end");
+        screen.session.log.message(Role::Assistant, text);
+        for cols in [40, 41, 77] {
+            let frame = screen.frame(cols, 30);
+            let last = row_of(&frame, "- end");
+            mark(&mut screen, (MARGIN, 0), (cols - 1, last));
+            // The marks of a list stay, and no break of the layout does.
+            let whole = format!("{line}\n\n- {line}\n- end");
+            assert_eq!(screen.copies.take().as_deref(), Some(&*whole), "{cols}");
+        }
+        // Either cell of a wide letter takes the letter.
+        let frame = screen.frame(77, 30);
+        let first = row_of(&frame, "\u{d55c}");
+        for (from, to) in [(2, 5), (3, 4), (5, 2)] {
+            mark(&mut screen, (from, first), (to, first));
+            assert_eq!(screen.copies.take().as_deref(), Some("\u{d55c}\u{ae00}"));
+            assert_eq!(marked(&screen.frame(77, 30)), ["\u{d55c}\u{ae00}"]);
         }
     }
 
     #[test]
+    fn a_selection_stays_on_its_words_while_the_answer_grows_and_ends() {
+        let mut screen = ready();
+        screen.session.log.message(Role::User, "question".into());
+        screen
+            .session
+            .log
+            .chunk("r", "Take **three** ripe plums today.\n");
+        let frame = screen.frame(60, 16);
+        let row = row_of(&frame, "ripe");
+        screen.select(MouseEventKind::Down(LEFT), MARGIN + 15, row);
+        screen.select(MouseEventKind::Drag(LEFT), MARGIN + 24, row);
+        assert_eq!(marked(&screen.frame(60, 16)), ["ripe plums"]);
+        for n in 0..11 {
+            screen.session.log.chunk("r", &format!("line {n}\n"));
+            screen.frame(60, 16);
+        }
+        let frame = screen.frame(60, 16);
+        assert_eq!(marked(&frame), ["ripe plums"]);
+        assert!(row_of(&frame, "ripe") < row, "the text has moved up");
+        // Laid out as Markdown, the same words stand elsewhere in the text.
+        let whole = "Take **three** ripe plums today.\n\nDone.";
+        screen.session.log.finish("r", Some(whole.into()));
+        for cols in [60, 24, 60] {
+            // A narrow row breaks inside the words.
+            let all = marked(&screen.frame(cols, 16)).concat();
+            assert_eq!(all, "ripe plums", "{cols}");
+        }
+        screen.select(MouseEventKind::Up(LEFT), 0, 0);
+        assert_eq!(screen.copies.take().as_deref(), Some("ripe plums"));
+        // An answer that says something else holds nothing of it.
+        screen.session.log.chunk("s", "Seven pears");
+        let row = row_of(&screen.frame(60, 16), "pears");
+        mark(&mut screen, (MARGIN, row), (MARGIN + 4, row));
+        screen
+            .session
+            .log
+            .finish("s", Some("No fruit at all".into()));
+        assert!(marked(&screen.frame(60, 16)).is_empty());
+        // The same number of letters is not the same word. An emoji is one of them.
+        for (raw, done, left) in [
+            (
+                "**go** \u{1f44d} apple",
+                "**go** \u{1f44d} apple",
+                "\u{1f44d} apple",
+            ),
+            ("**go** \u{1f44d} apple", "**go** \u{1f44d} grape", ""),
+        ] {
+            screen.session.log.chunk("t", raw);
+            let row = row_of(&screen.frame(60, 16), "**go**");
+            mark(&mut screen, (MARGIN + 7, row), (50, row));
+            assert_eq!(marked(&screen.frame(60, 16)), ["\u{1f44d} apple"]);
+            screen.session.log.finish("t", Some(done.into()));
+            assert_eq!(marked(&screen.frame(60, 16)).concat(), left);
+        }
+    }
+
+    #[test]
+    fn a_link_that_shows_its_address_once_does_not_end_a_selection_behind_it() {
+        let link = "[https://x.org](https://x.org)";
+        let raw = format!("{link} target one {link} target two");
+        // Forwards, backwards, and the second of two equal words.
+        for (from, to, left) in [
+            ((31, 0), (36, 0), "target"),
+            ((40, 0), (31, 0), "target one"),
+            ((73, 0), (78, 0), "target"),
+        ] {
+            let mut screen = ready();
+            screen.session.log.chunk("r", &raw);
+            let row = row_of(&screen.frame(120, 16), "target");
+            mark(&mut screen, (MARGIN + from.0, row), (MARGIN + to.0, row));
+            assert_eq!(screen.copies.take().as_deref(), Some(left));
+            screen.session.log.finish("r", Some(raw.clone()));
+            let frame = screen.frame(120, 16);
+            assert_eq!(marked(&frame), [left]);
+            assert_eq!(screen.session.log.selected().as_deref(), Some(left));
+            let text = frame.rows[row].left.text().to_owned();
+            assert_eq!(text, "https://x.org target one https://x.org target two");
+            // The stretch goes on from the same place.
+            screen.session.log.stretch(row, MARGIN + text.len(), MARGIN);
+            let on = screen.session.log.selected().unwrap();
+            assert!(on.ends_with("two") || from.0 == 40, "{on}");
+        }
+    }
+
+    #[test]
+    fn signs_stay_selected_when_the_marks_around_them_go() {
+        let link = "[https://x.org](https://x.org)";
+        for (raw, chosen) in [
+            ("**bold** a != b".to_owned(), "!="),
+            ("**bold** a != b".to_owned(), "a !="),
+            ("**bold** *a* != **b**!".to_owned(), "!="),
+            ("**so** (see `x`), \"yes\".".to_owned(), "\"yes\"."),
+            (format!("{link} a += b, c += d."), "+= d."),
+            (format!("{link} a += b, c += d."), "+= b,"),
+            (format!("{link} ... end"), "..."),
+        ] {
+            for backwards in [false, true] {
+                let mut screen = ready();
+                screen.session.log.chunk("r", &raw);
+                let row = row_of(&screen.frame(120, 16), &raw);
+                let from = MARGIN + raw.rfind(chosen).unwrap();
+                let (mut from, mut to) = (from, from + chosen.len() - 1);
+                if backwards {
+                    (from, to) = (to, from);
+                }
+                mark(&mut screen, (from, row), (to, row));
+                assert_eq!(screen.copies.take().as_deref(), Some(chosen));
+                screen.session.log.finish("r", Some(raw.clone()));
+                let frame = screen.frame(120, 16);
+                assert_eq!(marked(&frame), [chosen], "{raw} {backwards}");
+                assert_eq!(screen.session.log.selected().as_deref(), Some(chosen));
+                assert!(!frame.rows[row].left.text().contains("**"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_click_selects_nothing_and_an_edge_scrolls_while_the_button_is_held() {
+        let mut screen = ready();
+        for n in 0..60 {
+            screen.session.log.notice(format!("row {n}"));
+        }
+        let frame = screen.frame(80, 20);
+        let top = frame.rows[0].left.text().to_owned();
+        mark(&mut screen, (4, 5), (4, 5));
+        assert!(screen.copies.is_none() && marked(&screen.frame(80, 20)).is_empty());
+
+        screen.select(MouseEventKind::Down(LEFT), 2, 3);
+        screen.select(MouseEventKind::Drag(LEFT), 2, 0);
+        for step in 1..=10 {
+            screen.session.now = CREEP * step;
+            assert!(screen.tick(), "{step}");
+            assert!(!screen.tick(), "one row at a time");
+            screen.frame(80, 20);
+        }
+        assert_eq!(screen.session.log.scroll, 10);
+        // Everything between the cell that was pressed and the top is selected.
+        assert_eq!(marked(&screen.frame(80, 20)).len(), 14);
+        // Below the conversation it goes back down and stops at the end.
+        screen.select(MouseEventKind::Drag(LEFT), 2, 19);
+        for step in 11..40 {
+            screen.session.now = CREEP * step;
+            screen.tick();
+            screen.frame(80, 20);
+        }
+        assert_eq!(screen.session.log.scroll, 0);
+        screen.select(MouseEventKind::Up(LEFT), 2, 19);
+        let copied = screen.copies.take().unwrap();
+        assert!(
+            copied.ends_with("row 58\nr") || copied.ends_with("row 59"),
+            "{copied}"
+        );
+        assert!(!copied.contains(&*top));
+        // The wheel moves the far end too.
+        screen.select(MouseEventKind::Down(LEFT), 2, 6);
+        screen.select(MouseEventKind::Drag(LEFT), 2, 5);
+        screen.wheel(2, 5, true);
+        assert_eq!(marked(&screen.frame(80, 20)).len(), 2 + NOTCH);
+    }
+
+    #[test]
+    fn ctrl_c_copies_a_selection_before_it_stops_anything() {
+        let mut screen = ready();
+        screen
+            .session
+            .log
+            .message(Role::Assistant, "plum jam".into());
+        screen.session.run = Some("r".into());
+        let row = row_of(&screen.frame(100, 24), "plum");
+        mark(&mut screen, (2, row), (5, row));
+        assert_eq!(screen.copies.take().as_deref(), Some("plum"));
+        let command = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER);
+        assert!(screen.key(command, 100, 24).is_none());
+        assert_eq!(screen.copies.take().as_deref(), Some("plum"));
+        assert!(screen.interrupt().is_none());
+        assert_eq!(screen.copies.take().as_deref(), Some("plum"));
+        // The next one stops the work.
+        assert!(matches!(screen.interrupt(), Some(Request::Stop { .. })));
+        assert!(screen.copies.is_none());
+
+        // What is selected in the composer is copied too, and stays there.
+        let mut screen = ready();
+        screen.editor.set("ripe");
+        let all = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::SUPER);
+        screen.key(all, 100, 24);
+        assert!(screen.interrupt().is_none());
+        assert_eq!(screen.copies.take().as_deref(), Some("ripe"));
+        assert_eq!(screen.editor.text(), "ripe");
+        screen.interrupt();
+        assert!(screen.editor.text().is_empty());
+        // Typing lets go of a selection, so a later Ctrl+C means what it says.
+        screen.session.log.message(Role::Assistant, "pear".into());
+        let row = row_of(&screen.frame(100, 24), "pear");
+        mark(&mut screen, (2, row), (5, row));
+        typed(&mut screen, "x");
+        assert!(marked(&screen.frame(100, 24)).is_empty());
+    }
+
+    #[test]
+    fn the_status_says_only_what_is_known_about_a_copy() {
+        let mut screen = ready();
+        let say = |screen: &mut Screen, copied| {
+            screen.finished(Finished::Copied(copied));
+            screen.status(120).0.text().to_owned()
+        };
+        let done = say(&mut screen, Copied::Done { characters: 12 });
+        assert!(done.ends_with("Copied 12 characters"), "{done}");
+        let asked = say(&mut screen, Copied::Ask("plum".into()));
+        assert!(asked.ends_with("Asked the terminal to copy"), "{asked}");
+        let failed = say(&mut screen, Copied::Failed("pbcopy: exit status: 1".into()));
+        assert!(failed.ends_with("Not copied (pbcopy: exit status: 1)"));
+        screen.session.now = SAID;
+        assert!(screen.tick());
+        assert!(screen.status(120).0.text().ends_with("/ commands"));
+    }
+
+    #[test]
+    fn slash_copy_takes_the_last_answer_or_its_code_as_written() {
+        let mut screen = ready();
+        enter(&mut screen, "/copy ");
+        assert!(screen.copies.is_none());
+        assert!(shown(&mut screen, 100, 24).contains("no answer to copy"));
+        let first = "Run **this**:\n\n- one\n  ```sh\n  ls -a\n  pwd\n  ```\n\n```\nlast  one\n```";
+        screen.session.log.message(Role::Assistant, first.into());
+        screen.session.log.message(Role::User, "more".into());
+        enter(&mut screen, "/copy code");
+        assert_eq!(screen.copies.take().as_deref(), Some("last  one"));
+        enter(&mut screen, "/copy ");
+        assert_eq!(screen.copies.take().as_deref(), Some(first));
+        screen
+            .session
+            .log
+            .message(Role::Assistant, "*No* code".into());
+        enter(&mut screen, "/copy code");
+        assert_eq!(screen.copies.take().as_deref(), Some("last  one"));
+        // Inside a message it takes only its own name out.
+        typed(&mut screen, "see /copy");
+        press(&mut screen, KeyCode::Down);
+        press(&mut screen, KeyCode::Enter);
+        assert_eq!(screen.copies.take().as_deref(), Some("*No* code"));
+        assert_eq!(screen.editor.text(), "see ");
+    }
+
+    #[test]
+    fn the_way_back_counts_new_messages_and_leads_to_the_latest() {
+        let mut screen = ready();
+        for n in 0..60 {
+            screen.session.log.notice(format!("row {n}"));
+        }
+        assert!(!shown(&mut screen, 80, 20).contains("latest"));
+        for by_key in [true, false] {
+            screen.wheel(3, 3, true);
+            let still = shown(&mut screen, 80, 20);
+            assert!(still.contains("\u{2193} Jump to latest") && !still.contains("new"));
+            // One answer counts once, however many pieces it comes in.
+            screen.session.log.chunk("r", "Ripe ");
+            screen.session.log.chunk("r", "plums");
+            screen.session.log.finish("r", Some("Ripe plums".into()));
+            assert!(shown(&mut screen, 80, 20).contains("latest \u{b7} 1 new message\n"));
+            screen.session.log.failure("no jars");
+            let frame = screen.frame(80, 20);
+            let row = row_of(&frame, "latest \u{b7} 2 new messages");
+            if by_key {
+                // In a text, End goes to the end of the line.
+                screen.editor.set("x");
+                press(&mut screen, KeyCode::End);
+                assert_ne!(screen.session.log.scroll, 0);
+                screen.editor.set("");
+                press(&mut screen, KeyCode::End);
+            } else {
+                screen.click(1, row);
+                assert_ne!(screen.session.log.scroll, 0);
+                screen.click(frame.rows[row].x + 2, row);
+            }
+            let end = shown(&mut screen, 80, 20);
+            assert!(end.contains("no jars") && !end.contains("latest"));
+        }
+    }
+
+    #[test]
+    fn an_answer_that_was_cut_off_says_so_below_its_words() {
+        use serde_json::json;
+        for end in [
+            json!({"type":"stopped","seq":3,"run":"r"}),
+            json!({"type":"error","id":null,"run":"r","code":"model_unavailable","cause":"Away"}),
+        ] {
+            let mut screen = ready();
+            screen.session.run = Some("r".into());
+            tell(
+                &mut screen,
+                json!({"type":"text","run":"r","text":"Nobody asked"}),
+            );
+            // A new try starts over, and what the last one said is gone.
+            let again = json!({"type":"retrying","run":"r","after_ms":1,"reason":"busy"});
+            tell(&mut screen, again);
+            assert!(!shown(&mut screen, 90, 24).contains("Nobody"));
+            tell(
+                &mut screen,
+                json!({"type":"text","run":"r","text":"Three **pl"}),
+            );
+            let live = shown(&mut screen, 90, 24);
+            assert!(live.contains("Three **pl") && !live.contains("[interrupted]"));
+            tell(&mut screen, end);
+            let frame = screen.frame(90, 24);
+            let row = row_of(&frame, "Three **pl");
+            assert_eq!(frame.rows[row + 1].left, "[interrupted]");
+            assert_eq!(screen.session.log.last_answer(), Some("Three **pl"));
+        }
+        // Nothing was said, so nothing was cut off.
+        let mut screen = ready();
+        screen.session.run = Some("r".into());
+        tell(&mut screen, json!({"type":"stopped","seq":3,"run":"r"}));
+        assert!(!shown(&mut screen, 90, 24).contains("[interrupted]"));
+    }
+
+    #[test]
+    fn the_board_names_the_conversation_and_leaves_tokens_to_the_status() {
+        use serde_json::json;
+        let mut screen = busy();
+        screen.session.tally.read = 500;
+        screen.session.tally.output = 20;
+        assert!(!shown(&mut screen, 160, 40).contains("Title"));
+        let title = "Mend the \u{b2e4}\u{b9ac} that leads to the harbour lights";
+        tell(&mut screen, json!({"type":"session_title","title":title}));
+        let rows = painted(&screen.frame(160, 40), 160);
+        let board = |row: &String| row.chars().skip(100).collect::<String>();
+        let at = |text: &str| rows.iter().position(|row| board(row).contains(text));
+        assert_eq!(at("Title"), at("Session").map(|row| row + 1));
+        assert!(at("Title") < at("Folder") && at("Mode") < at("ID"));
+        assert!(rows.iter().any(|row| row.contains("harbour lights")));
+        assert_eq!(at("Tokens"), None);
+        assert!(rows.last().unwrap().contains("in 500 / out 20"));
+        tell(&mut screen, json!({"type":"session_title","title":""}));
+        assert!(!shown(&mut screen, 160, 40).contains("Title"));
+    }
+
+    #[test]
     fn dragging_the_divider_changes_the_width_of_the_board_within_its_limits() {
-        const LEFT: MouseButton = MouseButton::Left;
         let mut screen = busy();
         // By default the conversation has everything the board does not need.
         for (cols, split) in [(140, 102), (160, 122), (240, 202)] {
@@ -2506,8 +3088,23 @@ mod tests {
         screen.folder = "~/dev/psyche".into();
         assert_eq!(
             screen.status(120).0.text(),
-            "~/dev/psyche \u{b7} provider/a-long-model-name high \u{b7} ctx 8% \u{b7} cache 86%    / commands"
+            "~/dev/psyche \u{b7} provider/a-long-model-name high \u{b7} ctx 8% \u{b7} cache 86% \u{b7} in 100 / out 0    / commands"
         );
+        screen.session.tally.output = 1200;
+        screen.session.tally.cost = Some(Cost {
+            nanos: 138_000_000,
+            estimated: true,
+            partial: false,
+        });
+        // The last part goes first when space is short.
+        let parts = ["ctx 8%", "cache 86%", "in 100 / out 1.2k", "~$0.14"];
+        let wide = screen.status(140).0;
+        assert!(wide.text().contains(&parts.join(" \u{b7} ")), "{wide:?}");
+        for cols in 60..140 {
+            let line = screen.status(cols).0;
+            let held = parts.map(|part| line.text().contains(part));
+            assert!(held.is_sorted_by(|a, b| a >= b), "{cols}: {line:?}");
+        }
         let narrow = screen.status(60).0;
         assert!(
             narrow

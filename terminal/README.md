@@ -11,16 +11,41 @@ Use the same gateway settings and working folder rules as for `psyche chat`.
 | --- | --- |
 | Enter | Send a message. During work, steer it: the agent stops the current step and reads your words next. Until the conversation is open, the message waits above the composer and then goes out by itself. It never redirects work that was already going on. |
 | Shift+Enter, Option+Enter, Ctrl+J | Insert a line break. Shift+Enter needs a terminal with the Kitty keyboard protocol. |
-| Ctrl+C | Request a stop. When idle, close an open menu or sheet, then clear the input. On an empty input, press it twice to leave. |
+| Ctrl+C | Copy what is selected and let go of it. Without a selection, request a stop. When idle, close an open menu or sheet, then clear the input. On an empty input, press it twice to leave. |
 | Ctrl+D | Leave when nothing runs. Unsent text needs it twice. |
 | Ctrl+O | Show or hide every step the agent took. |
 | Alt+, / Alt+. | Think one level less or more from the next answer on. A click on the effort in the status line opens its sheet. |
 | `/` | Open the menu of commands. |
 | Page Up / Page Down | Scroll the conversation or the focused view. |
-| Mouse wheel | Scroll what the pointer is over, the conversation or the sidebar. Hold Shift to select text as usual. |
+| End, on an empty input | Jump to the latest message. |
+| Mouse wheel | Scroll what the pointer is over, the conversation or the sidebar. |
+| Drag over the conversation | Select text, and [copy it](#copy-text) by letting go. |
 | Drag the sidebar's left edge | Change its width. |
 | F1 / F2 / F3 | Open a recent session from the start screen, those of this folder first. |
 | Tab at 140 columns or wider | Focus changed files. Use Up and Down to select, Enter to read, and Esc or Tab to return. |
+
+### Copy text
+
+Hold the left button and drag over the conversation. At its upper or lower edge the
+view scrolls along. Letting go copies the text without the line breaks and margins
+that only the width of the window added. The selection stays on its words while an
+answer grows. Ctrl+C, or Cmd+C where the terminal passes it on, copies it again. Esc, a
+click or typing lets go of it. Ctrl+C also copies what is selected in the input bar.
+
+`/copy` copies the last answer in the Markdown that the model wrote, and `/copy code`
+only the last block of code.
+
+On macOS the text goes to `pbcopy`, and on Linux to `wl-copy` or `xclip`. Then the
+status line says how many characters it took, or why it failed. Over SSH, or without
+such a program, Psyche asks the terminal instead (OSC 52). A terminal never says
+whether it did, and some ignore it, so the status line only says that it was asked.
+In tmux this needs `set -g set-clipboard on`.
+
+To let the terminal select instead, hold Shift in Ghostty and Warp, Option in iTerm2
+or Fn in Terminal.app while you drag.
+
+While you read further up, `↓ Jump to latest` stands below the conversation with the
+number of new messages. Click it, or press End on an empty input.
 
 ### Edit the input
 
@@ -51,6 +76,10 @@ every message that you withdraw.
 A paste of more than 10 lines or 1,000 characters shows as `[Pasted 30 lines]`.
 It moves and is deleted in one piece, and the whole text is sent.
 
+An answer appears while it is written. If its run is stopped or fails before the end,
+`[interrupted]` stands below what had arrived, and none of it counts as an answer. If
+the model has to be asked again, the new attempt replaces the words of the last one.
+
 While the agent works, one line above the input bar names the file, command or
 search it is on. While the model thinks, the line keeps the open item of its work
 list, or the number of steps and the last thing it did. It goes away with the
@@ -64,7 +93,11 @@ them. To let the work finish first, use `/follow TEXT`. The message waits in the
 comes. A steered command may already have changed files or sent data.
 
 The status line shows the folder and branch, the model with its effort, how full
-the context is and how much input came from the cache. Plan mode and running
+the context is, how much input came from the cache, the tokens that went in and out,
+and what they cost. A cost with `~` is an estimate at the list price of the model,
+because the provider named no charge, as with every subscription. You pay nothing per
+token there. A `+` after it says that a call of a model without a known price is
+missing. Without any known price there is no cost. Plan mode and running
 workers add a badge. An effort that you choose during work shows as
 `high → low next` and applies once the work ends. If a judge is sure that another
 effort suits messages like the last one better, the line ends with
@@ -80,10 +113,17 @@ you close the program.
 
 | Section | Content |
 | --- | --- |
-| Session | Folder, branch, model, effort, session ID and tokens |
+| Session | Title, folder, branch, model, effort, provider, mode and session ID |
 | Agents | What the main agent does now, each running worker with its task and time, and the last five that ended with their outcome, short session ID and time |
 | Engines | What Atropos, Lachesis and Clotho are doing, the first two under their old names Moirai and Pieria, while `/debug` is on. Lachesis lists corrections and check-ins below its rules, and says how often in a row its judgments failed and why, from the second failure on |
 | Changes | Changed files. Only in a Git repository |
+
+The title starts as your first sentence. A small background model then words a shorter
+one, which `/resume` and `/sessions` show as well. That is `PSYCHE_BACKGROUND_MODEL` if
+you set one. Otherwise a gateway is asked for `deepseek-v4.1-flash-value` and then for its
+usual background model, and a subscription for its own small model. If none answers,
+your first sentence stays. `--name` of `psyche chat` or `psyche run` sets a name that nothing
+replaces. If you withdraw the first message, the title goes with it.
 
 `/debug`, `/debug on` and `/debug off` show or hide the engines. They start
 shown. In a narrower window, running workers and the engines each take one line
@@ -100,7 +140,7 @@ keeps what you typed. `/model`, `/effort`, `/resume` and `/skill` alone open a
 `/contacts`, `/login`, `/logout` and `/accounts` also offer their arguments. `/help` lists everything.
 
 Inside a message, `/` at the start of a word offers `/effort`, `/model`,
-`/compact` and `/skill`. Enter still sends the message as it stands. Choose a
+`/compact`, `/skill` and `/copy`. Enter still sends the message as it stands. Choose a
 command with Up, Down or Tab first, and Enter runs it and takes only its name out
 of your text. A skill goes out together with the message. Paths, addresses and
 pasted text open no menu.
@@ -115,6 +155,7 @@ pasted text open no menu.
 | `/exit`, `/quit`, `/close` | Leave. |
 | `/status`, `/history`, `/cache` | Show the session and model, the numbered messages, or cache use. |
 | `/stop`, `/interrupt TEXT`, `/follow TEXT` | Stop work, redirect it now as Enter does, or queue a message. |
+| `/copy [code]` | Copy the last answer, or only its last block of code. |
 | `/debug [on\|off]` | Show or hide the background engines. |
 | `/forget SEQ` | Withdraw a message by its number in `/history`. |
 | `/compact [NOTE]` | Have the model summarize the earlier messages before it answers the next one. |

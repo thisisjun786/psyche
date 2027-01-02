@@ -95,6 +95,8 @@ const RECENT: usize = 5;
 pub struct Session {
     pub log: Transcript,
     pub name: String,
+    /// What the conversation is called, for a person to recognize it by.
+    pub title: Option<String>,
     /// The settings of the next request.
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -571,6 +573,9 @@ impl Session {
                     self.log.sheet(numbered(&messages));
                 }
             }
+            Event::SessionTitle { title } => {
+                self.title = Some(title).filter(|title| !title.is_empty());
+            }
             Event::Status {
                 id,
                 run,
@@ -886,10 +891,14 @@ impl Session {
                 }
             }
             Event::Retrying {
-                after_ms, reason, ..
-            } => self
-                .log
-                .notice(format!("Retry in {after_ms} ms ({reason})")),
+                run,
+                after_ms,
+                reason,
+            } => {
+                self.log.restart(&run);
+                self.log
+                    .notice(format!("Retry in {after_ms} ms ({reason})"));
+            }
             Event::Usage { .. } => self.tally.add(&event),
             Event::StillRunning { run, .. } => {
                 if self.run.as_ref() == Some(&run) {

@@ -270,6 +270,11 @@ pub struct Parts {
     /// Otherwise (the default) the session parks and `Live::health` names the
     /// gateway, so that opening it again repeats the request.
     pub outlive_outage: bool,
+    /// Show an answer while it is written even if an engine or `seat` could
+    /// still fail (default false). Set it only for a person at a screen that
+    /// marks what was never finished. What is recorded, and when the finished
+    /// answer is released, stays the same.
+    pub interactive_preview: bool,
     /// Called when an opening waits for `seat`, before `Live::events` exists.
     pub opening_waits: Option<Arc<dyn Fn() + Send + Sync>>,
     pub classify: fn(&str) -> Kind,
@@ -323,6 +328,7 @@ impl Parts {
             opening_stop: Default::default(),
             auto_resume: true,
             outlive_outage: false,
+            interactive_preview: false,
             opening_waits: None,
             world: false,
             classify: |_| Kind::Outward,

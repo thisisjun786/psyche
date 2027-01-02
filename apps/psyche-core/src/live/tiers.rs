@@ -269,6 +269,37 @@ impl Tiers {
         Arc::new(PrivateHost::new(Arc::new(model), calls::MEMORY))
     }
 
+    /// Who words the title of a conversation, the preferred one first. That is the
+    /// background model, if somebody named one. Otherwise a plain gateway is asked
+    /// for a tier that fits such a small job, and then for its usual model. No slot
+    /// of background work is taken, so nothing there waits for a title.
+    pub fn titles(&self, owner: &Owner, usual: impl Fn(&str) -> bool) -> Vec<titles::Writer> {
+        let route = &self.plan.background;
+        let plain = matches!(route.endpoint, None | Some(Endpoint::Http(_)));
+        let mut routes = vec![route.clone()];
+        if plain && usual(&route.profile.model) {
+            let mut small = route.clone();
+            small.profile.model = psys_model::coralbricks::VALUE.into();
+            routes.insert(0, small);
+        }
+        let writer = |route: Route| {
+            let source = Source {
+                owner: owner.clone(),
+                engine: "title".into(),
+                step: books::step("title"),
+            };
+            let missing = |lost| {
+                crate::report()(&format!("missing {lost} usage receipts for a title"));
+            };
+            let gateway = self.metered(Task::Foreground, &route);
+            let receipts = self.receipts.clone();
+            let model = Recorded::new(gateway.as_ref(), source, receipts, Arc::new(missing));
+            let host = PrivateHost::new(Arc::new(model), calls::MEMORY);
+            (Arc::new(host), route.profile)
+        };
+        routes.into_iter().map(writer).collect()
+    }
+
     pub fn memory(&self) -> Arc<PrivateHost> {
         self.host(Task::Memory, calls::MEMORY, &MEMORY)
     }

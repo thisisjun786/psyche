@@ -11,6 +11,8 @@ use psys::protocol::{
 };
 use std::time::Duration;
 
+/// The most rows of a title.
+const TITLE: usize = 2;
 /// Cells for the name of a value.
 const NAME: usize = 9;
 
@@ -44,6 +46,27 @@ pub fn cache(tally: &Tally) -> Option<String> {
     Some(format!("cache {share}%"))
 }
 
+/// Everything that went in, cached or not, and what came out.
+pub fn spent(tally: &Tally) -> Option<String> {
+    let input = [tally.read, tally.plain, tally.written].iter().sum();
+    (input > 0 || tally.output > 0)
+        .then(|| format!("in {} / out {}", tokens(input), tokens(tally.output)))
+}
+
+/// What that cost. A list price stands behind `~`, and a `+` says that a call of a
+/// model without a known price is missing.
+pub fn cost(tally: &Tally) -> Option<String> {
+    let cost = tally.cost.as_ref().filter(|cost| cost.nanos > 0)?;
+    let about = if cost.estimated { "~" } else { "" };
+    let more = if cost.partial { "+" } else { "" };
+    let dollars = cost.nanos as f64 / 1e9;
+    Some(if dollars < 0.01 {
+        format!("{about}<$0.01{more}")
+    } else {
+        format!("{about}${dollars:.2}{more}")
+    })
+}
+
 fn title(text: &str) -> Line {
     Line::new(Ink::Mark, text)
 }
@@ -66,7 +89,21 @@ pub(crate) fn ends(left: &Line, right: &Line, cols: usize) -> Line {
 fn about(s: &Session, folder: &str, files: &Files, cols: usize) -> Vec<Line> {
     let text = |value: &str| Line::new(Ink::Text, value);
     let muted = |value: &str| Line::new(Ink::Muted, value);
-    let mut rows = vec![title("Session"), pair("Folder", &text(folder), cols)];
+    let mut rows = vec![title("Session")];
+    if let Some(name) = &s.title {
+        // A long title goes on below itself. What is left after that is cut.
+        let room = cols.saturating_sub(NAME).max(1);
+        let lines = text(name).wrap_words(room);
+        let cut = lines.len() > TITLE;
+        for (n, line) in lines.iter().take(TITLE).enumerate() {
+            let mut line = line.clone();
+            if cut && n + 1 == TITLE {
+                line.push(Ink::Text, &" ".repeat(room));
+            }
+            rows.push(pair(if n == 0 { "Title" } else { "" }, &line, cols));
+        }
+    }
+    rows.push(pair("Folder", &text(folder), cols));
     if let Some(branch) = files.branch() {
         rows.push(pair("Branch", &text(branch), cols));
     }
@@ -78,30 +115,13 @@ fn about(s: &Session, folder: &str, files: &Files, cols: usize) -> Vec<Line> {
         let name = text(psys::protocol::provider_title(provider));
         rows.push(pair("Provider", &name, cols));
     }
-    if s.planning {
-        let mode = Line::new(Ink::Mark, "PLAN").with(Ink::Muted, "  reads and lookups only");
-        rows.push(pair("Mode", &mode, cols));
-    }
+    let mode = if s.planning {
+        Line::new(Ink::Mark, "PLAN").with(Ink::Muted, "  reads and lookups only")
+    } else {
+        text("default")
+    };
+    rows.push(pair("Mode", &mode, cols));
     rows.push(pair("ID", &muted(&s.name), cols));
-    let tally = &s.tally;
-    let mut spent = vec![("read", tally.read), ("plain", tally.plain)];
-    if tally.written > 0 {
-        spent.push(("written", tally.written));
-    }
-    spent.push(("out", tally.output));
-    let mut line = Line::default();
-    for (name, count) in spent {
-        if !line.is_empty() {
-            line.push(Ink::Muted, "  ");
-        }
-        line.push(Ink::Muted, &format!("{name} "));
-        line.push(Ink::Text, &tokens(count));
-    }
-    // A long breakdown continues under its own column.
-    let room = cols.saturating_sub(NAME).max(1);
-    for (n, part) in line.wrap_words(room).iter().enumerate() {
-        rows.push(pair(if n == 0 { "Tokens" } else { "" }, part, cols));
-    }
     rows
 }
 
@@ -262,7 +282,7 @@ fn clotho(view: Option<&ClothoView>, now: Duration) -> Vec<Line> {
     vec![
         state(view.state, view.reason.as_deref(), now),
         step,
-        Line::new(Ink::Muted, &view.model),
+        Line::new(Ink::Text, &view.model),
     ]
 }
 
@@ -367,6 +387,70 @@ mod tests {
         let top = "failing \u{b7} 2 rules\nfailed 5 times in a row, the model is unavailable\n";
         assert!(shown.starts_with(top), "{shown}");
         assert!(!shown.contains("active"));
+    }
+
+    #[test]
+    fn every_engine_shows_its_model_in_the_same_ink() {
+        let view = serde_json::json!({"state":"idle","model":"m","done":1});
+        let clotho = clotho(
+            Some(&serde_json::from_value(view).unwrap()),
+            Duration::default(),
+        );
+        let view = serde_json::json!({"state":"idle","model":"m","done":1,"pending":0});
+        let atropos = moirai(
+            Some(&serde_json::from_value(view).unwrap()),
+            Duration::default(),
+        );
+        let lachesis = pieria(Some(&PieriaView {
+            model: Some("m".into()),
+            ..PieriaView::default()
+        }));
+        for rows in [clotho, atropos, lachesis] {
+            assert!(rows.contains(&Line::new(Ink::Text, "m")), "{rows:?}");
+        }
+    }
+
+    #[test]
+    fn a_price_says_what_it_rests_on() {
+        let usage = |seq: u64, model: &str, cost: Option<&str>| {
+            let mut usage = serde_json::json!({
+                "type": "usage", "seq": seq, "run": "r1", "request": 1, "attempt": 1,
+                "rejected": false, "model": model, "used": null, "format": "openai-responses",
+                "account": null, "sent_ms": 1, "first_ms": 2, "ended_ms": 3, "front_length": 1,
+                "front": "a", "reset": null, "plain": 10_000, "read": 100_000, "written": 0,
+                "output": 2000, "miss": null,
+            });
+            if let Some(cost) = cost {
+                usage["cost_usd"] = cost.into();
+            }
+            serde_json::from_value(usage).unwrap()
+        };
+        let mut tally = Tally::default();
+        assert_eq!((spent(&tally), cost(&tally)), (None, None));
+        // What the provider charged stands as it is.
+        tally.add(&usage(1, "claude-opus-5-6", Some("0.05")));
+        assert_eq!(cost(&tally).unwrap(), "$0.05");
+        // 0.04 + 0.02 + 0.04 dollars at the list price.
+        tally.add(&usage(2, "claude-opus-5-6", None));
+        assert_eq!(cost(&tally).unwrap(), "~$0.15");
+        assert_eq!(spent(&tally).unwrap(), "in 220k / out 4.0k");
+        tally.add(&usage(3, "nobody-knows", None));
+        assert_eq!(cost(&tally).unwrap(), "~$0.15+");
+        // The model that answered counts, not the one that was asked for.
+        let mut other = usage(1, "claude-opus-5-6", None);
+        if let psys::protocol::Event::Usage { used, .. } = &mut other {
+            *used = Some("nobody-knows".into());
+        }
+        let mut tally = Tally::default();
+        tally.add(&other);
+        assert_eq!(cost(&tally), None);
+        // Without any price there is none to show, and neither is a free call.
+        let mut tally = Tally::default();
+        tally.add(&usage(1, "nobody-knows", None));
+        assert_eq!(cost(&tally), None);
+        let mut tally = Tally::default();
+        tally.add(&usage(1, "nobody-knows", Some("0")));
+        assert_eq!(cost(&tally), None);
     }
 
     #[test]

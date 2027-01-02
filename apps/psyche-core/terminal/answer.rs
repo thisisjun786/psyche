@@ -110,9 +110,17 @@ fn blocks(parent: &Node, columns: usize, ink: Ink) -> Vec<Line> {
             if row.is_empty() {
                 prefix = prefix.trim_end();
             }
-            let mut line = Line::new(Ink::Muted, prefix);
-            line.append(row);
-            out.push(line);
+            let prefix = Line::new(Ink::Muted, prefix);
+            // The rest of a wrapped line stands below its mark, which it has once.
+            let goes_on = i > 0 && rows[i - 1].soft.is_some();
+            out.push(if goes_on {
+                Line::after(prefix, row)
+            } else {
+                let mut line = prefix;
+                line.append(row);
+                line.soft = row.soft;
+                line
+            });
         }
     }
     out

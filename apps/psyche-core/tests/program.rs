@@ -399,6 +399,7 @@ fn one_hundred_parallel_sessions_keep_prompts_events_and_receipts_separate() {
                             written: Some(1024),
                             output: Some(8),
                             miss: Some("first".into()),
+                            cost_usd: None,
                         },
                         Event::Done {
                             seq: 6,

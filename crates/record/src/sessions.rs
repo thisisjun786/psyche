@@ -40,6 +40,11 @@ impl std::fmt::Debug for Sessions {
     }
 }
 
+/// What a stored title ends with if a model worded it, or if a person chose one that
+/// ends like these. Any other title is stored as it is.
+const GENERATED: &str = "\u{1}generated";
+const CHOSEN: &str = "\u{1}chosen";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionInfo {
     pub key: SessionKey,
@@ -326,7 +331,33 @@ impl Sessions {
             && run.any(|i| matches!(i.event, Entry::Words(_))))
     }
 
+    /// What the conversation is called, if it has a name.
+    pub fn title(&self, key: &SessionKey) -> Result<Option<String>, StoreError> {
+        let title = self.journals.title(key)?.map(|stored| {
+            let marked = [GENERATED, CHOSEN]
+                .iter()
+                .find_map(|m| stored.strip_suffix(m));
+            marked.map(str::to_owned).unwrap_or(stored)
+        });
+        Ok(title.filter(|title| !title.is_empty()))
+    }
+
+    /// Whether a model worded the title, so that it may go without asking.
+    pub fn title_is_generated(&self, key: &SessionKey) -> Result<bool, StoreError> {
+        let title = self.journals.title(key)?;
+        Ok(title.is_some_and(|title| title.ends_with(GENERATED)))
+    }
+
+    /// Save a title that no person chose.
+    pub fn set_generated_title(&self, key: &SessionKey, title: &str) -> io::Result<()> {
+        self.journals.set_title(key, &format!("{title}{GENERATED}"))
+    }
+
+    /// An empty title takes the name away.
     pub fn set_title(&self, key: &SessionKey, title: &str) -> io::Result<()> {
+        if [GENERATED, CHOSEN].iter().any(|mark| title.ends_with(mark)) {
+            return self.journals.set_title(key, &format!("{title}{CHOSEN}"));
+        }
         self.journals.set_title(key, title)
     }
     /// The folder this session opened with. This reads only the first batch, so

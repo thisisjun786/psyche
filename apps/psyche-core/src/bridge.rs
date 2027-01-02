@@ -81,6 +81,8 @@ pub struct Bridge {
     events: SyncSender<Input>,
     tally: Arc<Mutex<Tally>>,
     watch: Arc<crate::debug::Watch>,
+    /// Absent where nobody looks at a screen.
+    titles: Option<crate::live::titles::Titles>,
     /// Presents due reports and check-ins while the conversation is open.
     presenter: Option<JoinHandle<()>>,
     rt: Runtime,
@@ -111,6 +113,7 @@ pub(crate) struct Opened {
     pub switch: Arc<Switch>,
     pub via: Via,
     pub watch: Arc<crate::debug::Watch>,
+    pub titles: Option<crate::live::titles::Titles>,
 }
 
 #[derive(Clone)]
@@ -597,6 +600,7 @@ impl Bridge {
             switch,
             via,
             watch,
+            titles,
         } = opened;
         let journal = Journal { db, key };
         let announce = |event| {
@@ -610,6 +614,9 @@ impl Bridge {
                 session: journal.key.name.clone(),
                 resumed,
             })?;
+            if let Some(title) = titles.as_ref().and_then(|titles| titles.now()) {
+                announce(title)?;
+            }
             if let Some(scope) = &removal {
                 announce(Event::PrivacyNotice {
                     id: 0,
@@ -713,6 +720,7 @@ impl Bridge {
         let tally = Arc::new(Mutex::new(spent));
         let (spent, turns) = (tally.clone(), watch.turns.clone());
         let feed = events.clone();
+        let interactive = titles.is_some();
         let pump = rt.spawn(async move {
             loop {
                 let inputs = if let Some(event) = stream.recv().await {
@@ -761,6 +769,10 @@ impl Bridge {
                                 public.iter().for_each(|event| spent.add(event));
                             }
                             let all = advice.into_iter().chain(public);
+                            let all = all.map(|event| match interactive {
+                                true => event,
+                                false => event.without_cost(),
+                            });
                             all.map(Input::live).collect()
                         }
                         Err(_) => vec![Input::Disconnected],
@@ -812,6 +824,7 @@ impl Bridge {
             events: feed,
             tally,
             watch,
+            titles,
             presenter,
         })
     }
@@ -919,7 +932,8 @@ impl Bridge {
             }
             Request::Forget { seq, .. } => {
                 let key = &self.journal.key;
-                let source = user_source(key, &self.journal.db.entries(key)?, seq)?;
+                let before = self.journal.db.entries(key)?;
+                let source = user_source(key, &before, seq)?;
                 let Some((requested, index)) = &self.requested else {
                     return Err(Error::Invalid("Withdrawal is not ready."));
                 };
@@ -937,6 +951,12 @@ impl Bridge {
                 };
                 if result.is_ok() {
                     self.exclusions.acted();
+                }
+                // Another client can withdraw what a screen has named.
+                match &self.titles {
+                    _ if result.is_err() => (),
+                    Some(titles) => titles.forgotten(seq),
+                    None => crate::live::titles::drop_for(&self.journal.db, key, seq, &before),
                 }
                 if result.is_ok() && requested.verified(seq).is_err() {
                     eprintln!("psyche: The removal is complete, but its progress note remains.");
@@ -1362,6 +1382,9 @@ impl Bridge {
             message: message.0.to_string(),
         });
         events.extend(closed);
+        if let (Some(titles), Entry::Words(words)) = (&self.titles, &arrival.item.event) {
+            titles.heard(arrival.item.seq, &words.text);
+        }
         // The message itself steers this answer. The record steers later ones.
         if hear(self.behaving.as_deref(), &self.live, &self.journal.key).await
             && let Some(rules) = &self.adaptation
@@ -1695,7 +1718,8 @@ impl Connection for Bridge {
         }
 
         match self.rt.block_on(self.request(request)) {
-            Ok(events) => Ok(events),
+            Ok(events) if self.titles.is_some() => Ok(events),
+            Ok(events) => Ok(events.into_iter().map(Event::without_cost).collect()),
             Err(error @ (Error::Unavailable(_) | Error::Store(_))) => {
                 let module = match error {
                     Error::Unavailable(part) => part,

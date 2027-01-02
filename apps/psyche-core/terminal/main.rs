@@ -6,6 +6,7 @@ mod accounts;
 mod activity;
 mod answer;
 mod approval;
+mod clipboard;
 mod commands;
 mod editor;
 mod files;
@@ -16,6 +17,7 @@ mod menu;
 mod panel;
 mod picker;
 mod screen;
+mod selection;
 mod session;
 mod sessions;
 mod style;
@@ -70,7 +72,10 @@ Ctrl+C stops work, closes a menu or clears the input. On an empty input, press i
 twice to leave. Up and Down bring back earlier input.
 Alt+, and Alt+. change how long the next answers are thought about.
 Ctrl+O shows the steps of the work.
-The mouse wheel scrolls what is under the pointer. Shift+drag selects text.
+The mouse wheel scrolls what is under the pointer. End on an empty input jumps to
+the latest message. Drag over the conversation to select text. Letting go copies it.
+Hold Shift in Ghostty and Warp, Option in iTerm2 or Fn in Terminal.app to let the
+terminal select instead. /copy copies the last answer, and /copy code its code.
 Drag the line beside the board to change its width.
 Type / to choose a command, or /help to list every command and key.
 /new starts over, /resume opens an earlier conversation and /exit leaves.
@@ -285,6 +290,7 @@ fn drive(
             dirty = true;
         }
         beat = next;
+        dirty |= app.tick();
         // Bound each batch so a continuously streaming core never starves input.
         for _ in 0..256 {
             let event = match rx.try_recv() {
@@ -317,6 +323,9 @@ fn drive(
             dirty = true;
         }
         while let Ok(work) = finished.try_recv() {
+            if let Finished::Copied(clipboard::Copied::Ask(text)) = &work {
+                clipboard::ask(text, &mut io::stdout())?;
+            }
             if let Some(request) = app.finished(work) {
                 send(input, request)?;
             }
@@ -336,6 +345,13 @@ fn drive(
                 app.session.log.notice(ended);
             }
             dirty = true;
+        }
+        if let Some(text) = app.copies.take() {
+            let done = done.clone();
+            thread::spawn(move || {
+                let copied = clipboard::copy(text, &clipboard::here());
+                let _ = done.send(Finished::Copied(copied));
+            });
         }
         match app.job.take() {
             Some(Job::Login { provider, account }) => {
@@ -436,12 +452,15 @@ fn drive(
                     }
                     break;
                 }
-                // The divider moves whether or not a question holds the keys.
+                // Words can be marked and the divider moves whether or not a question holds the keys.
                 Input::Mouse(mouse) if held(mouse.kind) => {
                     let (column, row) = (usize::from(mouse.column), usize::from(mouse.row));
                     let press = matches!(mouse.kind, MouseEventKind::Down(_));
-                    if !app.drag(mouse.kind, column, row) && press {
-                        app.click(column, row);
+                    if !app.drag(mouse.kind, column, row) {
+                        if press {
+                            app.click(column, row);
+                        }
+                        app.select(mouse.kind, column, row);
                     }
                 }
                 _ if asking && !review_keys.accepts(read_at) => (),
@@ -598,7 +617,7 @@ fn run() -> io::Result<()> {
             None => (),
         }
         let mut command = Command::new(&core);
-        command.arg("rpc");
+        command.args(["rpc", "--interactive"]);
         if let Some(id) = &session {
             command.args(["--session", id]);
         }

@@ -41,8 +41,8 @@ fn answer(text: &str) -> String {
 }
 
 /// Install the terminal beside a core that streams without pause until `typed`
-/// is set, so the pipe stays full. Psyche Core holds text back until the answer
-/// is recorded and cannot supply this load. Returns the words sent meanwhile.
+/// is set, so the pipe stays full. No model that Psyche Core asks here supplies
+/// such a load. Returns the words sent meanwhile.
 fn flooding_core(
     root: &Path,
     typed: Arc<AtomicBool>,
@@ -497,6 +497,92 @@ fn the_first_interrupt_clears_the_input_and_the_second_leaves() {
     until("\x1b[?1049l");
     assert!(child.wait().unwrap().success());
     assert_eq!(gateway.requests().len(), 1);
+}
+
+/// Install the terminal beside a core with one answer, and open it in a shell
+/// whose clipboard programs are `script`.
+fn beside_a_clipboard(root: &Path, script: &str, remote: bool) -> (File, File, Child) {
+    let bin = root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    for name in ["pbcopy", "xclip", "wl-copy"] {
+        let path = bin.join(name);
+        fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let _core = support::binary();
+    let gateway = support::Gateway::new(vec![answer("Three **ripe** plums")]);
+    fs::create_dir(root.join("work")).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_psyche-terminal"));
+    command
+        .env_clear()
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("DISPLAY", ":0")
+        .env("PSYCHE_APPROVALS", "every");
+    if remote {
+        command.env("SSH_TTY", "/dev/ttys000");
+    }
+    let (mut master, slave, _, child) =
+        attach(command, &root.join("work"), root, &gateway.base_url());
+    let mut until = reader(master.try_clone().unwrap());
+    until(IDLE);
+    master.write_all(b"Count them\r").unwrap();
+    until("plums");
+    until(IDLE);
+    (master, slave, child)
+}
+
+/// Press the left button on the first row of the answer, move to the end of it and
+/// let go. The question stands in the second row, and the answer in the fourth.
+const DRAG: &[u8] = b"\x1b[<0;3;4M\x1b[<32;9;4M\x1b[<32;60;4M\x1b[<0;60;4m";
+
+#[test]
+fn letting_go_of_the_mouse_copies_and_leaving_gives_the_mouse_back() {
+    let root = tempfile::tempdir().unwrap();
+    let kept = root.path().join("kept");
+    let script = format!(
+        "echo \"$LC_ALL\" >\"{0}.env\"; cat >\"{0}\"",
+        kept.display()
+    );
+    let (mut master, _slave, mut child) = beside_a_clipboard(root.path(), &script, false);
+    let mut until = reader(master.try_clone().unwrap());
+    master.write_all(DRAG).unwrap();
+    until("Copied 16 characters");
+    assert_eq!(fs::read_to_string(&kept).unwrap(), "Three ripe plums");
+    assert_eq!(
+        fs::read_to_string(root.path().join("kept.env")).unwrap(),
+        "en_US.UTF-8\n"
+    );
+    // The command takes the Markdown as the model wrote it.
+    master.write_all(b"/copy \r").unwrap();
+    until("Copied 20 characters");
+    assert_eq!(fs::read_to_string(&kept).unwrap(), "Three **ripe** plums");
+    master.write_all(b"\x04").unwrap();
+    for off in ["\x1b[?1003l", "\x1b[?1002l", "\x1b[?1000l", "\x1b[?1049l"] {
+        until(off);
+    }
+    assert!(ended("terminal", &mut child, &master).success());
+}
+
+#[test]
+fn a_copy_that_nobody_confirmed_is_never_called_copied() {
+    // A program that fails, and a terminal at the other end of SSH.
+    for (remote, says) in [
+        (false, "Not copied ("),
+        (true, "Asked the terminal to copy"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let (mut master, _slave, mut child) =
+            beside_a_clipboard(root.path(), "cat >/dev/null; exit 1", remote);
+        let mut until = reader(master.try_clone().unwrap());
+        master.write_all(DRAG).unwrap();
+        if remote {
+            until("\x1b]52;c;VGhyZWUgcmlwZSBwbHVtcw==\x1b\\");
+        }
+        until(says);
+        master.write_all(b"\x04").unwrap();
+        until("\x1b[?1049l");
+        assert!(ended("terminal", &mut child, &master).success());
+    }
 }
 
 /// `psyche` in `folder` with only the settings of the scripted gateway.

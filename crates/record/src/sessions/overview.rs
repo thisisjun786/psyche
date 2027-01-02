@@ -42,7 +42,7 @@ impl Sessions {
     }
 
     fn info(&self, key: SessionKey, items: Option<&[Item]>) -> SessionInfo {
-        let title = self.journals.title(&key);
+        let title = self.title(&key);
         let damaged = items.is_none() || title.is_err();
         let items = items.unwrap_or_default();
         let last = items.last();

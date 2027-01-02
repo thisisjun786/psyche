@@ -16,7 +16,7 @@ psys-outlets.workspace = true
 psys-types.workspace = true
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.149", features = ["arbitrary_precision", "preserve_order"] }
-uuid = { version = "1.20.0", features = ["serde", "v4"] }
 
 [dev-dependencies]
 proptest.workspace = true
+uuid = { version = "1.20.0", features = ["v4"] }

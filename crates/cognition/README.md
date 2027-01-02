@@ -9,7 +9,6 @@
 ## Contents
 
 - `src/ontology.rs`: read/projection/binding ontology verification and transition rules.
-- `src/recall.rs`: per-session recall deduplication, compaction tracking, and byte/character budget packing (`Sessions`, `Session`, `Search`, `Hit`, `QuotedItem`).
 
 ## Closed conversations
 

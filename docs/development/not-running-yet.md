@@ -17,7 +17,7 @@ The `psys-world` crate builds and its tests run in CI.
 
 ## Mnemosyne
 
-The PostgreSQL job rehearses the store upgrade with `crates/storage/tests/upgrade.sh` and then runs the recovery suite in `crates/storage/tests/recovery.rs`, including local Git restoration. It also checks that a missing graph preserves recall evidence and that a database outage mid-request stops the proposed action and reply. The separate links suite needs a disposable Neo4j Query API endpoint in addition to PostgreSQL.
+The PostgreSQL job rehearses the store upgrade with `crates/storage/tests/upgrade.sh` and then runs the recovery suite in `crates/storage/tests/recovery.rs`, including local Git restoration. It also checks that a database outage mid-request stops the proposed action and reply.
 
 The update job checks that the managed server stops even when another thread holds a lease. The four server restart tests in `crates/seat-pg/tests/server.rs` need the private container and volume managed by `crates/seat-pg/tests/live.sh`. The CI job uses a shared PostgreSQL service and cannot kill it during other suites.
 

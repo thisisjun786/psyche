@@ -1232,7 +1232,6 @@ dependencies = [
  "psys-types",
  "serde",
  "serde_json",
- "uuid",
 ]
 
 [[package]]

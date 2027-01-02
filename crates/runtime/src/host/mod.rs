@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Host-controlled boundaries for plugs and private runs.
 pub mod dispatch;
-pub mod graph;
 pub mod history;
 pub(crate) mod outbound;
 pub mod preview;

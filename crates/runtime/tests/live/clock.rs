@@ -136,6 +136,8 @@ async fn a_conversation_is_recorded_on_the_day_its_plugs_see() {
     }
     // What a model call took is a measurement and stays real.
     let real = now();
+    let compared = psys_runtime::compact::compare::record(&all, &[]);
+    assert_eq!((compared.stall_ms, compared.unmeasured), (0, 3));
     for item in all {
         if let Entry::Used(receipt) = item.event {
             assert!(receipt.sent_ms <= real && real - receipt.sent_ms < DAY);

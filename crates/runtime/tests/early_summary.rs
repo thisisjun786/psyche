@@ -698,6 +698,7 @@ async fn preparing_a_summary_removes_the_wait_and_costs_no_more() {
     assert_eq!((early.cuts, early.prepared), (1, 1));
     // The wait is the whole call in one case and none of it in the other.
     assert!(waited.stall_ms >= DELAY, "{waited:?}");
+    assert_eq!((waited.unmeasured, early.unmeasured), (0, 0));
     assert!(early.stall_ms < waited.stall_ms / 2, "{early:?}");
     // Nothing was thrown away, and each summary read the cached prefix.
     for found in [&waited, &early] {

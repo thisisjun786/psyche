@@ -113,13 +113,14 @@ servers, and they are not end-to-end encrypted.
 Every private chat, group and forum topic has its own session. In a group the agent
 reads each message with the sender's name and user ID, so several allowed users never
 read as one person. Memory keeps what each of them said under that name. It takes the
-words in a group as yours only if you are the only allowed user. In a group outside a
-topic, mention the bot, reply to it or write `/command@your_bot`. A message that you
+words as yours only if you are the only allowed user. With several, the agent reads that
+name in private chats too. In a group outside a topic, mention the bot, reply to it or write `/command@your_bot`. A message that you
 forward keeps the name of whoever first wrote it, and memory never takes it as
 yours. A command in it is only read. The sessions are
 ordinary ones: `psyche resume ID` continues them on the computer. `/resume ID` does
 the reverse and keeps the session's own folder. Only one program can hold a session.
-The gateway lets go of it after 10 quiet minutes, or as `--idle-minutes N` says.
+The gateway lets go of it after 10 quiet minutes, or as `--idle-minutes N` says. A command
+that runs in the background keeps the session open until it ends.
 
 After a restart, the gateway picks up messages it saved but had not started.
 It never starts a message again if work on it may already have begun.

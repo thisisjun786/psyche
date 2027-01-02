@@ -118,6 +118,7 @@ impl Rpc {
                             | "tool_started"
                             | "tool_ended"
                             | "tool_progress"
+                            | "task_started"
                             | "task_ended"
                             | "child_started"
                             | "child_activity"

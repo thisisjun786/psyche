@@ -591,8 +591,12 @@ fn several_people_in_one_group_never_read_as_one() {
     ] {
         assert!(seen[1].contains(line), "{}", seen[1]);
     }
-    // A chat with one person stays as it was.
-    assert!(seen[2].contains("Alone here.") && !seen[2].contains("[From"));
+    // A private chat names its person too, or one's words would pass for another's.
+    assert!(
+        seen[2].contains("[From Mina Park (5)]\\nAlone here."),
+        "{}",
+        seen[2]
+    );
 }
 
 #[test]
@@ -882,6 +886,37 @@ fn a_quiet_session_closes_and_resume_moves_a_chat_to_it() {
     let (after, _) = telegram.text(after, "Unknown command");
     telegram.write(OWNER, &topic(1), "/compact keep the count");
     telegram.text(after, "will be summarized");
+    psyche.stop();
+}
+
+#[test]
+fn a_quiet_session_stays_open_while_a_command_runs_in_the_background() {
+    let root = tempfile::tempdir().unwrap();
+    let telegram = Telegram::new();
+    let model = model(|request| {
+        if last(request).contains("Build it") {
+            let args = json!({"command": "sleep 4; echo built > built.txt", "background": true});
+            return json!({"type": "function_call", "call_id": "build", "name": "shell",
+                "arguments": args.to_string()});
+        }
+        says("It runs.")
+    });
+    let child = command(root.path(), &telegram, &model)
+        .env_remove("PSYCHE_PRESET")
+        .env_remove("PSYCHE_APPROVALS")
+        .args(["--allow-user", "5", "--idle-minutes", "0"])
+        .spawn()
+        .unwrap();
+    let psyche = Psyche { child };
+    telegram.write(OWNER, &private(), "Build it");
+    let (after, _) = telegram.text(0, "It runs.");
+    let (_, ended) = telegram.text(after, "Background task-");
+    assert!(
+        ended["text"].as_str().unwrap().contains("finished"),
+        "{ended}"
+    );
+    let built = fs::read_to_string(root.path().join("work/built.txt"));
+    assert_eq!(built.unwrap(), "built\n");
     psyche.stop();
 }
 

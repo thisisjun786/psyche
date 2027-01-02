@@ -1055,6 +1055,12 @@ pub enum Event {
         #[serde(with = "OutcomeJson")]
         outcome: Outcome,
     },
+    /// A command goes on in the background, also after its turn. `TaskEnded`
+    /// names it again. It is not stored.
+    TaskStarted {
+        /// What the model calls it.
+        task: String,
+    },
     /// A command in the background has ended, also between runs. It is not
     /// stored.
     TaskEnded {

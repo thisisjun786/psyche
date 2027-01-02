@@ -138,6 +138,8 @@ struct Known {
     revision: u8,
     read_at: u64,
     signed_out: bool,
+    /// When the provider last refused the sign-in. Zero in an earlier file.
+    signed_out_at: u64,
     /// A digest of the account this describes, if the connection can tell.
     owner: Option<String>,
     /// The file does not hold this yet, because it could not be written.
@@ -490,7 +492,12 @@ impl Slot {
             Report::RateLimit { family, reset_at } => limit(family, reset_at),
             Report::AuthError => {
                 self.checked.store(false, Ordering::Relaxed);
-                self.change(|known| known.signed_out |= current(known));
+                self.change(|known| {
+                    if current(known) {
+                        known.signed_out = true;
+                        known.signed_out_at = now;
+                    }
+                });
             }
         }
     }
@@ -509,6 +516,7 @@ impl Slot {
             self.change(|known| {
                 *known = Known {
                     signed_out: true,
+                    signed_out_at: clock::now(),
                     ..Known::default()
                 };
             });
@@ -523,6 +531,7 @@ impl Slot {
         Standing {
             account: self.account.clone(),
             needs_sign_in: known.signed_out,
+            refused_at: known.signed_out.then_some(known.signed_out_at),
             used: known
                 .windows
                 .values()
@@ -540,6 +549,10 @@ pub struct Standing {
     pub account: String,
     /// The provider refused this sign-in. It has no reset time.
     pub needs_sign_in: bool,
+    /// When that was, in milliseconds since 1970. An official client can sign in
+    /// again without telling anyone here, so this grows old. `None` without a
+    /// refusal.
+    pub refused_at: Option<u64>,
     /// The used fraction of its fullest allowance, if one was reported.
     pub used: Option<f64>,
     /// Reached limits as model family and reset time in milliseconds since

@@ -57,7 +57,7 @@ impl Bench {
     async fn talk(&self, folder: &Path, name: &str, texts: &[&str]) -> Vec<Line> {
         let key = crate::index::session(&self.owner, name);
         let gate = crate::hands::gate();
-        let store = self.db.create(&key).unwrap();
+        let store = crate::live::locked(self.db.create(&key).unwrap());
         let mut session = Session::open(key.clone(), RunId(1), &gate, store)
             .await
             .unwrap();
@@ -256,6 +256,35 @@ async fn a_worktree_and_a_subfolder_read_what_was_said_in_the_project() {
         check(&bench.recalled(folder).await, true, true);
     }
     check(&bench.recalled(&beta).await, false, false);
+}
+
+#[tokio::test]
+async fn what_was_said_in_a_worktree_stays_with_the_project_after_its_removal() {
+    let bench = Bench::new();
+    let [alpha, beta] = ["project_alpha", "project_beta"].map(|name| bench.folder(name));
+    let own = alpha.join(".git/worktrees/side");
+    std::fs::create_dir_all(&own).unwrap();
+    let side = bench.dir.path().join("side");
+    std::fs::create_dir(&side).unwrap();
+    std::fs::write(own.join("commondir"), "../..\n").unwrap();
+    std::fs::write(side.join(".git"), format!("gitdir: {}\n", own.display())).unwrap();
+    let side = side.canonicalize().unwrap();
+    bench.talk(&side, "first", &[HABIT, FACT]).await;
+    std::fs::remove_dir_all(&side).unwrap();
+    std::fs::remove_dir_all(&own).unwrap();
+    check(&bench.recalled(&alpha).await, true, true);
+    bench.learn(&beta).await;
+    check(&bench.recalled(&alpha).await, true, true);
+    check(&bench.recalled(&beta).await, true, false);
+    // Another project in the same place does not take it over.
+    std::fs::create_dir_all(side.join(".git")).unwrap();
+    check(&bench.recalled(&side).await, true, false);
+    // A folder that becomes a repository later keeps what was said in it.
+    let own = "The ferry ledger opens with the word lilac.";
+    bench.talk(&beta, "second", &[own]).await;
+    std::fs::create_dir_all(beta.join(".git")).unwrap();
+    let engine = bench.recalled(&beta).await;
+    assert!(engine.contains("lilac"), "{engine}");
 }
 
 #[tokio::test]

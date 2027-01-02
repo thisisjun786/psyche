@@ -33,7 +33,9 @@ mod store;
 mod stream;
 mod tasks;
 pub(crate) use stream::{now_ms, said, visible};
-pub use tasks::{OUTPUT as TASK_OUTPUT, STOP as TASK_STOP, task_tools};
+pub use tasks::{
+    OUTPUT as TASK_OUTPUT, STOP as TASK_STOP, task_end, task_noted, task_started, task_tools,
+};
 mod workers;
 use crate::host::{dispatch::Dispatcher, private::PrivateHost};
 use crate::{Module, RunHealth};
@@ -568,6 +570,7 @@ impl Log {
             EventKind::Text(_)
                 | EventKind::ToolProgress { .. }
                 | EventKind::ChildActivity { .. }
+                | EventKind::TaskStarted { .. }
                 | EventKind::TaskEnded { .. }
         );
         if event.seq.is_none() && passing {

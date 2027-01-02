@@ -374,8 +374,9 @@ conversation's own.
 `tool_progress` is a look at a command that still runs, sent when it changes and
 at most twice a second. `lines` holds the last one or two lines it printed,
 short and without terminal control. `quiet` counts whole seconds without output
-and appears after 30 of them. `task_ended` tells that a command in the
-background has ended, also between runs. Neither is stored. The journal stores
+and appears after 30 of them. `task_started` tells that a command goes on in the
+background, and `task_ended` with the same `task` that it has ended. Both also come
+between runs, and closing the session ends the command. None of these is stored. The journal stores
 the full final result unchanged with
 the bounds of the view sent to the model. The model gets at most 48 KiB of one
 result and a note of how many bytes were left out.
@@ -416,6 +417,7 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"tool_started","seq":20,"run":"r1","call":"c1","tool":"shell","about":"node --test"}
 {"type":"tool_progress","run":"r1","call":"c6","lines":["Compiling core","Compiling app"]}
 {"type":"tool_progress","run":"r1","call":"c6","lines":["Compiling app"],"quiet":30}
+{"type":"task_started","task":"task-31"}
 {"type":"task_ended","task":"task-31","outcome":"done"}
 {"type":"tool_ended","seq":21,"run":"r1","call":"c1","tool":"read","outcome":"done"}
 {"type":"permission","seq":22,"reason":"permission","proposed":19,"run":"r1","act":2,"revision":1,"permission":"p1","call":"c2","tool":"write","arguments":"{\"file\":\"notes.txt\"}","reversible":false}
@@ -628,6 +630,10 @@ through a symbolic link to the launch directory works too.
 {"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work/project","mcpServers":[]}}
 {"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"S","prompt":[{"type":"text","text":"Read notes.txt."}]}}
 ```
+
+A prompt can also mention files as `resource_link` or `resource` blocks. The agent reads
+each as a link with the plain path of a local file, followed by the text that a `resource`
+holds. Images and audio are refused.
 
 Read agent_message_chunk updates until the prompt returns
 end_turn. To interrupt, send the notification below during the turn.

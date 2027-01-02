@@ -1743,8 +1743,9 @@ impl Backend for App {
                 judge,
                 opening: opening.clone(),
                 journal: Box::new(move || Some(db.entries(&key).ok()?.items)),
-                tell: Box::new(move |run, text| {
-                    noted.tell(run, psys_kit::advisor::About::Turn, text);
+                tell: Box::new(move |run, text, effort| {
+                    let about = psys_kit::advisor::About::Turn;
+                    noted.suggest(run, about, text, Some(effort));
                 }),
                 told: Default::default(),
             }))));

@@ -3,6 +3,7 @@
 use crate::{
     activity::{Work, Worker},
     approval::Question,
+    history::History,
     transcript::{Entry, Transcript},
 };
 use crossterm::event::KeyCode;
@@ -97,6 +98,13 @@ pub struct Session {
     /// The settings of the next request.
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// The effort a person chose that core has not taken yet. It waits for the
+    /// end of the work.
+    pub next_effort: Option<String>,
+    /// That choice on its way to the core.
+    changing: Option<(u64, String)>,
+    /// The effort that suits messages like the last one better.
+    pub effort_hint: Option<String>,
     /// The subscription that answers. `None` for a gateway.
     pub provider: Option<String>,
     pub window: Option<u64>,
@@ -137,8 +145,12 @@ pub struct Session {
     /// Why the core said it cannot go on. It ends right after that.
     pub fatal: Option<String>,
     asked: Vec<(u64, Reply)>,
-    history: Option<u64>,
+    asked_history: Option<u64>,
     sending: Option<Sending>,
+    /// What the composer held before.
+    pub history: History,
+    /// The person's messages by number, to find a withdrawn one in `history`.
+    said: Vec<(String, String)>,
     next: u64,
     queue: VecDeque<Pending>,
 }
@@ -156,7 +168,7 @@ impl Session {
     /// The core has not greeted the screen yet, or has not sent the earlier
     /// messages. Nothing can be sent until then.
     pub fn starting(&self) -> bool {
-        self.name.is_empty() || self.history.is_some()
+        self.name.is_empty() || self.asked_history.is_some()
     }
 
     /// Whether the core has told everything about the conversation it opened.
@@ -239,6 +251,36 @@ impl Session {
         })
     }
 
+    /// The effort in use, by the name that asks for it.
+    pub fn effort_now(&self) -> &str {
+        self.effort.as_deref().unwrap_or("default")
+    }
+
+    /// Choose the effort for the next answers. It goes out once nothing runs.
+    pub fn want_effort(&mut self, effort: &str) {
+        let same = self.changing.is_none() && effort == self.effort_now();
+        self.next_effort = (!same).then(|| effort.into());
+    }
+
+    /// Send it if the core can take it now.
+    pub fn send_effort(&mut self) -> Option<Request> {
+        if self.changing.is_some() {
+            return None;
+        }
+        let effort = self.next_effort.clone()?;
+        let request = self.change_model(None, Some(effort.clone()), None)?;
+        self.changing = Some((request.id(), effort));
+        Some(request)
+    }
+
+    /// Core took or refused a change. What was sent is not sent again, and a
+    /// later choice still goes out.
+    fn changed(&mut self, id: u64) {
+        if let Some((_, sent)) = self.changing.take_if(|(asked, _)| *asked == id) {
+            self.next_effort.take_if(|next| *next == sent);
+        }
+    }
+
     /// What the screen asks for by itself: the settings once, and the engines
     /// every few seconds while somebody looks at them.
     pub fn upkeep(&mut self, debug: bool) -> Option<Request> {
@@ -250,6 +292,9 @@ impl Session {
             self.settling = Some(id);
             self.asked.push((id, Reply::Quiet));
             return Some(Request::Status { id });
+        }
+        if let Some(request) = self.send_effort() {
+            return Some(request);
         }
         if std::mem::take(&mut self.wants_models) {
             let id = self.id();
@@ -275,6 +320,7 @@ impl Session {
     fn begin(&mut self, run: String) {
         self.run = Some(run);
         self.work = Some(Work::new(self.now));
+        self.effort_hint = None;
         for worker in &mut self.workers {
             worker.earlier = true;
         }
@@ -341,6 +387,25 @@ impl Session {
             Ok,
         );
         let request = request.map_err(|why| self.log.failure(why)).ok()?;
+        self.outgoing(request)
+    }
+
+    /// Give the model a skill together with a message.
+    pub fn use_skill(&mut self, skill: String, text: &str) -> Option<Request> {
+        if !self.accepts() || self.run.is_some() {
+            return None;
+        }
+        let text = Some(text.to_owned()).filter(|text| !text.trim().is_empty());
+        let id = self.id();
+        self.outgoing(Request::UseSkill {
+            id,
+            skill,
+            text,
+            speaker: None,
+        })
+    }
+
+    fn outgoing(&mut self, request: Request) -> Option<Request> {
         if !request.fits_line() {
             self.log
                 .notice("Message too large. Shorten it and try again.");
@@ -351,7 +416,7 @@ impl Session {
         } = &request
         {
             self.sending = Some(Sending {
-                id,
+                id: request.id(),
                 text: text.clone(),
                 when: None,
             });
@@ -474,12 +539,12 @@ impl Session {
                 self.unsettled = true;
                 if resumed {
                     let id = self.id();
-                    self.history = Some(id);
+                    self.asked_history = Some(id);
                     return Ok(Some(Request::History { id }));
                 }
             }
-            Event::History { id, messages, list } if self.history == Some(id) => {
-                self.history = None;
+            Event::History { id, messages, list } if self.asked_history == Some(id) => {
+                self.asked_history = None;
                 self.list = list;
                 self.spoken |= !messages.is_empty();
                 let mut history = Transcript::default();
@@ -490,6 +555,9 @@ impl Session {
                         self.queued.iter().any(|q| q.message == seq)
                     })
                 };
+                let mine = messages.iter().filter(|m| m.role == Role::User);
+                let mine = mine.filter_map(|m| Some((m.seq?.to_string(), m.text.clone())));
+                self.said = mine.collect();
                 for message in messages.into_iter().filter(|m| !waits(m.seq)) {
                     match message.seq.filter(|_| message.role == Role::User) {
                         Some(seq) => history.queued(seq.to_string(), message.text),
@@ -536,8 +604,10 @@ impl Session {
                 effort,
                 provider,
                 window,
-                ..
+                id,
             } => {
+                self.changed(id);
+                self.effort_hint = None;
                 let mut line = model_line(&model, effort.as_deref());
                 let moved = provider.as_deref().filter(|_| self.provider != provider);
                 if let Some(provider) = moved {
@@ -581,6 +651,16 @@ impl Session {
             Event::CompactPlanned { .. } => self.log.notice(COMPACT_LINE),
             Event::TaskEnded { task, outcome } => self.log.notice(task_line(&task, outcome)),
             Event::Shortened { .. } => self.log.notice("Earlier messages summarized."),
+            Event::Advice {
+                run,
+                effort: Some(effort),
+                ..
+            } => {
+                let other = self.run.as_ref().is_some_and(|now| *now != run);
+                if !other && effort != self.effort_now() {
+                    self.effort_hint = Some(effort);
+                }
+            }
             Event::Advice { text, .. } => self.log.notice(text),
             Event::PrivacyNotice { id, scope } => {
                 // The composer contains the raw input. Never echo it into the transcript.
@@ -609,6 +689,9 @@ impl Session {
             Event::Forgotten { id, seq, scope } => {
                 self.sending.take_if(|sent| sent.id == id);
                 let gone = seq.to_string();
+                for (_, text) in self.said.extract_if(.., |(message, _)| *message == gone) {
+                    self.history.forget(&text);
+                }
                 self.queued.retain(|q| q.message != gone);
                 // Even a previous answer on screen can contain a quote.
                 self.log = Transcript::default();
@@ -619,7 +702,7 @@ impl Session {
                 }
                 self.log.notice(format!("Forgot message {seq}. {scope}"));
                 let id = self.id();
-                self.history = Some(id);
+                self.asked_history = Some(id);
                 return Ok(Some(Request::History { id }));
             }
             Event::Accepted { id, run, message } => {
@@ -628,6 +711,7 @@ impl Session {
                 // The run can end while the message is on its way. Then it opens another.
                 let joined = self.run.as_ref() == Some(&run);
                 if let Some(Sending { text, when, .. }) = sent {
+                    self.said.push((message.clone(), text.clone()));
                     match when.filter(|_| joined) {
                         Some(When::Interrupt) => self.log.steer(&run, message, text),
                         Some(When::Follow) => self.queued.push(Queued {
@@ -833,8 +917,9 @@ impl Session {
                 }
                 if let Some(id) = id {
                     self.settling.take_if(|asked| *asked == id);
-                    if self.history == Some(id) {
-                        self.history = None;
+                    self.changed(id);
+                    if self.asked_history == Some(id) {
+                        self.asked_history = None;
                     }
                     if self.stopping == Some(id) {
                         self.stopping = None;

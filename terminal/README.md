@@ -10,15 +10,46 @@ Use the same gateway settings and working folder rules as for `psyche chat`.
 | Key | Action |
 | --- | --- |
 | Enter | Send a message. During work, steer it: the agent stops the current step and reads your words next. Until the conversation is open, the message waits above the composer and then goes out by itself. It never redirects work that was already going on. |
-| Ctrl+J | Insert a line break. Bracketed paste keeps multiple lines together. |
-| Ctrl+C | Request a stop. When idle, close the session. |
+| Shift+Enter, Option+Enter, Ctrl+J | Insert a line break. Shift+Enter needs a terminal with the Kitty keyboard protocol. |
+| Ctrl+C | Request a stop. When idle, close an open menu or sheet, then clear the input. On an empty input, press it twice to leave. |
+| Ctrl+D | Leave when nothing runs. Unsent text needs it twice. |
 | Ctrl+O | Show or hide every step the agent took. |
+| Alt+, / Alt+. | Think one level less or more from the next answer on. A click on the effort in the status line opens its sheet. |
 | `/` | Open the menu of commands. |
 | Page Up / Page Down | Scroll the conversation or the focused view. |
 | Mouse wheel | Scroll what the pointer is over, the conversation or the sidebar. Hold Shift to select text as usual. |
 | Drag the sidebar's left edge | Change its width. |
 | F1 / F2 / F3 | Open a recent session from the start screen, those of this folder first. |
-| Tab or an arrow at 140 columns or wider | Focus changed files. Use Up and Down to select, Enter to read, and Esc or Tab to return. |
+| Tab at 140 columns or wider | Focus changed files. Use Up and Down to select, Enter to read, and Esc or Tab to return. |
+
+### Edit the input
+
+The same keys work in the reason for a refusal.
+
+| Key | Action |
+| --- | --- |
+| Up / Down | Move between lines. From the first or last one, go through earlier input. |
+| Option+Left / Option+Right, Alt+B / Alt+F | One word back or on. |
+| Ctrl+A / Ctrl+E, Cmd+Left / Cmd+Right | Start or end of the line. |
+| Option+Backspace, Ctrl+W | Delete the word before the cursor. |
+| Option+Delete, Alt+D | Delete the word after it. |
+| Ctrl+U, Cmd+Backspace | Delete to the start of the line, and there the line break before it. |
+| Ctrl+K | Delete to the end of the line, and there the line break after it. |
+| Shift with any of the arrows, Home or End above | Select. Typing, pasting or deleting replaces the selection. |
+| Cmd+A | Select everything, if the terminal passes the key on. |
+| Ctrl+Z, Cmd+Z, Ctrl+_ | Undo, word by word. |
+
+Shortcuts also work while the Korean input method is on. Some terminals keep
+Cmd keys for themselves, and many on macOS need a setting that makes Option
+act as Alt.
+
+Everything you send, or clear with Ctrl+C, comes back with Up. What you were
+writing waits below it, and the last Down returns to it. This history lives in
+memory until you close the program. It leaves out `/login` and `/forget` lines and
+every message that you withdraw.
+
+A paste of more than 10 lines or 1,000 characters shows as `[Pasted 30 lines]`.
+It moves and is deleted in one piece, and the whole text is sent.
 
 While the agent works, one line above the input bar names the file, command or
 search it is on. While the model thinks, the line keeps the open item of its work
@@ -32,10 +63,13 @@ them. To let the work finish first, use `/follow TEXT`. The message waits in the
 `Queued:` tray above the input bar and joins the conversation when its turn
 comes. A steered command may already have changed files or sent data.
 
-The status line shows the folder and branch, the model, how full the context is
-and how much input came from the cache. Another effort than the default, plan
-mode and running workers add a badge. When space is short, less important parts
-go first.
+The status line shows the folder and branch, the model with its effort, how full
+the context is and how much input came from the cache. Plan mode and running
+workers add a badge. An effort that you choose during work shows as
+`high → low next` and applies once the work ends. If a judge is sure that another
+effort suits messages like the last one better, the line ends with
+`try /effort LEVEL` until the next message. When space is short, less important
+parts go first.
 
 ## Sidebar
 
@@ -64,6 +98,12 @@ Enter runs it, or leaves room for the text it needs. Esc hides the menu and
 keeps what you typed. `/model`, `/effort`, `/resume` and `/skill` alone open a
 [sheet](#choose-from-a-sheet). `/resume`, `/skill`, `/effort`, `/plan`, `/map`,
 `/contacts`, `/login`, `/logout` and `/accounts` also offer their arguments. `/help` lists everything.
+
+Inside a message, `/` at the start of a word offers `/effort`, `/model`,
+`/compact` and `/skill`. Enter still sends the message as it stands. Choose a
+command with Up, Down or Tab first, and Enter runs it and takes only its name out
+of your text. A skill goes out together with the message. Paths, addresses and
+pasted text open no menu.
 
 | Command | Action |
 | --- | --- |
@@ -132,7 +172,7 @@ messages, the input bar and permission questions get a tinted band. The dark
 palette is the default. A `COLORFGBG` that ends in `7` or `15` selects the light
 one. If a light terminal does not set it, start with `COLORFGBG='0;15'`.
 Set `NO_COLOR` to turn off every color and bold. Brackets, arrows and labels
-still tell the parts apart.
+still tell the parts apart, and selected text stays reversed.
 Set `PSYCHE_AMBIGUOUS_WIDTH=2` if the terminal draws ambiguous characters
 two cells wide. The terminal's input method owns unfinished composition.
 

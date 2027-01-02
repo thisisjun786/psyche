@@ -11,7 +11,8 @@ const SHOWN: usize = 10;
 
 #[derive(Default)]
 pub struct Menu {
-    /// The composer text the state below belongs to.
+    /// The command the state below belongs to: all of the composer, or the name
+    /// that is typed inside a message.
     text: String,
     /// `None` until a key moves the selection.
     moved: Option<usize>,
@@ -107,10 +108,15 @@ impl Menu {
             };
             let mut line = Line::new(Ink::Muted, format!("  {place}"));
             let room = cols.saturating_sub(line.width());
+            let (enter, tab) = match (choices.inline, selected) {
+                (true, None) => ("send the message", "choose"),
+                (true, Some(_)) => ("use", "next"),
+                (false, _) => ("use", "complete"),
+            };
             let help = [
                 ("up/down", "choose"),
-                ("enter", "use"),
-                ("tab", "complete"),
+                ("enter", enter),
+                ("tab", tab),
                 ("esc", "hide"),
             ];
             line.append(&keys(&help, room));

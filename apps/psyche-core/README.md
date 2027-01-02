@@ -1018,7 +1018,8 @@ setting stops the start. With the route set:
   stays as it is. Plain wordings in English and Korean are noticed without a judge.
 - While an answer is being written, it reads your message and weighs how much thought it needs. If
   another effort clearly suits it better, a note after the answer names the `/effort` command, once
-  for each change. Psyche never changes the effort itself.
+  for each change. The full screen shows `try /effort LEVEL` in its status line instead. Psyche never
+  changes the effort itself.
 - A `find` that describes a file gets its eight likeliest files checked against a part of their
   text, and a look of the [browser](#accounts-screens-and-a-browser) can name the element it seeks.
 - Lachesis asks it before a check-in or draft and about a repeated correction, as

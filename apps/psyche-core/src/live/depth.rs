@@ -26,8 +26,8 @@ const WITHIN: Duration = Duration::from_secs(3);
 const MESSAGE: usize = 2_000;
 const LEVELS: [Effort; 3] = [Effort::Low, Effort::Medium, Effort::High];
 
-/// Shows a line to the person.
-type Tell = dyn Fn(RunId, &str) + Send + Sync;
+/// Shows a line to the person, with the effort it suggests.
+type Tell = dyn Fn(RunId, &str, &str) + Send + Sync;
 
 pub(super) struct Depth(pub Arc<Asks>);
 
@@ -96,6 +96,7 @@ impl Asks {
                 "Effort `{fits}` may suit a message like this better than {now}. Nothing was \
                  changed. /effort {fits} changes it for the next answers."
             ),
+            fits,
         );
     }
 }

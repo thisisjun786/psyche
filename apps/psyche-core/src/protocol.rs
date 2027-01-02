@@ -1126,6 +1126,9 @@ pub enum Event {
     Advice {
         run: String,
         text: String,
+        /// The effort it suggests for messages like the one of this run.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
     },
     StillRunning {
         id: u64,

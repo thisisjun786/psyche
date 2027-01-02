@@ -1061,7 +1061,13 @@ fn advice(rpc: &mut Rpc, text: &str, lines: usize) -> (Vec<String>, String) {
         }
         let event = rpc.next_event(deadline);
         match event["type"].as_str().unwrap() {
-            "advice" => told.push(event["text"].as_str().unwrap().to_owned()),
+            "advice" => {
+                let text = event["text"].as_str().unwrap();
+                // Only the line about the next answers names an effort for a screen.
+                let suggests = text.starts_with("Effort `high`").then_some("high");
+                assert_eq!(event["effort"].as_str(), suggests, "{event}");
+                told.push(text.to_owned());
+            }
             "done" => done = Some(event["answer"].as_str().unwrap().to_owned()),
             "error" | "failed" | "permission" => panic!("{event}"),
             _ => {}

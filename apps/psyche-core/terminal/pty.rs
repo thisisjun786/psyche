@@ -348,7 +348,9 @@ fn a_core_that_crashes_leaves_its_own_reason_on_the_shell() {
     let mut command = Command::new(&program);
     command.stderr(File::create(&said).unwrap());
     let (master, _slave, _, mut child) = attach(command, root.path(), root.path(), "");
-    reader(master.try_clone().unwrap())("\x1b[?1049l");
+    let mut until = reader(master.try_clone().unwrap());
+    until("\x1b[<1u");
+    until("\x1b[?1049l");
     assert_eq!(ended("terminal", &mut child, &master).code(), Some(1));
     let said = fs::read_to_string(said).unwrap();
     assert!(said.contains("the plum store is damaged"), "{said}");
@@ -466,7 +468,7 @@ fn signing_in_and_out_keeps_the_screen_and_sends_nothing_to_the_model() {
     assert!(gateway.requests().is_empty());
     // The refused line is still in the composer.
     master.write_all(b"\x03").unwrap();
-    until("Unsent text. Ctrl+C again leaves.");
+    until("Ctrl+C again leaves.");
     master.write_all(b"\x03").unwrap();
     until("\x1b[?1049l");
     assert!(ended("terminal", &mut child, &master).success());
@@ -474,23 +476,24 @@ fn signing_in_and_out_keeps_the_screen_and_sends_nothing_to_the_model() {
 }
 
 #[test]
-fn the_first_interrupt_keeps_unsent_text_and_the_second_leaves() {
+fn the_first_interrupt_clears_the_input_and_the_second_leaves() {
     let root = tempfile::tempdir().unwrap();
     let gateway = support::Gateway::new(vec![answer("It arrived")]);
     let (mut master, _slave, _, mut child) = launch(root.path(), &gateway);
     let mut until = reader(master.try_clone().unwrap());
     until(IDLE);
     master.write_all(b"Dear Mara\x03").unwrap();
-    until("Unsent text. Ctrl+C again leaves.");
+    until("Ctrl+C again leaves.");
     assert!(child.try_wait().unwrap().is_none());
-    // The text is still there and can be sent.
-    master.write_all(b"\r").unwrap();
+    // The text comes back and can be sent.
+    master.write_all(b"\x1b[A\r").unwrap();
     until("It arrived");
     until(IDLE);
     assert!(inputs(&gateway)[0].contains("Dear Mara"));
-    master.write_all(b"Never sent\x03").unwrap();
-    until("Unsent text. Ctrl+C again leaves.");
-    master.write_all(b"\x03").unwrap();
+    // The newer protocol sends Ctrl+C with the Korean letter of its key.
+    master.write_all(b"Never sent\x1b[12618;5u").unwrap();
+    until("Ctrl+C again leaves.");
+    master.write_all(b"\x1b[12618::99;5u").unwrap();
     until("\x1b[?1049l");
     assert!(child.wait().unwrap().success());
     assert_eq!(gateway.requests().len(), 1);
@@ -815,6 +818,12 @@ fn colors_are_on_by_default_and_no_color_turns_every_style_off() {
         let last = |text: &str| output.rfind(text).unwrap();
         assert!(last("\x1b[?1000h") < last("\x1b[?1000l"));
         assert!(last("\x1b[?1000l") < last("\x1b[?1049l"));
+        // Nor the keys in another form. Each screen keeps its own, so both ends
+        // stand inside the full screen, and releases are never asked for.
+        assert!(last("\x1b[?1049h") < last("\x1b[>5u"));
+        assert!(last("\x1b[>5u") < last("\x1b[<1u"));
+        assert!(last("\x1b[<1u") < last("\x1b[?1049l"));
+        assert_eq!(output.matches("\x1b[>").count(), 1);
     }
 }
 

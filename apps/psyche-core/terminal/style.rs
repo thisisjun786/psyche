@@ -25,11 +25,13 @@ pub(crate) enum Ink {
     Added,
     Failed,
     Waiting,
+    /// Selected text, in reverse. It stands out without any color as well.
+    Selected,
 }
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Theme {
-    /// Indexed by [`Ink`].
+    /// Indexed by [`Ink`], all but the last.
     inks: [Color; 7],
     tint: Color,
 }
@@ -223,14 +225,25 @@ impl Line {
     }
 
     pub fn draw(&self, theme: Option<&Theme>, out: &mut impl Write) -> io::Result<()> {
-        let Some(theme) = theme else {
-            return queue!(out, Print(&self.text));
-        };
         for (ink, text) in self.runs() {
+            if ink == Ink::Selected {
+                queue!(out, SetAttribute(Attribute::Reverse))?;
+            }
+            let Some(theme) = theme else {
+                queue!(out, Print(text))?;
+                if ink == Ink::Selected {
+                    queue!(out, SetAttribute(Attribute::Reset))?;
+                }
+                continue;
+            };
+            let color = match ink {
+                Ink::Selected => Ink::Text,
+                ink => ink,
+            };
             if self.tint {
                 queue!(out, SetBackgroundColor(theme.tint))?;
             }
-            queue!(out, SetForegroundColor(theme.inks[ink as usize]))?;
+            queue!(out, SetForegroundColor(theme.inks[color as usize]))?;
             if ink == Ink::Mark {
                 queue!(out, SetAttribute(Attribute::Bold))?;
             }
@@ -261,6 +274,11 @@ pub(crate) fn keys(pairs: &[(&str, &str)], columns: usize) -> Line {
 impl Line {
     pub fn ink_at_start(&self) -> Option<Ink> {
         self.runs.first().map(|(ink, _)| *ink)
+    }
+
+    pub fn selected(&self) -> String {
+        let runs = self.runs().filter(|(ink, _)| *ink == Ink::Selected);
+        runs.map(|(_, text)| text).collect()
     }
 }
 
@@ -348,6 +366,18 @@ mod tests {
         for background in [None, Some("15;0"), Some("0;15")] {
             assert_eq!(drawn(Theme::choose(true, background)), "xxxxxxx  ");
         }
+    }
+
+    #[test]
+    fn a_selection_is_reversed_with_and_without_colors() {
+        let line = Line::new(Ink::Text, "a").with(Ink::Selected, "\u{d55c}");
+        let drawn = |theme| {
+            let mut out = Vec::new();
+            line.draw(theme, &mut out).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        assert_eq!(drawn(None), "a\x1b[7m\u{d55c}\x1b[0m");
+        assert!(drawn(Some(&DARK)).contains("\x1b[7m"));
     }
 
     #[test]

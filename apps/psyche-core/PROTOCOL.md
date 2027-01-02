@@ -225,7 +225,9 @@ the person approved, a call that fails again unchanged, a turn that
 ended early, or a summary over an action with an unknown outcome. Rules on this computer
 write it, and a [dedicated judge](../../crates/model/README.md#dedicated-judgments) or OMP Pass also reads each
 answer, so a line can follow `done`. With such a judge, a line can also suggest another effort for
-messages like this one, or another role or effort for children like the one that just started. A one-shot run waits up to two seconds for it and
+messages like this one, or another role or effort for children like the one that just started.
+Only a line about the next answers names that effort in `effort` too, so a screen can show it in its own
+place instead of the whole `text`. A one-shot run waits up to two seconds for it and
 shows it on stderr. It holds back no call, changes no answer and needs no reply. It is not
 stored, so `Replay` leaves it out.
 
@@ -422,6 +424,7 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"forgotten","id":14,"seq":2,"scope":"Withdrawn from this journal and linked memories. Independent records and world events remain, and a reply can still describe it in other words. External files, prior deliveries and backup copies are outside this deletion."}
 {"type":"shortened","seq":25,"reason":"requested"}
 {"type":"advice","run":"r1","text":"The model reached its output limit, so the answer is incomplete. Send a message to go on."}
+{"type":"advice","run":"r1","text":"Effort `low` may suit a message like this better than `high`. Nothing was changed. /effort low changes it for the next answers.","effort":"low"}
 {"type":"still_running","id":5,"run":"r1","calls":["c3"]}
 {"type":"replayed","id":11}
 {"type":"models","id":35,"routes":[{"name":"ChatGPT subscription","provider":"chatgpt","active":true,"source":"listed","models":[{"id":"example","window":200000,"efforts":["low","medium","high"]}]},{"name":"Claude subscription","provider":"claude","active":false,"state":"limit_reached","resets_ms":1700000000000,"source":"known","models":[{"id":"claude-opus-5-6","window":200000,"efforts":["low","medium","high"]}]}]}

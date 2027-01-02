@@ -53,6 +53,8 @@ struct Reader<'a> {
 
 struct Said {
     words: Vec<String>,
+    /// What stands between the words.
+    gap: &'static str,
     /// It lists every file below these folders.
     files: bool,
 }
@@ -323,15 +325,19 @@ impl Reader<'_> {
         let fed = self.said.take();
         self.listens = false;
         let mut words = words;
-        let (mut set, mut piped) = (Vec::new(), false);
+        let (mut set, mut piped, mut mark) = (Vec::new(), false, None);
         while let Some((first, rest)) = words.split_first() {
             words = match first.rsplit('/').next().unwrap_or_default() {
                 "if" | "then" | "elif" | "else" | "while" | "until" | "do" | "!" | "{" => rest,
                 name @ ("sudo" | "doas" | "env" | "command" | "exec" | "nohup" | "time"
                 | "timeout" | "nice" | "ionice" | "xargs" | "setsid" | "stdbuf"
                 | "builtin" | "busybox" | "caffeinate") => {
-                    piped |= name == "xargs";
-                    program(name, rest)
+                    let runs = program(name, rest);
+                    if name == "xargs" {
+                        piped = true;
+                        mark = placeholder(&rest[..rest.len() - runs.len()]);
+                    }
+                    runs
                 }
                 _ if first.contains('=') => {
                     set.push(first.clone());
@@ -385,22 +391,29 @@ impl Reader<'_> {
                 self.assign(args.get(..1).unwrap_or_default());
                 false
             }
-            "echo" | "printf" => {
+            "echo" => {
                 self.said = Some(Said {
                     words: operands().cloned().collect(),
+                    gap: " ",
                     files: false,
                 });
+                false
+            }
+            "printf" => {
+                self.said = printed(args);
                 false
             }
             "sh" | "bash" | "dash" | "zsh" | "ksh" | "fish" | "su" => {
                 let runs =
                     |a: &String| a.starts_with('-') && !a.starts_with("--") && a.contains('c');
                 let mut after = args.iter().skip_while(|a| !runs(a)).skip(1);
-                if let Some(script) = after.find(|a| !a.starts_with('-')) {
+                if name.rsplit('/').next() != Some("su") && only_checks(args) {
+                    // It reads the script and runs none of it.
+                } else if let Some(script) = after.find(|a| !a.starts_with('-')) {
                     self.inside(script);
                 } else if operands().next().is_none() {
                     match fed.filter(|fed| !fed.files) {
-                        Some(fed) => self.inside(&fed.words.join(" ")),
+                        Some(fed) => self.inside(&fed.words.join(fed.gap)),
                         None => self.listens = true,
                     }
                 }
@@ -420,7 +433,7 @@ impl Reader<'_> {
                 let recursive = recursive(args);
                 let listed = more.filter(|fed| recursive || fed.files);
                 (recursive && operands().any(|a| self.whole(a)))
-                    || listed.is_some_and(|fed| fed.words.iter().any(|a| self.whole(a)))
+                    || listed.is_some_and(|fed| self.takes(args, mark, &fed.words))
             }
             "find" => {
                 let run = args.iter().position(|a| a.starts_with("-exec"));
@@ -428,9 +441,13 @@ impl Reader<'_> {
                 let removes = removal(runs.get(1..).unwrap_or_default());
                 let listed = listed(tests);
                 let found = listed.is_some_and(|all| {
-                    (all.files && tests.iter().any(|a| a == "-delete")
-                        || removes.is_some_and(|recursive| recursive || all.files))
-                        && all.words.iter().any(|a| self.whole(a))
+                    (all.files
+                        && tests.iter().any(|a| a == "-delete")
+                        && all.words.iter().any(|a| self.whole(a)))
+                        || removes.is_some_and(|args| {
+                            (recursive(args) || all.files)
+                                && self.takes(args, Some("{}"), &all.words)
+                        })
                 });
                 if runs.is_empty() {
                     self.said = self::listed(tests);
@@ -475,6 +492,17 @@ impl Reader<'_> {
         Some(at)
     }
 
+    /// Whether `rm` gets a whole folder when these names are put in place of `mark`,
+    /// or after its arguments when there is none.
+    fn takes(&self, args: &[String], mark: Option<&str>, names: &[String]) -> bool {
+        names.iter().any(|name| match mark {
+            None => self.whole(name),
+            Some(mark) => args
+                .iter()
+                .any(|a| a.contains(mark) && self.whole(&a.replace(mark, name))),
+        })
+    }
+
     /// Whether a word names everything in `/`, in a home folder or in a folder
     /// that holds one.
     fn whole(&self, word: &str) -> bool {
@@ -511,11 +539,11 @@ fn recursive(args: &[String]) -> bool {
     })
 }
 
-/// Whether the command that `find` starts is an `rm`, and if so a recursive one.
-fn removal(mut words: &[String]) -> Option<bool> {
+/// The arguments of the `rm` that `find` starts.
+fn removal(mut words: &[String]) -> Option<&[String]> {
     while let Some((first, rest)) = words.split_first() {
         words = match first.rsplit('/').next().unwrap_or_default() {
-            "rm" => return Some(recursive(rest)),
+            "rm" => return Some(rest),
             name @ ("sudo" | "doas" | "env" | "command" | "nice") => program(name, rest),
             _ => return None,
         };
@@ -564,8 +592,56 @@ fn listed(args: &[String]) -> Option<Said> {
     };
     Some(Said {
         words,
+        gap: "\n",
         files: !level,
     })
+}
+
+/// What `xargs` puts each name in place of, by its own options.
+fn placeholder(options: &[String]) -> Option<&str> {
+    let at = options.iter().position(|a| a.starts_with("-I"))?;
+    match &options[at][2..] {
+        "" => options.get(at + 1).map(String::as_str),
+        mark => Some(mark),
+    }
+}
+
+/// The lines that `printf` writes. They stay unknown when its format holds more than `%s`.
+fn printed(args: &[String]) -> Option<Said> {
+    let (format, mut values) = args.split_first()?;
+    let format = format.replace("\\n", "\n").replace("\\0", "\n");
+    let parts: Vec<_> = format.split("%s").collect();
+    if parts.iter().any(|part| part.contains('%')) {
+        return None;
+    }
+    let mut text = String::new();
+    loop {
+        for (at, part) in parts.iter().enumerate() {
+            if at > 0
+                && let Some((value, rest)) = values.split_first()
+            {
+                text.push_str(value);
+                values = rest;
+            }
+            text.push_str(part);
+        }
+        // The format comes again until every value is used.
+        if values.is_empty() || parts.len() == 1 {
+            break;
+        }
+    }
+    Some(Said {
+        words: text.lines().map(ToOwned::to_owned).collect(),
+        gap: "\n",
+        files: false,
+    })
+}
+
+/// Whether a shell only checks the script, as with `bash -n`.
+fn only_checks(args: &[String]) -> bool {
+    let mut options = args.iter().take_while(|a| a.starts_with('-'));
+    options.any(|a| !a.starts_with("--") && a.contains('n'))
+        || args.windows(2).any(|pair| pair == ["-o", "noexec"])
 }
 
 /// The command that `sudo`, `env` or `timeout` runs, after its own options.

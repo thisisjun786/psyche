@@ -199,7 +199,9 @@ and the note then lists its entries from oldest to newest with their dates.
 
 - `Query::chars` bounds the whole note. It defaults to `Heard::MAX_CHARS`,
   about 8,000 tokens. `Engine::with_recall_limits` lowers it for a live host, and
-  `Engine::with_heard_chars` only for messages of a running conversation.
+  `Engine::with_heard_chars` only for messages of a running conversation, which add
+  at most 6,000 characters unless a host chooses. Small talk such as "How's it
+  going today?" brings three short entries at most.
 - Tool results are neither search results nor context. A fact drawn from one
   stays and still names it in `Note.from`.
 - One copy of what was said is enough. A statement and the original it was drawn

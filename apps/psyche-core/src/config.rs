@@ -162,12 +162,8 @@ fn engines_from(
     Ok(names.into_iter().flatten().map(String::from).collect())
 }
 
-/// What memory adds to one message at most, unless the owner chooses. Every
-/// note stays in the conversation, so its size counts again on each request.
-pub(crate) const HEARD_CHARS: usize = 12_000;
-
 /// The most that memory adds to one message, in characters. Unset keeps
-/// [`HEARD_CHARS`]. The largest value is that of the engine.
+/// that of the engine. The largest value is that of the outlet.
 pub(crate) fn recall_chars(value: Option<&OsStr>) -> Result<Option<usize>, &'static str> {
     value
         .map(|value| {

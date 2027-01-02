@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use super::source::{Lens, size, weight};
+use super::source::{self, Lens, charge};
 use crate::mind::ports::Said;
 use psys_outlets::past::LineGroup;
 use std::ops::Range;
 
-// Match the host's four-byte approximation, reserving 1K tokens for the
-// instructions and schema. Charge JSON escapes and multibyte prose separately.
-const TOKENS: usize = 16_384;
-const BUDGET: usize = (TOKENS - 1024) * 4;
+// The limit holds for the whole request in any script, so the instructions and
+// the schema have their part of it and `charge` rounds each character up.
+pub(super) const TOKENS: usize = 16_384;
+const BUDGET: usize = (TOKENS - 1536) * 4;
 // Budget roughly 64 output tokens per compact claim. Each new line
 // needs room for at least one claim even when its input is very short.
 pub(super) const MAX_NEW_LINES: usize = TOKENS / 64;
@@ -16,13 +16,13 @@ const LEAD: usize = 2;
 const LEAD_BYTES: usize = 2048;
 
 fn overhead(row: &Said) -> usize {
-    100 + size(&row.speaker)
+    100 + source::cost(&row.speaker)
 }
 
 // A line left out of the request takes no space in it.
 fn cost(row: &Said, lens: &Lens) -> usize {
     if lens.shows(row) {
-        overhead(row) + size(&lens.text(row, &row.text))
+        overhead(row) + source::cost(&lens.text(row, &row.text))
     } else {
         0
     }
@@ -173,12 +173,12 @@ pub(crate) fn grouped_chunks<'a>(
                 })
             };
             for (offset, c) in first.text.char_indices() {
-                if bytes + weight(c) > limit {
+                if bytes + charge(c) > limit {
                     push(from..offset);
                     from = offset;
                     bytes = 0;
                 }
-                bytes += weight(c);
+                bytes += charge(c);
             }
             push(from..first.text.len());
             start += 1;

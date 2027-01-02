@@ -92,12 +92,76 @@ const PHRASES: &[&str] = &[
     "있니",
 ];
 
+/// With a greeting or alone, these only keep a conversation going. Recall answers
+/// them with little. Unlike a greeting they may still say something worth keeping.
+const SMALL_TALK: &[&str] = &[
+    "today",
+    "howsitgoing",
+    "howisitgoing",
+    "howsyourday",
+    "howisyourday",
+    "howwasyourday",
+    "howdoyoufeel",
+    "howareyoudoing",
+    "howareyoufeeling",
+    "whatareyoudoing",
+    "whatsnew",
+    "longtimenosee",
+    "오늘",
+    "오늘은",
+    "오늘도",
+    "요즘",
+    "요새",
+    "하루",
+    "하루는",
+    "하루도",
+    "기분",
+    "기분은",
+    "기분이",
+    "컨디션",
+    "컨디션은",
+    "어때",
+    "어떄",
+    "어떠니",
+    "어떠냐",
+    "어떠세요",
+    "어땠어",
+    "어땠니",
+    "어떻게지내",
+    "어떻게지냈어",
+    "잘지내",
+    "잘지냈어",
+    "잘지냈니",
+    "잘있었어",
+    "잘잤어",
+    "잘잤니",
+    "밥먹었어",
+    "밥은먹었어",
+    "별일없지",
+    "별일없어",
+    "오랜만이야",
+    "오랜만이네",
+    "심심해",
+    "심심하다",
+    "반가워",
+];
+
 /// Longest line worth checking, in letters without spaces.
 const LONGEST: usize = 40;
 
 /// Whether the text is only a control command or small talk. `names` are those
 /// of the participants, as in "안녕 Vexa".
 pub(super) fn idle(text: &str, names: &[&str]) -> bool {
+    made_of(text, names, &[])
+}
+
+/// Whether the text asks nothing that a memory would answer, as in "오늘 하루
+/// 어때?". Every idle text is such a text.
+pub(super) fn chat(text: &str, names: &[&str]) -> bool {
+    made_of(text, names, SMALL_TALK)
+}
+
+fn made_of(text: &str, names: &[&str], more: &[&str]) -> bool {
     let text = text.trim();
     if let Some(command) = text.strip_prefix('/') {
         return COMMANDS.contains(&command.to_lowercase().as_str());
@@ -133,7 +197,11 @@ pub(super) fn idle(text: &str, names: &[&str]) -> bool {
             continue;
         }
         let rest = &letters[at..];
-        for phrase in PHRASES.iter().filter(|phrase| rest.starts_with(**phrase)) {
+        for phrase in PHRASES
+            .iter()
+            .chain(more)
+            .filter(|phrase| rest.starts_with(**phrase))
+        {
             let end = at + phrase.len();
             reached[end].1 = true;
             if letters[end..].starts_with('요') {
@@ -151,7 +219,34 @@ pub(super) fn idle(text: &str, names: &[&str]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::idle;
+    use super::{chat, idle};
+
+    #[test]
+    fn small_talk_asks_for_no_memory() {
+        for text in [
+            "오늘 하루어때",
+            "오늘 하루 어때?",
+            "안녕 Vexa, 오늘 기분 어때요?",
+            "요즘 잘 지내?",
+            "How's it going today?",
+            "안녕",
+        ] {
+            assert!(chat(text, &["Vexa"]), "{text}");
+        }
+        for text in ["오늘 하루어때", "요즘 잘 지내?"] {
+            assert!(!idle(text, &["Vexa"]), "{text}");
+        }
+        for text in [
+            "오늘 뭐 했지?",
+            "오늘 일정 어때?",
+            "요즘 배포는 어때?",
+            "어제 하루 어땠어?",
+            "What did I do today?",
+            "Vexa",
+        ] {
+            assert!(!chat(text, &["Vexa"]), "{text}");
+        }
+    }
 
     #[test]
     fn only_a_line_without_content_is_idle() {

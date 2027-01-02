@@ -134,7 +134,7 @@ pub fn catalog_for(access: Access) -> Vec<Value> {
         ),
         tool(
             "grep",
-            "Recursively search UTF-8 lines with a regular expression such as `fn (read|write)_\\w+`. An invalid expression is searched as literal text. Return path, line number and text in path and line order. Folders named .git, .venv, __pycache__, node_modules, target or venv are left out unless path names one or leads into it.",
+            "Recursively search UTF-8 lines with a regular expression such as `fn (read|write)_\\w+`. An invalid expression is searched as literal text. Return path, line number and text in path and line order. Folders named .git, .venv, __pycache__, node_modules, target or venv are left out unless path names one or leads into it. So are .svg, .map and minified files unless path names the file. Of a line over 2 KiB only the part around its first match is shown.",
             json!({
                 "path": root,
                 "pattern": {"type": "string", "minLength": 1},

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use psys_outlets::usage::{Attempt, Observations, below_half, miss, receipt, total};
+use psys_outlets::usage::{
+    Attempt, Observations, below_half, empty, miss, preceding, receipt, receipt_after, total,
+};
 use psys_outlets::wire;
-use psys_types::{Format, Receipt, Reset, Usage, Wire};
+use psys_types::{Entry, Format, Item, Receipt, Reset, Usage, Wire};
 use serde_json::json;
 
 fn attempt(format: Format, sent_ms: u64) -> Attempt<'static> {
@@ -206,4 +208,58 @@ fn an_unrecorded_boundary_change_is_a_defect_even_with_equal_bytes() {
         assert_eq!(current.reset, reset);
         assert_eq!(current.miss_reason.as_deref(), Some(reason));
     }
+}
+
+fn item(receipt: Receipt) -> Item {
+    Item {
+        seq: 1,
+        revision: 0,
+        at: psys_types::At(0),
+        run: psys_types::RunId(1),
+        event: Entry::Used(Box::new(receipt)),
+    }
+}
+
+#[test]
+fn a_call_that_was_handed_over_without_a_request_does_not_hide_a_lost_cache() {
+    let counted = |input, read| Usage {
+        input: Some(input),
+        cache_read: Some(read),
+        cache_write: Some(0),
+        output: Some(5),
+        ..Usage::default()
+    };
+    let whole = front(b"[1,2,3]", &[2, 4, 6]);
+    let (first, second) = (front(b"[1", &[2]), front(b"[1,2", &[2, 4]));
+    let mut items: Vec<Item> = Vec::new();
+    let mut send = |wire: &Wire, at, usage| {
+        let sent = receipt_after(
+            attempt(Format::Messages, at),
+            wire,
+            usage,
+            preceding(&items),
+        );
+        items.push(item(sent.clone()));
+        sent
+    };
+    send(&first, 0, counted(200, 22_000));
+    let split = send(&second, 20, counted(0, 0));
+    assert!(empty(&split));
+    assert_eq!(split.miss_reason, None);
+    // All 22k were read again. This is compared with the send before the split.
+    let lost = send(&whole, 40, counted(22_700, 0));
+    assert_eq!(lost.miss_reason.as_deref(), Some("unknown"));
+    // An unknown count is no empty one, and a new front is not looked behind.
+    assert!(!empty(&Receipt {
+        plain: None,
+        read: None,
+        written: None,
+        ..split.clone()
+    }));
+    let cut = Receipt {
+        reset: Some(Reset::Shortened),
+        ..split
+    };
+    items.push(item(cut));
+    assert_eq!(preceding(&items).unwrap().reset, Some(Reset::Shortened));
 }

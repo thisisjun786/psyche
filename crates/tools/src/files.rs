@@ -1300,6 +1300,41 @@ const MADE: [&str; 6] = [
     "venv",
 ];
 
+/// Text that a program wrote for another program. Its few lines are very long.
+const WRITTEN: [&str; 6] = [
+    ".svg",
+    ".map",
+    ".min.js",
+    ".min.mjs",
+    ".min.css",
+    ".min.html",
+];
+
+/// Whether a search for lines passes this file by unless its path names it.
+fn generated(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    WRITTEN.iter().any(|end| name.ends_with(end))
+}
+
+/// A search shows this much of a line, which is more than people write in one.
+const WIDTH: usize = 2 * 1024;
+
+/// The part of a very long line around its first match, and what stands for the
+/// rest of it before and after.
+fn clip(line: &str, at: usize) -> (String, &str, String) {
+    if line.len() <= WIDTH {
+        return (String::new(), line, String::new());
+    }
+    let start = at.saturating_sub(WIDTH / 4).min(line.len() - WIDTH);
+    let start = line.ceil_char_boundary(start);
+    let end = line.floor_char_boundary(start + WIDTH);
+    let cut = |bytes: usize| match bytes {
+        0 => String::new(),
+        bytes => format!("[… {bytes} bytes of this line left out]"),
+    };
+    (cut(start), &line[start..end], cut(line.len() - end))
+}
+
 /// The files that may fit a description, the likeliest first by the words that
 /// stand in their path and opening. A `long` list is for a host that scores it
 /// and says how each file begins. Any other names only the paths.
@@ -1489,10 +1524,19 @@ fn search_path(
             let mut rows = text.lines().enumerate().peekable();
             while let Some((index, line)) = rows.next() {
                 deadline.check()?;
-                if !lines.is_match(line) {
+                let Some(found) = lines.find(line) else {
                     continue;
-                }
-                if !output.row(&[base, ":", &(index + 1).to_string(), ":", line]) {
+                };
+                let (before, shown, after) = clip(line, found.start());
+                if !output.row(&[
+                    base,
+                    ":",
+                    &(index + 1).to_string(),
+                    ":",
+                    &before,
+                    shown,
+                    &after,
+                ]) {
                     return Ok(false);
                 }
                 // A clipped match must never become an interior fragment.
@@ -1510,6 +1554,7 @@ fn search_path(
         "/"
     };
     let any = matches!(query, Query::Any);
+    let inside = matches!(query, Query::Line(_));
     entries(&dir, deadline, |child| {
         if any && (child.starts_with('.') || MADE.contains(&child)) {
             return Ok(());
@@ -1527,7 +1572,7 @@ fn search_path(
                 return Ok(());
             }
             pending.push(&format!("{base}{separator}{child}/"));
-        } else if regular(&info) {
+        } else if regular(&info) && !(inside && generated(child)) {
             pending.push(&format!("{base}{separator}{child}"));
         }
         Ok(())
@@ -1805,8 +1850,9 @@ mod tests {
         assert_eq!(read(&file, 3, 1).unwrap(), "last");
         let hits = search(&file, "hit", false).unwrap();
         assert!(hits.starts_with(&format!("{}\n{file}:2:hit ", notice())));
-        assert!(hits.len() <= MAX_BYTES);
-        assert!(hits.ends_with('x'));
+        assert!(hits.len() < 2 * WIDTH, "{}", hits.len());
+        let (shown, _) = hits.split_once("[… ").unwrap();
+        assert!(shown.ends_with('x') && hits.ends_with(" bytes of this line left out]"));
         assert_eq!(search(&file, "last", false).unwrap(), notice());
     }
 

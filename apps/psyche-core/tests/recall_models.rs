@@ -220,6 +220,7 @@ impl Home {
         let mut command = Command::new(host);
         command
             .env_clear()
+            .env("PSYCHE_POSTGRES_PROGRAMS", "")
             .args(["--exact", "scripted_host", "--nocapture"])
             .env("PSYCHE_RECALL_CHARS", chars)
             .env("PSYCHE_TEST_MODELS", models);

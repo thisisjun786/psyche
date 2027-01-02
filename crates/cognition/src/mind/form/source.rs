@@ -11,7 +11,8 @@ pub enum ExtractSourceFilter {
     /// Every line in full except what tools printed. A lookup, such as a
     /// search, a listing or a file, is left out. Any other tool shows one line:
     /// what it was asked to do and what came of it. The rest is no memory. What
-    /// mattered in it stands in the words and actions around it.
+    /// mattered in it stands in the words and actions around it. A long paste of
+    /// nothing but log lines and numbers is left out as well.
     #[default]
     WithoutLookups,
     /// Every line in full.
@@ -66,6 +67,75 @@ pub(super) fn weight(c: char) -> usize {
         c if c.is_ascii() => 1,
         _ => 4,
     }
+}
+
+/// What one character costs in a request at most, in quarter tokens. Models
+/// divide text in different ways, so this follows the dense ones: words of Latin
+/// letters take about four letters for a token, numbers and signs two, and a
+/// Korean or Chinese character can take two tokens. A batch that is a little
+/// smaller is cheap, and one that exceeds the limit is not.
+pub(super) fn charge(c: char) -> usize {
+    match c {
+        '"' | '\\' | '\n' | '\r' | '\t' => 4,
+        '\0'..='\x1f' => 16,
+        ' ' | 'a'..='z' | 'A'..='Z' => 1,
+        c if c.is_ascii() => 2,
+        c => 2 + 2 * c.len_utf8(),
+    }
+}
+
+pub(super) fn cost(text: &str) -> usize {
+    text.chars().map(charge).sum()
+}
+
+/// Shorter text is always read. A single number can be an answer.
+const NOISE: usize = 1024;
+
+/// Whether a long text has nothing but log lines and rows of numbers, such as a
+/// pasted server log or a hex dump. One sentence among them keeps all of it.
+fn noise(text: &str) -> bool {
+    fn logged(line: &str) -> bool {
+        const LEVELS: [&str; 7] = [
+            "TRACE", "DEBUG", "INFO", "WARN", "WARNING", "ERROR", "FATAL",
+        ];
+        fn bare(word: &str) -> &str {
+            word.trim_matches(|c: char| !c.is_alphanumeric())
+        }
+        // A date or a clock, as in `[2027-01-02` or `10:00:01,123`.
+        fn stamp(word: &str) -> bool {
+            let word = bare(word);
+            word.starts_with(|c: char| c.is_ascii_digit())
+                && word.contains([':', '-', '/'])
+                && word.is_ascii()
+        }
+        let words: Vec<_> = line.split_whitespace().take(6).collect();
+        // A sentence can name a level and a number. It does not open with the
+        // time and the level of an entry.
+        match words.iter().position(|word| LEVELS.contains(&bare(word))) {
+            Some(0) => words.get(1).is_some_and(|word| stamp(word)),
+            Some(_) => stamp(words[0]),
+            None => false,
+        }
+    }
+    fn numbers(line: &str) -> bool {
+        let (mut letters, mut all) = (0, 0);
+        for word in line.split(|c: char| c.is_whitespace() || ",;|".contains(c)) {
+            let count = word.chars().count();
+            all += count;
+            // Letters of a hash or an address are no words. A script without
+            // spaces can have a whole sentence around one number.
+            if !word.is_ascii() || !word.contains(|c: char| c.is_ascii_digit()) {
+                letters += word.chars().filter(|c| c.is_alphabetic()).count();
+            }
+        }
+        line.contains(|c: char| c.is_ascii_digit()) && letters * 10 <= all
+    }
+    text.len() >= NOISE
+        && text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .all(|line| logged(line) || numbers(line))
 }
 
 pub(super) fn size(text: &str) -> usize {
@@ -242,6 +312,7 @@ impl Lens {
             // A result of nothing but listed build output says nothing either.
             ExtractSourceFilter::WithoutLookups | ExtractSourceFilter::PersonAndActions => {
                 !row.lookup()
+                    && (row.action() || !noise(&row.text))
                     && !(row.action()
                         && !row.text.trim().is_empty()
                         && row.text.lines().all(generated))

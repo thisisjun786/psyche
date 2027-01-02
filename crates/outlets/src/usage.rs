@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Cumulative provider observations for one send, including interrupted sends.
 use crate::{model::Model, wire};
-use psys_types::{At, Format, ModelError, Receipt, Reset, Usage, Wire};
+use psys_types::{At, Entry, Format, Item, ModelError, Receipt, Reset, Usage, Wire};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -238,6 +238,25 @@ pub fn total(receipt: &Receipt) -> Option<u64> {
         Format::Messages => input.checked_add(receipt.written?),
         Format::Responses => input.checked_add(receipt.written.unwrap_or(0)),
     }
+}
+
+/// Whether the provider read nothing for this send. A route that hands over the
+/// calls of one answer in several turns reports the later ones like this.
+pub fn empty(receipt: &Receipt) -> bool {
+    let counts = [receipt.plain, receipt.read, receipt.written];
+    counts.iter().any(Option::is_some) && counts.iter().flatten().all(|count| *count == 0)
+}
+
+/// The receipt that the cache use of the next request is compared with: the last
+/// one the provider read anything for. An empty one that began a new front stays,
+/// since nothing before it can be the start of the next request.
+pub fn preceding(items: &[Item]) -> Option<&Receipt> {
+    items.iter().rev().find_map(|item| match &item.event {
+        Entry::Used(r) if r.rejected || r.beside() => None,
+        Entry::Used(r) if empty(r) && r.reset.is_none() => None,
+        Entry::Used(r) => Some(&**r),
+        _ => None,
+    })
 }
 
 pub fn miss(previous: &Receipt, current: &Receipt) -> Option<bool> {

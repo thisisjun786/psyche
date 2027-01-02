@@ -54,7 +54,10 @@ files, but `find` and `grep` do not enter folders named `.git`, `.venv`,
 `__pycache__`, `node_modules`, `target` or `venv`. Name such a folder, or one below
 it, in `path` to search it.
 `grep` takes a regular expression and searches for the literal text when the
-expression is invalid.
+expression is invalid. It also passes by what a program wrote for another one
+(`.svg`, `.map`, `.min.js`, `.min.mjs`, `.min.css` and `.min.html`) unless `path`
+names the file. Of a line longer than 2 KiB it shows the part around the first
+match and says how many bytes it left out.
 `find` matches regular file names without opening the files, so a name
 can appear even when `grep` cannot read the contents. Only a call that describes
 the file in `about` [reads how each file begins](#finding-a-file-by-what-it-does). Both tools report

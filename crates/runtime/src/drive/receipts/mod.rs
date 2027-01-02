@@ -11,7 +11,7 @@ use psys_outlets::{
     Owner,
     commit::{Claim, Unsure},
     model::{Model, Receipt, Reset, Wire},
-    usage::{MeasuredModel, Measurement},
+    usage::{MeasuredModel, Measurement, empty},
 };
 pub use recorded::{Recorded, Source};
 use std::sync::{Arc, Mutex};
@@ -63,7 +63,8 @@ impl State {
                 .map(|(wire, receipt)| (wire.as_ref(), receipt)),
         );
         self.rejected = Some(receipt.rejected);
-        if !receipt.rejected {
+        let split = empty(&receipt) && receipt.reset.is_none() && self.previous.is_some();
+        if !receipt.rejected && !split {
             self.previous = Some((wire.clone(), receipt.clone()));
         }
         Ok((self.attempt, receipt))

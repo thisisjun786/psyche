@@ -5,7 +5,7 @@ use super::*;
 fn live<'a>(o: &'a Owner, question: &'a str) -> Query<'a> {
     let mut q = Query::new(o, question, Moment(1_000));
     q.once = true;
-    q.limits = q.limits.live(question, o.agent(), false);
+    q.limits = q.limits.live(question, &[o.agent()], false);
     q
 }
 
@@ -187,5 +187,50 @@ fn a_fact_that_was_cut_out_of_its_original_still_has_its_say() {
             text.contains("배포 이야기") && text.contains("8123"),
             "{text}"
         );
+    }
+}
+
+#[test]
+fn small_talk_brings_little_and_today_alone_asks_for_no_period() {
+    let long = "오늘 하루도 배포 이야기를 길게 했다. ".repeat(60);
+    let lines: Vec<_> = (1..=60)
+        .map(|n| {
+            by(
+                n * 10,
+                if n % 2 == 0 { "a" } else { "reader" },
+                &format!("{n}. {long}"),
+            )
+        })
+        .collect();
+    let view = load(lines, vec![]);
+    let o = owner("a");
+    let now = Moment(1_798_872_697_473);
+    let ask = |question: &'static str| {
+        let mut q = live(&o, question);
+        let period = hints::gathers_period(question, now, Some(540));
+        q.limits = Limits::default().live(question, &[o.agent()], period);
+        let note = run(recall(&view, &q)).unwrap().note;
+        let text = note.map(|note| note.text).unwrap_or_default();
+        (q.limits.items.unwrap(), text.chars().count())
+    };
+    let (items, size) = ask("오늘 하루어때");
+    assert!(items <= 3 && size <= 1_500, "{items} {size}");
+    for question in [
+        "오늘 배포 어때?",
+        "My knee hurts today",
+        "I was so tired today",
+        "오늘 회의 때문에 피곤했어",
+    ] {
+        assert!(ask(question).0 < 24, "{question}");
+    }
+    for question in [
+        "오늘 뭐 했지?",
+        "오늘 배포한 거 있었어?",
+        "지난주에 산 책",
+        "What did I do today?",
+        "Was the deploy finished today",
+        "오늘 배포했던 일 정리해줘",
+    ] {
+        assert_eq!(ask(question).0, 24, "{question}");
     }
 }

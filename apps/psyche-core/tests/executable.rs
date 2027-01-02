@@ -4,7 +4,10 @@ use std::process::{Command, Output};
 
 fn binary(args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_psyche"));
-    command.env_clear().args(args);
+    command
+        .env_clear()
+        .env("PSYCHE_POSTGRES_PROGRAMS", "")
+        .args(args);
     command
 }
 
@@ -121,6 +124,7 @@ fn the_package_name_starts_the_program_beside_it() {
     let run = |program: &std::path::Path, args: &[&str]| {
         Command::new(program)
             .env_clear()
+            .env("PSYCHE_POSTGRES_PROGRAMS", "")
             .args(args)
             .output()
             .unwrap()

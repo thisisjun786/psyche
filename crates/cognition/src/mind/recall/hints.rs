@@ -420,6 +420,77 @@ pub(super) fn local_hints(question: &str, now: Moment, offset: Option<i32>) -> H
     Hints { names, time }
 }
 
+/// Whether the answer is spread over the period that the question names. A word
+/// such as "today" in a remark about the present names none, as in "My knee
+/// hurts today", but "what did I do today?" does.
+pub(in crate::mind) fn gathers_period(question: &str, now: Moment, offset: Option<i32>) -> bool {
+    const DAY: i64 = 86_400_000;
+    let Some(span) = local_hints(question, now, offset).time else {
+        return false;
+    };
+    let today = matches!((span.from, span.to), (Some(from), Some(to))
+        if from <= now && now < to && to.0 - from.0 <= DAY);
+    let lower = question.to_lowercase();
+    let words = split(&lower);
+    let past = lower.contains(past_syllable)
+        || words
+            .iter()
+            .any(|word| matches!(*word, "did" | "was" | "were") || past_verb(word));
+    !today || topic(question, now, offset).is_none() || past && asks(&lower, &words)
+}
+
+/// Whether the words ask for an answer. "I was tired today" only tells.
+fn asks(lower: &str, words: &[&str]) -> bool {
+    const ENGLISH: &[&str] = &[
+        "how",
+        "list",
+        "recall",
+        "recap",
+        "remind",
+        "show",
+        "summarise",
+        "summarize",
+        "summary",
+        "tell",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "whom",
+        "whose",
+        "why",
+    ];
+    const KOREAN: &[&str] = &[
+        "뭐",
+        "뭘",
+        "무엇",
+        "무슨",
+        "언제",
+        "어디",
+        "어느",
+        "어떤",
+        "어떻",
+        "누구",
+        "누가",
+        "몇",
+        "왜",
+        "줘",
+        "주세요",
+        "알려",
+        "말해",
+        "보여",
+        "정리",
+        "요약",
+    ];
+    lower.contains(['?', '？'])
+        || words
+            .first()
+            .is_some_and(|word| matches!(*word, "did" | "was" | "were"))
+        || words.iter().any(|word| ENGLISH.contains(word))
+        || KOREAN.iter().any(|word| lower.contains(word))
+}
+
 pub(super) fn timestamp(moment: Moment, offset: Option<i32>) -> String {
     calendar::render(moment.local(offset), offset)
 }

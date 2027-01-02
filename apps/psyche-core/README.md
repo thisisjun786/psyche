@@ -709,7 +709,13 @@ server, with its data in `PSYCHE_HOME/postgres`. Its programs come with the
 or installed alone, unpack the
 [server archive](../../crates/storage/postgres/server/README.md) as a folder
 named `postgres` next to it, or set `PSYCHE_POSTGRES_PROGRAMS` to the unpacked
-folder. A PostgreSQL that happens to be on `PATH` is never used.
+folder. Without either, Psyche uses the programs of an installed PostgreSQL 18 if
+it has [pgvector](https://github.com/pgvector/pgvector), which memory needs: on a Mac
+that of Homebrew (`brew install postgresql@18 pgvector`), on Linux
+`/usr/lib/postgresql/18` (packages `postgresql-18` and `postgresql-18-pgvector`). It
+only takes the programs. The server, its data and its socket are Psyche's own, apart
+from any database that already runs. An empty `PSYCHE_POSTGRES_PROGRAMS` switches
+this search off. A PostgreSQL that happens to be on `PATH` is never used.
 
 These settings in the process environment change the choice:
 
@@ -837,7 +843,7 @@ word for word beside the summary, within a fixed size.
 With a known size, a long conversation also lowers the output limit when the
 remaining window cannot hold it. See [Output limit](#output-limit).
 
-Memory adds at most 12,000 characters to a message, about 3,000 tokens. Set
+Memory adds at most 6,000 characters to a message, and far less to small talk. Set
 `PSYCHE_RECALL_CHARS` to another number, up to 32,000. A conversation gets each
 memory once, and again after it was shortened. What a tool printed in an earlier
 conversation is not repeated, only what was said and learned there.

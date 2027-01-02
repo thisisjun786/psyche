@@ -15,6 +15,7 @@ fn psyche() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_psyche"));
     command
         .env_clear()
+        .env("PSYCHE_POSTGRES_PROGRAMS", "")
         .env("PATH", std::env::var_os("PATH").unwrap());
     command
 }
@@ -165,6 +166,7 @@ async fn exercise(urls: Vec<String>) {
         let mut command = Command::new(&installed);
         command
             .env_clear()
+            .env("PSYCHE_POSTGRES_PROGRAMS", "")
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("PSYCHE_HOME", root.join("data"))
             .env("PSYCHE_RECOVERY", &config)

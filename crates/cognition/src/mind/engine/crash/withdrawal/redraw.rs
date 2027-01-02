@@ -318,7 +318,7 @@ fn redraw_resumes_an_oversized_survivor_until_its_last_fragment() {
         .unwrap()
         .unwrap();
     talk.lines.truncate(2);
-    let words = format!("{}I have two cats.", "🧭".repeat(35_000));
+    let words = format!("{}I have two cats.", "🧭".repeat(14_000));
     talk.lines[1].what = What::Said {
         by: By::Person,
         text: words.clone(),

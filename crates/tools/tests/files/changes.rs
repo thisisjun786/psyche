@@ -157,8 +157,38 @@ fn capped_grep_keeps_the_cut_at_the_end() {
     assert!(result.starts_with("[Partial output:"));
     let (_, row) = result.split_once('\n').unwrap();
     let payload = row.strip_prefix(&format!("{path}:1:")).unwrap();
-    assert!(payload.len() > MAX_BYTES - 256 && source.starts_with(payload));
-    assert!(result.len() <= MAX_BYTES);
+    let (shown, rest) = payload.split_once("[… ").unwrap();
+    assert!(shown.len() == WIDTH && source.starts_with(shown));
+    assert_eq!(
+        rest,
+        format!("{} bytes of this line left out]", MAX_BYTES - WIDTH)
+    );
+}
+
+#[test]
+fn grep_shows_the_match_of_a_very_long_line_and_passes_generated_files_by() {
+    let folder = Folder::new();
+    let long = format!("{}needle{}", "가".repeat(40_000), "나".repeat(40_000));
+    fs::write(folder.path("data.json"), format!("needle\n{long}\n")).unwrap();
+    for name in ["logo.svg", "LOGO.SVG2.svg", "app.min.js", "app.js.map"] {
+        fs::write(folder.path(name), &long).unwrap();
+    }
+    fs::write(folder.path("map.rs"), "needle").unwrap();
+    let found = search(&folder.0, "needle", false).unwrap();
+    let rows: Vec<_> = found.lines().collect();
+    assert_eq!(rows.len(), 3, "{}", found.len());
+    assert!(rows[0].ends_with("data.json:1:needle") && rows[2].ends_with("map.rs:1:needle"));
+    assert!(rows[1].contains("가needle나") && rows[1].len() < WIDTH + 200);
+    assert_eq!(rows[1].matches("bytes of this line left out]").count(), 2);
+    // A file that is named is searched, and its name is still found.
+    let svg = folder.path("logo.svg");
+    assert!(search(&svg, "needle", false).unwrap().contains("needle나"));
+    assert_eq!(search(&folder.0, "logo.svg", true).unwrap(), svg);
+    for (at, line) in [(0, "a".repeat(5_000)), (4_999, "a".repeat(5_000))] {
+        let (before, shown, after) = clip(&line, at);
+        assert_eq!(shown.len(), WIDTH);
+        assert!(before.is_empty() != after.is_empty());
+    }
 }
 
 #[test]
@@ -369,7 +399,12 @@ fn skipped_count_and_partial_notice_fit_in_one_utf8_result() {
     let denied = folder.path("a");
     fs::write(&denied, "private").unwrap();
     fs::set_permissions(&denied, Permissions::from_mode(0o000)).unwrap();
-    fs::write(folder.path("z"), "é".repeat(MAX_BYTES / 2)).unwrap();
+    let line = "é".repeat(500);
+    fs::write(
+        folder.path("z"),
+        format!("{line}\n").repeat(MAX_BYTES / 1001),
+    )
+    .unwrap();
     let text = search(&folder.0, "é", false).unwrap();
     assert!(text.len() <= MAX_BYTES);
     assert!(text.ends_with('é'));

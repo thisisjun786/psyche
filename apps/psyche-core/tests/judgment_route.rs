@@ -137,6 +137,7 @@ fn host(root: &Path, writer: &Gateway, judge: &Gateway, args: &[&str]) -> Comman
     let mut command = Command::new(bin.join("host"));
     command
         .env_clear()
+        .env("PSYCHE_POSTGRES_PROGRAMS", "")
         .args(["--exact", "observing_host", "--nocapture"])
         .env("PSYCHE_TEST_HOST", json!(args).to_string());
     settings(&mut command, root, &writer.base_url(), judge);

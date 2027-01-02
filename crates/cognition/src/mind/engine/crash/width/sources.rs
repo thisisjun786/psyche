@@ -461,7 +461,8 @@ fn a_running_conversation_can_have_a_smaller_note_than_an_opening() {
         worker(&seat, &talk, ExtractSourceFilter::None, "alpha")
             .with_recall_limits(usize::MAX, limits)
     };
-    assert!(size(&engine()) > 24_000);
+    assert!(size(&engine().with_heard_chars(usize::MAX)) > 24_000);
+    assert!((4_000..=6_000).contains(&size(&engine())));
     let small = size(&engine().with_heard_chars(12_000));
     assert!((9_000..=12_000).contains(&small), "{small}");
 }
@@ -525,6 +526,36 @@ fn changing_the_filter_midway_neither_skips_nor_repeats_a_line() {
         .map(|n| json!(format!("Box {n} holds {n} marbles.")))
         .collect();
     assert_eq!(seen, expected);
+}
+
+#[test]
+fn a_receipt_of_an_earlier_division_settles_only_the_lines_it_names() {
+    let said = |text: String| What::Said {
+        by: By::Person,
+        text,
+    };
+    let log = "2027-01-02T10:00:01Z INFO server: request 812 done\n".repeat(1200);
+    let talk = talk(vec![said(log), said(TASTE.into()), said(PROJECT.into())]);
+    for filter in [ExtractSourceFilter::default(), All] {
+        let (_dir, seat) = started();
+        let engine = worker(&seat, &talk, filter, "alpha");
+        let (mut step, _) = forms(&engine, 1).pop().unwrap();
+        // The log filled the first request then, and the rest had to wait.
+        let key = step.key.0.replace("cut2/", "");
+        assert!(key != step.key.0 && key.ends_with("batch/0/0"), "{key}");
+        step.key.0 = key;
+        let body = json!({"ids":[Ref::from(&talk.lines[0].source)],"undrawn":[],
+            "context":[],"dropped":[],"partial":null});
+        let receipt = Proposal {
+            kind: crate::mind::engine::kind::LEFT_OUT.into(),
+            body: Json(body.to_string()),
+            at: NOW,
+            made_from: vec![],
+        };
+        write(&seat, lease(&seat, step, NOW), vec![receipt]);
+        assert_eq!(settle(&seat, &engine).len(), 1);
+        assert_eq!(texts(&seat), [TASTE, PROJECT]);
+    }
 }
 
 #[test]

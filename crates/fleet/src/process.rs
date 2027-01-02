@@ -9,7 +9,8 @@
 //!
 //! On other systems only the process group and its descendants are known. If
 //! the worker was killed and something of the group is left, the end stays
-//! unconfirmed until it is gone.
+//! unconfirmed until it is gone. If it was killed before it wrote down which
+//! process it had started, only a person can tell. See [`crate::spool::check`].
 use crate::{
     key::fresh_id,
     ledger::BoxFuture,
@@ -412,7 +413,8 @@ impl Group {
         let Some(group) = self.pid else {
             // The worker died between the start and writing the number down.
             return Err(io::Error::other(format!(
-                "look for a process with {} in its environment",
+                "the worker ended before it noted which process it started; look for one with {} in \
+                 its environment",
                 self.mark
             )));
         };

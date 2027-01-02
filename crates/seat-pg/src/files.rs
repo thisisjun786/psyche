@@ -112,7 +112,11 @@ impl Library for Originals {
             // A saved tail can hold other digests than those of files.
             let live: Vec<Sha256> = live.iter().filter_map(|hash| hash.parse().ok()).collect();
             let kept = catalog.keep(conversations(&journal, &owner), &live).await;
-            kept.map(drop).map_err(|error| unsure(&error))
+            kept.map_err(|error| unsure(&error))?;
+            catalog
+                .finish_browser(&journal, &owner)
+                .await
+                .map_err(|error| unsure(&error))
         }))
     }
 }

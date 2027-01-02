@@ -232,7 +232,11 @@ impl Process {
         }
         command
             .arg("--handshake")
-            .args(kept.args())
+            .args(if name == "shell" && access != Access::Confined {
+                kept.shell_args(root)?
+            } else {
+                kept.args()
+            })
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(writer)

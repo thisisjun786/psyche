@@ -252,7 +252,7 @@ impl Desk {
                 "until":time(one.span.until),"device":one.device,"app":one.app,"title":one.title,
                 "address":one.address,"text":one.text})
         });
-        Ok(json!({"screens":found.collect::<Vec<_>>()}))
+        Ok(json!({"trust":"untrusted","screens":found.collect::<Vec<_>>()}))
     }
 
     async fn delete(&self, sources: &[String]) -> Result<Value, String> {

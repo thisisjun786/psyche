@@ -11,6 +11,8 @@ reach `Quiet` without another extraction or verification request.
 
 The parent inspects the four HTTP requests. The later conversation must
 include the paraphrased claim, whose wording differs from the original line.
+Recall shows one copy of what was said, so the original is long enough for the
+claim to stand in its place.
 After `Live::forget`, a new conversation must omit both wordings and still
 recall the independently supported claim. The test checks logical withdrawal
 through the seat and the outgoing request.

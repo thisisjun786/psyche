@@ -96,7 +96,7 @@ fn a_continued_child_sends_its_first_run_again_byte_for_byte_and_remembers() {
         for text in ["Look at the note", "Ask the same helper again"] {
             let output = binary()
                 .current_dir(&work)
-                .env("PSYCHE_HOME", root.path())
+                .env("PSYCHE_HOME", root.path().join("home"))
                 .env("ICARUS_BASE_URL", gateway.base_url())
                 .env("ICARUS_API_KEY", KEY)
                 .env("PSYCHE_FORMAT", format.name())
@@ -124,7 +124,7 @@ fn a_continued_child_sends_its_first_run_again_byte_for_byte_and_remembers() {
 
         let last = gateway.requests().last().unwrap().to_string();
         assert!(last.contains("Its color is cobalt."), "{format:?} {last}");
-        let db = psys_session_journal::Sessions::at(root.path().join("sessions"));
+        let db = psys_session_journal::Sessions::at(root.path().join("home/sessions"));
         let owner = psys_types::Owner::new("psyche", "local", "core").unwrap();
         assert_eq!(db.list(&owner).unwrap().len(), 2);
     }
@@ -153,7 +153,7 @@ fn a_child_from_before_workers_could_look_back_goes_on_in_its_mode() {
     for text in ["Look at it", "Ask the same helper again"] {
         let output = binary()
             .current_dir(&work)
-            .env("PSYCHE_HOME", root.path())
+            .env("PSYCHE_HOME", root.path().join("home"))
             .env("ICARUS_BASE_URL", gateway.base_url())
             .env("ICARUS_API_KEY", KEY)
             .env("PSYCHE_FORMAT", format.name())

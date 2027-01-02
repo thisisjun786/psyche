@@ -2,7 +2,6 @@
 //! The recall index that a folder keeps beside its PostgreSQL seat. The seat
 //! and the journals stay the only sources: the index can always be built again.
 use crate::{cli::Exit, models::RecallModels, program::Failure};
-use deadpool_postgres::{Hook, HookError, Manager, Pool, Runtime};
 use psys_cognition::mind::{
     claim::Ref,
     engine::Engine,
@@ -11,12 +10,13 @@ use psys_cognition::mind::{
 use psys_outlets::{commit::Commit, embed::Space, past::Past, run::WorkerError};
 use psys_recall_pg::PgView;
 use psys_session_journal::Sessions;
-use psys_storage::schema::SHADOW_DIMS;
+use psys_storage::{
+    pg::{self, Config, Pool},
+    schema::SHADOW_DIMS,
+};
 use psys_types::{Owner, Unsure};
-use std::{fs::File, sync::Arc, time::Duration};
-use tokio_postgres::{Config, NoTls};
+use std::{fs::File, sync::Arc};
 
-const WAIT: Duration = Duration::from_secs(8);
 /// A lookup searches by meaning, words, links and time at once.
 const CONNECTIONS: usize = 4;
 /// The width of the default model. A folder's first vector can still settle on another.
@@ -62,34 +62,9 @@ async fn returned(past: &Sessions, owner: &Owner, view: &PgView) -> Result<bool,
 }
 
 impl RecallIndex {
-    pub fn new(
-        mut config: Config,
-        journal: String,
-        seat: i64,
-        gate: File,
-    ) -> Result<Self, Failure> {
-        config
-            .connect_timeout(WAIT)
-            .keepalives(true)
-            .keepalives_idle(Duration::from_secs(10))
-            .tcp_user_timeout(Duration::from_secs(20));
-        let pool = Pool::builder(Manager::new(config, NoTls))
-            .max_size(CONNECTIONS)
-            .runtime(Runtime::Tokio1)
-            .wait_timeout(Some(WAIT))
-            .create_timeout(Some(WAIT))
-            .post_create(Hook::async_fn(|client, _| {
-                Box::pin(async move {
-                    client
-                        .batch_execute(
-                            "SET lock_timeout='3s'; SET idle_in_transaction_session_timeout='30s'",
-                        )
-                        .await
-                        .map_err(HookError::Backend)
-                })
-            }))
-            .build()
-            .map_err(|_| Failure::new(Exit::Session, UNAVAILABLE))?;
+    pub fn new(config: Config, journal: String, seat: i64, gate: File) -> Result<Self, Failure> {
+        let pool =
+            pg::pool(&config, CONNECTIONS).map_err(|_| Failure::new(Exit::Session, UNAVAILABLE))?;
         Ok(Self {
             pool,
             seat,

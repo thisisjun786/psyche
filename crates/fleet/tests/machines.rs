@@ -1090,3 +1090,131 @@ async fn a_tunnel_leads_to_the_pinned_hub_alone() {
     .await;
     assert!(Tunnel::open("http://192.168.0.4:1", None).await.is_err());
 }
+
+/// Knows nothing about the run that an earlier worker left, as on a Mac after a
+/// crash before the number of the process was on disk. New programs run as usual.
+struct Forgetful(Processes);
+
+impl Runner for Forgetful {
+    fn run(&self, task: Task) -> BoxFuture<'static, Ended> {
+        self.0.run(task)
+    }
+
+    fn recover(&self, left: Left) -> BoxFuture<'static, Ended> {
+        if cfg!(target_os = "linux") {
+            return Box::pin(async { Ended::Unconfirmed("no number".into()) });
+        }
+        self.0.recover(left)
+    }
+}
+
+/// A worker with one slot whose earlier process died right after it noted a start.
+async fn crashed(site: &Site, job: &str) -> (Spool, Arc<HttpLink>) {
+    let spool = Spool::open(&site.dir.path().join("mac")).unwrap();
+    let token = site.token().await;
+    let hub = format!("https://{}", site.address);
+    let link = Arc::new(HttpLink::new(&hub, token.pin.as_ref()).unwrap());
+    let who = join(&spool, &*link, &hub, &token, "mac").await.unwrap();
+    site.run(job, "echo again", None).await;
+    let by = Proof {
+        node: who.node,
+        key: who.key.digest(),
+    };
+    let poll = Poll {
+        version: Some(env!("CARGO_PKG_VERSION").into()),
+        held: Vec::new(),
+        room: 1,
+        wait: 0,
+    };
+    let first = true;
+    let claim = Command::Poll { by, poll, first };
+    let Ok(Reply::Orders(orders)) = site.hub.command(claim).await else {
+        panic!("no orders")
+    };
+    assert!(spool.take(&orders.offers[0]).unwrap());
+    spool
+        .trace(job, 1, &json!({"mark": "run-that-crashed"}))
+        .unwrap();
+    (spool, link)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_nobody_can_confirm_ends_when_a_person_says_so() {
+    use psys_fleet::spool::{check, unconfirmed};
+    for at_the_hub in [true, false] {
+        let site = Site::new().await;
+        let (spool, link) = crashed(&site, "build").await;
+        let folder = site.dir.path().join("mac");
+        let work = |spool: Spool| {
+            let (quit, asked) = watch::channel(false);
+            let runner = Arc::new(Forgetful(Processes::default()));
+            let worker = Worker::new(spool, link.clone(), runner, 1, pace());
+            (quit, tokio::spawn(worker.work(asked)))
+        };
+        let (quit, working) = work(spool);
+        let job = site.wait_for("build", Shown::NeedsCheck).await;
+        assert!(job.runs[&1].unconfirmed.is_some());
+        // Something may be at work, so the slot stays taken.
+        site.run("next", "echo next", None).await;
+        sleep(Duration::from_millis(700)).await;
+        assert_eq!(site.shown("next").await, Shown::Queued);
+
+        // The worker still ends when it is asked to, and nothing is forgotten.
+        quit.send_replace(true);
+        let quit = timeout(Duration::from_secs(5), working).await;
+        assert_eq!(quit.unwrap().unwrap(), Ok(Quit::Asked));
+        let waiting = unconfirmed(&folder).unwrap();
+        assert_eq!((waiting.len(), waiting[0].job.as_str()), (1, "build"));
+        let (quit, working) = work(Spool::open(&folder).unwrap());
+        site.wait_for("build", Shown::NeedsCheck).await;
+
+        if at_the_hub {
+            site.hub.decide("build", Decision::Ended).await.unwrap();
+        } else {
+            assert_eq!(check(&folder, "other").unwrap(), 0);
+            assert_eq!(check(&folder, "build").unwrap(), 1);
+        }
+        for job in ["build", "next"] {
+            let job = site.wait_for(job, Shown::Succeeded).await;
+            assert_eq!(job.runs[&job.epoch].node, job.runs[&1].node);
+        }
+        let job = site.hub.job("build").await.unwrap();
+        assert_eq!((job.epoch, job.runs[&1].ended), (2, true));
+        assert!(unconfirmed(&folder).unwrap().is_empty());
+        assert_eq!(check(&folder, "build").unwrap(), 0);
+        quit.send_replace(true);
+        assert_eq!(working.await.unwrap(), Ok(Quit::Asked));
+        let spool = Spool::open(&folder).unwrap();
+        assert!(spool.held().unwrap().is_empty());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_also_settles_what_an_earlier_hub_left() {
+    use psys_fleet::spool::{check, unconfirmed};
+    let (first, second) = (Site::new().await, Site::new().await);
+    let (spool, _) = crashed(&first, "old").await;
+    let folder = first.dir.path().join("mac");
+    let hub = format!("https://{}", second.address);
+    let token = second.token().await;
+    let link = HttpLink::new(&hub, token.pin.as_ref()).unwrap();
+    join(&spool, &link, &hub, &token, "mac").await.unwrap();
+    let (quit, asked) = watch::channel(false);
+    let runner = Arc::new(Forgetful(Processes::default()));
+    let worker = Worker::new(spool, Arc::new(link), runner, 1, pace());
+    let working = tokio::spawn(worker.work(asked));
+    until("the worker is in doubt", async || {
+        unconfirmed(&folder).unwrap().len() == 1
+    })
+    .await;
+    assert_eq!(check(&folder, "old").unwrap(), 1);
+    let spooled = rusqlite::Connection::open(folder.join("worker.db")).unwrap();
+    until("the worker lets go of it", async || {
+        let open = "SELECT count(*) FROM runs WHERE NOT ended";
+        let open: i64 = spooled.query_row(open, [], |row| row.get(0)).unwrap();
+        open == 0
+    })
+    .await;
+    quit.send_replace(true);
+    assert_eq!(working.await.unwrap(), Ok(Quit::Asked));
+}

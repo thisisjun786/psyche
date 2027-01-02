@@ -2,12 +2,15 @@
 //! One way to connect to PostgreSQL, to begin a transaction and to bring a schema up
 //! to date, for every adapter that keeps its records there. An adapter needs only
 //! this crate for it and no other adapter.
+pub use deadpool_postgres::Pool;
+use deadpool_postgres::{Hook, HookError, Manager, Runtime};
 use std::fmt;
 use tokio::{
     task::JoinHandle,
     time::{Duration, timeout},
 };
-use tokio_postgres::{Client, Config, IsolationLevel, NoTls, Transaction};
+pub use tokio_postgres::Config;
+use tokio_postgres::{Client, IsolationLevel, NoTls, Transaction};
 
 /// How long an adapter waits for a connection or a lock.
 pub const WAIT: Duration = Duration::from_secs(8);
@@ -25,6 +28,9 @@ impl From<tokio_postgres::Error> for Unavailable {
         Self(format!("PostgreSQL engine storage unavailable ({code})"))
     }
 }
+
+/// What every connection waits for at most. Nobody holds a lock while they sleep.
+const SETTINGS: &str = "SET lock_timeout='3s'; SET idle_in_transaction_session_timeout='30s'";
 
 /// A connection that ends with its owner.
 pub struct Session {
@@ -60,13 +66,40 @@ pub async fn connect(config: &Config) -> Result<Session, Unavailable> {
             driver: tokio::spawn(connection),
             discard: false,
         };
-        session
-            .batch_execute("SET lock_timeout='3s'; SET idle_in_transaction_session_timeout='30s'")
-            .await?;
+        session.batch_execute(SETTINGS).await?;
         Ok(session)
     })
     .await
     .map_err(|_| Unavailable("engine storage connection timed out".into()))?
+}
+
+/// A pool of at most `size` connections over a trusted local socket or a private
+/// transport, for the adapters that take one. Read the [`Config`] from an address with
+/// `address.parse()`. A connection opens when it is first used. Whoever finds all of
+/// them busy waits for at most [`WAIT`].
+///
+/// # Errors
+/// Fails if the pool cannot be made. This does not reach PostgreSQL yet.
+pub fn pool(config: &Config, size: usize) -> Result<Pool, Unavailable> {
+    let mut config = config.clone();
+    config
+        .connect_timeout(WAIT)
+        .keepalives(true)
+        .keepalives_idle(Duration::from_secs(10))
+        .tcp_user_timeout(Duration::from_secs(20));
+    Pool::builder(Manager::new(config, NoTls))
+        .max_size(size)
+        .runtime(Runtime::Tokio1)
+        .wait_timeout(Some(WAIT))
+        .create_timeout(Some(WAIT))
+        .post_create(Hook::async_fn(|client, _| {
+            Box::pin(async move {
+                let set = client.batch_execute(SETTINGS).await;
+                set.map_err(HookError::Backend)
+            })
+        }))
+        .build()
+        .map_err(|_| Unavailable("the connection pool cannot be made".into()))
 }
 
 /// Begin a `READ COMMITTED` transaction whose commit is on disk when it returns.

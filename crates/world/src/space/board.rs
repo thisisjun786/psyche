@@ -527,7 +527,7 @@ impl Board {
             let last = seen.state.last(id);
             let back = last.is_some_and(|last| original.at <= last.at);
             let at = if back { now } else { original.at };
-            let body = json!({"id":id,"place":place,"number":number,"address":original.address,
+            let body = json!({"trust":"untrusted","id":id,"place":place,"number":number,"address":original.address,
                 "title":original.title,"at":at.0,"version":version_name,
                 "text":original.text});
             let proposal = Proposal {
@@ -565,7 +565,7 @@ impl Board {
                 "required":["quote","replaces"],"additionalProperties":false}},
             "research":{"type":["string","null"]},"news":{"type":"boolean"}},
             "required":["topic","gist","facts","research","news"],"additionalProperties":false});
-        let input = json!({"id":pinned.id,"number":pinned.number,"asked":now.0,"title":pinned.title,
+        let input = json!({"trust":"untrusted","id":pinned.id,"number":pinned.number,"asked":now.0,"title":pinned.title,
             "address":pinned.address,"changed":pinned.at.0,"before":before,"text":text});
         let run = Private {
             looks: vec![],

@@ -45,6 +45,7 @@ impl Library for Shelf {
 /// Points at the sentences that it does not know, each in the place of the first that is gone.
 fn point(run: &Private) -> Json {
     let input: serde_json::Value = serde_json::from_str(&run.input).unwrap();
+    assert_eq!(input["trust"], "untrusted");
     let known = input["known"].as_array().unwrap();
     let text = input["text"].as_str().unwrap();
     let sentences = text.split_inclusive('.').map(str::trim);

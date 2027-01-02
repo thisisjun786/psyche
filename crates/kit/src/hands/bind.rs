@@ -235,11 +235,9 @@ pub(crate) fn kept(
     if !worker.exists() {
         return Err(Unbound::Missing);
     }
-    let (mut folders, mut files): (Vec<_>, Vec<_>) = private
-        .iter()
-        .filter(|path| path.exists())
-        .cloned()
-        .partition(|path| path.is_dir());
+    // A private name that has not been created yet reserves the whole subtree.
+    let (mut files, mut folders): (Vec<_>, Vec<_>) =
+        private.iter().cloned().partition(|path| path.is_file());
     folders.push(dir.to_owned());
     files.push(worker.to_owned());
     // An update may have replaced this program while it runs.
@@ -283,6 +281,19 @@ mod tests {
         }
         let missing = checked_worker(&worker, home, &home.join("later/sessions"));
         assert!(missing.is_ok());
+    }
+
+    #[test]
+    fn missing_private_paths_still_reserve_their_subtrees() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let worker = root.join("worker");
+        std::fs::write(&worker, "").unwrap();
+        std::os::unix::fs::symlink(".", root.join("alias")).unwrap();
+        let private = [root.join("alias/future/home")];
+        let kept = kept(&root, &root.join("sessions"), &worker, &private).unwrap();
+        assert!(kept.folders().any(|path| path == root.join("future/home")));
+        assert!(!root.join("future").exists());
     }
 
     #[test]

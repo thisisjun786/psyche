@@ -333,7 +333,7 @@ fn one_draw_fences_all_exposed_lines_and_rebuilds_after_withdrawal() {
         assert!(step.basis.contains(&source(format!("l{n}"))));
     }
     let held = lease(&seat, step, NOW);
-    seat.withdraw("l23");
+    seat.withdraw("l23").unwrap();
     let rows = read(&engine, &held, &run);
     assert_eq!(
         block(seat.commit(held, rows)).unwrap(),
@@ -602,7 +602,7 @@ fn withdrawal_fences_only_the_affected_form_in_flight() {
     let (second, b) = batch.next().unwrap();
     let withdrawn = lease(&seat, first, NOW);
     let surviving = lease(&seat, second, NOW);
-    seat.withdraw("line1");
+    seat.withdraw("line1").unwrap();
     let rows = read(&engine, &withdrawn, &a);
     assert_eq!(
         block(seat.commit(withdrawn, rows)).unwrap(),

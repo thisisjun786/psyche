@@ -12,12 +12,14 @@ pub mod external;
 pub mod form;
 pub mod hygiene;
 pub mod hypothesis;
+mod idle;
 pub mod korean;
 pub mod page;
 pub mod period;
 pub mod ports;
 pub mod reading;
 pub mod recall;
+mod subject;
 pub mod thought;
 pub mod workspace;
 

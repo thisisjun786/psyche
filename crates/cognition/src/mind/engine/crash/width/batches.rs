@@ -88,7 +88,7 @@ fn ten_short_turns_take_one_extraction_and_a_withdrawn_one_takes_only_its_memory
         assert_eq!(claim.learned_at, Moment(n));
     }
 
-    seat.withdraw("line-3-0");
+    seat.withdraw("line-3-0").unwrap();
     assert!(next(&engine, 10 + PAUSE).is_none());
     let reopened = worker(&seat, (1..=10).map(turn).collect(), true);
     assert!(next(&reopened, 10 + PAUSE).is_none());

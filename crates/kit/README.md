@@ -57,7 +57,10 @@ It returns a whole Core or a `Refused`. There is no reduced arrangement.
 
 A person can say "my locker number is 5528, don't keep it". Call `late` and then
 `input` with every message before it reaches `Live::say`, and record only the
-text that `input` returns. The wrapped model adds the value to one send and
+text that `input` returns. When it cannot isolate an explicitly excluded value,
+`input` returns an error. Show that notice and keep the entire input out of
+the journal and the provider request. The wrapped model adds a clearly
+identified value to one send and
 removes it from the answer, including an answer that spells it out. The rule
 survives a restart and covers the owner's other sessions.
 

@@ -302,6 +302,12 @@ waits until you decide with `retry`, `abandon` or `ended`. `psyche fleet stop` s
 `stopping` until every process of the job is confirmed to be gone. `psyche fleet --help` lists
 the other commands, including `rotate` and `revoke`.
 
+A job that waits for a computer you revoked shows `needs_node`. Give it to another one with
+`psyche fleet reassign ID --node NODE`, or to any fitting one without `--node`. A job shows
+`needs_check` if its computer cannot tell whether the program ended, for example after a crash on a
+Mac. `psyche worker unconfirmed` names it there. End what is left and run `psyche worker ended JOB`
+there or `psyche fleet ended ID` at the hub. The computer then takes work again.
+
 Conversations and memory stay on the computer where you started them. Agents cannot hand work to other computers yet. The [guide of the shared
 package](../../crates/fleet/README.md) explains the rules and their limits.
 
@@ -1305,7 +1311,8 @@ runs and no tool is offered. `ingest` and `capture` need the
   and that picture, never what stands in a field. It clicks nothing, and every act asks as before.
 
 Accounts and the device are read while a conversation is open, every 300 and 60 seconds unless
-`every_seconds` says otherwise. Of several open conversations one reads. A program that fails or
+`every_seconds` says otherwise. Of several open conversations one reads, and `psyche originals
+collect` waits for a round that is under way. A program that fails or
 hangs is named once and tried again in the next round, and the conversation goes on.
 
 ```sh
@@ -2081,6 +2088,7 @@ retained SHA-256 head) with `PSYCHE_SEAT_POSTGRES`. See the
 | Replies, tool arguments and tool results | Icarus removes verbatim copies and matching quoted sentences. They also lose a number of four or more digits (five in tool results) or a password-like word from the message, but not a date, a time or a year outside a statement such as “my PIN is 1984”, unless you stated it in another message of that conversation. Conversations that never referred to the message keep their own numbers. Other wordings can remain. | [`erase.rs`](../../crates/record/src/erase.rs) | `erasure_preserves_identity_approval_and_the_live_writer_across_replacement`, `a_reply_that_repeated_only_the_code_loses_it_with_the_message`, `a_short_code_leaves_tool_calls_but_not_an_unrelated_conversation` |
 | Running turn | The next request of the turn, also after a restart, omits the message. Other messages added to the turn still arrive. | [`forget.rs`](../../crates/runtime/src/live/forget.rs) | `forgetting_mid_turn_then_restarting_leaves_no_trace`, `forgetting_unread_words_keeps_the_next_boundary_message` |
 | Child session | A child whose task came from the message sends no further request with it. Other children keep their task. | [`forget.rs`](../../crates/runtime/src/live/forget.rs) | `a_running_child_loses_its_task_only_with_the_source_of_that_task` |
+| Browser originals | Core removes captures linked to the message and releases screenshots once no other record uses them. Older captures without a link stay. | [Browser store](../../crates/capture-pg/README.md) | `what_the_agent_sees_in_its_browser_becomes_an_original` |
 | Engine records | The commit seat clears dependent bodies. A later independent correction survives. | [`withdraw.sql`](../../crates/storage/migrations/withdraw.sql), [file seat](../../crates/runtime/src/drive/seat/mod.rs) | `withdrawal_erases_only_the_root_and_descendants`, `immediate_correction_outlives_its_withdrawn_line` |
 | Search and vectors | Atropos fences stale views and erases their copies on synchronization. A rebuilt view does not bring them back. Mnemosyne deletes registered product projections in the withdrawal transaction. | [view](../../crates/recall-pg/src/write.rs), [`copies.rs`](../../crates/storage/src/recovery/copies.rs) | `stale_recall_is_blocked_then_every_copy_is_erased`, `replay_restores_history_and_withdrawals_without_crossing_owners`, `forgetting_mid_turn_then_restarting_leaves_no_trace` |
 | Permissions | Icarus keeps the decision as given. | [`erase.rs`](../../crates/record/src/erase.rs) | `old_snapshot_cannot_revive_a_withdrawn_message` |
@@ -2104,8 +2112,9 @@ requested in the same session is not cut short by a stop.
 ### Use a detail for one answer
 
 Name the detail and say not to keep it. The parent model can use the value for
-one text answer. Core leaves it out of the journal, blocks tool calls for that
-answer and removes an echo from the reply. The provider still receives it.
+one turn. Core leaves it out of the recorded message and answer. The provider
+still receives it. Tools stay available, and a call that uses the value is
+recorded as it ran.
 
 | You say | What stays |
 | --- | --- |
@@ -2126,13 +2135,10 @@ short” or “hashed with bcrypt” stays.
 storage. It cannot recover earlier values. A detail without a name gets no
 lasting rule.
 
-Core asks instead of guessing when “it” could mean two details or follows a
-statement about you without a named detail, when you name two details at once,
-when a second value would stay, or when the end of a value is unclear. It also
-asks when a named value stands beside a refusal it cannot read exactly. Put a
-value with a comma, a sentence end or “and” in double quotes. If the value
-matches a protected number such as a payment card, Core rejects the request
-before contacting the provider. A statement about a thing, such as “the comment
+If Core recognizes an exclusion but cannot tell which value you mean, it holds
+the message before recording it or sending it to the provider. Name one detail
+at a time. Put a value with a comma, a sentence end or “and” in double quotes.
+A statement about a thing, such as “the comment
 is outdated, don't keep it”, is ordinary work. Paraphrases, values stated without their name
 later and text in other languages than English and Korean are outside the rule.
 

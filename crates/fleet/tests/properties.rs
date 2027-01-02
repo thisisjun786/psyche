@@ -74,12 +74,15 @@ impl Rows for Memory {
 #[derive(Clone, Debug)]
 enum Step {
     /// A machine asks for work and names a run, or stays silent about it.
-    Poll(usize, Option<u64>, bool),
+    /// It may be unable to tell whether that run has ended.
+    Poll(usize, Option<u64>, bool, bool),
     /// Any machine speaks for any run, also one it never had.
     Report(usize, u64, u64, Body),
     Begin(usize, u64, &'static str),
     Stop,
     Decide(Decision),
+    /// Let only this machine take it, or any.
+    Reassign(Option<usize>),
     Sweep,
     Wake,
     Revoke(usize),
@@ -103,13 +106,14 @@ fn step() -> impl Strategy<Value = Step> {
         1 => Just(Decision::Abandon),
     ];
     prop_oneof![
-        8 => (machine(), option::of(epoch()), prop::bool::weighted(0.8))
-            .prop_map(|(who, held, first)| Step::Poll(who, held, first)),
+        8 => (machine(), option::of(epoch()), prop::bool::weighted(0.8), prop::bool::weighted(0.2))
+            .prop_map(|(who, held, first, unsure)| Step::Poll(who, held, first, unsure)),
         8 => (machine(), epoch(), 1_u64..5, body)
             .prop_map(|(who, epoch, n, body)| Step::Report(who, epoch, n, body)),
         3 => (machine(), epoch(), act()).prop_map(|(who, epoch, act)| Step::Begin(who, epoch, act)),
         1 => Just(Step::Stop),
         3 => decision.prop_map(Step::Decide),
+        1 => option::of(machine()).prop_map(Step::Reassign),
         2 => Just(Step::Sweep),
         1 => Just(Step::Wake),
         1 => machine().prop_map(Step::Revoke),
@@ -198,14 +202,21 @@ proptest! {
             let before = bench.job();
             let policy = Policy::default();
             match step {
-                Step::Poll(who, held, first) => {
+                Step::Poll(who, held, first, unsure) => {
                     let by = bench.machines[who].clone();
-                    let held = held.map(|epoch| Held { job: JOB.into(), epoch, ending: false });
+                    let held = held.map(|epoch| Held {
+                        job: JOB.into(), epoch, ending: false,
+                        unconfirmed: unsure.then(|| "cannot tell".into()),
+                    });
                     let poll = Poll { version: None, held: held.into_iter().collect(), room: 1, wait: 0 };
                     if let Ok(Applied { reply: Reply::Orders(orders), .. }) =
                         bench.say(Command::Poll { by: by.clone(), poll, first })
                     {
+                        for (_, epoch) in &orders.ended {
+                            prop_assert!(unsure && before.runs[epoch].ended);
+                        }
                         for offer in orders.offers {
+                            prop_assert!(before.only().is_none_or(|only| only == by.node));
                             let latest = given.keys().last().copied().unwrap_or(0);
                             if let Some(node) = given.get(&offer.epoch) {
                                 // Only the machine that has it gets it again.
@@ -266,6 +277,15 @@ proptest! {
                     let retry = decision == Decision::Retry;
                     let decided = bench.say(Command::Decide { job: JOB.into(), decision });
                     retries += usize::from(retry && decided.is_ok());
+                }
+                Step::Reassign(who) => {
+                    let node = who.map(|who| bench.machines[who].node.clone());
+                    let moved = bench.say(Command::Reassign { job: JOB.into(), node: node.clone() });
+                    if moved.is_ok() {
+                        let after = bench.job();
+                        prop_assert_eq!(after.only(), node.as_deref());
+                        prop_assert!(!after.stranded);
+                    }
                 }
                 Step::Sweep => drop(bench.say(Command::Sweep).unwrap()),
                 Step::Wake => drop(bench.say(Command::Wake).unwrap()),

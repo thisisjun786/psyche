@@ -2,15 +2,15 @@
 //! The `browser` tool of a conversation. The browser starts with the first page that is opened
 //! and ends with the conversation. What the agent saw goes into the store `capture` if it is on.
 use crate::{connections::Browser as Settings, live::Wall};
-use psys_capture::{Batch, Kind as Seen, Original, Span, Store as _};
+use psys_capture::{Kind as Seen, Original, Span};
 use psys_capture_pg::PgCapture;
 use psys_kit::{browser::TOOL, judgments::Judge, served::Serves};
 use psys_model::Clock as _;
-use psys_outlets::{BoxFuture, Cancel, original::OriginalRef, store::Files as _};
-use psys_session_journal::tools::Effect;
+use psys_outlets::{BoxFuture, Cancel, original::OriginalRef, store::Files};
+use psys_session_journal::{Sessions, tools::Effect};
 use psys_surface::{Act, Look, Shot, Surface as _, Until, Want};
 use psys_surface_browser::{Browser, Launch, Page};
-use psys_types::{ActResult, Attachment, Kind};
+use psys_types::{ActResult, Attachment, FileRef, Kind, SessionKey, SourceRef};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -93,11 +93,18 @@ impl Open {
     }
 }
 
+pub(crate) struct Capture {
+    pub store: Arc<PgCapture>,
+    pub db: Sessions,
+    pub key: SessionKey,
+    pub journal: String,
+}
+
 struct Shared {
     settings: Settings,
     /// Who holds the keyboard.
     agent: String,
-    capture: Option<Arc<PgCapture>>,
+    capture: Option<Capture>,
     /// Points at the element that a look seeks.
     judge: Option<Judge>,
     open: Mutex<Open>,
@@ -112,7 +119,7 @@ impl Desk {
     pub fn new(
         settings: Option<Settings>,
         agent: String,
-        capture: Option<Arc<PgCapture>>,
+        capture: Option<Capture>,
         judge: Option<Judge>,
     ) -> Self {
         Self(settings.map(|settings| {
@@ -199,7 +206,7 @@ impl Shared {
                 let tabs: Vec<_> = tabs
                     .map(|tab| json!({"tab":tab.id,"title":tab.title,"address":tab.address}))
                     .collect();
-                json!({ "tabs": tabs })
+                json!({"trust":"untrusted","tabs":tabs})
             }
             Request::Open { address } => {
                 let mut open = self.open.lock().await;
@@ -259,7 +266,7 @@ impl Shared {
                     .page(tab.as_deref())
                     .map_err(failed)?;
                 let dialog = self.act(&page, &act).await?;
-                json!({"done":true,"dialog":dialog})
+                json!({"trust":"untrusted","done":true,"dialog":dialog})
             }
             Request::Wait {
                 tab,
@@ -318,7 +325,7 @@ impl Shared {
                 bytes: picture.bytes.into(),
             }
         });
-        let mut answer = json!({"tab":page.tab(),"address":look.address,"title":look.title,
+        let mut answer = json!({"trust":"untrusted","tab":page.tab(),"address":look.address,"title":look.title,
             "text":look.text,"view":look.view,"dialog":look.dialog,
             "completeness":look.completeness});
         for (name, value) in hint {
@@ -337,7 +344,14 @@ impl Shared {
         answer["elements"] = lines.collect();
         if let Some(store) = &self.capture {
             match self.keep(store, &look, picture.clone()).await {
-                Ok(name) => answer["source"] = json!(name.to_string()),
+                Ok((name, from, files)) => {
+                    answer["source"] = json!(name.to_string());
+                    return ActResult::Quoted {
+                        text: answer.to_string(),
+                        from,
+                        files,
+                    };
+                }
                 // The look itself worked.
                 Err(cause) => answer["not_kept"] = json!(cause),
             }
@@ -354,17 +368,23 @@ impl Shared {
 
     async fn keep(
         &self,
-        store: &PgCapture,
+        capture: &Capture,
         look: &Look,
         picture: Option<Attachment>,
-    ) -> Result<OriginalRef, String> {
+    ) -> Result<(OriginalRef, Vec<SourceRef>, Vec<FileRef>), String> {
+        let entries = capture
+            .db
+            .current(&capture.key)
+            .map_err(|_| "cannot read the browser request")?;
+        let from = crate::forget::browser_sources(&capture.key, &entries)?;
         let now = Wall.now();
         let count = self.count.fetch_add(1, Ordering::Relaxed);
         let id = format!("browser-{}-{}-{count}", now.0, std::process::id());
-        // The store keeps a picture until the original that names it is there.
-        let (files, _hold) = match picture {
+        // The capture transaction gives the journal access to this picture.
+        // Keep the bytes pinned until both the original and its holder commit.
+        let (files, hold) = match picture {
             Some(picture) => {
-                let stored = store.files().put(vec![picture]).await;
+                let stored = capture.store.files().put(vec![picture]).await;
                 let (files, hold) = stored.map_err(|_| "the picture could not be stored")?;
                 (files, Some(hold))
             }
@@ -382,14 +402,17 @@ impl Shared {
             address: Some(words(&look.address)),
             text: words(&look.text),
             detail: None,
-            files,
+            files: files.clone(),
         };
-        let batch = Batch {
-            originals: vec![original],
-            ..Batch::default()
-        };
-        store.put(&batch).await.map_err(|error| error.to_string())?;
-        Ok(OriginalRef::Capture { id })
+        capture
+            .store
+            .put_browser(original, &capture.journal, &from)
+            .await
+            .map_err(|error| error.to_string())?;
+        if let Some(hold) = hold {
+            hold.commit();
+        }
+        Ok((OriginalRef::Capture { id }, from, files))
     }
 }
 

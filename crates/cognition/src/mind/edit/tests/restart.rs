@@ -101,7 +101,7 @@ fn recover_at_each_boundary() {
 fn original_falls_between_steps_and_new_words_stand_alone() {
     let f = setup(Kind::Fact);
     interrupt(&f, "between");
-    f.seat.withdraw("first");
+    f.seat.withdraw("first").unwrap();
     assert_eq!(f.correct(), Ok(2));
     assert_eq!(f.correct(), Ok(2));
     let rows = f.list().claims;

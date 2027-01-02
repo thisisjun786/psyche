@@ -122,7 +122,7 @@ impl Fixture {
         std::fs::create_dir(&dir).unwrap();
         let seat = Arc::new(seat::Seat::open(&dir));
         seat.start(NAME).await.unwrap();
-        seat.put(&source("letter"));
+        seat.put(&source("letter")).unwrap();
         let step = Step {
             owner: owner.clone(),
             engine: NAME.into(),
@@ -283,7 +283,7 @@ async fn withdrawn(f: Fixture) {
     let cancel = Cancel::default();
     let (result, ()) = tokio::join!(worker.follow(&f.owner, &cancel), async {
         model.entered.notified().await;
-        f.seat.withdraw("letter");
+        f.seat.withdraw("letter").unwrap();
         model.release.notify_one();
     });
     result.unwrap();
@@ -483,7 +483,7 @@ both!(concurrent, memory_race, pg_race);
 async fn rebuilt(f: Fixture) {
     assert_eq!(f.follow().await, 2);
     assert_eq!(f.hits().await, 2);
-    f.seat.withdraw("record:1");
+    f.seat.withdraw("record:1").unwrap();
     f.view.clear(&f.owner).await.unwrap();
     assert_eq!(f.hits().await, 0);
 
@@ -669,7 +669,7 @@ async fn stands_in(f: Fixture) {
     assert_eq!(worker.path_counts().shadow_searches, 0);
 
     // A withdrawn memory is in neither index, whichever one answers.
-    f.seat.withdraw("letter");
+    f.seat.withdraw("letter").unwrap();
     service.away.store(1, Ordering::SeqCst);
     for (worker, session) in [(with(true), "gone"), (with(false), "gone-keyless")] {
         assert!(!f.meant(&worker, session).await);

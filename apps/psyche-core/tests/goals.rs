@@ -327,10 +327,15 @@ fn a_door_that_checks_tries_things_out_in_a_copy_that_goes_away() {
     let gateway = Gateway::new(vec![
         shell("here", "echo changed > crane.txt"),
         child("try", "gears", "edit"),
+        call(
+            "file",
+            "write",
+            json!({"path":"copy-only","content":"in the copy"}),
+        ),
         // The copy holds what is not committed yet.
         shell(
             "there",
-            "cat crane.txt; echo fast > crane.txt; git add -A; git commit -qm x; cat crane.txt",
+            "cat copy-only; cat crane.txt; echo fast > crane.txt; git add -A; git commit -qm x; cat crane.txt",
         ),
         shell("outside", reaching),
         answer(),
@@ -343,13 +348,17 @@ fn a_door_that_checks_tries_things_out_in_a_copy_that_goes_away() {
     assert_eq!(outcomes(&ended)[0], ("here", "blocked"));
     rpc.finish(0);
     let requests = gateway.requests();
-    let tried = result(&requests[3], "there");
+    let tried = result(&requests[4], "there");
+    assert!(
+        tried.contains("in the copy") && !scene.work.join("copy-only").exists(),
+        "{tried}"
+    );
     assert!(
         tried.contains("slower gears") && tried.contains("fast"),
         "{tried}"
     );
     assert!(requests[2]["input"].to_string().contains("disposable copy"));
-    let reached = result(&requests[4], "outside");
+    let reached = result(&requests[5], "outside");
     assert!(
         reached.contains("slower gears") && reached.contains("tried"),
         "{reached}"

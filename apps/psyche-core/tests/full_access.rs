@@ -54,7 +54,7 @@ impl Scene {
         command
             .current_dir(&self.work)
             .env("PATH", std::env::var_os("PATH").unwrap())
-            .env("PSYCHE_HOME", self.home.path())
+            .env("PSYCHE_HOME", self.home.path().join("home"))
             .env("ICARUS_BASE_URL", gateway.base_url())
             .env("ICARUS_API_KEY", "fixture-only")
             .env("PSYCHE_FORMAT", "openai-responses")
@@ -70,7 +70,7 @@ impl Scene {
             owner: Owner::new("psyche", "local", "core").unwrap(),
             name: "job".into(),
         };
-        let db = Sessions::at(self.home.path().join("sessions"));
+        let db = Sessions::at(self.home.path().join("home/sessions"));
         db.entries(&key).unwrap().items
     }
 

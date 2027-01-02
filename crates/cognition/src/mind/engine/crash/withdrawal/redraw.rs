@@ -77,7 +77,7 @@ fn check_joint_correction(replace: bool) {
     if replace {
         remove_first_line(&mut worker);
     } else {
-        seat.withdraw("home");
+        seat.withdraw("home").unwrap();
     }
     let (step, run) = ask(&worker);
     write(&seat, step.clone(), draw(&worker, &step, &run));
@@ -150,7 +150,7 @@ fn remove_first_line(worker: &mut Engine) {
 #[test]
 fn revised_stretch_reopens_only_the_joint_observation() {
     let (_dir, seat, mut worker) = joint();
-    seat.withdraw("home");
+    seat.withdraw("home").unwrap();
     remove_first_line(&mut worker);
     let mut batch = block(worker.ready(&owner(), 8)).unwrap();
     assert_eq!(batch.len(), 1);
@@ -167,7 +167,7 @@ fn revised_stretch_reopens_only_the_joint_observation() {
 #[test]
 fn partial_withdrawal_restores_only_the_surviving_evidence() {
     let (_dir, seat, worker) = joint();
-    seat.withdraw("home");
+    seat.withdraw("home").unwrap();
     let mut requests = 0;
     while let Some(todo) = block(worker.next(&owner(), NOW)).unwrap() {
         let Todo::Ask(step, runs) = todo else {
@@ -205,7 +205,7 @@ fn partial_withdrawal_restores_only_the_surviving_evidence() {
 #[test]
 fn crash_after_fall_replays_the_draw_but_not_a_settled_empty_answer() {
     let (dir, seat, worker) = joint();
-    seat.withdraw("pets");
+    seat.withdraw("pets").unwrap();
     let expected = ask(&worker);
     drop((worker, seat));
     let seat = Arc::new(Seat::open(&dir.0));
@@ -232,13 +232,13 @@ fn crash_after_fall_replays_the_draw_but_not_a_settled_empty_answer() {
 fn withdrawing_both_before_or_during_redraw_never_restores_either() {
     for pending in [false, true] {
         let (_dir, seat, worker) = joint();
-        seat.withdraw("home");
+        seat.withdraw("home").unwrap();
         if pending {
             let (step, run) = ask(&worker);
             let Claimed::Yours(c) = block(seat.claim(step.clone(), NOW, HOLD, 3)).unwrap() else {
                 panic!()
             };
-            seat.withdraw("pets");
+            seat.withdraw("pets").unwrap();
             let rows = draw(&worker, &step, &run);
             assert_eq!(
                 block(seat.commit(c, rows)).unwrap(),
@@ -247,7 +247,7 @@ fn withdrawing_both_before_or_during_redraw_never_restores_either() {
             block(worker.follow(&owner(), &Cancel::default())).unwrap();
             assert!(worker.request(&step).is_none());
         } else {
-            seat.withdraw("pets");
+            seat.withdraw("pets").unwrap();
         }
         assert!(block(worker.next(&owner(), NOW)).unwrap().is_none());
         let rows = snapshot(&seat).rows;
@@ -267,13 +267,13 @@ fn context_withdrawal_after_another_follower_caught_up_rebuilds_only_the_pending
         worker.view.clone(),
         "fixture".into(),
     );
-    seat.withdraw("bye");
+    seat.withdraw("bye").unwrap();
     block(other.follow(&owner(), &Cancel::default())).unwrap();
     let (pending, run) = ask(&worker);
     let input: Value = serde_json::from_str(&run.input).unwrap();
     assert_eq!(input["context_only"][0]["text"], "I live in Oslo.");
     assert!(!run.input.contains("Bye!"));
-    seat.withdraw("home");
+    seat.withdraw("home").unwrap();
     block(other.follow(&owner(), &Cancel::default())).unwrap();
     let (step, clean) = ask(&worker);
     assert!(worker.request(&pending).is_none());
@@ -295,7 +295,7 @@ fn context_withdrawal_after_another_follower_caught_up_rebuilds_only_the_pending
 #[test]
 fn redraw_does_not_duplicate_an_independent_claim_on_the_same_line() {
     let (_dir, seat, worker) = joined(0, true);
-    seat.withdraw("home");
+    seat.withdraw("home").unwrap();
     let before = snapshot(&seat).rows;
     let (step, run) = ask(&worker);
     let rows = draw(&worker, &step, &run);
@@ -341,7 +341,7 @@ fn redraw_resumes_an_oversized_survivor_until_its_last_fragment() {
             made_from: vec![],
         }],
     );
-    seat.withdraw("home");
+    seat.withdraw("home").unwrap();
     let mut restored = String::new();
     for i in 0..4 {
         let mut engine = fixture::engine(seat.clone());

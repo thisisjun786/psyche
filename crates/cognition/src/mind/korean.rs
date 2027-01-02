@@ -73,7 +73,7 @@ const MORE: &[(&str, Before)] = &[
 
 /// The number of the final consonant of a syllable, or 0 without one. `None`
 /// for other scripts, whose final sound is unknown.
-fn last_sound(c: char) -> Option<u32> {
+pub(super) fn last_sound(c: char) -> Option<u32> {
     ('가'..='힣')
         .contains(&c)
         .then(|| (c as u32 - '가' as u32) % 28)

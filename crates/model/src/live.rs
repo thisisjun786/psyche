@@ -12,7 +12,7 @@ mod riya;
 mod sse;
 mod subscription;
 mod transport;
-pub use catalog::{Offered, codex_models};
+pub use catalog::{Listing, Offered, codex_models};
 pub(crate) use failure::classify;
 pub use hub::HubConnection;
 pub use lend::Lent;

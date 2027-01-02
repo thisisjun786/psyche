@@ -419,6 +419,12 @@ fn failed_private_request(memory: Memory) {
         stderr.contains("moirai could not finish its step"),
         "{stderr}"
     );
+    // The person learns which model it was and where to change it.
+    assert!(
+        stderr.contains("Background work uses deepseek-flash-latest.")
+            && stderr.contains("set PSYCHE_BACKGROUND_MODEL to a model that is"),
+        "{stderr}"
+    );
 }
 
 #[test]

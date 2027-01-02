@@ -412,6 +412,7 @@ pub fn execute(
     let Routed {
         plan, mut hidden, ..
     } = routed(&product)?;
+    let advice = plan.advice();
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -479,6 +480,7 @@ pub fn execute(
         clock: 0,
         steps: 0,
     };
+    village.walk.advice = advice;
     rt.block_on(async {
         let reading = Arc::new(AtomicBool::new(false));
         signals(village.walk.cancel.clone(), reading.clone())?;

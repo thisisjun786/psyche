@@ -23,8 +23,8 @@ pub mod keychain {
 }
 pub use live::{
     ClientLogin, ClientStep, Clock, Connection, Cutoff, DevicePrompt, Gateway, GrokSession,
-    OAuthClient, Offered, Provider, RiyaReceipt, SETTLES_WITHIN, SignIn, Standing, Subscription,
-    recorded_diagnostic, responses_diagnostic, settle, subscription_diagnostic,
+    Listing, OAuthClient, Offered, Provider, RiyaReceipt, SETTLES_WITHIN, SignIn, Standing,
+    Subscription, recorded_diagnostic, responses_diagnostic, settle, subscription_diagnostic,
 };
 use psys_outlets::model::{Answering, ModelError, Piece, Stop};
 use psys_types::Cancel;

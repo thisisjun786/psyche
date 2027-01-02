@@ -124,34 +124,6 @@ impl Journal {
         Ok(self.db.history(&self.key)?)
     }
 
-    /// Everything that the model was told, with the notes that history leaves out.
-    fn entries(&self) -> Result<Vec<Item>, Error> {
-        Ok(self.db.entries(&self.key)?.items)
-    }
-
-    fn latest(&self) -> Result<Option<(RunId, MessageId)>, Error> {
-        Ok(self
-            .history()?
-            .into_iter()
-            .rev()
-            .find_map(|item| match item.event {
-                Entry::Words(m) => Some((item.run, m.id)),
-                _ => None,
-            }))
-    }
-
-    fn active(&self, live: &Live, through: u64) -> Result<Option<String>, Error> {
-        let Some((run, _)) = self.latest()? else {
-            return Ok(None);
-        };
-        let ended = snapshot(live).any(|e| {
-            e.run == run
-                && e.seq.is_some_and(|n| n <= through)
-                && matches!(e.kind, EventKind::Ended { .. })
-        });
-        Ok((!ended).then(|| run.0.to_string()))
-    }
-
     // Public history omits failed attempts. Only a fixed diagnostic from
     // the final attempt of this run may leave the trusted journal view.
     fn malformed_reason(&self, run: RunId, seq: u64) -> Option<&'static str> {
@@ -542,6 +514,14 @@ impl Projection {
 }
 
 // A replay is a snapshot. Never wait for another live event to complete it.
+/// The run that still works on the last message, as of the line `through`. Every
+/// message asks this, so it must not read the journal.
+fn active(live: &Live, through: u64) -> Option<String> {
+    let last = live.arrival()?;
+    let ended = last.ended.is_some_and(|seq| seq <= through);
+    (!ended).then(|| last.item.run.0.to_string())
+}
+
 fn snapshot(live: &Live) -> impl Iterator<Item = psys_runtime::Event> {
     let mut stream = live.events_after(0);
     std::iter::from_fn(move || {
@@ -637,10 +617,8 @@ impl Bridge {
                 })?;
             }
             if first {
-                let (run, message) = journal
-                    .latest()
-                    .map_err(io::Error::other)?
-                    .ok_or(io::ErrorKind::InvalidData)?;
+                let last = live.arrival().ok_or(io::ErrorKind::InvalidData)?;
+                let (run, message) = (last.item.run, last.message);
                 if let Some(scope) = &notice {
                     announce(Event::PrivacyNotice {
                         id: 1,
@@ -659,11 +637,7 @@ impl Bridge {
             {
                 announce(Event::Mode { id: 0, mode })?;
             }
-            if resumed
-                && let Some(run) = journal
-                    .active(&live, live.opened_at())
-                    .map_err(io::Error::other)?
-            {
+            if resumed && let Some(run) = active(&live, live.opened_at()) {
                 announce(Event::Status {
                     id: 0,
                     run: Some(run),
@@ -684,7 +658,7 @@ impl Bridge {
             }
         };
         if first {
-            rt.block_on(hear(behaving.as_deref(), &journal));
+            rt.block_on(hear(behaving.as_deref(), &live, &journal.key));
         }
         let mut projection = Projection::new(journal.clone());
         let mut spent = Tally::default();
@@ -910,7 +884,7 @@ impl Bridge {
                 let now = self.settings()?;
                 Event::Status {
                     id,
-                    run: self.journal.active(&self.live, u64::MAX)?,
+                    run: active(&self.live, u64::MAX),
                     window: self.windows.of(&now.model),
                     model: Some(now.model),
                     effort: chosen(now.effort),
@@ -1252,8 +1226,7 @@ impl Bridge {
         };
         let room = &contacts.room;
         // It can have been called off since it fell due.
-        let active = self.journal.active(&self.live, u64::MAX);
-        let promise = match active.inspect_err(|_| due.busy())? {
+        let promise = match active(&self.live, u64::MAX) {
             Some(_) => None,
             None => room.begin(&due.promise).await.unwrap_or_else(|cause| {
                 eprintln!("psyche: cannot start promised work ({cause})");
@@ -1265,11 +1238,7 @@ impl Bridge {
             return Ok(vec![]);
         };
         if let Some(workflow) = &self.workflow {
-            let entries = self.journal.entries().inspect_err(|_| {
-                room.rest();
-                due.busy();
-            })?;
-            workflow.follow_goals(&self.live, &entries).await;
+            workflow.follow_goals(&self.live).await;
         }
         // It may be in the journal. Nobody will say how it ended.
         let unknown = || {
@@ -1295,11 +1264,12 @@ impl Bridge {
                 return Err(error);
             }
         };
-        let latest = self.journal.latest().inspect_err(|_| unknown())?;
-        let Some((run, _)) = latest.filter(|(_, latest)| *latest == message) else {
+        let arrival = self.live.arrival();
+        let Some(arrival) = arrival.filter(|last| last.message == message) else {
             unknown();
             return Err(Error::Invalid("missing arrival"));
         };
+        let run = arrival.item.run;
         due.started(contacts.postman.turn().watch(run));
         Ok(vec![
             Event::PromiseStarted {
@@ -1328,7 +1298,7 @@ impl Bridge {
             .input(
                 text,
                 self.forget.files.attachment_instructions(),
-                self.journal.active(&self.live, u64::MAX)?.is_some(),
+                active(&self.live, u64::MAX).is_some(),
             )
             .map_err(Error::Invalid)?;
         // Cancel waiting check-ins before the message goes anywhere.
@@ -1357,11 +1327,9 @@ impl Bridge {
         // Another conversation may have gone on with a goal or closed it. Words
         // in an active run go on with what that run knows.
         if let Some(workflow) = &self.workflow
-            && self.journal.active(&self.live, u64::MAX)?.is_none()
+            && active(&self.live, u64::MAX).is_none()
         {
-            workflow
-                .follow_goals(&self.live, &self.journal.entries()?)
-                .await;
+            workflow.follow_goals(&self.live).await;
         }
         let files = std::mem::take(&mut *self.attachments.lock().expect("attached files"));
         let message = self
@@ -1375,11 +1343,12 @@ impl Bridge {
                 }
             })?;
         self.exclusions.sent(message.0);
-        let (run, _) = self
-            .journal
-            .latest()?
-            .filter(|(_, m)| *m == message)
+        let arrival = self
+            .live
+            .arrival()
+            .filter(|last| last.message == message)
             .ok_or(Error::Invalid("missing arrival"))?;
+        let run = arrival.item.run;
         let mut events = Vec::new();
         if let Some(scope) = notice {
             events.push(Event::PrivacyNotice {
@@ -1394,7 +1363,7 @@ impl Bridge {
         });
         events.extend(closed);
         // The message itself steers this answer. The record steers later ones.
-        if hear(self.behaving.as_deref(), &self.journal).await
+        if hear(self.behaving.as_deref(), &self.live, &self.journal.key).await
             && let Some(rules) = &self.adaptation
         {
             if let Ok(list) = rules.list().await {
@@ -1430,28 +1399,16 @@ fn listed(id: u64, list: psys_behavior::habits::Listing) -> Event {
 
 /// Keep a lasting correction from the latest message. The message is already
 /// accepted, so a failure here is reported and costs only the record.
-async fn hear(behaving: Option<&Behaving>, journal: &Journal) -> bool {
-    let Some(rules) = behaving else {
+async fn hear(behaving: Option<&Behaving>, live: &Live, key: &SessionKey) -> bool {
+    let (Some(rules), Some(last)) = (behaving, live.arrival()) else {
         return false;
     };
-    let key = &journal.key;
-    let Ok(entries) = journal.db.entries(key) else {
-        eprintln!("psyche: cannot check the message for a correction");
+    let Entry::Words(message) = &last.item.event else {
         return false;
     };
-    let last = entries
-        .items
-        .iter()
-        .rev()
-        .find_map(|item| match &item.event {
-            Entry::Words(message) => Some((item, message.text.as_str())),
-            _ => None,
-        });
-    let Some((item, text)) = last else {
-        return false;
-    };
-    let source = psys_kit::evidence::source(key, item, &entries.origins);
-    match rules.engine.heard(&source, text).await {
+    // It was just said here, so it comes from no fork.
+    let source = psys_kit::evidence::source(key, &last.item, &[]);
+    match rules.engine.heard(&source, &message.text).await {
         Ok(kept) => kept,
         Err(cause) => {
             eprintln!("psyche: a correction in the message was not kept ({cause})");
@@ -1672,6 +1629,7 @@ impl Connection for Bridge {
         // the answer to that message is still being written.
         if let Request::Prompt { text, .. } | Request::Words { text, .. } = &request
             && !self.forget.files.pending()
+            && psys_kit::exclusions::Exclusions::looks_back(text)
         {
             let late = self
                 .journal
@@ -1859,6 +1817,128 @@ mod tests {
         assert_eq!(show(&entries, released.clone())[0].text, "held");
         entries.withdrawn.insert(saved.seq);
         assert!(show(&entries, released).is_empty());
+    }
+
+    /// Settings come from the environment, so the conversation runs in a child
+    /// process. There each message meets a journal that cannot be read.
+    #[test]
+    fn a_message_reads_the_journal_only_if_it_means_an_earlier_one() {
+        use crate::{cli::Options, guides::Snapshot, live::App, program, protocol::When};
+        use program::Backend as _;
+        const ROOT: &str = "PSYCHE_TEST_BRIDGE_ROOT";
+        let Some(root) = std::env::var_os(ROOT) else {
+            let root = tempfile::tempdir().unwrap();
+            let answer = serde_json::json!({"type":"response.completed","response":{"output":[
+                {"type":"message","role":"assistant",
+                 "content":[{"type":"output_text","text":"Noted."}]}]}});
+            let model = psys_mock_gateway::MockGateway::answering(move |_| {
+                psys_mock_gateway::Reply::Raw(format!("data: {answer}\n\n"))
+            });
+            let name = "bridge::tests::a_message_reads_the_journal_only_if_it_means_an_earlier_one";
+            // A conversation opens only beside a worker. None of these messages uses it.
+            let (program, worker) = (root.path().join("host"), root.path().join("psyche-worker"));
+            let built = std::env::current_exe().unwrap();
+            std::fs::hard_link(&built, &program)
+                .or_else(|_| std::fs::copy(&built, &program).map(drop))
+                .unwrap();
+            std::fs::copy("/bin/sh", worker).unwrap();
+            let output = std::process::Command::new(program)
+                .args([name, "--exact", "--nocapture"])
+                .env_clear()
+                .env(ROOT, root.path())
+                .env("PSYCHE_HOME", root.path())
+                .env("PSYCHE_ENGINES", "pieria")
+                .env("PSYCHE_FORMAT", "openai-responses")
+                .env("ICARUS_BASE_URL", model.base_url())
+                .env("ICARUS_API_KEY", "local")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            return;
+        };
+        let root = std::path::PathBuf::from(root);
+        let options = Options {
+            model: Some("fixture".into()),
+            session: Some("long".into()),
+            ..Options::default()
+        };
+        let folder = program::Folder::at(&root, Snapshot::default(), &options);
+        let (sender, events) = std::sync::mpsc::sync_channel(512);
+        let bridge = App::default().open(
+            &root.join("sessions"),
+            options,
+            program::Start::Either,
+            folder.ok().unwrap(),
+            sender,
+        );
+        let mut bridge = match bridge {
+            Ok(bridge) => bridge,
+            Err(program::Failure(_, cause)) => panic!("{cause}"),
+        };
+        let real = bridge.journal.db.clone();
+        let gone = Sessions::at(root.join("nowhere"));
+        assert!(gone.entries(&bridge.journal.key).is_err());
+        let rest = |live: &Live| {
+            let start = std::time::Instant::now();
+            while active(live, u64::MAX).is_some() {
+                assert!(start.elapsed() < std::time::Duration::from_secs(20));
+                while events.try_recv().is_ok() {}
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        let prompt = |id, text: &str| Request::Prompt {
+            id,
+            text: text.into(),
+            files: vec![],
+            speaker: None,
+        };
+        let refusal = |sent: &[Event]| sent.iter().any(|e| matches!(e, Event::Error { .. }));
+
+        bridge.journal.db = gone.clone();
+        for (id, text) in [
+            (1, "My room number is 4417."),
+            (2, "From now on, answer in one sentence."),
+            (3, "Please count the plum jars."),
+        ] {
+            let sent = bridge.send(prompt(id, text)).unwrap();
+            let run = sent.iter().find_map(|event| match event {
+                Event::Accepted { run, .. } => Some(run.clone()),
+                _ => None,
+            });
+            let run = run.unwrap_or_else(|| panic!("{sent:?}"));
+            // So do words that join the run, whether it still works or not.
+            let sent = bridge.send(Request::Words {
+                id: id + 10,
+                run,
+                when: When::Interrupt,
+                text: "Also the pears.".into(),
+                files: vec![],
+                speaker: None,
+            });
+            assert!(!refusal(&sent.unwrap()));
+            rest(&bridge.live);
+        }
+
+        // Only this one means an earlier message, and then the journal is read
+        // as it is now.
+        let late = "Don't keep my room number.";
+        assert!(refusal(&bridge.send(prompt(4, late)).unwrap()));
+        bridge.journal.db = real.clone();
+        let sent = bridge.send(prompt(5, late)).unwrap();
+        let asked = sent.iter().find_map(|event| match event {
+            Event::ForgetQuestion { matches, .. } => Some(matches.len()),
+            _ => None,
+        });
+        assert_eq!(asked, Some(1), "{sent:?}");
+
+        // The new rule holds for the very next message, again without a scan.
+        bridge.journal.db = gone;
+        let sent = bridge.send(prompt(6, "My room number is 5521.")).unwrap();
+        assert!(!refusal(&sent), "{sent:?}");
+        assert!(matches!(sent[0], Event::PrivacyNotice { .. }), "{sent:?}");
+        let told = format!("{:?}", real.entries(&bridge.journal.key).unwrap().items);
+        assert!(told.contains("plum jars") && !told.contains("5521"));
+        bridge.close().unwrap();
     }
 
     #[test]

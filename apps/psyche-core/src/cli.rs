@@ -204,10 +204,12 @@ Run what you made in a conversation to repeat without you:
   psyche scenario due | watch  Run what is due, once or again and again. A
                                conversation does so by itself while it is open
 
-Look for open decisions that have waited too long:
+Look for models that do not answer and decisions that have waited too long:
   psyche doctor [--sessions DIR]
-                               Warns after 183 days about decisions of this folder.
-                               Changes nothing. A warning still exits 0
+                               Warns if background work or decisions have no model
+                               that can answer, and after 183 days about decisions
+                               of this folder. It asks a gateway only for its list
+                               of models. Changes nothing. A warning still exits 0
 
 Rate the last answer of a conversation, if PostgreSQL keeps its records:
   psyche feedback good|bad [WORDS] [--session ID] [--sessions DIR]

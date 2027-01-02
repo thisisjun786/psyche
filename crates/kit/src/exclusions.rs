@@ -128,6 +128,14 @@ impl Exclusions {
     /// notices need nothing from it.
     pub fn recall(&self, _entries: &Entries) {}
 
+    /// Whether these words can mean a detail of an earlier message. Only then
+    /// does [`late`](Self::late) need the conversation, so ask this first and
+    /// leave a long journal alone for every other message.
+    #[must_use]
+    pub fn looks_back(text: &str) -> bool {
+        !matches!(words::late(text), Late::No)
+    }
+
     /// The person can add "don't keep it" after a turn began. Set the rule at
     /// once, keep the value out of the record of answers that are still being
     /// written, and return the messages that hold it.

@@ -407,12 +407,38 @@ fn admit(update: Update, allowed: &BTreeSet<i64>, me: &User) -> Option<(Scope, I
     if message.sticker.is_some() {
         return Some((scope, Inbound::Sticker));
     }
-    (!text.is_empty()).then_some((scope, Inbound::Text(route::Command::read(&text), speaker)))
+    // Somebody else's words are there to be read. They never steer the gateway.
+    let command = match foreign(&message) {
+        Some(_) => route::Command::Say(text),
+        None => route::Command::read(&text),
+    };
+    let empty = matches!(&command, route::Command::Say(text) if text.is_empty());
+    (!empty).then_some((scope, Inbound::Text(command, speaker)))
+}
+
+/// Who first wrote a forwarded message, unless its sender did.
+fn foreign(message: &api::Message) -> Option<(String, Option<i64>)> {
+    let own = message.from.as_ref().map(|from| from.id);
+    message
+        .forwarded()
+        .filter(|(_, id)| id.is_none() || *id != own)
 }
 
 /// Who wrote this, unless the chat has only one person. Where a single account
 /// may use the bot it is the owner's. Among several nobody here can tell.
+/// A forwarded message belongs to whoever wrote it first, in every chat.
 fn speaker(message: &api::Message, allowed: &BTreeSet<i64>) -> Option<Speaker> {
+    if let Some((name, id)) = foreign(message) {
+        let name = match name.trim() {
+            "" => "Somebody",
+            name => name,
+        };
+        return Some(Speaker {
+            name: format!("{name}, forwarded"),
+            id: id.map_or_else(|| "hidden account".into(), |id| id.to_string()),
+            owner: false,
+        });
+    }
     if message.chat.kind == "private" {
         return None;
     }
@@ -615,6 +641,84 @@ mod tests {
                 .collect::<Vec<_>>(),
             [42]
         );
+    }
+
+    #[test]
+    fn a_forwarded_message_keeps_who_wrote_it_and_is_never_the_owners() {
+        let me = User {
+            first_name: String::new(),
+            last_name: String::new(),
+            id: 9,
+            username: "plum_bot".into(),
+        };
+        let heard = |chat: Value, extra: Value| {
+            let mut message = json!({"chat": chat, "from": {"id": 5, "first_name": "Jo"},
+                "text": "/stop I am allergic to nuts"});
+            let fields = message.as_object_mut().unwrap();
+            fields.extend(extra.as_object().unwrap().clone());
+            let update = serde_json::from_value(json!({"message": message})).unwrap();
+            match admit(update, &BTreeSet::from([5]), &me) {
+                Some((_, Inbound::Text(command, speaker))) => (command, speaker),
+                _ => panic!("not admitted"),
+            }
+        };
+        let private = || json!({"id": 5, "type": "private"});
+        let topic = json!({"id": -7, "type": "supergroup"});
+        let in_topic = |mut extra: Value| {
+            extra["message_thread_id"] = json!(3);
+            extra["is_topic_message"] = json!(true);
+            extra
+        };
+        let mina = json!({"id": 7, "first_name": "Mina"});
+        let news = json!({"id": -100, "type": "channel", "title": "Plum News"});
+        for (extra, label) in [
+            (
+                json!({"forward_origin": {"type": "user", "sender_user": mina}}),
+                "Mina, forwarded (7)",
+            ),
+            (
+                json!({"forward_origin": {"type": "hidden_user", "sender_user_name": "Ann"}}),
+                "Ann, forwarded (hidden account)",
+            ),
+            (
+                json!({"forward_origin": {"type": "channel", "chat": news, "message_id": 1}}),
+                "Plum News, forwarded (-100)",
+            ),
+            (
+                json!({"forward_origin": {"type": "chat", "sender_chat": news}}),
+                "Plum News, forwarded (-100)",
+            ),
+            (
+                json!({"forward_origin": {"type": "of a later version"}}),
+                "Somebody, forwarded (hidden account)",
+            ),
+            (json!({"forward_from": mina}), "Mina, forwarded (7)"),
+            (
+                json!({"forward_from_chat": news}),
+                "Plum News, forwarded (-100)",
+            ),
+            (
+                json!({"forward_sender_name": "Ann"}),
+                "Ann, forwarded (hidden account)",
+            ),
+        ] {
+            for (chat, extra) in [(private(), extra.clone()), (topic.clone(), in_topic(extra))] {
+                let (command, speaker) = heard(chat, extra);
+                // It is something to read, so it stops nothing.
+                let said = route::Command::Say("/stop I am allergic to nuts".into());
+                assert_eq!(command, said);
+                let speaker = psys_types::Speaker::from(speaker.expect(label));
+                assert_eq!((speaker.label().as_str(), speaker.owner), (label, false));
+            }
+        }
+        // What the owner wrote stays the owner's, also when it comes back.
+        let own = json!({"forward_origin": {"type": "user", "sender_user": {"id": 5}}});
+        for extra in [json!({}), own] {
+            let (command, speaker) = heard(private(), extra.clone());
+            assert_eq!((command, speaker), (route::Command::Stop, None));
+            let (_, speaker) = heard(topic.clone(), in_topic(extra));
+            assert!(speaker.is_some_and(|by| by.owner && by.name == "Jo"));
+        }
     }
 
     #[test]

@@ -320,3 +320,6 @@ impl Gate {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

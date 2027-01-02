@@ -10,13 +10,17 @@ use psys_model::{Connection, Gateway, Provider, Subscription};
 use psys_outlets::thinking::{self, EFFORTS, Protocol, Thinking};
 use psys_types::{CallKind, CallProfile, Json, ModelError};
 use serde_json::{Map, Value};
-use std::{collections::BTreeMap, env, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env,
+    sync::Arc,
+};
 
 pub(crate) const SETTING: &str = "PSYCHE_CALL_KINDS";
 /// Tool processes never receive variables with this prefix.
 pub(crate) const KEY_PREFIX: &str = "PSYCHE_KEY_";
 const BACKGROUND: &str = "background";
-const MODEL: &str = "PSYCHE_BACKGROUND_MODEL";
+pub(crate) const MODEL: &str = "PSYCHE_BACKGROUND_MODEL";
 const MAX_OUTPUT: &str = "PSYCHE_MAX_OUTPUT";
 
 /// Output tokens for one background memory request, thinking included.
@@ -152,6 +156,8 @@ pub(crate) struct Calls {
     /// Nobody gave background work a connection of its own, so it goes where
     /// the conversation goes.
     follows: bool,
+    /// Nobody named the model of background work.
+    usual: bool,
 }
 
 /// The settings left after every fallback.
@@ -187,6 +193,16 @@ impl Plan {
     /// Every configured route except the conversation's own.
     pub fn routes(&self) -> impl Iterator<Item = &Route> {
         self.kinds.values().chain([&self.background])
+    }
+
+    /// What to do when a background model refuses or does not answer. The model
+    /// of the conversation never stands in, so the person has to know.
+    pub fn advice(&self) -> String {
+        let models: BTreeSet<&str> = self.routes().map(|r| r.profile.model.as_str()).collect();
+        let models = Vec::from_iter(models).join(", ");
+        format!(
+            "Background work uses {models}. If that is not offered here, set {MODEL} to a model that is. psyche doctor checks it."
+        )
     }
 
     /// The request form recorded for a connection. `None` is the shared one.
@@ -333,6 +349,7 @@ impl Calls {
             let chosen = model.is_some();
             let default = background_model(calls.background.endpoint.as_ref());
             calls.background.model = Some(model.unwrap_or_else(|| default.into()));
+            calls.usual = !chosen;
             if !chosen {
                 calls.prefer_service();
             }
@@ -410,6 +427,12 @@ impl Calls {
             Endpoint::Subscription(subscription) => Some(subscription.provider),
             Endpoint::Http(_) | Endpoint::Service(_) => None,
         }
+    }
+
+    /// Whether this is the model that background work got because nobody
+    /// named one.
+    pub fn usual(&self, model: &str) -> bool {
+        self.usual && self.background.model.as_deref() == Some(model)
     }
 
     /// The optional services with a key, the preferred one first.

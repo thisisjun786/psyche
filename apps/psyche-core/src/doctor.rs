@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `psyche doctor`: points out what has been left open for too long. It reads
-//! and never repairs, so running it cannot settle or expire anything.
+//! `psyche doctor`: points out models that background work cannot reach and
+//! what has been left open for too long. It reads and never repairs, so running
+//! it cannot settle or expire anything.
 use crate::{
     cli::Exit,
     config,
@@ -10,6 +11,8 @@ use crate::{
 };
 use psys_kit::exclusions::Exclusions;
 use std::{io::Write, path::PathBuf, sync::Arc};
+
+mod routes;
 
 const USAGE: &str = "expected psyche doctor, with --sessions DIR";
 
@@ -31,6 +34,14 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
             .map_err(|e| Failure::new(Exit::Config, e))?
             .join("sessions"),
     };
+    // It calls no model, so it works without a gateway.
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    for warning in rt.block_on(routes::warnings()) {
+        writeln!(out, "warning: {warning}")?;
+    }
     // Opening engine storage would create it.
     if !seat::connected(&dir) && !dir.join("engines.json").exists() {
         writeln!(out, "No open decisions.")?;
@@ -43,11 +54,6 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
         .into_os_string()
         .into_string()
         .map_err(|_| Failure::new(Exit::Config, "working directory must be UTF-8"))?;
-    // It calls no model, so it works without a gateway.
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()?;
     let setting = std::env::var_os(crate::database::SETTING);
     let selected = rt.block_on(seat::select_for_chat(
         &dir,

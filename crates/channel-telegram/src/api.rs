@@ -93,6 +93,19 @@ pub struct Chat {
     pub id: i64,
     #[serde(rename = "type")]
     pub kind: String,
+    /// The name of a group or channel.
+    #[serde(default)]
+    pub title: String,
+}
+
+/// Where a forwarded message was first sent. A person can hide the account, and
+/// then only the name is here.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Origin {
+    sender_user: Option<User>,
+    sender_user_name: Option<String>,
+    sender_chat: Option<Chat>,
+    chat: Option<Chat>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -111,6 +124,11 @@ pub struct Message {
     /// The same for every picture that was sent together.
     pub media_group_id: Option<String>,
     pub reply_to_message: Option<Box<Message>>,
+    pub forward_origin: Option<Origin>,
+    /// Bot API servers before version 7.0 say the same in these three.
+    pub forward_from: Option<User>,
+    pub forward_from_chat: Option<Chat>,
+    pub forward_sender_name: Option<String>,
     /// The first message of a topic counts as replied to by all others in it.
     pub forum_topic_created: Option<IgnoredAny>,
     /// The same picture in several sizes.
@@ -133,6 +151,29 @@ pub struct File {
 }
 
 impl Message {
+    /// The name and the account, if it is known, of whoever first wrote a
+    /// forwarded message. `None` for a message that was not forwarded.
+    pub fn forwarded(&self) -> Option<(String, Option<i64>)> {
+        let old = self.forward_from.is_some()
+            || self.forward_from_chat.is_some()
+            || self.forward_sender_name.is_some();
+        if self.forward_origin.is_none() && !old {
+            return None;
+        }
+        let origin = self.forward_origin.clone().unwrap_or_default();
+        let user = origin.sender_user.or_else(|| self.forward_from.clone());
+        if let Some(user) = user {
+            return Some((user.name(), Some(user.id)));
+        }
+        let chat = origin.sender_chat.or(origin.chat);
+        if let Some(chat) = chat.or_else(|| self.forward_from_chat.clone()) {
+            return Some((chat.title, Some(chat.id)));
+        }
+        let name = origin.sender_user_name;
+        let name = name.or_else(|| self.forward_sender_name.clone());
+        Some((name.unwrap_or_default(), None))
+    }
+
     /// The file of this message, under the name that the sender or else its kind
     /// gives it.
     pub fn file(&self) -> Option<File> {

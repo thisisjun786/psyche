@@ -16,6 +16,19 @@ pub struct Offered {
     pub efforts: Option<Vec<String>>,
 }
 
+/// What came of asking a connection for its models.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Listing {
+    Models(Vec<Offered>),
+    /// The connection has no list, or none that can be read. It may still
+    /// serve any model.
+    Unlisted,
+    /// It does not accept the key.
+    KeyRefused,
+    /// Nothing answered in time.
+    Unreachable,
+}
+
 /// Long enough for a slow gateway, short enough for someone who waits.
 const PATIENCE: Duration = Duration::from_secs(8);
 /// Gateways to many providers describe hundreds of models in one reply.
@@ -44,17 +57,28 @@ impl Gateway {
     /// with the connection's own key and no conversation. `None` when the
     /// connection has no such list or did not answer with one in time.
     pub async fn offered(&self) -> Option<Vec<Offered>> {
+        match self.listing().await {
+            Listing::Models(models) => Some(models),
+            Listing::Unlisted | Listing::KeyRefused | Listing::Unreachable => None,
+        }
+    }
+
+    /// The same question as [`Self::offered`], with the reason when there is
+    /// no list.
+    pub async fn listing(&self) -> Listing {
         let Carrier::Http(http) = &self.carrier else {
-            return None;
+            return Listing::Unlisted;
         };
-        let bytes = tokio::time::timeout(PATIENCE, fetch(http, self.format)).await;
-        read_list(&bytes.ok()??)
+        let asked = tokio::time::timeout(PATIENCE, fetch(http, self.format)).await;
+        asked.unwrap_or(Listing::Unreachable)
     }
 }
 
-async fn fetch(http: &Http, format: Format) -> Option<Vec<u8>> {
+async fn fetch(http: &Http, format: Format) -> Listing {
     let paths = ["/messages", "/responses", "/chat/completions"];
-    let root = paths.iter().find_map(|path| http.url.strip_suffix(path))?;
+    let Some(root) = paths.iter().find_map(|path| http.url.strip_suffix(path)) else {
+        return Listing::Unlisted;
+    };
     let request = http
         .client
         .get(format!("{root}/models"))
@@ -66,18 +90,27 @@ async fn fetch(http: &Http, format: Format) -> Option<Vec<u8>> {
             .header("anthropic-version", "2023-06-01"),
         Format::Responses => request.header("authorization", &http.key),
     };
-    let mut response = request.send().await.ok()?;
+    let Ok(mut response) = request.send().await else {
+        return Listing::Unreachable;
+    };
+    // A key can be good for messages and still not for the list (403).
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Listing::KeyRefused;
+    }
     if !response.status().is_success() {
-        return None;
+        return Listing::Unlisted;
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
-        if (bytes.len() + chunk.len()) as u64 > MAX_LIST {
-            return None;
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) if (bytes.len() + chunk.len()) as u64 <= MAX_LIST => {
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            _ => return Listing::Unlisted,
         }
-        bytes.extend_from_slice(&chunk);
     }
-    Some(bytes)
+    read_list(&bytes).map_or(Listing::Unlisted, Listing::Models)
 }
 
 fn read_list(bytes: &[u8]) -> Option<Vec<Offered>> {
@@ -227,6 +260,42 @@ mod tests {
         ] {
             assert_eq!(ask(Protocol::Responses, reply(status, body)).await.0, None);
         }
+    }
+
+    #[tokio::test]
+    async fn no_list_a_refused_key_and_silence_are_told_apart() {
+        let listing = async |status| {
+            let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let connection = Connection {
+                protocol: Protocol::Responses,
+                url: format!("http://{}", socket.local_addr().unwrap()),
+                key: "fixture-key".into(),
+                account: "a".into(),
+            };
+            let gateway =
+                Gateway::open_connection(&connection, "a".into(), Arc::new(Still), |_| {}).unwrap();
+            let server = tokio::spawn(async move {
+                let Some(status) = status else { return };
+                let (mut stream, _) = socket.accept().await.unwrap();
+                let mut seen = Vec::new();
+                while !seen.ends_with(b"\r\n\r\n") {
+                    assert_ne!(stream.read_buf(&mut seen).await.unwrap(), 0);
+                }
+                stream
+                    .write_all(reply(status, "{}").as_bytes())
+                    .await
+                    .unwrap();
+            });
+            if status.is_none() {
+                server.await.unwrap();
+            }
+            gateway.listing().await
+        };
+        assert_eq!(listing(Some("401 Unauthorized")).await, Listing::KeyRefused);
+        // A key may be good for messages alone.
+        assert_eq!(listing(Some("403 Forbidden")).await, Listing::Unlisted);
+        assert_eq!(listing(Some("200 OK")).await, Listing::Unlisted);
+        assert_eq!(listing(None).await, Listing::Unreachable);
     }
 
     #[test]

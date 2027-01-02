@@ -6,7 +6,10 @@ use crate::{
 };
 use crossterm::event::KeyCode;
 use psys::protocol::{QuestionReason, file_edit_preview};
-use std::time::{Duration, Instant};
+use std::{
+    io,
+    time::{Duration, Instant},
+};
 
 // A queued key may arrive after an idle notification but before the screen
 // has actually replaced the waiting message with the permission controls.
@@ -19,7 +22,17 @@ pub enum ReviewKeys {
 impl ReviewKeys {
     const QUIET: Duration = Duration::from_millis(250);
 
-    pub fn painted(&mut self, fresh: bool, now: Instant) {
+    /// Draw a frame with a question in it. The hints can be on the screen before
+    /// `draw` returns, so a key that answers them counts from just before it.
+    /// What is `fresh` has to be seen first, so its wait starts after it.
+    pub fn paint(&mut self, fresh: bool, draw: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+        let before = Instant::now();
+        draw()?;
+        self.painted(fresh, if fresh { Instant::now() } else { before });
+        Ok(())
+    }
+
+    fn painted(&mut self, fresh: bool, now: Instant) {
         if fresh {
             *self = Self::WaitingUntil(now + Self::QUIET);
         } else if matches!(self, Self::Repainting) {
@@ -334,6 +347,37 @@ mod tests {
         assert!(keys.accepts(shown + Duration::from_millis(320)));
         keys.painted(true, shown + Duration::from_secs(1));
         assert!(!keys.accepts(shown + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn a_key_pressed_as_soon_as_the_hints_are_on_the_screen_counts() {
+        let pause = || std::thread::sleep(Duration::from_millis(2));
+        let paint = |keys: &mut ReviewKeys, fresh| {
+            let before = Instant::now();
+            let mut shown = None;
+            pause();
+            let drawn = keys.paint(fresh, || {
+                pause();
+                shown = Some(Instant::now());
+                // The program gets no time before the person reacts.
+                pause();
+                Ok(())
+            });
+            drawn.unwrap();
+            (before, shown.unwrap())
+        };
+        let mut keys = ReviewKeys::Repainting;
+        let (_, shown) = paint(&mut keys, false);
+        assert!(keys.accepts(shown));
+        // A key from before the hints were drawn answers nothing.
+        let mut keys = ReviewKeys::Repainting;
+        let (before, _) = paint(&mut keys, false);
+        assert!(!keys.accepts(before));
+        // Neither does one while a new page is being drawn.
+        let mut keys = ReviewKeys::Repainting;
+        let (_, shown) = paint(&mut keys, true);
+        assert!(!keys.accepts(shown));
+        assert!(!keys.idle(shown + ReviewKeys::QUIET));
     }
 
     #[test]

@@ -591,8 +591,64 @@ impl Log {
     }
 }
 
+/// The last message of a session and how far its run is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Arrival {
+    /// The message as it was recorded. Its event is [`Entry::Words`].
+    ///
+    /// [`Entry::Words`]: psys_types::Entry::Words
+    pub item: psys_types::Item,
+    pub message: MessageId,
+    /// The `seq` of the event that ended the run, once readers can see it.
+    pub ended: Option<u64>,
+}
+
+/// What a host asks before every message. It follows the journal line by line,
+/// so that no answer depends on the length of the conversation.
+#[derive(Default)]
+struct Latest {
+    /// Journal items already read.
+    items: usize,
+    arrival: Option<Arrival>,
+    /// The last note of each name that stands on no other line.
+    notes: std::collections::HashMap<String, String>,
+}
+
+impl Latest {
+    fn follow(&mut self, items: &[psys_types::Item]) {
+        use psys_types::Entry;
+        for item in items.get(self.items..).unwrap_or_default() {
+            match &item.event {
+                Entry::Words(message) => {
+                    let same = |last: &Arrival| last.item.run == item.run;
+                    self.arrival = Some(Arrival {
+                        item: item.clone(),
+                        message: message.id,
+                        ended: self.arrival.take().filter(same).and_then(|last| last.ended),
+                    });
+                }
+                Entry::Note(name, note) if note.from.is_empty() => {
+                    self.notes.insert(name.clone(), note.text.clone());
+                }
+                _ => {}
+            }
+        }
+        self.items = items.len();
+    }
+
+    fn see(&mut self, event: &Event) {
+        if matches!(event.kind, EventKind::Ended { .. })
+            && let Some(last) = &mut self.arrival
+            && last.item.run == event.run
+        {
+            last.ended = last.ended.or(event.seq);
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Feed {
+    latest: Arc<Mutex<Latest>>,
     log: Arc<Mutex<Log>>,
     changed: watch::Sender<()>,
     parent: Option<Arc<Parent>>,
@@ -610,6 +666,7 @@ struct Parent {
 impl Feed {
     fn new() -> Self {
         Self {
+            latest: Arc::default(),
             log: Arc::default(),
             changed: watch::channel(()).0,
             parent: None,
@@ -631,8 +688,15 @@ impl Feed {
         if self.parent.is_some() {
             return;
         }
+        self.latest.lock().expect("latest lines").see(&e);
         self.log.lock().expect("event log").push(e);
         self.changed.send_replace(());
+    }
+    /// Read the lines that came since the last call.
+    fn follow(&self, items: &[psys_types::Item]) {
+        if self.parent.is_none() {
+            self.latest.lock().expect("latest lines").follow(items);
+        }
     }
     fn transient(&self, run: RunId, kind: EventKind) {
         self.push(Event {
@@ -820,6 +884,20 @@ impl Live {
 
     pub fn opened_at(&self) -> u64 {
         self.opened
+    }
+
+    /// The last message of this session. This reads no journal, and a message
+    /// that [`Self::say`] returned is in it.
+    pub fn arrival(&self) -> Option<Arrival> {
+        let latest = self.feed.latest.lock().expect("latest lines");
+        latest.arrival.clone()
+    }
+
+    /// The last note of this name that names no source, as it was recorded.
+    /// This reads no journal either.
+    pub fn last_note(&self, name: &str) -> Option<String> {
+        let latest = self.feed.latest.lock().expect("latest lines");
+        latest.notes.get(name).cloned()
     }
     /// Register under the caller's lock so no preview is released between
     /// choosing the cursor and holding it.

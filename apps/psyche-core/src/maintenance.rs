@@ -469,7 +469,13 @@ pub fn execute(args: &[String]) -> std::result::Result<Exit, Failure> {
         )?;
     }
     if !watch {
-        return tick(&runtime, &settings, &args);
+        let end = tick(&runtime, &settings, &args)?;
+        if let ["restore", id, dest] = args[..]
+            && !matches!(id, "inspect" | "confirm")
+        {
+            psys::recovery_sessions::remember_in(Path::new(dest), Path::new(&path))?;
+        }
+        return Ok(end);
     }
     loop {
         if let Err(Failure(_, message)) = tick(&runtime, &settings, &["backup", "due"]) {

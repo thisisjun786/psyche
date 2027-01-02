@@ -62,17 +62,24 @@ fn steps(path: &Path, at: &Path) -> io::Result<Vec<(PathBuf, PathBuf)>> {
 /// Every other bound folder of this home.
 pub(crate) fn beside(sessions: &Path) -> io::Result<Vec<Beside>> {
     let mut candidates = vec![];
-    if let Ok(home) = config::home() {
+    // A restored data folder brings its own, until this home knows a later place.
+    let data = sessions.parent().map(Path::to_owned);
+    for home in config::home().into_iter().chain(data) {
         for name in names(&home.join(T3))? {
             let inner = Path::new(T3).join(name);
             candidates.push((home.join(&inner), inner));
         }
         for name in names(&home.join(NOTES))? {
             let inner = Path::new(NOTES).join(&name);
-            let Ok(path) = fs::read_to_string(home.join(&inner)) else {
-                continue;
+            let note = home.join(&inner);
+            // A restore puts the folder itself here.
+            let path = match note.is_dir() {
+                true => note,
+                false => match fs::read_to_string(note) {
+                    Ok(path) => path.into(),
+                    Err(_) => continue,
+                },
             };
-            let path = PathBuf::from(path);
             // Another database can have made a new binding there since.
             let same = binding(&path.join(MARKER)).is_ok_and(|b| b.is_some_and(|b| b.id == name));
             if same {
@@ -125,6 +132,9 @@ pub(super) fn note(dir: &Path, journal: &str) {
     };
     let notes = home.join(NOTES);
     let note = notes.join(journal);
+    if real(&note).is_some_and(|known| known == path) {
+        return;
+    }
     if fs::read_to_string(&note).is_ok_and(|known| known == text) {
         return;
     }

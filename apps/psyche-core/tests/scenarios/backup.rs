@@ -272,6 +272,9 @@ fn used_saved_and_restored(live: &str, empty: &str) {
         ("PSYCHE_HOME", dest.display().to_string()),
     ];
     let here = &home.here;
+    // The ledger outside knows of the mail that the backup does not, before anything else ran here.
+    assert_eq!(home.mail("trip")["state"], "delivered");
+    assert_eq!(here.letters().len(), 2);
     assert_eq!(home.listed(), before);
     assert!(before["next"].is_string(), "{before}");
 
@@ -299,8 +302,8 @@ fn used_saved_and_restored(live: &str, empty: &str) {
         "{came:?}"
     );
 
-    // The ledger outside knows of the mail that the backup does not.
-    assert_eq!(home.mail("trip")["state"], "delivered");
-    assert_eq!(here.letters().len(), 3);
-    success(home.operator(&["backup", "run"]));
+    // The next backup finds every folder again.
+    let backup = home.operator(&["backup", "run"]).output().unwrap();
+    let said = String::from_utf8_lossy(&backup.stderr);
+    assert!(backup.status.success() && said.is_empty(), "{said}");
 }

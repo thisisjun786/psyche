@@ -91,7 +91,14 @@ const BACKED_UP: &str = "backups.path";
 /// # Errors
 /// The home cannot be written to.
 pub fn remember_recovery(settings: &Path) -> io::Result<()> {
-    let home = crate::config::home().map_err(io::Error::other)?;
+    remember_in(&crate::config::home().map_err(io::Error::other)?, settings)
+}
+
+/// The same for a folder that can become the home.
+///
+/// # Errors
+/// The folder cannot be written to.
+pub fn remember_in(home: &Path, settings: &Path) -> io::Result<()> {
     let settings = std::path::absolute(settings)?;
     let text = settings.to_str().ok_or(io::ErrorKind::InvalidInput)?;
     let note = home.join(BACKED_UP);
@@ -101,7 +108,7 @@ pub fn remember_recovery(settings: &Path) -> io::Result<()> {
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
-        .create(&home)?;
+        .create(home)?;
     let draft = home.join(format!(".{BACKED_UP}-{}", std::process::id()));
     fs::write(&draft, text)?;
     fs::rename(draft, note)

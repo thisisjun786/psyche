@@ -20,7 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub use crate::seat::remember_recovery as remember;
+pub use crate::seat::{remember_in, remember_recovery as remember};
 
 pub struct RecoverySessions {
     path: PathBuf,
@@ -180,11 +180,12 @@ impl Backup {
 }
 
 impl RecoverySessions {
+    fn make(&self) -> Result<(), Error> {
+        let mut folder = fs::DirBuilder::new();
+        Ok(folder.mode(0o700).recursive(true).create(&self.path)?)
+    }
+
     fn hold(&self, alone: bool) -> Result<File, Error> {
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .recursive(true)
-            .create(&self.path)?;
         if !self.path.symlink_metadata()?.is_dir() {
             return Err(invalid());
         }
@@ -259,6 +260,7 @@ impl RecoverySessions {
 
 impl Sessions for RecoverySessions {
     fn lock(&self) -> Result<Box<dyn Send>, Error> {
+        self.make()?;
         Ok(Box::new(self.hold(true)?))
     }
 
@@ -267,6 +269,7 @@ impl Sessions for RecoverySessions {
         alone: bool,
         journals: &[(String, String)],
     ) -> Result<(Vec<u8>, Box<dyn Send>), Error> {
+        self.make()?;
         let (mut backup, guard) = self.folder(alone)?;
         let mut guards = vec![guard];
         let mut lost: BTreeSet<_> = journals.iter().map(|(id, _)| id).collect();
@@ -278,15 +281,15 @@ impl Sessions for RecoverySessions {
             if !journals.contains(&beside.journal) {
                 continue;
             }
-            let (folder, guard) =
-                Self::new(beside.path.clone())
-                    .folder(alone)
-                    .map_err(|error| match error {
-                        Error::Mismatch(what) => {
-                            Error::Mismatch(format!("{what} ({})", beside.path.display()))
-                        }
-                        error => error,
-                    })?;
+            let (folder, guard) = match Self::new(beside.path.clone()).folder(alone) {
+                // Somebody has just deleted it.
+                Err(_) if !beside.path.exists() => continue,
+                Err(Error::Mismatch(what)) => {
+                    let place = beside.path.display();
+                    return Err(Error::Mismatch(format!("{what} ({place})")));
+                }
+                captured => captured?,
+            };
             lost.remove(&beside.journal.0);
             guards.push(guard);
             backup.beside.push(Beside {

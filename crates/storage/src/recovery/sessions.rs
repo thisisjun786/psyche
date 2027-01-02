@@ -34,11 +34,26 @@ async fn journals(db: &impl GenericClient) -> Result<Vec<(String, String)>> {
     Ok(rows.iter().map(|row| (row.get(0), row.get(1))).collect())
 }
 
-pub(super) struct Capture(Option<(Vec<u8>, Box<dyn Send>)>);
+pub(super) struct Capture(Option<(Vec<u8>, Box<dyn Send>)>, Vec<(String, String)>);
+
+/// A folder that was bound since would be in the snapshot without its files.
+pub(super) async fn whole(tx: &Transaction<'_>, before: Option<&[(String, String)]>) -> Result<()> {
+    match before {
+        Some(before) if journals(tx).await?.iter().any(|one| !before.contains(one)) => {
+            Err(Error::Busy)
+        }
+        _ => Ok(()),
+    }
+}
 
 impl Capture {
     pub fn bytes(&self) -> Option<&[u8]> {
         self.0.as_ref().map(|(bytes, _lock)| bytes.as_slice())
+    }
+
+    /// The journals that the database had when the folders were read.
+    pub fn journals(&self) -> Option<&[(String, String)]> {
+        self.0.as_ref().map(|_| self.1.as_slice())
     }
 }
 
@@ -50,10 +65,11 @@ impl Plan {
 
     pub(super) async fn capture_sessions(&self, db: &Client, alone: bool) -> Result<Capture> {
         let Some(sessions) = &self.sessions else {
-            return Ok(Capture(None));
+            return Ok(Capture(None, vec![]));
         };
         let journals = journals(db).await?;
-        Ok(Capture(Some(sessions.capture(alone, &journals)?)))
+        let captured = sessions.capture(alone, &journals)?;
+        Ok(Capture(Some(captured), journals))
     }
 
     pub(super) async fn check_binding(

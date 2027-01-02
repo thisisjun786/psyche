@@ -113,7 +113,7 @@ fn capture_and_replay_keep_only_the_latest_rule_names() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("sessions");
     let sessions = RecoverySessions::new(dir.clone());
-    let (empty, lock) = sessions.capture(false, &journals()).unwrap();
+    let (empty, lock) = sessions.capture(false, &[]).unwrap();
     assert!(sessions.bindings(&empty).unwrap().is_empty());
     drop(lock);
     fs::create_dir_all(&dir).unwrap();
@@ -196,7 +196,7 @@ fn a_folder_that_is_still_in_files_has_to_be_quiet_for_a_backup() {
 fn an_empty_set_predating_the_first_journal_keeps_later_exclusions() {
     let root = tempfile::tempdir().unwrap();
     let sessions = RecoverySessions::new(root.path().join("empty"));
-    let (bytes, _lock) = sessions.capture(false, &journals()).unwrap();
+    let (bytes, _lock) = sessions.capture(false, &[]).unwrap();
     let owner = index::owner();
     let id = exclusions::owner_id(&owner);
     let policies = [(SEAT.into(), id, r#"["locker"]"#.into())];
@@ -211,9 +211,7 @@ fn an_empty_set_predating_the_first_journal_keeps_later_exclusions() {
                 .unwrap()
                 .contains("8532")
         );
-        let (archived, _) = RecoverySessions::new(dir)
-            .capture(false, &journals())
-            .unwrap();
+        let (archived, _) = RecoverySessions::new(dir).capture(false, &[]).unwrap();
         assert!(
             Backup::parse(&archived)
                 .unwrap()

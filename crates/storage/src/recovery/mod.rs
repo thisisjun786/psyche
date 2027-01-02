@@ -299,6 +299,7 @@ impl Plan {
         let _pins = files.using_all([]).await;
         let capture = self.capture_sessions(db, false).await?;
         let (tx, plan) = self.snapshot(db, false).await?;
+        sessions::whole(&tx, capture.journals()).await?;
         let seal = plan
             .write(&tx, files, set, log.id(), capture.bytes())
             .await?;

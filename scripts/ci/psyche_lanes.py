@@ -102,6 +102,8 @@ SEAT_ONLY_TESTS = (
     "apps/psyche-core/tests/recall_models.rs",
     "apps/psyche-core/tests/safety.rs",
     "apps/psyche-core/tests/safety/",
+    "apps/psyche-core/tests/scenarios.rs",
+    "apps/psyche-core/tests/scenarios/",
     "apps/psyche-core/tests/t3.rs",
 )
 

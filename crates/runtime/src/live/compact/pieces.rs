@@ -274,7 +274,7 @@ impl Driver {
     ) -> Result<(), Error> {
         let format = pieces.format;
         self.summary = Some(Summary::Folded(Box::new(summary), Box::new(pieces)));
-        self.launch_model(format, request, Some(Reset::Shortened), None)
+        self.launch_model(format, request, None, None)
     }
 
     /// Start with the first part if the summary model cannot read the whole.

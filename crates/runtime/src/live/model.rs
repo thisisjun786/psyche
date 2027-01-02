@@ -351,6 +351,10 @@ impl Driver {
             },
         );
         self.session.mark_request();
+        if let Some(compact::Summary::Folded(..)) = &self.summary {
+            // A part continues no earlier request, so nothing of it is cached.
+            send.breakpoint = None;
+        }
         if let Some(compact::Summary::Overflow(_, accepted)) = &self.summary {
             // The refused suffix was never accepted as a cache breakpoint.
             send.previous = Some(accepted.clone());

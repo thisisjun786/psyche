@@ -57,14 +57,27 @@ pub(super) fn blank(event: &mut Entry, mark: &str) -> bool {
             files.clear();
         }
         Entry::Answer { answer, .. } => {
-            for block in &mut answer.blocks {
-                match block {
+            let blocks = std::mem::take(&mut answer.blocks);
+            for mut block in blocks {
+                let mut marks = 1;
+                match &mut block {
                     // A result belongs to this call, so its name and ID stay.
                     Block::Call { args, .. } => args.0 = MASKED_ARGUMENTS.into(),
                     Block::Text(text) | Block::Result { text, .. } => *text = mark.into(),
                     // Signed bytes cannot be edited.
-                    Block::Opaque { .. } | Block::Media { .. } => *block = Block::Text(mark.into()),
+                    Block::Opaque { .. } | Block::Media { .. } => {
+                        // A memory names a part by its number, so none may go missing.
+                        let mut shown = Answer {
+                            blocks: vec![block],
+                            end: None,
+                            native_stop: None,
+                        };
+                        crate::past::visible(&mut shown);
+                        marks = shown.blocks.len().max(1);
+                        block = Block::Text(mark.into());
+                    }
                 }
+                answer.blocks.extend(std::iter::repeat_n(block, marks));
             }
             answer.native_stop = None;
         }

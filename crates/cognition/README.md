@@ -114,7 +114,11 @@ A host deletes a message in its journal without telling the memory. Before a
 note quotes anything, the engine and `Recall` ask `Past::gone` about all of its
 sources in one lookup and leave out every line that was deleted or
 replaced. Pass the conversations to `Recall::with_past` if it runs without the engine. The next
-follow then takes the line out of the view. What a memory says in its own words stays.
+follow then takes the line out of the view.
+
+A memory in its own words would still stand. A host that wants it gone with the line
+calls [`mind::deleted::withdraw_deleted`](src/mind/deleted.rs) after the deletion. It
+withdraws every record that rests on a deleted line and leaves other engines alone.
 
 ## The directory of people
 

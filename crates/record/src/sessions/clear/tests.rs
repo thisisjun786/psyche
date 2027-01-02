@@ -201,3 +201,34 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn a_deleted_answer_keeps_as_many_parts_as_a_memory_could_name() {
+    let message = serde_json::json!({"type":"message","role":"assistant","content":[
+        {"type":"output_text","text":"one"},{"type":"output_text","text":"two"}]});
+    let opaque = |raw: serde_json::Value| Block::Opaque {
+        provider: psys_types::Format::Responses.name().into(),
+        model: "fixture".into(),
+        raw: Json(raw.to_string()),
+    };
+    let mut event = Entry::Answer {
+        request: 1,
+        attempt: 1,
+        answer: Answer {
+            blocks: vec![
+                opaque(serde_json::json!({"type":"reasoning"})),
+                opaque(message),
+                Block::Text("three".into()),
+            ],
+            end: Some(Stop::Done),
+            native_stop: None,
+        },
+    };
+    for _ in 0..2 {
+        assert!(blank(&mut event, WITHDRAWN));
+        let Entry::Answer { answer, .. } = &event else {
+            unreachable!()
+        };
+        assert_eq!(answer.blocks, vec![Block::Text(WITHDRAWN.into()); 4]);
+    }
+}

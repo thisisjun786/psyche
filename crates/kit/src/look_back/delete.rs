@@ -3,9 +3,10 @@
 //! by their words, in any conversation of this person, and names what goes. The
 //! text leaves every copy for good, and the order of what happened stays.
 use super::{Phrase, View, around};
+use crate::evidence;
 use psys_outlets::BoxFuture;
 use psys_session_journal::{Sessions, tools::Tools};
-use psys_types::{ActResult, Json, SessionKey, Tool};
+use psys_types::{ActResult, Entry, Json, SessionKey, SourceRef, Tool};
 use serde::Deserialize;
 use serde_json::json;
 use std::{collections::BTreeMap, sync::Arc};
@@ -61,13 +62,14 @@ pub fn tool() -> Tool {
     }
 }
 
-/// Brings a search index that copies these conversations up to date with them.
+/// Brings what a product keeps from these conversations, such as a memory and its
+/// search index, up to date with them. It gets every deleted line at its new revision.
 /// `false` means that it could not be done now.
-pub type Refresh = Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
+pub type Refresh = Arc<dyn Fn(Vec<SourceRef>) -> BoxFuture<'static, bool> + Send + Sync>;
 
-/// Serve [`DELETE_MESSAGES`] beside the session's other tools. An index that
-/// keeps copies of the lines has to follow before the tool reports success, so
-/// `refresh` runs after every deletion. Without one there is no such index.
+/// Serve [`DELETE_MESSAGES`] beside the session's other tools. A memory or
+/// index that keeps something of the lines has to follow before the tool reports
+/// success, so `refresh` runs after every deletion. Without one there is neither.
 #[must_use]
 pub fn wrap(
     tools: Arc<dyn Tools>,
@@ -87,13 +89,13 @@ pub fn wrap(
         Box::pin(async move {
             match result {
                 Ok(Answer::Found(result)) => result,
-                Ok(Answer::Deleted(mut text)) => {
+                Ok(Answer::Deleted(mut text, lines)) => {
                     if let Some(refresh) = refresh
-                        && !refresh().await
+                        && !refresh(lines).await
                     {
                         text.push_str(
-                            "\nThe search index of memory could not follow now. It can hold a copy of \
-                             the deleted text until a later conversation with memory brings it up to date.",
+                            "\nMemory could not follow now. It can still hold what it kept from the \
+                             deleted text. Delete the same messages again to finish it.",
                         );
                     }
                     ActResult::Completed(text)
@@ -107,14 +109,14 @@ pub fn wrap(
 enum Answer {
     Found(ActResult),
     /// At least one line is gone.
-    Deleted(String),
+    Deleted(String, Vec<SourceRef>),
 }
 
 fn answer(sessions: &Sessions, key: &SessionKey, asked: &Arguments) -> Result<Answer, String> {
     let phrase = asked.find.as_deref().map(str::trim).unwrap_or_default();
     match (phrase, asked.delete.as_slice()) {
         ("", []) => Err("Give either find or delete.".into()),
-        ("", places) => delete(sessions, key, places).map(Answer::Deleted),
+        ("", places) => delete(sessions, key, places),
         (phrase, []) if phrase.len() <= super::QUERY * 4 => {
             find(sessions, key, phrase, asked.offset.unwrap_or(0)).map(Answer::Found)
         }
@@ -189,7 +191,7 @@ fn find(
     })
 }
 
-fn delete(sessions: &Sessions, key: &SessionKey, places: &[Place]) -> Result<String, String> {
+fn delete(sessions: &Sessions, key: &SessionKey, places: &[Place]) -> Result<Answer, String> {
     if places.len() > ITEMS {
         return Err(format!("Delete at most {ITEMS} messages in one call."));
     }
@@ -198,13 +200,14 @@ fn delete(sessions: &Sessions, key: &SessionKey, places: &[Place]) -> Result<Str
         let name = place.session.as_deref().unwrap_or(&key.name);
         wanted.entry(name).or_default().push(place.seq);
     }
-    let (mut done, mut failed) = (Vec::new(), Vec::new());
+    let (mut done, mut failed, mut lines) = (Vec::new(), Vec::new(), Vec::new());
     for (name, seqs) in wanted {
         let holder = SessionKey {
             owner: key.owner.clone(),
             name: name.into(),
         };
         let gone = sessions.clear(&holder, &seqs).unwrap_or_default();
+        lines.extend(sources(sessions, &holder, &gone));
         let place = |seq: u64| match name == key.name {
             true => format!("seq {seq}"),
             false => format!("seq {seq} of session {}", json!(name)),
@@ -219,13 +222,13 @@ fn delete(sessions: &Sessions, key: &SessionKey, places: &[Place]) -> Result<Str
     let mut text = String::new();
     if !done.is_empty() {
         text = format!(
-            "Deleted the text and files of {} for good, with every copy in a fork, a search result or a recalled note. A memory or \
-             summary that was written from them in other words can remain, and so can an old backup.",
+            "Deleted the text and files of {} for good, with every copy in a fork, a search result or a recalled note. A summary or \
+             impression that was written from them in other words can remain, and so can an old backup.",
             done.join(", ")
         );
     }
     if failed.is_empty() {
-        return Ok(text);
+        return Ok(Answer::Deleted(text, lines));
     }
     let failed = format!(
         "Not deleted: {}. There is no such message, or its conversation cannot be changed now.",
@@ -233,6 +236,28 @@ fn delete(sessions: &Sessions, key: &SessionKey, places: &[Place]) -> Result<Str
     );
     match text.is_empty() {
         true => Err(failed),
-        false => Ok(format!("{text}\n{failed}")),
+        false => Ok(Answer::Deleted(format!("{text}\n{failed}"), lines)),
     }
+}
+
+/// The lines that an engine reads at these places, as they stand now.
+fn sources(sessions: &Sessions, holder: &SessionKey, seqs: &[u64]) -> Vec<SourceRef> {
+    let Ok(entries) = sessions.entries(holder) else {
+        return vec![];
+    };
+    let items = entries.items.iter().filter(|item| seqs.contains(&item.seq));
+    let lines = items.flat_map(|item| {
+        let first = evidence::source(holder, item, &entries.origins);
+        let entry = first.id.strip_suffix('0').unwrap_or_default().to_owned();
+        // A deleted answer keeps at least as many blocks as it had parts.
+        let parts = match &item.event {
+            Entry::Answer { answer, .. } => answer.blocks.len().max(1),
+            _ => 1,
+        };
+        (0..parts).map(move |part| SourceRef {
+            id: format!("{entry}{part}"),
+            revision: first.revision,
+        })
+    });
+    lines.collect()
 }

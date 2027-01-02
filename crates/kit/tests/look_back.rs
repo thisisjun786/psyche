@@ -456,7 +456,10 @@ async fn a_deletion_brings_the_search_index_along_before_it_reports_success() {
         let left: Arc<Mutex<Vec<bool>>> = Arc::default();
         let refresh: Refresh = Arc::new({
             let (left, past) = (left.clone(), Sessions::at(dir.path().join("sessions")));
-            move || {
+            move |lines| {
+                // One line of the person, at the revision that outdates its text.
+                assert_eq!(lines.len(), 1);
+                assert_eq!(lines[0].revision, 2);
                 let entries = past.entries(&key()).unwrap();
                 let held = format!("{entries:?}").contains("eriwinkle");
                 left.lock().unwrap().push(held);

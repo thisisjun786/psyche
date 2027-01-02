@@ -188,6 +188,7 @@ _RUST_STEPS = {
         "Check local engine storage selection": "test",
         "Fill the views of Lachesis and Clotho from a real conversation": "test",
         "Verify live withdrawal and recovery of a pre-withdrawal snapshot": "test",
+        "Follow a folder and its documents with the records in PostgreSQL": "test",
         "Collect for training, export and survive a store that hangs": "test",
         "Check sparse pages, withdrawal plans and competing writers": "test",
         "Keep, restore and separate the messages that were read in": "test",

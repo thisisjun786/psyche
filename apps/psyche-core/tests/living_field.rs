@@ -3,6 +3,9 @@
 //! says what it is about, the exact words reach the memory with the document as their source,
 //! the agent tells the news by itself, and forgetting the document takes all of it back.
 #[allow(dead_code)]
+#[path = "support/database.rs"]
+mod database;
+#[allow(dead_code)]
 mod support;
 
 use psys_mock_gateway::{MockGateway, Reply, Request};
@@ -22,6 +25,8 @@ use std::{
 const MONDAY: &str = "The ferry to Lemnos leaves on Monday.";
 const TUESDAY: &str = "The ferry to Lemnos leaves on Tuesday.";
 const PLAN: &str = "notes/ferry.md";
+/// Names the database of a home that keeps its records in PostgreSQL.
+const DATABASE: &str = "database";
 const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Every kind of request with its body.
@@ -130,6 +135,9 @@ fn psyche(home: &Path, gateway: &MockGateway) -> Command {
         .env("PSYCHE_CONTACTS", policy)
         .env("ICARUS_BASE_URL", gateway.base_url())
         .env("ICARUS_API_KEY", "local");
+    if let Ok(url) = fs::read_to_string(home.join(DATABASE)) {
+        command.env("PSYCHE_SEAT_POSTGRES", url);
+    }
     command
 }
 
@@ -253,8 +261,30 @@ fn asks(home: &Path, gateway: &MockGateway, seen: &Seen, session: &str) -> Strin
 
 #[test]
 fn a_changed_document_reaches_the_memory_and_the_person_until_it_is_forgotten() {
-    let dir = tempfile::tempdir().unwrap();
-    let home = dir.path();
+    a_changed_document(tempfile::tempdir().unwrap().path());
+}
+
+/// The same with the records in PostgreSQL.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires PSYCHE_RECOVERY_TEST_URL for disposable local PostgreSQL 18 with pgvector"]
+async fn postgres_a_changed_document_reaches_the_memory_and_the_person() {
+    in_postgres("field_document", a_changed_document).await;
+}
+
+/// Runs a story in a home that names a fresh database.
+async fn in_postgres(name: &str, story: fn(&Path)) {
+    database::database(name, move |url| async move {
+        let told = tokio::task::spawn_blocking(move || {
+            let dir = tempfile::tempdir().unwrap();
+            fs::write(dir.path().join(DATABASE), url).unwrap();
+            story(dir.path());
+        });
+        told.await.unwrap();
+    })
+    .await;
+}
+
+fn a_changed_document(home: &Path) {
     product(home);
     let (gateway, seen) = gateway();
     let has = |kind: &str, count: usize| {
@@ -334,8 +364,17 @@ fn a_changed_document_reaches_the_memory_and_the_person_until_it_is_forgotten() 
 /// named engines. Daily life in a village stays off.
 #[test]
 fn the_coding_agent_follows_its_folder_without_any_setting() {
-    let dir = tempfile::tempdir().unwrap();
-    let home = dir.path();
+    a_followed_folder(tempfile::tempdir().unwrap().path());
+}
+
+/// The same with the records in PostgreSQL.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires PSYCHE_RECOVERY_TEST_URL for disposable local PostgreSQL 18 with pgvector"]
+async fn postgres_the_coding_agent_follows_its_folder() {
+    in_postgres("field_folder", a_followed_folder).await;
+}
+
+fn a_followed_folder(home: &Path) {
     fs::create_dir_all(home.join("work/notes")).unwrap();
     // It lay there before, just saved, and is no news.
     write(home, "# Ferry\nNo ferry yet.\n", 0);
@@ -355,8 +394,18 @@ fn the_coding_agent_follows_its_folder_without_any_setting() {
 
     let mut open = start(None, "first");
     open.say("Good morning.");
-    let state = open.debug();
-    assert!(state["cradle"]["done"].is_u64(), "{state}");
+    // What lies there at the first look is no news, so wait until the folder and the
+    // board have both taken theirs.
+    let end = Instant::now() + PATIENCE;
+    loop {
+        let state = open.debug();
+        let field = &state["cradle"];
+        if field["state"] == "idle" && field["done"].as_u64().unwrap() >= 2 {
+            break;
+        }
+        assert!(Instant::now() < end, "waited for the first look: {state}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert!(of(&seen, "space_grasp").is_empty());
     write(home, &format!("# Ferry\n{MONDAY}\n"), 20);
     open.say("I am making coffee.");
@@ -379,4 +428,44 @@ fn the_coding_agent_follows_its_folder_without_any_setting() {
     let state = open.debug();
     assert_eq!(state.get("cradle"), None, "{state}");
     open.close();
+}
+
+/// Somebody saves a new document while the conversation is open and idle.
+fn a_new_file(home: &Path) {
+    fs::create_dir_all(home.join("work/notes")).unwrap();
+    let (gateway, seen) = gateway();
+    let mut command = psyche(home, &gateway);
+    for setting in [
+        "PSYCHE_PRODUCT",
+        "PSYCHE_PRESET",
+        "PSYCHE_APPROVALS",
+        "PSYCHE_AGENT",
+    ] {
+        command.env_remove(setting);
+    }
+    let mut open = Open::start(command, "first");
+    open.say("Good morning.");
+    // The folder is noted beside the answer, so a file saved in that same moment can
+    // count as already there. The next one is then the first that is new.
+    let heard = (0..5).any(|number| {
+        let name = format!("notes/tide-{number}.md");
+        fs::write(home.join("work").join(&name), MONDAY).unwrap();
+        open.say("What is new?");
+        let chat = of(&seen, "chat").pop().unwrap();
+        chat.contains("Changed since your last turn") && chat.contains(&name)
+    });
+    open.close();
+    assert!(heard, "{:?}", of(&seen, "chat").pop());
+}
+
+#[test]
+fn an_open_conversation_hears_of_a_new_file_at_its_next_turn() {
+    a_new_file(tempfile::tempdir().unwrap().path());
+}
+
+/// The same with the records in PostgreSQL.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires PSYCHE_RECOVERY_TEST_URL for disposable local PostgreSQL 18 with pgvector"]
+async fn postgres_an_open_conversation_hears_of_a_new_file() {
+    in_postgres("field_new", a_new_file).await;
 }

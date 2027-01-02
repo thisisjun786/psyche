@@ -505,6 +505,11 @@ jobs:
         env:
           PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
         run: cargo test --locked -p psys --test safety -- --include-ignored
+      - name: Follow a folder and its documents with the records in PostgreSQL
+        if: matrix.shard == 2
+        env:
+          PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
+        run: cargo test --locked -p psys --test living_field -- --ignored
       - name: Collect for training, export and survive a store that hangs
         if: matrix.shard == 3
         env:

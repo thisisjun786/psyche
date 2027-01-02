@@ -287,7 +287,7 @@ fn busy(items: &[Item], run: RunId) -> bool {
 fn announces(answer: &str) -> bool {
     let sentences = answer.split_inclusive(['.', '!', '?', '\n', '…']);
     let words = |text: &&str| text.contains(char::is_alphanumeric);
-    let Some(last) = sentences.filter(words).last() else {
+    let Some(last) = sentences.filter(words).next_back() else {
         return false;
     };
     let last = last.trim().replace('’', "'").to_lowercase();

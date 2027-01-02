@@ -26,6 +26,9 @@ const WITHIN: Duration = Duration::from_secs(3);
 const MESSAGE: usize = 2_000;
 const LEVELS: [Effort; 3] = [Effort::Low, Effort::Medium, Effort::High];
 
+/// Shows a line to the person.
+type Tell = dyn Fn(RunId, &str) + Send + Sync;
+
 pub(super) struct Depth(pub Arc<Asks>);
 
 pub(super) struct Asks {
@@ -33,7 +36,7 @@ pub(super) struct Asks {
     /// As the conversation opened.
     pub opening: Opening,
     pub journal: Box<dyn Fn() -> Option<Vec<Item>> + Send + Sync>,
-    pub tell: Box<dyn Fn(RunId, &str) + Send + Sync>,
+    pub tell: Box<Tell>,
     /// Each change of effort is suggested once.
     pub told: Mutex<HashSet<(Effort, Effort)>>,
 }

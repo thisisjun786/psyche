@@ -235,10 +235,7 @@ mod tests {
             seat: Arc::new(
                 psys_runtime::drive::seat::FileSeat::open(dir.path().join("seat")).unwrap(),
             ),
-            owner: psys_types::Owner {
-                agent: "a".into(),
-                user: "u".into(),
-            },
+            owner: psys_types::Owner::new("p", "u", "a").unwrap(),
             witness: None,
         };
         find(&judge, seek, &page(), view, &Cancel::default()).await

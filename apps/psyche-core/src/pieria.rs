@@ -462,10 +462,28 @@ impl Product {
         Ok(clotho && declared::field_wanted()?)
     }
 
+    /// Whether spaces can be opened by talking: with the coding agent of this binary, and with a
+    /// product that gives its agent the tool.
+    pub fn opens_spaces(&self, named: Option<&str>) -> Result<bool, Failure> {
+        let given = self.agent.tools.as_ref();
+        let given = given.is_some_and(|tools| tools.contains(psys_kit::space::TOOL));
+        let clotho = self.engines(named)?.iter().any(|name| name == "clotho");
+        Ok((self.coding || given) && clotho)
+    }
+
+    /// Whether the judge may open a room for an issue that nobody asked about.
+    pub fn finds_issues(&self, named: Option<&str>) -> Result<bool, Failure> {
+        Ok(self.coding && self.opens_spaces(named)? && declared::rooms_wanted()?)
+    }
+
     /// The launcher's switches, with what the product declares where the launcher is silent.
     pub fn switches(&self) -> Result<Switches, Failure> {
         let mut switches = Switches::from_env()?;
         let Some(core) = &self.core else {
+            let unset = env::var_os("PSYCHE_CONTACTS").is_none();
+            if unset && self.coding && self.opens_spaces(None)? {
+                switches.contacts = declared::news_alone();
+            }
             return Ok(switches);
         };
         if !switches.chosen && !core.behavior.contains(&Part::RulesAndIntervention) {
@@ -760,6 +778,7 @@ fn check_names(
             psys_kit::browser::TOOL,
             psys_kit::desktop::TOOL,
             psys_kit::scenario::TOOL,
+            psys_kit::space::TOOL,
         ])
         .collect();
     if let Some((field, name)) = agent.declared_tools().find(|(_, name)| {

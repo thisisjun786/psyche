@@ -11,7 +11,7 @@ mod stop;
 pub use answers::{Advice, Dispute, Point, Supposition};
 pub use evidence::{Evidence, Matter, Passed, check};
 pub use minutes::{End, Minute, Minutes};
-pub use order::{Floor, Opening};
+pub use order::{Floor, Opening, Talk};
 pub use stop::Stop;
 
 use super::{Missed, Protocol, Reality, Space, Withdrawal, ask};
@@ -162,6 +162,19 @@ impl Progress {
     fn begun(&self) -> bool {
         !self.records.is_empty()
     }
+}
+
+/// What was said in the open, and what it rests on.
+fn heard(matter: &Matter, progress: &Progress) -> (Vec<Value>, Vec<SourceRef>) {
+    let said = progress
+        .of(Stage::Turn(0).kind())
+        .map(|turn| json!({"by":turn["by"],"say":turn["say"]}));
+    let records = progress.records.iter();
+    let records = records.map(|(record, _)| source(record.seq));
+    (
+        said.collect(),
+        matter.source.iter().cloned().chain(records).collect(),
+    )
 }
 
 /// What a room has done so far, matter by matter.
@@ -326,22 +339,35 @@ impl Room {
         self.members.len() > 2
     }
 
-    /// Who takes turn `n`. `None` if nobody has anything to add.
+    /// Who takes turn `n`. `None` if nobody has anything to add or all of them agree.
     async fn speaker(
         &self,
         matter: &Matter,
         progress: &Progress,
         n: u32,
     ) -> Result<Option<AgentId>, WorkerError> {
-        if !self.group() {
-            let turn = usize::try_from(n.saturating_sub(1)).unwrap_or_default();
-            return Ok(Some(self.members[turn % self.members.len()].clone()));
-        }
         let settled = || self.settled.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(last) = &*settled()
             && (last.matter.as_str(), last.turn) == (matter.id.as_str(), n)
         {
             return Ok(last.speaker.clone());
+        }
+        let speaker = match self.agreed(matter, progress).await {
+            true => None,
+            false => self.next_speaker(matter, progress, n).await,
+        };
+        *settled() = Some(Settled {
+            matter: matter.id.clone(),
+            turn: n,
+            speaker: speaker.clone(),
+        });
+        Ok(speaker)
+    }
+
+    async fn next_speaker(&self, matter: &Matter, progress: &Progress, n: u32) -> Option<AgentId> {
+        if !self.group() {
+            let turn = usize::try_from(n.saturating_sub(1)).unwrap_or_default();
+            return Some(self.members[turn % self.members.len()].clone());
         }
         let turns = progress.turns();
         let order = Order::new(&self.members, &turns);
@@ -361,13 +387,27 @@ impl Room {
                 order.pick(&judged)
             }
         };
-        let speaker = speaker.map(str::to_owned);
-        *settled() = Some(Settled {
-            matter: matter.id.clone(),
-            turn: n,
-            speaker: speaker.clone(),
-        });
-        Ok(speaker)
+        speaker.map(str::to_owned)
+    }
+
+    /// Whether the product says that everyone spoke and came to the same answer. In any doubt
+    /// the talk goes on.
+    async fn agreed(&self, matter: &Matter, progress: &Progress) -> bool {
+        let turns = progress.turns();
+        let spoke = |id: &AgentId| turns.iter().any(|turn| turn.by == id);
+        let Some(floor) = &self.floor else {
+            return false;
+        };
+        if !self.members.iter().all(spoke) {
+            return false;
+        }
+        let (said, sources) = heard(matter, progress);
+        let evidence = json!({"question":matter.question,"turns":said}).to_string();
+        let talk = Talk {
+            evidence: &evidence,
+            sources: &sources,
+        };
+        floor.settled(talk).await == Some(true)
     }
 
     /// What the product says of each who may speak. It stops at the first who clearly should.
@@ -381,13 +421,7 @@ impl Room {
         let Some(floor) = self.floor.as_ref().filter(|_| eligible.len() > 1) else {
             return eligible.into_iter().map(|id| (id, None)).collect();
         };
-        let said: Vec<_> = progress
-            .of(Stage::Turn(0).kind())
-            .map(|turn| json!({"by":turn["by"],"say":turn["say"]}))
-            .collect();
-        let mut sources: Vec<_> = matter.source.iter().cloned().collect();
-        let records = progress.records.iter();
-        sources.extend(records.map(|(record, _)| source(record.seq)));
+        let (said, sources) = heard(matter, progress);
         let mut judged = vec![];
         for agent in eligible {
             let name = self.names.get(agent).map_or(agent, String::as_str);

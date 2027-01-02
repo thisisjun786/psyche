@@ -117,6 +117,7 @@ impl Sources {
                 filled(json!({
                     "state": word(view.state), "waiting_for": view.reason, "model": view.model,
                     "steps_done": view.done, "last_call": view.latest.as_ref().map(call),
+                    "follows": view.folder, "active_spaces": view.active, "recent": view.recent,
                 }))
             }),
         );

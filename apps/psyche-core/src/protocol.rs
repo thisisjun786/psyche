@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Public pipe format. No outlet, execution or journal types cross this boundary.
+pub use crate::clotho::opened::SpaceView;
 pub use psys_behavior::{
     adaptation::{Kind as CorrectionKind, Verdict as RuleAdvice},
     contacts::ReportView,
@@ -210,6 +211,10 @@ pub enum Request {
         id: u64,
         decision: String,
         choice: DecisionChoice,
+    },
+    /// Every space of this conversation. It only looks. Spaces are opened and ended by talking.
+    Spaces {
+        id: u64,
     },
     /// What the background engines are doing. For a status view that asks often.
     Debug {
@@ -500,6 +505,7 @@ impl Request {
             | Self::Correct { id, .. }
             | Self::DecideRule { id, .. }
             | Self::Rules { id }
+            | Self::Spaces { id }
             | Self::Undecided { id, .. }
             | Self::Decide { id, .. }
             | Self::Contacts { id, .. }
@@ -608,6 +614,7 @@ impl Request {
                 },
                 Self::Decide { decision, .. } => token(decision),
                 Self::Rules { .. }
+                | Self::Spaces { .. }
                 | Self::SetMode { .. }
                 | Self::PersonInput { .. }
                 | Self::Skills { .. }
@@ -943,6 +950,15 @@ pub struct ClothoView {
     pub done: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latest: Option<EngineCall>,
+    /// The folder that is followed, if one is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// How many spaces watch or talk now.
+    #[serde(default)]
+    pub active: u64,
+    /// What one of the spaces found or came to last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recent: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1315,6 +1331,11 @@ pub enum Event {
     CheckIn {
         agent: String,
         text: String,
+    },
+    /// What the product declares, the folder that is followed and what was opened by talking.
+    Spaces {
+        id: u64,
+        spaces: Vec<SpaceView>,
     },
     /// Every open decision of this folder.
     Undecided {

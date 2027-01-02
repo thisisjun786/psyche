@@ -458,6 +458,7 @@ async fn a_space_that_ends_while_a_conversation_is_open_hands_on_nothing_and_is_
             title: "plan".into(),
             text: "The fee went up.".into(),
             address: "notes/plan.md".into(),
+            manner: Default::default(),
             reality: canon::Reality::Real,
             sources: vec![],
         };
@@ -476,6 +477,9 @@ async fn a_space_that_ends_while_a_conversation_is_open_hands_on_nothing_and_is_
         seat: seat.clone(),
         memory: None,
         notices: Some(notices.clone()),
+        manner: Default::default(),
+        back: None,
+        seen: Default::default(),
         landed: Default::default(),
         told: Default::default(),
         research: None,

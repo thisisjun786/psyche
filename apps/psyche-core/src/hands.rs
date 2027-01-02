@@ -97,6 +97,12 @@ pub(crate) fn rare() -> Vec<Rare> {
             "Make something the person wants done again and again, and run it without them. Call \
              list first. Show the person what try found before you turn it on.",
         ),
+        (
+            psys_kit::space::tool(),
+            "When the person asks for it, open a space that works beside the conversation: a \
+             watch over this folder, a review by several members, a what-if, a workshop or a \
+             story. Also list, show, stop or forget the open ones.",
+        ),
     ]
     .map(|(tool, brief)| Rare { tool, brief })
     .into()

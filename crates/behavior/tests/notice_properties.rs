@@ -59,6 +59,7 @@ fn queue(desk: &Desk, seat: &Seat, judge: &Script) -> Notices {
 
 fn news(about: u8, version: u64, reality: Reality) -> News {
     News {
+        manner: Default::default(),
         key: format!("doc-{about}/{version}"),
         about: format!("doc-{about}"),
         version,

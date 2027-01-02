@@ -115,6 +115,9 @@ fn prepare(
     if access.scenarios {
         tools.push(psys_kit::scenario::tool());
     }
+    if settings.opens_spaces && !bridged {
+        tools.push(psys_kit::space::tool());
+    }
     if access.own_side {
         tools.push(crate::pieria::persona::tool());
     }

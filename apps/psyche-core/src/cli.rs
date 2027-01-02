@@ -132,7 +132,8 @@ OPTIONS for chat, run and rpc:
 PIERIA is the kernel: Psyche Core fills its Core Slot, Icarus runs sessions and Daedalus
 keeps the steps and evidence of a goal. A Plug adds behavior at a named Outlet.
 MOIRAI is the agent engines: Lachesis supplies instructions, Atropos recalls
-memories and Clotho simulates daily life.
+memories and Clotho runs the spaces beside a conversation: it follows your folder,
+reviews questions, talks through what-ifs and tells stories.
 GAIA is the foundation engines: Mnemosyne handles storage, Themis selects methods,
 Rhea is the built-in model gateway, Theia sees and operates screens, Phoebe joins
 several computers and Tethys carries messages in and out.
@@ -155,7 +156,10 @@ INPUT for chat and run combines these parts in command-line order:
   --world-at UNIX_MS           Start Clotho's clock at this time instead of now.
                                It runs on from there. No other engine sees it
 
-Move the world without a conversation (needs people in cradle.json):
+Spaces open by talking. Ask the agent to follow this folder, to have several people
+review something, to go through a what-if or to stop one. /spaces shows them in chat.
+
+Move the world without a conversation (needs a village):
   psyche world tick [--sessions DIR] [--at UNIX_MS]
                                Live through the time since the last step, up to
                                now or the given time. Prints one JSON line
@@ -186,10 +190,11 @@ Read what a space that the product declares noted or advised:
                                records stay, and nothing of it is told or used
   psyche space start ID [--sessions DIR]
                                Go on with a space that was stopped
-  psyche space run [--once] [--folder DIR] [--sessions DIR]
-                               Run the spaces declared as always_on without a
+  psyche space run [--once | --opened] [--folder DIR] [--sessions DIR]
+                               Run the spaces that are always on without a
                                conversation, until stopped or with --once until
-                               nothing is due
+                               nothing is due. --opened runs those opened by
+                               talking and ends with the last one
 
 Say which accounts are one person, team, organization or other group:
   psyche directory [list] [--sessions DIR]

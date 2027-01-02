@@ -3,7 +3,9 @@
 //! seconds. It only reads, and it answers from the last view rather than wait.
 use crate::{
     pieria::host::Bench,
-    protocol::{ClothoView, EngineCall, EngineState, Event, MoiraiView, PieriaView, RuleState},
+    protocol::{
+        ClothoView, EngineCall, EngineState, Event, MoiraiView, PieriaView, RuleState, SpaceView,
+    },
 };
 use psys_kit::{
     background::{Activities, Activity, Doing},
@@ -42,6 +44,7 @@ pub(crate) struct Models {
 }
 
 /// What of Clotho runs here: the village or the space that watches the work.
+#[derive(Clone)]
 pub(crate) struct Clotho {
     /// Its name in the seat and in the receipts.
     pub engine: String,
@@ -86,12 +89,15 @@ pub(crate) struct Watch {
     /// Counts the turns that memory leaves for a later request.
     pub memory: Option<psys_cognition::mind::engine::Engine>,
     pub last: Last,
+    /// Every space, once the engines run.
+    pub spaces: crate::clotho::spaces::Spaces,
 }
 
 /// Earlier answers of engine storage, for when it is slow or has nothing new.
 #[derive(Default)]
 pub(crate) struct Last {
     pieria: Mutex<PieriaView>,
+    spaces: Mutex<Vec<SpaceView>>,
     /// The steps an engine had finished, and the give-ups in a row after them.
     given_up: Mutex<BTreeMap<String, (u64, u32)>>,
 }
@@ -117,7 +123,12 @@ impl Watch {
                 latest: latest(&mine, MOIRAI),
             })
         });
-        let cradle = self.models.clotho.as_ref().map(|clotho| {
+        let spaces = self.spaces().await;
+        let clotho = match &self.models.clotho {
+            Some(clotho) => Some(clotho.clone()),
+            None => self.opened(&spaces),
+        };
+        let cradle = clotho.map(|clotho| {
             let now = self.activities.of(&clotho.engine).unwrap_or_default();
             let (state, reason) = state(now);
             Box::new(ClothoView {
@@ -126,6 +137,15 @@ impl Watch {
                 model: clotho.model.clone(),
                 done: now.steps,
                 latest: latest(&read(&clotho.owner), &clotho.engine),
+                folder: spaces
+                    .iter()
+                    .find(|one| one.kind == "watch" && one.is_active())
+                    .and(self.spaces.desk())
+                    .map(|desk| desk.all.folder.clone()),
+                active: spaces.iter().filter(|one| one.is_active()).count() as u64,
+                recent: (spaces.iter())
+                    .max_by_key(|one| one.latest_ms)
+                    .and_then(|one| one.latest.clone()),
             })
         });
         let pieria = if let Some(bench) = &self.models.pieria {
@@ -149,6 +169,33 @@ impl Watch {
             pieria,
             cradle,
         }
+    }
+
+    /// What was opened by talking, where nothing else of Clotho runs. The latest stands for all.
+    fn opened(&self, spaces: &[SpaceView]) -> Option<Clotho> {
+        let desk = self.spaces.desk()?;
+        let opened = spaces.iter().filter(|one| one.opened_by != "product");
+        let one = opened.max_by_key(|one| (one.is_active(), one.latest_ms))?;
+        Some(Clotho {
+            engine: format!("{}{}", psys_outlets::stream::SPACE, one.id),
+            owner: crate::declared::owner(&one.id, &desk.all.catalog.home).ok()?,
+            model: desk.profile.model.clone(),
+        })
+    }
+
+    /// Every space as it stood when engine storage last answered in time.
+    async fn spaces(&self) -> Vec<SpaceView> {
+        let Some(desk) = self.spaces.desk() else {
+            return vec![];
+        };
+        let now = tokio::time::timeout(PATIENCE, desk.all.list()).await;
+        let Ok(mut last) = self.last.spaces.lock() else {
+            return vec![];
+        };
+        if let Ok(Ok(now)) = now {
+            *last = now;
+        }
+        last.clone()
     }
 
     /// One line about the engines that keep failing. `None` while all is well.

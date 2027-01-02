@@ -51,7 +51,7 @@ pub(super) fn start(
         mut base,
         mut world,
         later,
-        tools,
+        mut tools,
         mut behavior,
         memory,
     } = all;
@@ -115,6 +115,7 @@ pub(super) fn start(
         turns: Default::default(),
         memory: memory.mind.as_ref().map(|(engine, _)| engine.clone()),
         last: Default::default(),
+        spaces: tools.spaces.clone(),
     });
     tools.status.bind(crate::status::Sources {
         watch: watch.clone(),
@@ -125,7 +126,7 @@ pub(super) fn start(
     let first = words.is_some();
     let talk = &mut base.talk;
     let mut waiting = Waiting {
-        notes: notes(ask, talk, base.access.reach, tools.goal_note),
+        notes: notes(ask, talk, base.access.reach, tools.goal_note.take()),
         update: talk.update.take(),
         words: None,
         // The files of this message are refused or saved by the open session.
@@ -167,7 +168,6 @@ pub(super) fn start(
             true => withdrawn(ask, &base.storage, &requested)?,
             false => None,
         };
-        let goals = &tools.goals;
         let behavior = &mut behavior;
         let behaving = workers::start(
             ask,
@@ -175,7 +175,7 @@ pub(super) fn start(
             (world, later),
             behavior,
             &memory,
-            goals,
+            &tools,
             &mut background,
         )?;
         let update = record(ask, &live, base.talk.active, waiting, &hidden)?;
@@ -207,6 +207,16 @@ pub(super) fn start(
             .titles(&key.owner, |model| settings.calls.usual(model));
         let here = (db.clone(), key.clone());
         titles::Titles::new(here, recorded.as_ref(), writers, ask.events.clone())
+    });
+    let leaving = (settings.opens_spaces && !ask.bridged).then(|| crate::clotho::studio::Leaving {
+        catalog: crate::clotho::opened::Catalog {
+            seat: seat.clone(),
+            home: key.owner.clone(),
+        },
+        sessions: ask.dir.into(),
+        folder: talk.folder().into(),
+        model: talk.start.opening.model.clone(),
+        engines: settings.engines.join(","),
     });
     let workflow = (!ask.bridged).then(|| crate::workflow::Workflow {
         plan: talk.planning,
@@ -240,6 +250,8 @@ pub(super) fn start(
             via: models.via,
             watch,
             titles,
+            leaving,
+            spaces: tools.spaces,
         },
         requested,
         erase: storage.durable.map(|index| (index, seat)),

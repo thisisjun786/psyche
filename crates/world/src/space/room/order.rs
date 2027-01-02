@@ -20,10 +20,25 @@ pub struct Opening<'a> {
     pub sources: &'a [SourceRef],
 }
 
+/// What was said so far, for whoever tells whether it is enough.
+#[derive(Clone, Copy, Debug)]
+pub struct Talk<'a> {
+    /// JSON with the question and what was said in the open, as in [`Opening::evidence`].
+    pub evidence: &'a str,
+    pub sources: &'a [SourceRef],
+}
+
 /// Judges whether someone has something to add. Without it people speak in turn.
 pub trait Floor: Send + Sync {
     /// `None` if it cannot tell. The person then waits for their turn like anyone else.
     fn reaction<'a>(&'a self, opening: Opening<'a>) -> BoxFuture<'a, Option<Reaction>>;
+    /// Whether everyone has come to the same answer and nothing is left to settle. It is asked
+    /// once everybody spoke. Only a yes ends the talk before its last turn, and the evidence is
+    /// compared all the same. `None` if it cannot tell.
+    fn settled<'a>(&'a self, talk: Talk<'a>) -> BoxFuture<'a, Option<bool>> {
+        let _ = talk;
+        Box::pin(async { None })
+    }
 }
 
 /// One turn that was taken.

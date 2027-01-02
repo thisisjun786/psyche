@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the engines do beside the conversation.
-use super::{clotho::World, lachesis::Behavior, memory::Memory, storage::Storage, *};
+use super::{clotho::World, lachesis::Behavior, memory::Memory, storage::Storage, tools::Tools, *};
 use crate::{
-    clotho::later::Later,
+    clotho::{
+        issues::Door,
+        later::Later,
+        opened::{Catalog, Everything},
+        spaces::Desk,
+        studio::{self, Studio},
+        tending::{Back, How, Rooms, Tending},
+    },
     corpus::{Streams, stream},
-    declared::standing::Gate,
-    pieria::persona::Behaving,
+    declared::spaces::Attached,
+    pieria::{people::Cast, persona::Behaving},
 };
+use psys_behavior::notices::Manner;
 use psys_cognition::mind::external::{
     arrivals::{Arrivals, Shelf},
     documents::Documents,
@@ -14,7 +22,6 @@ use psys_cognition::mind::external::{
 use psys_kit::background::Background;
 use psys_outlets::run::Worker;
 use psys_types::{Cancel, Owner};
-use psys_world::space::Minutes;
 use tokio::sync::{Notify, watch};
 
 /// Runs until the background ends, woken with its workers.
@@ -23,8 +30,7 @@ fn beside<F: Future<Output = ()> + Send + 'static>(
     background: &mut Background,
     run: impl FnOnce(watch::Receiver<()>, Cancel) -> F,
 ) {
-    let run = run(background.wake.subscribe(), background.cancel.clone());
-    background.beside(ask.rt.spawn(run));
+    crate::clotho::tending::beside(ask.rt.handle(), background, run);
 }
 
 pub(super) fn start(
@@ -33,7 +39,7 @@ pub(super) fn start(
     (world, later): (World, Option<Later>),
     behavior: &mut Behavior,
     memory: &Memory,
-    goals: &Arc<crate::goals::Goals>,
+    tools: &Tools,
     background: &mut Background,
 ) -> Result<Option<Arc<Behaving>>, Failure> {
     let (key, seat) = (base.storage.key.clone(), base.storage.seat.clone());
@@ -58,6 +64,7 @@ pub(super) fn start(
         attached,
         members,
         pictures,
+        cast,
         ..
     } = world;
     let tiers = &base.models.tiers;
@@ -85,8 +92,13 @@ pub(super) fn start(
         attached.map_err(|_| Failure::new(Exit::Session, Module::CRADLE.cause()))?;
     }
     let told = Arc::new(Notify::new());
-    let attached = (attached, later);
-    let rooms = spaces(ask, base, behavior, memory, attached, &told, background);
+    let rooms = spaces(
+        (ask, base, tools),
+        (behavior, memory),
+        (attached, cast, later),
+        &told,
+        background,
+    )?;
     if let (Some(notices), Some(own)) = (behavior.news.clone(), &behaving) {
         let desk = crate::pieria::notices::Desk {
             notices,
@@ -119,7 +131,7 @@ pub(super) fn start(
             check_ins,
             engine: own.engine.clone(),
             grounds: crate::declared::grounds::Grounds {
-                goals: goals.clone(),
+                goals: tools.goals.clone(),
                 room: room.clone(),
                 notices: behavior.news.clone(),
                 rooms,
@@ -191,8 +203,10 @@ fn remember(ask: Ask, base: &Base, memory: &Memory, background: &mut Background)
 ///
 /// # Errors
 /// Names a setting for them that cannot work.
-pub(super) fn later(base: &Base, world: &World) -> Result<Option<Later>, Failure> {
-    if world.attached.watching.is_empty() {
+pub(super) fn later(ask: Ask, base: &Base, world: &World) -> Result<Option<Later>, Failure> {
+    // A watch can also be opened by talking.
+    let opens = base.settings.opens_spaces && !ask.bridged;
+    if world.attached.watching.is_empty() && !opens {
         return Ok(None);
     }
     let tiers = &base.models.tiers;
@@ -201,68 +215,136 @@ pub(super) fn later(base: &Base, world: &World) -> Result<Option<Later>, Failure
     crate::clotho::later::plan(crate::cloud::services(), books, tiers.line.clone())
 }
 
-/// The spaces that watch real work and the rooms on it. Returns the minutes of the rooms.
+/// The spaces that watch real work, the rooms on it and whatever is opened by talking. Returns
+/// the minutes of the rooms that were there from the start.
 fn spaces(
-    ask: Ask,
-    base: &Base,
-    behavior: &Behavior,
-    memory: &Memory,
-    (attached, later): (crate::declared::spaces::Attached, Option<Later>),
+    (ask, base, tools): (Ask, &Base, &Tools),
+    (behavior, memory): (&Behavior, &Memory),
+    (attached, cast, later): (Attached, Option<Cast>, Option<Later>),
     told: &Arc<Notify>,
     background: &mut Background,
-) -> Vec<(String, Gate, Arc<Minutes>)> {
-    let Storage { key, seat, .. } = &base.storage;
-    let news = &behavior.news;
-    for (space, owner, landed) in attached.watching {
-        use psys_world::space::{board::Reader, research::Research};
-        let research = later.clone().map(|(provider, plan)| {
-            let gate = Arc::new(Gate::new(seat.clone(), owner.clone()));
-            let stands = move || -> psys_outlets::BoxFuture<'static, _> {
-                let gate = gate.clone();
-                Box::pin(async move { Ok(gate.now().await?.ended.is_none()) })
-            };
-            Research::new(space.clone(), owner.clone(), seat.clone(), provider, plan)
-                .with_standing(Arc::new(stands))
+) -> Result<Rooms, Failure> {
+    let Base {
+        settings,
+        models,
+        talk,
+        storage: Storage { db, key, seat, .. },
+        ..
+    } = base;
+    let (tiers, news) = (&models.tiers, &behavior.news);
+    let opens = settings.opens_spaces && !ask.bridged;
+    let seen = Arc::new(Notify::new());
+    let tending = || Tending {
+        seat: seat.clone(),
+        home: key.owner.clone(),
+        memory: memory.originals.clone().filter(|_| memory.mind.is_some()),
+        news: news.clone(),
+        told: told.clone(),
+        seen: seen.clone(),
+        later: later.clone(),
+    };
+    let watching = attached.watching.iter();
+    let peers: Vec<_> = watching
+        .map(|(space, owner, _)| (space.clone(), owner.clone()))
+        .collect();
+    let back = |id: &str| {
+        // One command has no screen to greet anybody on.
+        let notices = news.as_ref().filter(|_| !ask.once)?;
+        Some(Back {
+            events: ask.events.clone(),
+            activities: background.activities(),
+            engine: format!("{}{id}", psys_outlets::stream::SPACE),
+            opened: Wall.now(),
+            arrival: notices.arrival().ok()?,
+            over: Default::default(),
+            rung: Default::default(),
+        })
+    };
+    let greets = peers
+        .iter()
+        .find(|(space, _)| crate::declared::follows(space.id()));
+    let mut greets = greets.and_then(|(space, _)| back(space.id()));
+    let rooms =
+        tending().start(
+            ask.rt.handle(),
+            background,
+            attached,
+            |id| match crate::declared::follows(id) {
+                true => How {
+                    manner: Manner::Quiet,
+                    back: greets.take(),
+                    ..How::default()
+                },
+                false => How::default(),
+            },
+        );
+    let Some(cast) = cast.filter(|_| opens) else {
+        return Ok(rooms);
+    };
+    let home = config::home().map_err(unset)?;
+    let folder = talk.may_read().then(|| talk.folder().to_path_buf());
+    let mut given = settings.spaces.clone();
+    if settings.field_on {
+        given.push(crate::declared::field(talk.folder()));
+    }
+    let catalog = Catalog {
+        seat: seat.clone(),
+        home: key.owner.clone(),
+    };
+    let all = Arc::new(Everything {
+        catalog: catalog.clone(),
+        given,
+        folder: talk.folder().to_string_lossy().into_owned(),
+    });
+    let bell = Arc::new(Notify::new());
+    tools.spaces.bind(Desk {
+        all: all.clone(),
+        bell: bell.clone(),
+        db: db.clone(),
+        key: key.clone(),
+        folder: folder.clone(),
+        cast: cast.clone(),
+        profile: tiers.profile(CallKind::World),
+    });
+    // One command ends with its answer. What it opened begins right after it, in a process of
+    // its own.
+    if ask.once {
+        return Ok(rooms);
+    }
+    if let Some(judge) = models.adviser.clone().filter(|_| settings.finds_issues) {
+        let boards = peers.iter().map(|(space, owner)| {
+            psys_world::space::board::Reader::new(space.clone(), owner.clone(), seat.clone())
         });
-        let field = crate::clotho::field::Field {
-            space: space.id().into(),
-            reality: space.reality(),
-            gate: Gate::new(seat.clone(), owner.clone()),
-            board: Reader::new(space, owner, seat.clone()),
-            seat: seat.clone(),
-            memory: (memory.originals.clone().filter(|_| memory.mind.is_some()))
-                .map(|originals| (originals, key.owner.clone())),
-            notices: news.clone(),
-            landed,
-            told: told.clone(),
-            research,
-            done: Default::default(),
+        let door = Door {
+            judge,
+            talk: behavior.talk.clone(),
+            all,
+            boards: boards.collect(),
+            seen: seen.clone(),
+            bell: bell.clone(),
         };
-        beside(ask, background, |wakes, cancel| field.run(wakes, cancel));
+        beside(ask, background, |wakes, cancel| door.run(wakes, cancel));
     }
-    let mut rooms = vec![];
-    if let Some(notices) = news.clone().filter(|_| !attached.ended.is_empty()) {
-        let taken_back = crate::clotho::minutes::retract(notices, attached.ended);
-        background.beside(ask.rt.spawn(taken_back));
-    }
-    for (space, owner, minutes, ended) in attached.meeting {
-        let id = space.id().to_owned();
-        let gate = || Gate::new(seat.clone(), owner.clone());
-        rooms.push((id.clone(), gate(), minutes.clone()));
-        let Some(notices) = news.clone() else {
-            continue;
-        };
-        let rounds = crate::clotho::minutes::Rounds {
-            space: id,
-            minutes,
-            gate: gate(),
-            notices,
-            ended,
-            told: told.clone(),
-        };
-        beside(ask, background, |wakes, cancel| rounds.run(wakes, cancel));
-    }
-    rooms
+    let studio = Studio {
+        catalog,
+        cast,
+        tiers: tiers.clone(),
+        members: studio::members(ask.product.members()),
+        home,
+        folder,
+        exclusions: talk.exclusions.clone(),
+        sieve: (models.adviser.clone())
+            .map(|judge| Arc::new(crate::clotho::sieve::Sifter(judge)) as _),
+        files: db.files(&key.owner),
+        apart: background.apart(),
+        tending: Some(tending()),
+        judge: models.adviser.clone(),
+        peers,
+    };
+    beside(ask, background, |wakes, cancel| {
+        studio.run(bell, wakes, cancel)
+    });
+    Ok(rooms)
 }
 
 /// Keeps the projections current and what teaches models later.

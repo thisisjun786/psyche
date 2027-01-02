@@ -127,11 +127,11 @@ pub(super) fn open(
             exclusions: exclusions.clone(),
             postman: all.postman.clone(),
         }));
-        // News needs a space that the product declared, and a person who wants to be told
-        // anything at all. What the field of the coding agent finds goes to the memory alone.
+        // News needs a space that it can come from, and a person who wants to be told anything at
+        // all. What the field of the coding agent finds waits quietly in the same queue.
         let spaces = &world.attached;
         let heard = !(spaces.watching.is_empty() && spaces.meeting.is_empty());
-        if !once && !settings.field_on && heard {
+        if !once && !ask.bridged && (heard || settings.opens_spaces) {
             let news = ask.announced(notices::open(notices::Ground {
                 seat: seat.clone(),
                 host: Arc::new(host::Desk(exclusions.clone())),

@@ -9,7 +9,7 @@ use crate::{
 use psys::protocol::{
     ClothoView, ContactPreference, EngineCall, EngineState, MoiraiView, PieriaView, Tally,
 };
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
 /// The most rows of a title.
 const TITLE: usize = 2;
@@ -275,15 +275,26 @@ fn clotho(view: Option<&ClothoView>, now: Duration) -> Vec<Line> {
     let Some(view) = view else {
         return off();
     };
-    let step = match &view.latest {
-        Some(latest) => Line::new(Ink::Text, &latest.step),
-        None => Line::new(Ink::Muted, format!("{} steps", view.done)),
-    };
-    vec![
-        state(view.state, view.reason.as_deref(), now),
-        step,
-        Line::new(Ink::Text, &view.model),
-    ]
+    let mut rows = vec![state(view.state, view.reason.as_deref(), now)];
+    if let Some(folder) = &view.folder {
+        let name = Path::new(folder).file_name();
+        let name = name.map_or(folder.as_str().into(), |name| name.to_string_lossy());
+        rows.push(Line::new(Ink::Text, format!("follows {name}")));
+    }
+    if view.active > 0 {
+        let noun = if view.active == 1 { "space" } else { "spaces" };
+        rows.push(Line::new(
+            Ink::Text,
+            format!("{} active {noun}", view.active),
+        ));
+    }
+    rows.push(match (&view.recent, &view.latest) {
+        (Some(recent), _) => Line::new(Ink::Muted, recent),
+        (None, Some(latest)) => Line::new(Ink::Text, &latest.step),
+        (None, None) => Line::new(Ink::Muted, "nothing new"),
+    });
+    rows.push(Line::new(Ink::Text, &view.model));
+    rows
 }
 
 /// All three engines, also those that are off.
@@ -368,6 +379,30 @@ mod tests {
             tally.add(&serde_json::from_value(usage).unwrap());
         }
         assert_eq!((tally.context, tally.read, tally.output), (915, 1600, 10));
+    }
+
+    #[test]
+    fn a_quiet_folder_shows_what_is_followed_and_how_much_goes_on() {
+        let text = |view: &ClothoView| {
+            let rows = clotho(Some(view), Duration::ZERO);
+            let rows: Vec<_> = rows.iter().map(Line::text).collect();
+            rows.join("\n")
+        };
+        let view = serde_json::json!({"state":"idle","model":"m","done":0,
+            "folder":"/work/quay","active":2,"recent":"The ferry timetable changed."});
+        let mut view: ClothoView = serde_json::from_value(view).unwrap();
+        let shown = text(&view);
+        assert!(!shown.contains("steps"), "{shown}");
+        for part in [
+            "follows quay",
+            "2 active spaces",
+            "The ferry timetable changed.",
+        ] {
+            assert!(shown.contains(part), "{shown}");
+        }
+        (view.active, view.recent) = (1, None);
+        let shown = text(&view);
+        assert!(shown.contains("1 active space\nnothing new"), "{shown}");
     }
 
     #[test]

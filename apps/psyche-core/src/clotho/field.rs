@@ -2,9 +2,12 @@
 //! What the core does with the board of a space that watches real work. It carries what was
 //! found in the originals into the memory, offers it to Lachesis as news, lets a longer look
 //! run at a provider that takes its time, and finishes a withdrawal that was cut off.
-use super::minutes::{Done, retract};
+use super::{
+    minutes::{Done, retract},
+    tending::Back,
+};
 use crate::declared::{documents::project_of, standing::Gate};
-use psys_behavior::notices::{News, Notices};
+use psys_behavior::notices::{Manner, News, Notices};
 use psys_cognition::mind::external::{Fact, Originals, Provenance, SourceKind, Version};
 use psys_kit::seat::CoreSeat;
 use psys_model::Clock as _;
@@ -32,6 +35,11 @@ pub(crate) struct Field {
     /// The memory, and whose it is. Without one nothing is carried over.
     pub memory: Option<(Arc<Originals>, Owner)>,
     pub notices: Option<Arc<Notices>>,
+    /// How its news reaches the person.
+    pub manner: Manner,
+    pub back: Option<Back>,
+    /// Rings after each look at the board.
+    pub seen: Arc<Notify>,
     /// Rings when something landed on the board.
     pub landed: Arc<Notify>,
     /// Ends the rest of whoever goes through the notices.
@@ -82,6 +90,10 @@ impl Field {
             self.remember(pinned).await?;
             self.offer(pinned, newest).await?;
         }
+        if let (Some(back), Some(notices)) = (&self.back, &self.notices) {
+            back.greet(notices, &self.space, &all).await;
+        }
+        self.seen.notify_one();
         Ok(())
     }
 
@@ -175,6 +187,7 @@ impl Field {
                 text,
                 address: pinned.address.clone(),
                 reality: self.reality,
+                manner: self.manner,
                 sources: pinned.sources(),
             };
             // One that was withdrawn since the board was read is no news. The next pass knows.
@@ -207,7 +220,21 @@ impl Field {
                 self.space
             ));
         };
-        beside(pass, longer, &self.landed, wakes, &cancel, report).await;
+        let caught_up = || -> BoxFuture<'_, ()> {
+            match &self.back {
+                Some(back) => Box::pin(back.ready()),
+                None => Box::pin(std::future::pending()),
+            }
+        };
+        beside(
+            pass,
+            longer,
+            (&self.landed, caught_up),
+            wakes,
+            &cancel,
+            report,
+        )
+        .await;
     }
 }
 
@@ -217,7 +244,7 @@ impl Field {
 async fn beside<'a>(
     pass: impl Fn() -> BoxFuture<'a, Result<(), WorkerError>>,
     longer: Option<impl Fn() -> BoxFuture<'a, Result<Option<Duration>, WorkerError>>>,
-    landed: &Notify,
+    (landed, caught_up): (&Notify, impl Fn() -> BoxFuture<'a, ()>),
     wakes: watch::Receiver<()>,
     cancel: &Cancel,
     report: impl Fn(&str),
@@ -241,6 +268,7 @@ async fn beside<'a>(
                 () = cancel.cancelled() => return,
                 () = landed.notified() => asked.notify_one(),
                 () = answered.notified() => {}
+                () = caught_up() => {}
                 woken = wakes.changed() => if woken.is_err() { return },
                 () = tokio::time::sleep(LOOK) => {}
             }
@@ -272,6 +300,10 @@ mod tests {
     use super::*;
     use tokio::time::Instant;
 
+    fn never() -> BoxFuture<'static, ()> {
+        Box::pin(std::future::pending())
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_provider_that_takes_a_minute_holds_back_nothing_that_lands_meanwhile() {
         const SLOW: Duration = Duration::from_secs(63);
@@ -298,9 +330,14 @@ mod tests {
             tokio::time::sleep(Duration::from_secs(60)).await;
             cancel.cancel();
         };
-        let run = beside(pass, Some(longer), &landed, wakes, &cancel, |why| {
-            panic!("{why}")
-        });
+        let run = beside(
+            pass,
+            Some(longer),
+            (&landed, never),
+            wakes,
+            &cancel,
+            |why| panic!("{why}"),
+        );
         tokio::join!(run, changes);
         // Each change is taken as it lands, and the answer of the look once it is there.
         assert_eq!(*passes.lock().unwrap(), [0, 5, 10, 63]);
@@ -316,7 +353,14 @@ mod tests {
         let (wake, wakes) = watch::channel(());
         let (landed, cancel) = (Notify::new(), Cancel::default());
         let report = |_: &str| *said.lock().unwrap() += 1;
-        let run = beside(fails, None::<Longer>, &landed, wakes, &cancel, report);
+        let run = beside(
+            fails,
+            None::<Longer>,
+            (&landed, never),
+            wakes,
+            &cancel,
+            report,
+        );
         let end = async {
             tokio::time::sleep(LOOK * 3).await;
             drop(wake);

@@ -33,6 +33,7 @@ impl SessionSeat for Seat {
 
 fn news(n: u64) -> News {
     News {
+        manner: Default::default(),
         key: format!("lab/doc-{n}/gist/1"),
         about: format!("lab/doc-{n}"),
         version: 1,

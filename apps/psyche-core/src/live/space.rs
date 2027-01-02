@@ -5,6 +5,10 @@
 use super::{JournalTalks, Wall, steps, tiers::Tiers};
 use crate::{
     cli::Exit,
+    clotho::{
+        opened::Catalog,
+        studio::{self, Studio},
+    },
     config,
     declared::{
         self,
@@ -35,10 +39,10 @@ use std::{
 use tokio::signal::unix::{SignalKind, signal};
 
 const USAGE: &str = "expected space ID, space stop ID [MATTER], space start ID, space forget ID [MATTER] \
-    or space run [--once] [--folder DIR], each with an optional --sessions DIR";
+    or space run [--once | --opened] [--folder DIR], each with an optional --sessions DIR";
 
 #[derive(Debug, PartialEq, Eq)]
-enum Act {
+pub(crate) enum Act {
     Show,
     /// The question to withdraw, by the name its records carry, or the original, by its
     /// address. Without one it is the whole space, for good.
@@ -48,22 +52,33 @@ enum Act {
     Start,
 }
 
+/// When `space run` ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Till {
+    Stopped,
+    /// Nothing is due.
+    Quiet,
+    /// A window that closed left spaces behind that somebody opened by talking. It runs those
+    /// alone, and ends with the last one.
+    Done,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum Request {
     One {
         space: String,
         act: Act,
     },
-    /// Those that are always on. `once` ends when nothing is due.
+    /// Those that are always on.
     Run {
-        once: bool,
+        till: Till,
         folder: Option<PathBuf>,
     },
 }
 
 fn parse(args: &[String]) -> Result<(Request, Option<PathBuf>), &'static str> {
     let (mut words, mut sessions) = (vec![], None);
-    let (mut once, mut folder) = (false, None);
+    let (mut till, mut folder) = (Till::Stopped, None);
     let mut args = args.iter().skip(1);
     while let Some(arg) = args.next() {
         let mut dir = || {
@@ -73,15 +88,16 @@ fn parse(args: &[String]) -> Result<(Request, Option<PathBuf>), &'static str> {
         match arg.as_str() {
             "--sessions" if sessions.is_none() => sessions = Some(dir()?),
             "--folder" if folder.is_none() => folder = Some(dir()?),
-            "--once" if !once => once = true,
+            "--once" if till == Till::Stopped => till = Till::Quiet,
+            "--opened" if till == Till::Stopped => till = Till::Done,
             flag if flag.starts_with('-') => return Err(USAGE),
             word => words.push(word),
         }
     }
     if words == ["run"] {
-        return Ok((Request::Run { once, folder }, sessions));
+        return Ok((Request::Run { till, folder }, sessions));
     }
-    if once || folder.is_some() {
+    if till != Till::Stopped || folder.is_some() {
         return Err(USAGE);
     }
     let (space, act) = match words.as_slice() {
@@ -203,6 +219,33 @@ async fn own_sources(
     }
 }
 
+/// The records that still stand in a space, apart from those that say how it stands.
+async fn left(seat: &dyn CoreSeat, engine: &str, owner: &Owner) -> Result<Vec<u64>, Failure> {
+    let mut all = vec![];
+    for engine in [engine, psys_outlets::stream::EngineId::Clotho.name()] {
+        let mut after = 0;
+        loop {
+            let page = RecordReader::read(seat, engine, owner, after, 1024).await;
+            let page = page.map_err(unavailable)?;
+            let Some(last) = page.last() else {
+                break;
+            };
+            after = last.seq;
+            let own = page.iter().filter(|record| {
+                let proposal = &record.proposal;
+                let event = Event::read(&proposal.kind, &proposal.body);
+                let stands = matches!(
+                    event,
+                    Some(Ok(Event::SpaceOpened(_) | Event::SpaceEnded(_)))
+                );
+                !stands
+            });
+            all.extend(own.map(|record| record.seq));
+        }
+    }
+    Ok(all)
+}
+
 /// Puts down that a whole space rests or is over. Whoever runs it asks before each step.
 async fn end(seat: &dyn CoreSeat, owner: &Owner, how: Ending) -> Result<(), Failure> {
     let engine = psys_outlets::stream::EngineId::Clotho.name();
@@ -220,7 +263,7 @@ async fn end(seat: &dyn CoreSeat, owner: &Owner, how: Ending) -> Result<(), Fail
 
 async fn forget(
     seat: &Arc<dyn CoreSeat>,
-    product: &Product,
+    home: &Owner,
     space: &str,
     owner: &Owner,
     matter: &str,
@@ -240,20 +283,20 @@ async fn forget(
                    document or the question that it came from in that space";
         return Err(Failure::new(Exit::Usage, why));
     }
-    let source = declared::question::source(&engine, &product.owner, matter, "question");
+    let source = declared::question::source(&engine, home, matter, "question");
     let gone = seat.withdraw_source(&source).await;
     gone.map_err(|_| Failure::new(Exit::Session, "the withdrawal was not confirmed"))?;
     Ok(json!({"matter":matter,"withdrawn":true}))
 }
 
 /// Changes one space and says what became of it.
-async fn change(
+pub(crate) async fn change(
     seat: &Arc<dyn CoreSeat>,
-    product: &Product,
+    home: &Owner,
     space: &str,
     act: Act,
 ) -> Result<Value, Failure> {
-    let owner = declared::owner(space, &product.owner)?;
+    let owner = declared::owner(space, home)?;
     let known = Standing::read(seat.as_ref(), &owner).await;
     let known = known.map_err(unavailable)?;
     let whole = matches!(act, Act::Stop(None) | Act::Start | Act::Forget(None));
@@ -266,12 +309,12 @@ async fn change(
         let Act::Forget(Some(matter)) = act else {
             unreachable!("only a withdrawal is left");
         };
-        return forget(seat, product, space, &owner, &matter).await;
+        return forget(seat, home, space, &owner, &matter).await;
     };
     let forgotten = matches!(known.ended, Some((_, Ending::Forgotten)));
     Ok(match act {
         Act::Show => Value::Null,
-        Act::Forget(Some(matter)) => forget(seat, product, space, &owner, &matter).await?,
+        Act::Forget(Some(matter)) => forget(seat, home, space, &owner, &matter).await?,
         Act::Stop(Some(matter)) => {
             let room = world::Space::new(space, reality, world::Protocol::BlindRound);
             let room = room.map_err(|e| Failure::new(Exit::Usage, e.0))?;
@@ -286,11 +329,27 @@ async fn change(
             // First, so that nothing new comes while the rest goes.
             end(seat.as_ref(), &owner, Ending::Forgotten).await?;
             let engine = format!("{}{space}", psys_outlets::stream::SPACE);
+            let gone = async |source: &str| {
+                let unsure = "the withdrawal was not confirmed. Run this again";
+                let gone = seat.withdraw_source(source).await;
+                gone.map_err(|_| Failure::new(Exit::Session, unsure))
+            };
             let sources = own_sources(seat.as_ref(), &engine, space, &owner).await;
             for source in sources.map_err(unavailable)? {
-                let gone = seat.withdraw_source(&source).await;
-                let unsure = "the withdrawal was not confirmed. Run this again";
-                gone.map_err(|_| Failure::new(Exit::Session, unsure))?;
+                gone(&source).await?;
+            }
+            let catalog = Catalog {
+                seat: seat.clone(),
+                home: home.clone(),
+            };
+            let opened = catalog.all().await.map_err(unavailable)?;
+            if opened.iter().any(|one| one.brief.id == space) {
+                // A story rests on no original, so each of its records goes by itself.
+                for seq in left(seat.as_ref(), &engine, &owner).await? {
+                    gone(&crate::clotho::opened::record(seq).id).await?;
+                }
+                // What says what the space is for goes last, or a second try would not find it.
+                gone(&crate::clotho::opened::source(space, home)).await?;
             }
             json!({"space":space,"forgotten":true})
         }
@@ -312,6 +371,8 @@ async fn change(
 
 /// How often it looks whether somebody changed the questions.
 const EDITED: Duration = Duration::from_secs(2);
+/// How often it looks whether any of the spaces left behind still stands.
+const LEFT: Duration = Duration::from_secs(5);
 
 /// Every file in a folder and below it, with what tells that it changed.
 fn stamps(folder: &Path, all: &mut BTreeMap<PathBuf, (Option<SystemTime>, u64)>) {
@@ -343,25 +404,47 @@ async fn edited(folder: &Path, tell: impl Fn()) {
     }
 }
 
+/// The right to run what closed windows left behind. `None` while another process has it.
+fn only(sessions: &Path) -> Result<Option<std::fs::File>, Failure> {
+    let lock = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(sessions.join("spaces.lock"))?;
+    Ok(lock.try_lock().is_ok().then_some(lock))
+}
+
 /// Runs the spaces that the product keeps always on, until a signal, or with `once` until
 /// nothing is due. An open conversation may run them at the same time: each step is claimed.
 fn run(
     product: &Product,
     sessions: PathBuf,
-    once: bool,
+    till: Till,
     folder: Option<PathBuf>,
 ) -> Result<Exit, Failure> {
-    let Some(declared) = product.declared(None)? else {
-        return Err(Failure::new(Exit::Config, "the product declares no spaces"));
+    let declared = product.declared(None)?.filter(|_| till != Till::Done);
+    let spaces = match &declared {
+        Some(declared) => declared.spaces()?,
+        None => vec![],
     };
-    let spaces = declared.spaces()?;
     check(&spaces, &product.members())?;
     let always = Some(psys_contract::core::Running::AlwaysOn);
-    if spaces.iter().all(|space| space.run != always) {
-        return Err(Failure::new(
-            Exit::Config,
-            "no space that is on says run: always_on",
-        ));
+    let goes_on = spaces.iter().any(|space| space.run == always);
+    let opens = product.opens_spaces(None)?;
+    if !goes_on && !opens {
+        let why = match declared {
+            Some(_) => "no space that is on says run: always_on",
+            None => "the product declares no spaces",
+        };
+        return Err(Failure::new(Exit::Config, why));
+    }
+    // Several windows may close one after the other. One process is enough for what they leave.
+    let mut alone = None;
+    if till == Till::Done {
+        alone = only(&sessions)?;
+        if alone.is_none() {
+            return Ok(Exit::Success);
+        }
     }
     let home = config::home().map_err(|e| Failure::new(Exit::Config, e))?;
     let folder = match folder {
@@ -389,13 +472,28 @@ fn run(
         setting.as_deref(),
         &mut hidden,
     ))?;
-    let known = declared.known(seat.as_ref(), views.clotho.as_ref(), &product.owner);
-    declared.settle(&rt.block_on(known)?)?;
-    let tiers = Tiers::open(&sessions, plan, "spaces")?;
+    if let Some(declared) = &declared {
+        let known = declared.known(seat.as_ref(), views.clotho.as_ref(), &product.owner);
+        declared.settle(&rt.block_on(known)?)?;
+    }
+    let catalog = Catalog {
+        seat: seat.clone(),
+        home: product.owner.clone(),
+    };
+    let left = rt.block_on(catalog.unfinished()).map_err(unavailable)?;
+    if !goes_on && left.is_empty() {
+        if till == Till::Done {
+            return Ok(Exit::Success);
+        }
+        return Err(Failure::new(Exit::Config, "no space goes on by itself"));
+    }
+    let tiers = Arc::new(Tiers::open(&sessions, plan, "spaces")?);
     let exclusions =
         psys_kit::exclusions::Exclusions::open_with_log(&sessions, &product.owner, policy.clone())
             .map_err(|cause| Failure::new(Exit::Session, cause))?;
+    let judge = super::judgments::alone(&tiers, &sessions, &product.owner, seat.clone())?;
     let cast = super::cast(product, &sessions, seat.clone(), policy, views)?;
+    let cast = cast.advised_by(judge.clone());
     let reads = |tools: &BTreeSet<String>| tools.contains("read");
     let may_read = product.agent.tools.as_ref().is_none_or(reads);
     let models = tiers.members(&spaces);
@@ -451,10 +549,10 @@ fn run(
             })?;
         Ok(Some((declared, owner, engine)))
     };
-    let begin = || {
+    let begin = |quiet: bool| {
         let mut background =
-            psys_kit::background::Background::new(once, crate::seat::engines(), crate::report());
-        background.outlive_outage = !once;
+            psys_kit::background::Background::new(quiet, crate::seat::engines(), crate::report());
+        background.outlive_outage = !quiet;
         background.model_advice.clone_from(&advice);
         let mut kernel = world::Kernel::default();
         let ground = Ground {
@@ -469,9 +567,11 @@ fn run(
             folder: may_read.then_some(folder.as_path()),
             exclusions: exclusions.clone(),
             sieve: None,
-            links: declared.links(),
+            links: declared.as_ref().map_or(&[], |declared| declared.links()),
             receipts: tiers.receipts.clone(),
             wake: Arc::downgrade(&background.wake),
+            briefs: &[],
+            peers: &[],
         };
         rt.block_on(ground.attach(&mut kernel, &spaces, Wall.now()))?;
         if let Some((declared, owner, engine)) = village()? {
@@ -489,6 +589,22 @@ fn run(
         }
         Ok::<_, Failure>(background)
     };
+    let studio = |background: &psys_kit::background::Background| Studio {
+        catalog: catalog.clone(),
+        cast: cast.clone(),
+        tiers: tiers.clone(),
+        members: studio::members(product.members()),
+        home: home.clone(),
+        folder: may_read.then(|| folder.clone()),
+        exclusions: exclusions.clone(),
+        sieve: (judge.clone()).map(|judge| Arc::new(crate::clotho::sieve::Sifter(judge)) as _),
+        files: db.files(&product.owner),
+        apart: background.apart(),
+        // The next conversation hears what they come to.
+        tending: None,
+        judge: None,
+        peers: vec![],
+    };
     let signals = || {
         let _in = rt.enter();
         let (mut term, mut int) = (
@@ -502,41 +618,89 @@ fn run(
             }
         })
     };
-    if !once {
-        let asked = home.join("spaces");
-        let (stop, background) = (signals()?, begin()?);
-        rt.block_on(async {
-            tokio::select! {
-                () = stop => {}
-                () = edited(&asked, || {
-                    let _ = background.wake.send(());
-                }) => {}
+    let standing = || async { catalog.always_on().await.unwrap_or(false) };
+    // Those that this process has taken up. What still cannot end waits for a conversation.
+    let mut tried = BTreeSet::new();
+    loop {
+        tried.extend(rt.block_on(catalog.unfinished()).map_err(unavailable)?);
+        if till == Till::Stopped || till == Till::Done && rt.block_on(standing()) {
+            let asked = home.join("spaces");
+            let (stop, mut background) = (signals()?, begin(false)?);
+            if opens {
+                let run = studio(&background).run(
+                    Arc::default(),
+                    background.wake.subscribe(),
+                    background.cancel.clone(),
+                );
+                background.beside(rt.spawn(run));
             }
-            background.finish(true).await;
-        });
-        return Ok(Exit::Success);
-    }
-    // What one space came to is a question for the next one, which may have been quiet already.
-    for _ in 0..=declared.links().len() {
-        let (stop, background) = (signals()?, begin()?);
-        let stopped = rt.block_on(async {
-            let cancel = background.cancel.clone();
-            let done = background.finish(false);
-            tokio::pin!(done);
-            tokio::select! {
-                () = &mut done => false,
-                () = stop => {
-                    cancel.cancel();
-                    done.await;
-                    true
+            let over = async {
+                loop {
+                    tokio::time::sleep(LEFT).await;
+                    if till == Till::Done && !standing().await {
+                        return;
+                    }
                 }
+            };
+            let stopped = rt.block_on(async {
+                let stopped = tokio::select! {
+                    () = stop => true,
+                    () = edited(&asked, || {
+                        let _ = background.wake.send(());
+                    }) => true,
+                    () = over => false,
+                };
+                background.finish(true).await;
+                stopped
+            });
+            if stopped {
+                return Ok(Exit::Success);
             }
-        });
-        if stopped {
-            return Err(steps::stopped());
+        }
+        let links = declared.as_ref().map_or(0, |one| one.links().len());
+        // What one space came to is a question for the next one, which may have been quiet already.
+        for _ in 0..=links {
+            let (stop, background) = (signals()?, begin(true)?);
+            let stopped = rt.block_on(async {
+                let mut opened = studio::Running::default();
+                if opens && let Err(cause) = studio(&background).pass(&mut opened).await {
+                    crate::report()(&format!("the opened spaces wait ({cause})"));
+                }
+                let mut cancels = opened.cancels();
+                cancels.push(background.cancel.clone());
+                let done = async {
+                    background.finish(false).await;
+                    opened.finish(false).await;
+                };
+                tokio::pin!(done);
+                tokio::select! {
+                    () = &mut done => false,
+                    () = stop => {
+                        cancels.iter().for_each(psys_outlets::Cancel::cancel);
+                        done.await;
+                        true
+                    }
+                }
+            });
+            if stopped {
+                return Err(steps::stopped());
+            }
+        }
+        let Some(lock) = alone.take() else {
+            return Ok(Exit::Success);
+        };
+        // A window that closed meanwhile found the lock taken and left its rooms here. Only who
+        // looks after letting go of it cannot miss one.
+        drop(lock);
+        let left = rt.block_on(catalog.unfinished()).map_err(unavailable)?;
+        if left.iter().all(|id| tried.contains(id)) {
+            return Ok(Exit::Success);
+        }
+        alone = only(&sessions)?;
+        if alone.is_none() {
+            return Ok(Exit::Success);
         }
     }
-    Ok(Exit::Success)
 }
 
 /// # Errors
@@ -552,7 +716,7 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
         }
     };
     let (space, act) = match request {
-        Request::Run { once, folder } => return run(&product, dir, once, folder),
+        Request::Run { till, folder } => return run(&product, dir, till, folder),
         Request::One { space, act } => (space, act),
     };
     if space == declared::VILLAGE {
@@ -571,7 +735,7 @@ pub fn execute(args: &[String], out: &mut impl Write) -> Result<Exit, Failure> {
     rt.block_on(async {
         let seat = crate::seat::select(&dir, database.as_deref(), &mut hidden).await?;
         if act != Act::Show {
-            let said = change(&seat, &product, &space, act).await?;
+            let said = change(&seat, &product.owner, &space, act).await?;
             writeln!(out, "{said}")?;
             return Ok(Exit::Success);
         }
@@ -625,7 +789,13 @@ mod tests {
         }
         let (run, _) = words("space run --once --folder there").unwrap();
         let folder = Some("there".into());
-        assert_eq!(run, Request::Run { once: true, folder });
+        assert_eq!(
+            run,
+            Request::Run {
+                till: Till::Quiet,
+                folder,
+            }
+        );
         for wrong in [
             "space",
             "space a b",
@@ -634,6 +804,7 @@ mod tests {
             "space desk --once",
             "space run desk",
             "space run --once --once",
+            "space run --once --opened",
             "space run --folder",
         ] {
             assert!(words(wrong).is_err(), "{wrong}");

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 from scripts.ci import check_module_graph as mod
@@ -58,7 +60,10 @@ def test_undeclared_cross_module_cargo_and_import_edges_fail(tmp_path: Path) -> 
 
 
 def test_crate_paths_keep_their_module_owners(tmp_path: Path) -> None:
-    _make_valid_repo(tmp_path)
+    graph = _make_valid_repo(tmp_path)
+    for mod_name, crate_name in (("storage-engine", "psys-storage"), ("cognition-engine", "psys-cognition")):
+        graph["modules"][mod_name]["crates"][crate_name]["uses"] = []
+    (tmp_path / mod.GRAPH_PATH).write_text(json.dumps(graph, indent=2), encoding="utf-8")
     for owner, target in (("masking", "storage"), ("storage", "cognition"), ("cognition", "world")):
         (tmp_path / "crates" / owner / "Cargo.toml").write_text(
             f'[dependencies]\nother = {{ path = "../{target}" }}\n', encoding="utf-8"
@@ -97,7 +102,9 @@ def test_live_core_and_engine_manifests_cannot_cross_boundaries(tmp_path: Path) 
 
 
 def test_core_mock_gateway_is_only_allowed_for_tests(tmp_path: Path) -> None:
-    _make_valid_repo(tmp_path)
+    graph = _make_valid_repo(tmp_path)
+    graph["modules"]["core"]["crates"]["psys"]["uses"] = []
+    (tmp_path / mod.GRAPH_PATH).write_text(json.dumps(graph, indent=2), encoding="utf-8")
     manifest = tmp_path / "apps/psyche-core/Cargo.toml"
     dep = 'mock = { path = "../../crates/mock-gateway" }'
     manifest.write_text(f"[dev-dependencies]\n{dep}\n")
@@ -163,3 +170,40 @@ def test_mistakes_in_the_graph_are_named(tmp_path: Path) -> None:
                      "invariant 'adapters' names unknown 'psys-gone'",
                      "invariant 'adapters' names unknown 'psys-gone-pg'"):
         assert expected in errors, errors
+
+
+def test_unused_declared_uses_edge_fails_cli(tmp_path: Path) -> None:
+    graph = _make_valid_repo(tmp_path)
+    graph["modules"]["world-engine"]["crates"]["psys-world"]["uses"] = ["psys-outlets", "psys-types"]
+    (tmp_path / mod.GRAPH_PATH).write_text(json.dumps(graph, indent=2), encoding="utf-8")
+    (tmp_path / "crates/world/Cargo.toml").write_text(
+        '[dependencies]\npsys-outlets = { path = "../outlets" }\n', encoding="utf-8"
+    )
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/ci/check_module_graph.py"), "--repo", str(tmp_path)],
+        capture_output=True, text=True, check=False,
+    )
+    assert proc.returncode == 1
+    assert "unused 'uses' edge psys-world -> psys-types" in proc.stderr
+
+
+def test_uses_edge_only_in_dev_dependencies_fails_and_suggests_tests_use(tmp_path: Path) -> None:
+    graph = _make_valid_repo(tmp_path)
+    graph["modules"]["second-core"]["crates"]["psys-second-core"]["uses"] = ["psys-harness"]
+    graph["modules"]["second-core"]["crates"]["psys-second-core"]["tests_use"] = []
+    (tmp_path / mod.GRAPH_PATH).write_text(json.dumps(graph, indent=2), encoding="utf-8")
+    (tmp_path / "crates/second-core/Cargo.toml").write_text(
+        '[dev-dependencies]\npsys-harness = { path = "../harness" }\n', encoding="utf-8"
+    )
+    errors = mod.check_repo(tmp_path)
+    assert any("psys-second-core -> psys-harness" in err and "move to 'tests_use'" in err for err in errors), errors
+
+
+def test_unused_declared_tests_use_edge_fails(tmp_path: Path) -> None:
+    graph = _make_valid_repo(tmp_path)
+    graph["modules"]["core"]["crates"]["psys"]["uses"] = []
+    graph["modules"]["core"]["crates"]["psys"]["tests_use"] = ["psys-mock-gateway"]
+    (tmp_path / mod.GRAPH_PATH).write_text(json.dumps(graph, indent=2), encoding="utf-8")
+    (tmp_path / "apps/psyche-core/Cargo.toml").write_text("[dependencies]\n", encoding="utf-8")
+    errors = mod.check_repo(tmp_path)
+    assert any("unused 'tests_use' edge psys -> psys-mock-gateway" in err for err in errors), errors

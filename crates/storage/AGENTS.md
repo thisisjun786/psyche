@@ -28,7 +28,7 @@ For a change to that original store, follow `.agents/skills/store-migration/SKIL
 
 - The crate depends only on `psys-contract`, whose parcel types it carries, and `contracts/module-graph.json` allows it nothing else. A type of a core domain does not belong here. The adapter between conversations and the large-file store is in `crates/seat-pg/src/files.rs`.
 - To change a table of the seat or of recall, append a file under `crates/storage/migrations/` and to the list in `crates/storage/src/schema.rs`. Installed databases keep a checksum or version of the earlier files, so never edit those.
-- No other crate has SQL that creates or alters a table. `forge` has its own tables, which `Forge::prepare` creates.
+- `forge` creates its own tables in `Forge::prepare`.
 - **Row security on a new table of the original store.** Since migration `0206` an event trigger adds the agent policy to tables with an `agent_id` column, but only in `talk`, `goals`, `memory`, `world`, `permissions` and `public`. In any other schema, such as `learning`, `channels` or `capture`, call `public.lina_apply_agent_rls` yourself. The `holder` policy is never automatic: call `public.lina_apply_holder_rls`.
 - To change a stored function, write it again in a new migration. Start from its latest definition, which may be in a much later file than the first one.
 - Gaps in the migration numbers are normal.

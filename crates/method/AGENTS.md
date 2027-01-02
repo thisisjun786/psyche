@@ -27,13 +27,12 @@ The standalone crate does not load the whole catalog. A host brings its own read
 - **`session-note`** is required for every skill without `disable-model-invocation: true`. It needs a Korean cue and at most 100 characters.
 - **The code kit takes every skill** (`listed: all`), except the entry skills of other kits. If a new skill is not for workers, name it under `never` in `crates/packs/psys-pack-coding/kits/code/manifest.yaml`.
 - **A new kit** needs every part listed in [the kit format](KITS.md). `crates/method/tests/shipped.rs` reads each folder.
-- **Skill scripts** keep their test beside them as `<name>.test.mjs`, run by plain Node. `follow-playbook` (Bun) has a separate CI step.
+- **Skill scripts** keep their test beside them as `<name>.test.mjs`, run by plain Node. `follow-playbook` (Bun) and `statechart` (Node) have dedicated CI steps; `scripts/ci/check_library_tests.py` rejects any test file not run by CI.
 
 ## Anti-patterns
 
 - **Adding a list item to a playbook part without checking `goal:`.** The front matter picks a goal's criteria by item number, counted from 1. An item added in the middle shifts them without an error.
-- **Adding a `.test.ts` file to another skill.** `scripts/ci/check_library_tests.py` accepts it as a test, but no CI step runs it.
-- **Shipping a script with no test.** The same check fails, unless the script is listed in its `UNTESTED` with a reason.
+- **Shipping a script with no test.** `scripts/ci/check_library_tests.py` fails, unless the script is listed in its `UNTESTED` with a reason.
 - **Changing a scenario without raising `version`, or deleting one without adding its ID to `retired.txt`.** `scripts/ci/check_scenarios.py` compares with the base commit.
 - **Copying a coding skill to a second folder.** `scripts/ci/check_skill_homes.py` allows one home for each.
 - **Linking from a skill to one its kit does not give.** `crates/method/tests/shipped.rs` fails on it, and on a link or principle name that leads nowhere.

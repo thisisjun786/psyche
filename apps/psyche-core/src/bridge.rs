@@ -147,8 +147,9 @@ pub(crate) struct Opened {
     pub exclusions: psys_kit::exclusions::Exclusions,
     /// The scope of an exclusion in the first message.
     pub notice: Option<String>,
-    /// The state of a withdrawal that an earlier process began.
-    pub removal: Option<String>,
+    /// What the person should know before the first turn: that the folder stays in files,
+    /// or the state of a withdrawal that an earlier process began.
+    pub standing: Option<String>,
     pub adaptation: Option<Arc<psys_behavior::habits::Habits>>,
     pub behaving: Option<Arc<Behaving>>,
     pub contacts: Option<Arc<crate::pieria::contacts::Contacts>>,
@@ -640,7 +641,7 @@ impl Bridge {
             meter,
             exclusions,
             notice,
-            removal,
+            standing,
             adaptation,
             behaving,
             contacts,
@@ -669,7 +670,7 @@ impl Bridge {
             if let Some(title) = titles.as_ref().and_then(|titles| titles.now()) {
                 announce(title)?;
             }
-            if let Some(scope) = &removal {
+            if let Some(scope) = &standing {
                 announce(Event::PrivacyNotice {
                     id: 0,
                     scope: scope.clone(),

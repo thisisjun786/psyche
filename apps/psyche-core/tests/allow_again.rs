@@ -102,6 +102,7 @@ fn command(root: &Path, format: Format, gateway: &Gateway, mode: &str) -> Comman
         .map(Command::new)
         .unwrap_or_else(support::binary);
     cmd.env_clear()
+        .env("PSYCHE_SEAT_STORAGE", "file")
         .current_dir(root.join("work"))
         .env("PSYCHE_HOME", root)
         .env("PSYCHE_APPROVALS", "every")

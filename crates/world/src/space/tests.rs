@@ -348,6 +348,8 @@ fn a_source_deleted_in_the_middle_ends_the_round_without_another_question() {
 struct Garden(AtomicU64);
 /// Nobody can see the garden.
 const FOG: u64 = 99;
+/// Fog hides the far end of it.
+const HAZE: u64 = 100;
 impl Surroundings for Garden {
     fn look(&self, _: At) -> BoxFuture<'_, Result<Look, WorkerError>> {
         Box::pin(async {
@@ -355,12 +357,17 @@ impl Surroundings for Garden {
             if n == FOG {
                 return Ok(Look::Unknown("fog".into()));
             }
+            let hazy = n >= HAZE;
+            let n = if hazy { n - HAZE } else { n };
             let sight = (n > 0).then(|| Sight {
                 id: format!("state-{}", n % 2),
                 text: "The gate is open.".into(),
                 sources: vec![src(if n < 10 { "gate" } else { "fence" })],
             });
-            Ok(sight.map_or(Look::Nothing, Look::Seen))
+            Ok(match sight {
+                Some(sight) if hazy => Look::Partly(sight, "haze".into()),
+                sight => sight.map_or(Look::Nothing, Look::Seen),
+            })
         })
     }
     fn expected(&self, now: At) -> Option<At> {
@@ -451,6 +458,40 @@ fn a_look_that_fails_is_unknown_and_never_taken_for_no_change() {
         look(&next, &garden, FOG, 92),
         (7, json!("unknown"), json!(91))
     );
+}
+
+#[test]
+fn a_part_that_cannot_be_seen_is_unknown_and_hides_no_change_of_the_rest() {
+    let place = start(&["space/watch"]);
+    let seat = &place.1;
+    let space = space("watch", Reality::Real, Protocol::Observe);
+    let garden = Arc::new(Garden(AtomicU64::new(0)));
+    let of = Arc::new(seat.clone());
+    let observer = Observer::new(space, support::owner(), of, garden.clone()).unwrap();
+    let look = |state, at| {
+        garden.0.store(state, Ordering::SeqCst);
+        drive(seat, &observer, At(at), &|_| panic!("asked a model"));
+        let bodies = rows(seat, "space/watch").into_iter();
+        let bodies = bodies.map(|row| serde_json::from_str(&row.proposal.body.0).unwrap());
+        bodies.collect::<Vec<Value>>()
+    };
+    assert_eq!(look(1, 10).len(), 2);
+    let hazy = look(HAZE + 1, 20);
+    let unknown = &hazy[2];
+    assert_eq!(
+        (&unknown["watch"], &unknown["why"], &unknown["last_ok_at"]),
+        (&json!("unknown"), &json!("haze"), &json!(10))
+    );
+    assert_eq!(look(HAZE + 1, 30), hazy);
+    // What can be seen goes on, and still not everything was seen.
+    let changed = look(HAZE + 2, 40);
+    assert_eq!((changed.len(), &changed[3]["unseen"]), (4, &json!("haze")));
+    assert_eq!(look(HAZE + 2, 50), changed);
+    let clear = look(2, 60);
+    assert_eq!((clear.len(), &clear[4]["watch"]), (5, &json!("ok")));
+    // The last good look was the one before the haze.
+    let again = look(FOG, 70);
+    assert_eq!(again[5]["last_ok_at"], 60);
 }
 
 #[test]

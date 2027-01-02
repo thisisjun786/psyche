@@ -253,6 +253,7 @@ fn engine_setting_is_hidden_on_creation_and_reopen() {
             .env("PSYCHE_FORMAT", Format::Responses.name())
             .env("ICARUS_BASE_URL", server.base_url())
             .env("ICARUS_API_KEY", "local")
+            .env("PSYCHE_SEAT_STORAGE", "")
             .env("PSYCHE_SEAT_POSTGRES", &setting)
             .args(["run", "--session", "reading", "--model", "fixture", PROMPT])
             .output()
@@ -322,6 +323,7 @@ fn an_opening_refuses_to_go_on_before_the_last_memories_are_stored() {
             .current_dir(&work)
             .env("PSYCHE_HOME", root.path().join("home"))
             .env("PSYCHE_ENGINES", "moirai")
+            .env("PSYCHE_SEAT_STORAGE", "")
             .env("PSYCHE_SEAT_POSTGRES", &setting);
         command
     };
@@ -375,6 +377,7 @@ fn a_conversation_brings_its_own_database_and_takes_it_down_again() {
             .env("PSYCHE_FORMAT", Format::Responses.name())
             .env("ICARUS_BASE_URL", server.base_url())
             .env("ICARUS_API_KEY", "local")
+            .env("PSYCHE_SEAT_STORAGE", "")
             .env("PSYCHE_SEAT_POSTGRES", setting)
             .env("PSYCHE_POSTGRES_PROGRAMS", &programs)
             .args(args)
@@ -502,6 +505,7 @@ fn postgres_loss_mid_request_blocks_the_proposed_action_and_any_reply() {
         .env("PSYCHE_FORMAT", Format::Responses.name())
         .env("ICARUS_BASE_URL", gateway.base_url())
         .env("ICARUS_API_KEY", "local")
+        .env("PSYCHE_SEAT_STORAGE", "")
         .env("PSYCHE_SEAT_POSTGRES", setting)
         .args(["run", "--allow", "shell", "--model", "fixture", "Go"])
         .output()

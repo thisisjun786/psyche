@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import { test } from "node:test";
 
-import { check, OUTSIDE_WORDS, visible } from "./check.mjs";
+import { check, visible } from "./check.mjs";
 
 const read = (rel) => fs.readFileSync(new URL(rel, import.meta.url), "utf8");
 const BOX = "```psyche:callout note 결론\n배포 완료\n```\n";
@@ -20,18 +20,18 @@ test("a report in the frame passes, and each broken rule is named", () => {
   assert.match(check(`${BOX}\n## 부록\n\n출처`).problems.join(), /appendix outside/);
 });
 
-test("endings and words are measured in the prose only", () => {
+test("endings are measured in the prose only", () => {
   const found = check(`${BOX}\n배포를 마쳤다. 회신 필요.\n\n\`\`\`text\n세션을 열었다.\n\`\`\`\n\n원인 \`판정\` 미확인`);
   assert.equal(found.da_endings, 0.25);
-  assert.deepEqual(found.outside_words, []);
-  assert.deepEqual(check(`${BOX}\n작업 멈춤`).outside_words, ["멈춤"]);
 });
 
-test("no status word the guide allows counts as an outside word", () => {
-  const list = /use only these: ([^\n]+)\.\n/.exec(read("../SKILL.md"))[1].split(", ");
-  assert.ok(list.length > 10);
-  assert.deepEqual(check(`${BOX}\n${list.join("\n")}`).outside_words, []);
-  assert.equal(new Set(OUTSIDE_WORDS).size, OUTSIDE_WORDS.length);
+test("the guide and its check hold no word list of one product", () => {
+  // The host names the states of its own screens. These came from the first product.
+  const words = ["준 기다림", "한도 도달", "검증 안 됨", "일꾼", "심박", "OCX", "BlockView"];
+  for (const file of ["../SKILL.md", "../references/maintaining.md", "./check.mjs", "./trial.mjs"]) {
+    assert.deepEqual(words.filter((word) => read(file).includes(word)), [], file);
+  }
+  assert.deepEqual(Object.keys(check(BOX)), ["problems", "visible", "da_endings"]);
 });
 
 test("the Korean Protocol copy is the one its source record names", () => {

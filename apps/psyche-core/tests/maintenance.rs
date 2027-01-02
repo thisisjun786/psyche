@@ -203,6 +203,7 @@ async fn exercise(urls: Vec<String>) {
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("PSYCHE_HOME", root.join("data"))
             .env("PSYCHE_RECOVERY", &config)
+            .env("PSYCHE_SEAT_STORAGE", "")
             .env("PSYCHE_SEAT_POSTGRES", &urls[0])
             .env("PSYCHE_TARGET_POSTGRES", &urls[1])
             .env("ICARUS_API_KEY", "sentinel-never-archive")
@@ -597,6 +598,7 @@ async fn two_products(urls: Vec<String>) {
         command
             .env("PSYCHE_HOME", root.join("data"))
             .env("PSYCHE_RECOVERY", &config)
+            .env("PSYCHE_SEAT_STORAGE", "")
             .env("PSYCHE_SEAT_POSTGRES", live)
             .env("PSYCHE_TARGET_POSTGRES", &urls[1])
             .args(args)

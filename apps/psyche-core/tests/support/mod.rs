@@ -66,6 +66,9 @@ pub fn binary() -> Command {
     command
         .env_clear()
         .env("PSYCHE_POSTGRES_PROGRAMS", "")
+        // Files by choice, so no conversation begins with a notice about them. A test with a
+        // database empties this. tests/storage_notice.rs covers the notice.
+        .env("PSYCHE_SEAT_STORAGE", "file")
         .env("PSYCHE_PRESET", "companion")
         .env("PSYCHE_APPROVALS", "every");
     command
@@ -155,4 +158,59 @@ impl Gateway {
     pub fn requests(&self) -> Vec<Value> {
         self.seen.lock().unwrap().clone()
     }
+}
+
+/// The number of the message in which the person said this, from the journals in a folder.
+#[allow(dead_code)]
+pub fn said(folder: &Path, text: &str) -> Option<u64> {
+    std::fs::read_dir(folder).unwrap().find_map(|entry| {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            return said(&path, text);
+        }
+        if path.extension().is_none_or(|kind| kind != "jsonl") {
+            return None;
+        }
+        let journal = std::fs::read_to_string(path).unwrap();
+        let commits = journal
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok());
+        let records = commits.flat_map(|commit| commit["lines"].as_array().cloned());
+        let mut items = records
+            .flatten()
+            .filter_map(|line| serde_json::from_str::<Value>(line.as_str()?).ok())
+            .map(|mut record| record["item"].take());
+        let item = items.find(|item| {
+            item["kind"] == "words" && item["data"]["text"].as_str().unwrap().contains(text)
+        })?;
+        item["seq"].as_u64()
+    })
+}
+
+/// The request to forget what the person said, by its number in the history. The command
+/// opens that conversation with `rpc`, wherever its journal is kept.
+#[allow(dead_code)]
+pub fn forget(mut command: Command, text: &str) -> String {
+    use std::process::Stdio;
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(
+        child.stdin.take().unwrap(),
+        r#"{{"type":"history","id":1}}"#
+    )
+    .unwrap();
+    let output = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+    let messages = output
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter_map(|event| event["messages"].as_array().cloned())
+        .flatten();
+    let said = messages
+        .into_iter()
+        .find(|said| said["role"] == "user" && said["text"].to_string().contains(text));
+    let said = said.unwrap_or_else(|| panic!("no {text} in {output}"));
+    format!("Forget message {}.", said["seq"])
 }

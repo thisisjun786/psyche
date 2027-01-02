@@ -139,7 +139,6 @@ function summarize(cells) {
           rule_problems: done.reduce((sum, c) => sum + c.check.problems.length, 0),
           visible_mean: mean(done.map((c) => c.check.visible)),
           da_endings_mean: mean(done.map((c) => c.check.da_endings)),
-          outside_words: [...new Set(done.flatMap((c) => c.check.outside_words))],
         },
       ];
     }),

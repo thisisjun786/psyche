@@ -366,7 +366,9 @@ async fn work_over_t3_and_its_approvals_are_collected() {
                 text("saved"),
             ]);
             let mut program = support::binary();
-            program.env("PSYCHE_SEAT_POSTGRES", address);
+            program
+                .env("PSYCHE_SEAT_STORAGE", "")
+                .env("PSYCHE_SEAT_POSTGRES", address);
             let home = root.path();
             let none = json!({"elicitation":{}});
             let mut c = Client::launch(program, home, &server, "acp", none, KEY);
@@ -784,25 +786,23 @@ fn withdrawal_reports_only_matching_numbers_and_uses_the_confirmed_source() {
         let server = Gateway::new(vec![text("first"), text("second"), text("checked")]);
         let mut c = Client::start(root.path(), &server, mode);
         let s = c.open(3, root.path());
-        c.prompt(4, &s, &format!("My locker is north-4422 {PRIVATE}"));
+        c.prompt(4, &s, &format!("My room number is 44172903. {PRIVATE}"));
         c.finished(4, "first");
         c.prompt(5, &s, &format!("My locker is south-8811 {PRIVATE}"));
         c.finished(5, "second");
-        c.prompt(6, &s, "Forget what I told you about my locker");
+        c.prompt(6, &s, "Don't keep my room number.");
         let result = c.finished(6, "Reply yes or no");
         let question = &result["_meta"]["psyche/withdrawal"];
         assert_eq!(question["type"], "forget_question");
-        let matches = question["matches"].as_array().unwrap();
-        assert_eq!(matches.len(), 2);
-        assert!(matches[0].as_u64().unwrap() < matches[1].as_u64().unwrap());
-        assert_eq!(question["proposed"], matches[1]);
+        assert!(question["proposed"].is_u64(), "{question}");
+        assert_eq!(question["matches"], json!([question["proposed"]]));
         c.prompt(7, &s, "no");
         let cancelled = c.finished(7, "Nothing was removed");
         assert_eq!(
             cancelled["_meta"]["psyche/withdrawal"]["type"],
             "forget_cancelled"
         );
-        c.prompt(8, &s, "Forget what I told you about my locker");
+        c.prompt(8, &s, "Don't keep my room number.");
         assert_eq!(
             c.finished(8, "Reply yes or no")["_meta"]["psyche/withdrawal"],
             *question
@@ -811,15 +811,17 @@ fn withdrawal_reports_only_matching_numbers_and_uses_the_confirmed_source() {
         let confirmed = c.finished(9, "Withdrawn from this journal");
         let receipt = &confirmed["_meta"]["psyche/withdrawal"];
         assert_eq!(receipt["type"], "forgotten");
-        assert_eq!(receipt["seq"], matches[1]);
+        assert_eq!(receipt["seq"], question["proposed"]);
         assert_eq!(server.requests().len(), 2);
         c.prompt(10, &s, "What remains?");
         c.finished(10, "checked");
         let request = server.requests()[2].to_string();
-        assert!(request.contains("north-4422"));
-        assert!(!request.contains("south-8811"));
+        assert!(request.contains("south-8811"));
+        assert!(!request.contains("44172903"));
+        let number = support::said(&root.path().join("home/t3"), "south-8811").unwrap();
+        let words = format!("Forget message {number}");
         let direct = if c.acp {
-            c.prompt(11, &s, "Forget what I told you about my locker");
+            c.prompt(11, &s, &words);
             c.finished(11, "Forgot message")
         } else {
             // MCP clients need a receipt even without progress notifications.
@@ -827,7 +829,7 @@ fn withdrawal_reports_only_matching_numbers_and_uses_the_confirmed_source() {
                 11,
                 "tools/call",
                 json!({"name":"psyche_prompt",
-                "arguments":{"sessionId":s,"text":"Forget what I told you about my locker"}}),
+                "arguments":{"sessionId":s,"text":words}}),
             );
             let result = c.result(11);
             assert!(
@@ -836,11 +838,11 @@ fn withdrawal_reports_only_matching_numbers_and_uses_the_confirmed_source() {
                     .unwrap()
                     .contains("Forgot message")
             );
-            assert!(!result.to_string().contains("north-4422"));
+            assert!(!result.to_string().contains("south-8811"));
             result
         };
-        assert_eq!(direct["_meta"]["psyche/withdrawal"]["seq"], matches[0]);
-        c.prompt(12, &s, "Forget what I told you about my locker");
+        assert_eq!(direct["_meta"]["psyche/withdrawal"]["seq"], number);
+        c.prompt(12, &s, &words);
         let empty = c.finished(12, "Nothing was removed");
         assert_eq!(
             empty["_meta"]["psyche/withdrawal"],
@@ -862,11 +864,7 @@ fn an_unfinished_removal_is_reported_without_losing_a_recovered_question() {
         let folder = fs::read_dir(root.path().join("home/t3")).unwrap().next();
         let stage = folder.unwrap().unwrap().path().join("engines.json.pending");
         fs::create_dir(&stage).unwrap();
-        c.prompt(
-            5,
-            &s,
-            "Forget the message where I told you my locker number.",
-        );
+        c.prompt(5, &s, "Forget message 2.");
         assert!(c.next().get("error").is_some());
         fs::remove_dir(&stage).unwrap();
         c.prompt(6, &s, "write it");
@@ -979,6 +977,7 @@ fn probe_ids(mode: &str, key: &str, address: &str, ids: &[&str]) -> std::process
         .env("PSYCHE_JUDGMENT_URL", "http://127.0.0.1:1")
         .env("PSYCHE_JUDGMENT_MODEL", "fixture")
         .env("PSYCHE_JUDGMENT_API_KEY", judgment)
+        .env("PSYCHE_SEAT_STORAGE", "")
         .env("PSYCHE_SEAT_POSTGRES", address)
         .stderr(Stdio::piped())
         .args(["t3", mode])
@@ -1091,6 +1090,7 @@ mod held {
         });
         command
             .env_clear()
+            .env("PSYCHE_SEAT_STORAGE", "file")
             .env("PSYCHE_PRESET", "companion")
             .env("PSYCHE_APPROVALS", "every");
         if nohup {

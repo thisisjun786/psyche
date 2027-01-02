@@ -35,6 +35,7 @@ struct Index {
 #[derive(Serialize, Deserialize)]
 struct Names {
     hashes: Vec<String>,
+    /// Nothing here reads it. Earlier versions do not open a conversation without it.
     combined: bool,
 }
 
@@ -133,13 +134,5 @@ impl Files {
             .by_seq
             .get(&seq)
             .is_some_and(|f| f.hashes.contains(&digest(name)))
-    }
-    pub(super) fn combined(&self, seq: u64) -> bool {
-        self.0
-            .lock()
-            .unwrap()
-            .by_seq
-            .get(&seq)
-            .is_some_and(|f| f.combined)
     }
 }

@@ -713,11 +713,6 @@ fn sessions_as_json_name_the_first_words_until_they_are_withdrawn() {
     assert_eq!((&row["id"], &row["number"]), (&json!("notes"), &json!(1)));
     assert_eq!(row["about"], "My locker is 5150");
     assert!(row["folder"].is_string());
-    run(&[
-        "run",
-        "--session",
-        "notes",
-        "Forget the message about my locker 5150",
-    ]);
+    run(&["run", "--session", "notes", "Forget message 2"]);
     assert_eq!(about()["about"], "Pick plums");
 }

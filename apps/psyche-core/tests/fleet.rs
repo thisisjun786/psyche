@@ -342,7 +342,9 @@ async fn a_hub_keeps_its_jobs_in_postgresql_and_takes_those_of_its_file_along() 
         let home = site.root.path().join("hub");
         let fleet = |args: &[&str]| {
             let mut command = psyche(&home);
-            command.env("PSYCHE_SEAT_POSTGRES", &url);
+            command
+                .env("PSYCHE_SEAT_STORAGE", "")
+                .env("PSYCHE_SEAT_POSTGRES", &url);
             command.arg("fleet").args(args);
             command
         };

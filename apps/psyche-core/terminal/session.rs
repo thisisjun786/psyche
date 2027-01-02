@@ -693,8 +693,9 @@ impl Session {
                         "Matching messages {matches:?}. Forget the entire message {seq}, including attachments? Reply yes or no, or type 'Forget message NUMBER'."
                     ));
                 } else {
-                    self.log
-                        .notice("No message selected. Try a more specific description.");
+                    self.log.notice(
+                        "Nothing was removed. Which message? Check /history and use /forget SEQ.",
+                    );
                 }
             }
             Event::ForgetCancelled { id } => {

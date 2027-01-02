@@ -12,7 +12,10 @@ use support::Gateway;
 
 const SECRET: &str = "My locker number is 4829.";
 const LATER: &str = "Do not call me before ten.";
-const FORGET: &str = "Forget the message where I told you my locker number.";
+/// The first message of every conversation here has this number.
+const FORGET: &str = "Forget message 2.";
+/// This can name several messages, and it always asks.
+const FORGET_FILE: &str = "Forget the file locker.txt.";
 
 struct Chat {
     dir: tempfile::TempDir,
@@ -30,7 +33,7 @@ impl Chat {
     fn new() -> Self {
         Self {
             dir: tempfile::tempdir().unwrap(),
-            gateway: Gateway::new(vec![reply("DONE"); 10]),
+            gateway: Gateway::new(vec![reply("DONE"); 12]),
         }
     }
 
@@ -56,6 +59,15 @@ impl Chat {
         let out = self.command("run").arg(text).output().unwrap();
         assert!(out.status.success(), "{out:?}");
         String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// Say something in a file of always the same name.
+    fn give(&self, text: &str) {
+        std::fs::create_dir_all(self.dir.path().join("work")).unwrap();
+        std::fs::write(self.dir.path().join("work/locker.txt"), text).unwrap();
+        let mut command = self.command("run");
+        let out = command.args(["--file", "locker.txt"]).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
     }
 
     fn rpc(&self, words: &[&str]) -> Vec<Value> {
@@ -160,7 +172,18 @@ fn a_withdrawn_message_stays_out_of_a_shortened_fork() {
         String::from_utf8(out.stdout).unwrap()
     };
     run(SECRET);
-    assert!(run(FORGET).contains("Forgot message"));
+    let key = SessionKey {
+        owner: Owner::new("psyche", "local", "core").unwrap(),
+        name: "branch".into(),
+    };
+    let sessions = Sessions::at(chat.dir.path().join("sessions"));
+    let entries = sessions.entries(&key).unwrap();
+    let said = entries
+        .items
+        .iter()
+        .find(|item| matches!(&item.event, Entry::Words(said) if said.text == SECRET));
+    let forget = format!("Forget message {}.", said.unwrap().seq);
+    assert!(run(&forget).contains("Forgot message"));
     let mut child = chat
         .command_in("branch", "chat")
         .stdin(Stdio::piped())
@@ -182,10 +205,10 @@ fn a_withdrawn_message_stays_out_of_a_shortened_fork() {
 #[test]
 fn only_the_proposed_line_is_authorized_by_yes() {
     let chat = Chat::new();
-    chat.run(SECRET);
-    chat.run("My other locker number is 1582.");
+    chat.give(SECRET);
+    chat.give("My other locker number is 1582.");
     let before = chat.arrivals();
-    let events = chat.rpc(&[FORGET, "yes"]);
+    let events = chat.rpc(&[FORGET_FILE, "yes"]);
     assert_eq!(events[1]["type"], "forget_question", "{events:?}");
     assert_eq!(events[1]["matches"], json!([before[0].0, before[1].0]));
     assert_eq!(events[1]["proposed"], before[1].0);
@@ -197,19 +220,14 @@ fn only_the_proposed_line_is_authorized_by_yes() {
 }
 
 #[test]
-fn unclear_or_unmatched_is_a_question_without_any_deletion() {
+fn a_number_without_a_message_is_a_question_without_any_deletion() {
     let chat = Chat::new();
     chat.run(SECRET);
     let before = chat.arrivals();
-    for request in [
-        "Please forget what I told you about my concert tickets.",
-        "Forget message 9000.",
-    ] {
-        let events = chat.rpc(&[request]);
-        assert_eq!(events[1]["type"], "forget_question", "{events:?}");
-        assert!(events[1]["proposed"].is_null());
-        assert_eq!(chat.arrivals(), before);
-    }
+    let events = chat.rpc(&["Forget message 9000."]);
+    assert_eq!(events[1]["type"], "forget_question", "{events:?}");
+    assert!(events[1]["proposed"].is_null());
+    assert_eq!(chat.arrivals(), before);
 }
 
 #[test]
@@ -222,6 +240,12 @@ fn an_everyday_sentence_that_says_forget_reaches_the_model_and_deletes_nothing()
         "Forget it.",
         "Forget the file report.rs.",
         "Forget what I said about the cache, use Redis.",
+        // The example of decision 0001, also about what a message here says.
+        "Forget what I told you about the audition.",
+        "Forget what I told you about the cache.",
+        "Delete my message about the message queue.",
+        // "Forget the message where I said cache."
+        "cache \u{b9d0}\u{d55c} \u{ba54}\u{c2dc}\u{c9c0} \u{c78a}\u{c5b4}\u{c918}.",
     ];
     // One message at a time, and a conversation that stays open.
     let chat = Chat::new();
@@ -358,10 +382,10 @@ fn refusal_cannot_be_reported_as_a_success_and_retry_uses_the_same_line() {
 #[test]
 fn a_declined_proposal_or_a_later_yes_does_not_delete_anything() {
     let chat = Chat::new();
-    chat.run(SECRET);
-    chat.run("My new locker number is 3456.");
+    chat.give(SECRET);
+    chat.give("My new locker number is 3456.");
     let before = chat.arrivals();
-    let events = chat.rpc(&[FORGET, "no", "yes"]);
+    let events = chat.rpc(&[FORGET_FILE, "no", "yes"]);
     assert_eq!(events[1]["type"], "forget_question");
     assert_eq!(events[2]["type"], "forget_cancelled");
     assert_eq!(events[3]["type"], "accepted");
@@ -371,10 +395,10 @@ fn a_declined_proposal_or_a_later_yes_does_not_delete_anything() {
 #[test]
 fn one_shot_ambiguity_has_a_distinct_exit_and_no_model_call() {
     let chat = Chat::new();
-    chat.run(SECRET);
-    chat.run("My new locker number is 3456.");
+    chat.give(SECRET);
+    chat.give("My new locker number is 3456.");
     let before = chat.arrivals();
-    let out = chat.command("run").arg(FORGET).output().unwrap();
+    let out = chat.command("run").arg(FORGET_FILE).output().unwrap();
     assert_eq!(out.status.code(), Some(5));
     let question = String::from_utf8(out.stdout).unwrap();
     assert!(question.contains("/forget"));
@@ -408,8 +432,6 @@ fn a_combined_attachment_requires_consent_to_the_whole_arrival() {
     let out = cmd.args(["--file", "a.txt", LATER]).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     let before = chat.arrivals();
-    let by_topic = chat.rpc(&["Forget what I told you about my locker number.", "no"]);
-    assert_eq!(by_topic[1]["type"], "forget_question");
     let events = chat.rpc(&["Forget the file a.txt.", "no"]);
     assert_eq!(events[1]["type"], "forget_question");
     assert_eq!(events[1]["proposed"], before[0].0);
@@ -601,10 +623,10 @@ fn has_locker_number(line: &str) -> bool {
 #[test]
 fn both_matches_are_named_and_a_question_or_wish_erases_nothing() {
     let chat = Chat::new();
-    chat.run(SECRET);
-    chat.run("My other locker number is 1582.");
+    chat.give(SECRET);
+    chat.give("My other locker number is 1582.");
     let before = chat.arrivals();
-    let events = chat.rpc(&[FORGET]);
+    let events = chat.rpc(&[FORGET_FILE]);
     let question = events
         .iter()
         .find(|e| e["type"] == "forget_question")
@@ -770,7 +792,8 @@ fn reconnecting_the_store_finishes_and_verifies_a_pending_removal() {
     let chat = Chat::new();
     let command = |mode: &str| {
         let mut cmd = chat.command(mode);
-        cmd.env("PSYCHE_SEAT_POSTGRES", &setting);
+        cmd.env("PSYCHE_SEAT_STORAGE", "")
+            .env("PSYCHE_SEAT_POSTGRES", &setting);
         cmd
     };
     let out = command("run").arg(SECRET).output().unwrap();

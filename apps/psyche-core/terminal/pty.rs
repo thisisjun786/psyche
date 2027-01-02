@@ -119,6 +119,7 @@ fn open_terminal(program: &Path, root: &Path, gateway: &str) -> (File, File, Loc
     let mut command = Command::new(program);
     command
         .env_clear()
+        .env("PSYCHE_SEAT_STORAGE", "file")
         .env("PSYCHE_APPROVALS", "every")
         .args(["--session", "terminal-test"]);
     attach(command, &root.join("work"), root, gateway)
@@ -515,6 +516,7 @@ fn beside_a_clipboard(root: &Path, script: &str, remote: bool) -> (File, File, C
     let mut command = Command::new(env!("CARGO_BIN_EXE_psyche-terminal"));
     command
         .env_clear()
+        .env("PSYCHE_SEAT_STORAGE", "file")
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
         .env("DISPLAY", ":0")
         .env("PSYCHE_APPROVALS", "every");
@@ -871,7 +873,10 @@ fn colors_are_on_by_default_and_no_color_turns_every_style_off() {
         let gateway = support::Gateway::new(vec![]);
         let _core = support::binary();
         let mut command = Command::new(env!("CARGO_BIN_EXE_psyche-terminal"));
-        command.env_clear().args(["--session", "terminal-test"]);
+        command
+            .env_clear()
+            .env("PSYCHE_SEAT_STORAGE", "file")
+            .args(["--session", "terminal-test"]);
         if no_color {
             command.env("NO_COLOR", "1");
         }
@@ -954,4 +959,20 @@ fn every_resize_repaints_the_whole_screen_and_keeps_unsent_text() {
     master.write_all(b"\x04").unwrap();
     until("\x1b[?1049l");
     assert!(ended("terminal", &mut child, &master).success());
+}
+
+/// The screen covers what the core writes to stderr.
+#[test]
+fn a_folder_that_stays_in_files_says_so_on_the_screen() {
+    let root = tempfile::tempdir().unwrap();
+    let gateway = support::Gateway::new(vec![]);
+    let _core = support::binary(); // Install the worker alongside both programs.
+    fs::create_dir(root.path().join("work")).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_psyche-terminal"));
+    command.env_clear().env("PSYCHE_POSTGRES_PROGRAMS", "");
+    let folder = root.path().join("work");
+    let (master, _slave, _, mut child) = attach(command, &folder, root.path(), &gateway.base_url());
+    reader(master.try_clone().unwrap())("has no PostgreSQL");
+    child.kill().unwrap();
+    child.wait().unwrap();
 }

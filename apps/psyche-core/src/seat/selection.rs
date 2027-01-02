@@ -284,12 +284,29 @@ pub(crate) struct Selected {
     pub db: Sessions,
     /// Where stores beside the engine records go. Only PostgreSQL has room for them.
     pub place: Option<crate::originals::Place>,
+    /// Why the folder stays in files although nobody chose that. An open conversation
+    /// shows it, since a full screen or a messenger hides what goes to stderr.
+    pub notice: Option<String>,
 }
 
 /// Open the storage that `value` names. Without one it is PostgreSQL wherever Psyche
 /// can run it, and a folder that is still in files moves there. As long as it has
-/// not, a database that does not start leaves it as it was.
+/// not, a database that does not start leaves it as it was. A command without a
+/// conversation has only stderr for the notice.
 pub(crate) async fn select_for_chat(
+    dir: &Path,
+    value: Option<&OsStr>,
+    hidden: &mut Vec<String>,
+) -> Result<Selected, Failure> {
+    let mut selected = select_with_notice(dir, value, hidden).await?;
+    if let Some(notice) = selected.notice.take() {
+        eprintln!("psyche: {notice}");
+    }
+    Ok(selected)
+}
+
+/// The same for a caller that shows [`Selected::notice`] itself.
+pub(crate) async fn select_with_notice(
     dir: &Path,
     value: Option<&OsStr>,
     hidden: &mut Vec<String>,
@@ -300,23 +317,25 @@ pub(crate) async fn select_for_chat(
     };
     let Some(chosen) = chosen else {
         // Said once, when the folder begins.
-        if !database::files_asked()? && !connected(dir) && !dir.join("engines.json").exists() {
-            eprintln!("{NO_PROGRAMS}");
-        }
-        return files(dir).await;
+        let begins =
+            !database::files_asked()? && !connected(dir) && !dir.join("engines.json").exists();
+        let mut selected = files(dir).await?;
+        selected.notice = begins.then(|| NO_PROGRAMS.into());
+        return Ok(selected);
     };
     match postgres(dir, &chosen, hidden).await {
         Err(Failure(_, cause)) if !connected(dir) => {
-            eprintln!(
-                "psyche: PostgreSQL cannot be used now ({cause}). This folder stays in files and moves at a later start"
-            );
-            files(dir).await
+            let mut selected = files(dir).await?;
+            selected.notice = Some(format!(
+                "PostgreSQL cannot be used now ({cause}). This folder stays in files and moves at a later start."
+            ));
+            Ok(selected)
         }
         result => result,
     }
 }
 
-const NO_PROGRAMS: &str = "psyche: this installation has no PostgreSQL, so conversations and memory stay in files. They move into the database once it has: see \"Engine storage\" in the README";
+const NO_PROGRAMS: &str = "This installation has no PostgreSQL, so conversations and memory stay in files. They move into the database once it has: see \"Engine storage\" in the README.";
 
 /// Storage for a folder that is thrown away with its work, so it needs no database.
 pub(crate) async fn select_scratch(dir: &Path) -> Result<Selected, Failure> {
@@ -378,6 +397,7 @@ async fn files(dir: &Path) -> Result<Selected, Failure> {
         collection: None,
         db: Sessions::at(dir),
         place: None,
+        notice: None,
     })
 }
 
@@ -552,6 +572,7 @@ async fn postgres(
         collection: Some(collection),
         db,
         place: Some(place),
+        notice: None,
     })
 }
 

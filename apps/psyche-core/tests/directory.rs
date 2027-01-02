@@ -182,6 +182,7 @@ fn a_conversation_and_the_directory_stay_when_every_view_is_dropped() {
     let psyche = |args: &[&str]| {
         let gateway = Gateway::new(vec![done()]);
         let out = command(root)
+            .env("PSYCHE_SEAT_STORAGE", "")
             .env("PSYCHE_SEAT_POSTGRES", &config)
             .env("PSYCHE_ENGINES", "moirai")
             .env("PSYCHE_FORMAT", "openai-responses")

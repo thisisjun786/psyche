@@ -160,7 +160,7 @@ async fn forgetting_mid_turn_then_restarting_leaves_no_trace() {
         success(
             support::binary()
                 .env("PSYCHE_HOME", &home)
-                .env("PSYCHE_SEAT_POSTGRES", &source.url)
+                .env("PSYCHE_SEAT_STORAGE", "").env("PSYCHE_SEAT_POSTGRES", &source.url)
                 .args(["fork", "turn", "branch"]),
         );
         // A note, a reply and a summary in another conversation.

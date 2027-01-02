@@ -185,6 +185,7 @@ impl Home {
         // The background worker may also ask. It gets no usable answer.
         let gateway = Gateway::routed(1000, |_| Some(done()));
         let output = command
+            .envs(self.1.iter().map(|_| ("PSYCHE_SEAT_STORAGE", "")))
             .envs(self.1.iter().map(|url| ("PSYCHE_SEAT_POSTGRES", url)))
             .current_dir(self.path().join("work"))
             .env("PSYCHE_HOME", self.path())

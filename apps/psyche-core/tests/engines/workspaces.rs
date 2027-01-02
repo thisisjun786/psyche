@@ -57,9 +57,10 @@ fn folders_share_the_person_and_not_the_project() {
     assert!(!reopened.contains("4711"), "{reopened}");
 
     for (session, words) in [("habit", HABIT), ("fact", FACT)] {
+        let number = support::said(root, words).unwrap();
         let gateway = Gateway::new(vec![]);
         let output = start(root, "project_beta", &gateway, session)
-            .arg(format!("Forget the message where I told you \"{words}\"."))
+            .arg(format!("Forget message {number}."))
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");

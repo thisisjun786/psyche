@@ -32,7 +32,8 @@ mod selection;
 #[cfg(test)]
 pub(crate) use selection::recovery;
 pub(crate) use selection::{
-    MARKER, Selected, binding, connected, foreign, publish, select, select_for_chat, select_scratch,
+    MARKER, Selected, binding, connected, foreign, publish, select, select_for_chat,
+    select_scratch, select_with_notice,
 };
 pub(crate) use selection::{deliveries, keeps_deliveries};
 pub use selection::{remember_in, remember_recovery};

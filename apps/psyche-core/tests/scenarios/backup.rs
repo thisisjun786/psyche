@@ -87,6 +87,7 @@ impl Home {
         }
         here.settings = vec![
             ("PSYCHE_SEAT_POSTGRES", url.into()),
+            ("PSYCHE_SEAT_STORAGE", String::new()),
             (
                 "PSYCHE_RECOVERY",
                 set.join("recovery.json").display().to_string(),
@@ -267,6 +268,7 @@ fn used_saved_and_restored(live: &str, empty: &str) {
     let recovery = home.set.join("recovery.json").display().to_string();
     home.here.settings = vec![
         ("PSYCHE_SEAT_POSTGRES", empty.into()),
+        ("PSYCHE_SEAT_STORAGE", String::new()),
         ("PSYCHE_RECOVERY", recovery),
         ("PATH", std::env::var("PATH").unwrap()),
         ("PSYCHE_HOME", dest.display().to_string()),

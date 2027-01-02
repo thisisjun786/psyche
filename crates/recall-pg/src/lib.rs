@@ -2,7 +2,7 @@
 //! Rebuildable, owner-scoped PostgreSQL projection of the mind journal.
 #![forbid(unsafe_code)]
 
-use deadpool_postgres::Pool;
+use deadpool_postgres::{Object, Pool};
 use psys_cognition::mind::{
     claim::{Moment, Ref, Span, Verdict},
     engine::peer::PeerEntry,
@@ -14,7 +14,7 @@ use psys_cognition::mind::{
 use psys_outlets::{BoxFuture, Owner, commit::Unsure};
 use psys_storage::schema;
 use serde_json::json;
-use tokio_postgres::{Row, types::ToSql};
+use tokio_postgres::{NoTls, Row, types::ToSql};
 
 mod history;
 mod inspection;
@@ -58,6 +58,24 @@ fn unsure(err: impl std::fmt::Display) -> Unsure {
     Unsure(err.to_string())
 }
 
+/// A connection whose answer somebody waits for. Recall gives up a search at its
+/// deadline. PostgreSQL goes on with it, and whoever got the connection next would
+/// wait for that. So stop the search, and let the pool open another connection.
+struct Asking(Option<Object>);
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        let Some(client) = self.0.take() else {
+            return;
+        };
+        let search = client.cancel_token();
+        drop(Object::take(client));
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move { search.cancel_query(NoTls).await });
+        }
+    }
+}
+
 impl PgView {
     /// Keep the rows of one seat journal apart from every other journal in this
     /// database. Record numbers and withdrawals only have meaning within one.
@@ -89,7 +107,8 @@ impl PgView {
     }
 
     async fn rows(&self, sql: &str, args: &[Param<'_>]) -> Result<Vec<Row>, Unsure> {
-        let client = self.pool.get().await.map_err(unsure)?;
+        let mut asking = Asking(Some(self.pool.get().await.map_err(unsure)?));
+        let client = asking.0.as_ref().ok_or_else(|| unsure("no connection"))?;
         let qualified;
         let sql = if sql.contains("@vector@") {
             qualified = self.qualified(sql);
@@ -97,8 +116,13 @@ impl PgView {
         } else {
             sql
         };
-        let stmt = client.prepare_cached(sql).await.map_err(unsure)?;
-        client.query(&stmt, args).await.map_err(unsure)
+        let found = match client.prepare_cached(sql).await {
+            Ok(statement) => client.query(&statement, args).await,
+            Err(error) => Err(error),
+        };
+        // Answered, so the pool can have it back.
+        asking.0.take();
+        found.map_err(unsure)
     }
 
     /// Standing documents for which `gap` holds, in order of their reference.
@@ -425,6 +449,7 @@ impl View for PgView {
         limit: usize,
     ) -> Reply<'a, Vec<Hit>> {
         Box::pin(async move {
+            let query = write::storable(query);
             self.search(owner, scope, limit, search::Path::Words, &[&query])
                 .await
         })
@@ -439,6 +464,7 @@ impl View for PgView {
     ) -> Reply<'a, Vec<Hit>> {
         Box::pin(async move {
             let refs: Vec<_> = seeds.iter().map(write::reference).collect();
+            let names: Vec<_> = names.iter().map(|name| write::storable(name)).collect();
             self.search(owner, scope, limit, search::Path::Links, &[&refs, &names])
                 .await
         })

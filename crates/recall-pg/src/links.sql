@@ -3,8 +3,8 @@
     SELECT ref,seq,names,evidence,parents,body->>'speaker' AS speaker FROM visible WHERE ref=ANY($8::jsonb[])
 ), hints AS (
     SELECT unnest(names) AS name FROM seeds
-    UNION SELECT psyche_atropos.stem(lower(trim(speaker))) FROM seeds WHERE trim(speaker)<>''
-    UNION SELECT psyche_atropos.stem(lower(trim(n))) FROM unnest($9::text[]) n WHERE trim(n)<>''
+    UNION SELECT psyche_atropos.name_key(speaker) FROM seeds WHERE trim(speaker)<>''
+    UNION SELECT psyche_atropos.name_key(n) FROM unnest($9::text[]) n WHERE trim(n)<>''
 ), identities AS (
     SELECT subject AS a,object AS b,body#>>'{relation,predicate}' AS pred
     FROM scoped d WHERE subject<>'' AND object<>''

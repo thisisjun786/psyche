@@ -58,7 +58,73 @@ async fn earlier_documents_are_traversable_without_replay() {
     vectors_outlive_the_shadow_upgrade(&pool, &migrations).await;
     korean_rows_from_before_are_found(&pool).await;
     shortened_korean_nouns_are_whole_again(&pool).await;
+    rows_from_before_the_index_limits_stay_whole(&pool).await;
     an_older_pgvector_still_gets_a_shadow(&pool).await;
+}
+
+/// The version before 018, where one huge text stopped the view. What it stored keeps
+/// its text, vector and search words, and only a very long name gets another key.
+async fn rows_from_before_the_index_limits_stay_whole(pool: &Pool) {
+    let owner = Owner::new("p", "limits", "a").unwrap();
+    PgView::new(pool.clone(), 2).await.unwrap();
+    let db = pool.get().await.unwrap();
+    db.batch_execute(
+        "DROP FUNCTION psyche_atropos.name_key(text);
+         DROP FUNCTION psyche_atropos.search_words(text);
+         DROP FUNCTION psyche_atropos.stem(text);",
+    )
+    .await
+    .unwrap();
+    for sql in [
+        include_str!("../../storage/migrations/recall/016_korean_particles.sql"),
+        include_str!("../../storage/migrations/recall/017_korean_nouns.sql"),
+        // The second name fits only because it compresses well.
+        r#"INSERT INTO psyche_atropos.marks(owner,record) VALUES('["p","limits","a"]',2);
+           INSERT INTO psyche_atropos.docs(owner,ref,seq,body,known,names,evidence,parents,words,embedding)
+           SELECT '["p","limits","a"]',jsonb_build_object('id','record:'||n,'revision',1),n,
+                  jsonb_build_object('kind','fact','about',ARRAY[name],'text',text),1,
+                  ARRAY[name],'{}','{}',psyche_atropos.search_words(text),'[1,0]'
+           FROM (SELECT 1,'harbor',string_agg('w'||i,' ') FROM generate_series(1,30000) i
+                 UNION ALL SELECT 2,repeat('quay ',2000)||'x','The quay is closed.') AS rows(n,name,text)"#,
+    ] {
+        db.batch_execute(sql).await.unwrap();
+    }
+    let huge = "SELECT psyche_atropos.search_words(string_agg(n::text,' ')) IS NOT NULL
+        FROM generate_series(1,200000) n";
+    assert!(db.query_one(huge, &[]).await.is_err());
+    let rows = "SELECT seq,to_jsonb(d)-'names',names FROM psyche_atropos.docs d
+        WHERE owner LIKE '%limits%' ORDER BY seq";
+    let before = db.query(rows, &[]).await.unwrap();
+    for _ in 0..2 {
+        let view = PgView::new(pool.clone(), 2).await.unwrap();
+        assert!(db.query_one(huge, &[]).await.unwrap().get::<_, bool>(0));
+        let after = db.query(rows, &[]).await.unwrap();
+        for (old, new) in before.iter().zip(&after) {
+            let text = |row: &tokio_postgres::Row| row.get::<_, serde_json::Value>(1);
+            assert_eq!(text(old), text(new));
+        }
+        let names = |row: usize| after[row].get::<_, Vec<String>>(2);
+        assert_eq!(names(0), ["harbor"]);
+        assert_eq!(names(1)[0].chars().count(), 128);
+        let scope = Default::default();
+        // The last word lies beyond what a new text of this length is found by.
+        for (word, found) in [("w30000", 1), ("closed", 2)] {
+            let hits = view.by_words(&owner, word, scope, 9).await.unwrap();
+            let items: Vec<_> = hits.into_iter().map(|hit| hit.item).collect();
+            let claim = psys_cognition::mind::ports::Item::Claim(found);
+            assert_eq!(items, [claim], "{word}");
+        }
+        let name = [format!("{}x", "quay ".repeat(2_000))];
+        let hits = view.by_links(&owner, &[], &name, scope, 9).await.unwrap();
+        let second = psys_cognition::mind::ports::Item::Claim(2);
+        assert_eq!(hits[0].item, second);
+    }
+    let forced = "SELECT bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class
+        WHERE oid='psyche_atropos.peer_entries'::regclass";
+    assert!(db.query_one(forced, &[]).await.unwrap().get::<_, bool>(0));
+    db.batch_execute("DROP SCHEMA psyche_atropos CASCADE")
+        .await
+        .unwrap();
 }
 
 /// Rows from the first particle rules, which cut 고속도로 down to 고속.
@@ -67,7 +133,8 @@ async fn shortened_korean_nouns_are_whole_again(pool: &Pool) {
     PgView::new(pool.clone(), 2).await.unwrap();
     let db = pool.get().await.unwrap();
     db.batch_execute(
-        "DROP FUNCTION psyche_atropos.search_words(text); DROP FUNCTION psyche_atropos.stem(text);",
+        "DROP FUNCTION psyche_atropos.name_key(text);
+         DROP FUNCTION psyche_atropos.search_words(text); DROP FUNCTION psyche_atropos.stem(text);",
     )
     .await
     .unwrap();
@@ -138,7 +205,8 @@ async fn korean_rows_from_before_are_found(pool: &Pool) {
     PgView::new(pool.clone(), 2).await.unwrap();
     let db = pool.get().await.unwrap();
     db.batch_execute(
-        r#"DROP FUNCTION psyche_atropos.search_words(text);
+        r#"DROP FUNCTION psyche_atropos.name_key(text);
+           DROP FUNCTION psyche_atropos.search_words(text);
            DROP FUNCTION psyche_atropos.stem(text);
            INSERT INTO psyche_atropos.marks(owner,record) VALUES('["p","korean","a"]',1);
            INSERT INTO psyche_atropos.docs(owner,ref,seq,body,known,names,evidence,parents,words)

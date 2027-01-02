@@ -358,6 +358,52 @@ async fn file_journals_move_in_whole_and_none_is_lost() {
     lab.close().await;
 }
 
+/// Attached files are in one folder for the conversations in the database and for those
+/// whose file could not be moved there.
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL test server"]
+async fn a_deletion_spares_the_files_of_a_conversation_that_stayed_on_disk() {
+    let lab = Lab::new().await;
+    let root = lab.folder.path();
+    let files = Sessions::at(root);
+    for name in ["damaged", "same"] {
+        let mut session = create(&files, key(name)).await;
+        let plan = format!("%PDF-1.7 {name}");
+        exchange(&mut session, "keep this", "yes", Some(plan.as_bytes())).await;
+    }
+    let owner = root.join(psys_session_journal::owner_digest(&store::owner()));
+    let name: String = "damaged".bytes().map(|b| format!("{b:02x}")).collect();
+    let path = owner.join(format!("s{name}.jsonl"));
+    let text = fs::read_to_string(&path).unwrap();
+    fs::write(&path, text.replacen("\"m\"", "\"n\"", 1) + &text).unwrap();
+    let journals = lab.journals();
+    let db = journals.sessions();
+    // Another conversation of this name is in the database already.
+    drop(create(&db, key("same")).await);
+    let left = journals.import_files().unwrap();
+    assert_eq!((left.sessions, left.kept.len()), (0, 2), "{left:?}");
+
+    let main = key("main");
+    let mut session = create(&db, main.clone()).await;
+    let gone = exchange(&mut session, "drop this", "yes", Some(b"%PDF-1.7 gone")).await;
+    let fallen = exchange(&mut session, "and this", "yes", Some(b"%PDF-1.7 fallen")).await;
+    assert_eq!(originals(root), 4);
+    drop(session);
+    // A person deletes one message, and the memory withdraws the other.
+    db.clear(&main, &[gone.0]).unwrap();
+    assert_eq!(originals(root), 3);
+    let mut session = open(db.resume(&main).unwrap(), main.clone(), 2)
+        .await
+        .unwrap();
+    let items = session.items().unwrap();
+    let item = items.iter().find(|item| item.seq == fallen.0).unwrap();
+    let source = session.line_source(item, 0);
+    session.purge_withdrawals(&[source]).await.unwrap();
+    assert_eq!(originals(root), 2);
+    drop(session);
+    lab.close().await;
+}
+
 #[tokio::test]
 #[ignore = "requires an isolated PostgreSQL test server"]
 async fn every_table_is_in_the_backup_or_made_by_the_target() {

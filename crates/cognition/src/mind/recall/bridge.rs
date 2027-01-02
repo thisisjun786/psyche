@@ -21,6 +21,9 @@ const SEEDS: [usize; 2] = [4, 2];
 const NAMES: usize = 4;
 /// A name in more items than this does not single anything out.
 const COMMON: usize = 12;
+/// How many pairs of words of one hit are looked up. Each word costs a search, and
+/// something pasted into a conversation can have thousands.
+const PAIRS: usize = 32;
 
 fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_alphanumeric())
@@ -122,9 +125,22 @@ impl Hydrated {
 }
 
 /// Neighbouring words, without Korean particles.
-fn pairs(text: &str) -> BTreeSet<[String; 2]> {
+fn pairs(text: &str) -> impl Iterator<Item = [String; 2]> {
     let pairs = wording::pairs(text).into_iter();
-    pairs.map(|pair| pair.map(|word| fold(&word))).collect()
+    pairs.map(|pair| pair.map(|word| fold(&word)))
+}
+
+/// The pairs of a hit that are worth a search. In a long text those with a word of the
+/// question come first, and then those from its start.
+fn telling(text: &str, known: &HashSet<String>) -> BTreeSet<[String; 2]> {
+    let mut seen = HashSet::new();
+    let mut pairs: Vec<_> = pairs(text)
+        .filter(|pair| !pair.iter().all(|word| known.contains(word)))
+        .filter(|pair| seen.insert(pair.clone()))
+        .collect();
+    pairs.sort_by_key(|pair| !pair.iter().any(|word| known.contains(word)));
+    pairs.truncate(PAIRS);
+    pairs.into_iter().collect()
 }
 
 /// Other entries about the same unnamed thing. "The passport is in the green
@@ -135,8 +151,7 @@ async fn things(
     seed: &Hydrated,
     known: &HashSet<String>,
 ) -> Result<Vec<Item>, Unsure> {
-    let mut pairs = pairs(&seed.text);
-    pairs.retain(|pair| !pair.iter().all(|w| known.contains(w)));
+    let pairs = telling(&seed.text, known);
     if pairs.is_empty() {
         return Ok(vec![]);
     }
@@ -154,7 +169,7 @@ async fn things(
         .into_iter()
         // The original of a claim says nothing new about the thing.
         .filter(|other| other.text != seed.text)
-        .filter(|other| !pairs.is_disjoint(&self::pairs(&other.text)))
+        .filter(|other| self::pairs(&other.text).any(|pair| pairs.contains(&pair)))
         .map(|other| other.item)
         .collect())
 }
@@ -334,4 +349,28 @@ async fn search(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_paste_is_searched_by_a_bounded_number_of_words() {
+        let known: HashSet<String> = ["passport".to_owned(), "tin".to_owned()].into();
+        let pair = |a: &str, b: &str| [a.to_owned(), b.to_owned()];
+        let paste: String = (0..2_000).map(|n| format!("word{n} ")).collect();
+        let paste = format!("{paste}green tin");
+        assert!(paste.len() > 16_384);
+        let pairs = telling(&paste, &known);
+        assert_eq!(pairs.len(), PAIRS);
+        // What stands beside a word of the question is never cut off.
+        assert!(pairs.contains(&pair("green", "tin")));
+        assert!(pairs.contains(&pair("word0", "word1")));
+        // An ordinary message keeps all of its pairs.
+        assert_eq!(
+            telling("The passport tin is in the blue tea chest.", &known),
+            BTreeSet::from([pair("blue", "tea"), pair("tea", "chest")])
+        );
+    }
 }

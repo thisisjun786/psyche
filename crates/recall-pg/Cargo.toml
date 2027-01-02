@@ -18,6 +18,7 @@ psys-cognition.workspace = true
 psys-outlets.workspace = true
 psys-storage.workspace = true
 serde_json = { version = "1.0.149", features = ["arbitrary_precision"] }
+tokio = { version = "1.49.0", features = ["rt"] }
 tokio-postgres = { version = "0.7.18", features = ["with-serde_json-1"] }
 
 [dev-dependencies]

@@ -375,3 +375,25 @@ fn a_memory_of_one_project_stays_in_that_project() {
         );
     }
 }
+
+/// The title of a page can be its whole address, and an index takes only so much.
+#[test]
+fn a_title_as_long_as_an_address_names_a_memory_by_its_start() {
+    let fixture = Fixture::new();
+    let title = format!("Seen at 항구.example/{}", "배".repeat(3_000));
+    let mut first = version(1, 1, &[(MONDAY, None)], &[]);
+    first.title.clone_from(&title);
+    assert!(fixture.promote(&first));
+    let mut second = version(2, 2, &[], &[MONDAY]);
+    second.title = title.clone();
+    assert!(fixture.promote(&second));
+    let (_, view) = fixture.engine();
+    let edits = crate::mind::edit::Edits(fixture.seat.clone());
+    let claims = block(edits.list(&owner(), &*view, 0)).unwrap().claims;
+    assert_eq!(claims.len(), 2);
+    let start: String = title.chars().take(128).collect();
+    for kept in claims {
+        assert_eq!(kept.claim.about, [start.as_str()]);
+        assert!(kept.claim.text.chars().count() < 256);
+    }
+}

@@ -31,6 +31,9 @@ pub use trace::trace;
 const ORIGINAL: &str = "mind_original";
 // A file seat reads its whole file for every page.
 const PAGE: usize = 4096;
+/// The most letters of a title that name a memory, as for a name that a model gives. The
+/// title of a page can hold a whole address, which is longer than an index takes.
+const LONGEST_NAME: usize = 128;
 /// Another writer of the same step moved first. Its result counts as much.
 const RACES: usize = 3;
 
@@ -467,6 +470,7 @@ impl Originals {
         // An original that never changes has one source for both.
         let mut own = vec![version.root.clone(), version.source.clone()];
         own.dedup();
+        let title: String = version.title.chars().take(LONGEST_NAME).collect();
         let mut basis = own.clone();
         let mut proposals = vec![];
         let claim = |text: String, evidence, derived_from| Claim {
@@ -481,7 +485,7 @@ impl Originals {
             origin: Some(version.address.clone()),
             text,
             relation: None,
-            about: vec![version.title.clone()],
+            about: vec![title.clone()],
             held: Span {
                 from: Some(moment(version.at)),
                 to: None,
@@ -552,7 +556,7 @@ impl Originals {
                 continue;
             }
             basis.extend(old.iter().map(SourceRef::from));
-            let text = format!("{} no longer says: {quote}", version.title);
+            let text = format!("{title} no longer says: {quote}");
             claims.push(claim(text, vec![], old));
         }
         for claim in &claims {

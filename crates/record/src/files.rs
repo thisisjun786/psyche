@@ -117,7 +117,7 @@ fn poll<T>(work: impl Future<Output = T>) -> T {
 }
 
 /// Everything in a text that could be the hash of an original.
-fn hashes(text: &str) -> impl Iterator<Item = String> {
+pub(crate) fn hashes(text: &str) -> impl Iterator<Item = String> {
     let words = text.split(|c: char| !c.is_ascii_hexdigit());
     words.filter(|word| is_hash(word)).map(ToOwned::to_owned)
 }

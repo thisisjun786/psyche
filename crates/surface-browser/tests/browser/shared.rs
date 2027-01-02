@@ -62,6 +62,30 @@ async fn launches_with_one_profile_share_a_browser_until_the_last_one_closes() {
     here().await.unwrap().close().await.unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_launch_that_is_given_up_leaves_no_browser() {
+    let profile = tempfile::tempdir().unwrap();
+    let port = profile.path().join("DevToolsActivePort");
+    let here = || chrome(Some(profile.path().into()));
+    tokio::select! {
+        browser = here() => if browser.is_none() { return },
+        () = async { while !port.exists() { tokio::time::sleep(Duration::from_millis(5)).await } } => {}
+    }
+    let endpoint = loop {
+        match std::fs::read_to_string(&port) {
+            Ok(text) if text.contains('\n') => break address(profile.path()),
+            _ => tokio::time::sleep(Duration::from_millis(5)).await,
+        }
+    };
+    tokio::time::timeout(SOON, async {
+        while Browser::connect(&endpoint).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the browser ended");
+}
+
 /// Only does something in the process that the test below starts.
 #[tokio::test(flavor = "multi_thread")]
 async fn victim() {

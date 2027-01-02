@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
+    path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -95,6 +96,13 @@ impl Browser {
         // A relative folder would depend on where each process runs.
         let folder = std::path::absolute(folder)
             .map_err(|error| Error::Refused(format!("the browser's profile folder: {error}")))?;
+        // Given up halfway, it would leave a browser that nobody ends. As a task it goes on,
+        // and what nobody takes then ends as always.
+        let shared = tokio::spawn(Self::share(launch.clone(), folder));
+        shared.await.unwrap_or(Err(Error::Closed))
+    }
+
+    async fn share(launch: Launch, folder: PathBuf) -> Result<Self, Error> {
         let (seat, _turn) = Seat::take(folder).await?;
         for (address, started) in seat.addresses() {
             if let Ok(Ok(wire)) = timeout(FOUND_WITHIN, found(&address)).await {
@@ -109,7 +117,7 @@ impl Browser {
                 ));
             }
         }
-        let (mut running, address) = start(launch).await?;
+        let (mut running, address) = start(&launch).await?;
         let wire = async {
             seat.started(&address)?;
             Ok(Wire::new(dial(&address).await?))

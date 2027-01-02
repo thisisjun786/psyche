@@ -81,17 +81,23 @@ pub struct Place {
     pub block: u64,
     /// Its bytes in [`plain`].
     pub at: Range<usize>,
-    /// How many letters stand before it, and whether it is one.
+    /// How many letters stand before it.
     before: usize,
-    letter: bool,
+    /// What it is, and how often that came since the last letter.
+    own: String,
+    nth: usize,
 }
 
 impl Place {
     fn new(block: u64, text: &str, at: Range<usize>) -> Self {
+        let own = text[at.clone()].to_owned();
+        let head = &text[..at.start];
+        let since = letters(head).last().map_or(0, |(at, c)| at + c.len_utf8());
         Self {
             block,
-            before: letters(&text[..at.start]).count(),
-            letter: letters(&text[at.clone()]).next().is_some(),
+            before: letters(head).count(),
+            nth: head[since..].graphemes(true).filter(|g| *g == own).count(),
+            own,
             at,
         }
     }
@@ -112,21 +118,35 @@ impl Place {
         Self::new(block, &plain(rows), at.end..at.end)
     }
 
-    /// Find the same character again after the text around it changed its form.
+    /// Whether it is still where it was.
+    fn stands(&self, text: &str) -> bool {
+        text.get(self.at.clone()) == Some(&*self.own)
+            && letters(&text[..self.at.start]).count() == self.before
+    }
+
+    /// Find it again behind as many letters, after the text changed its form.
     fn settle(&mut self, text: &str) {
-        let same = text
-            .get(..self.at.start)
-            .is_some_and(|head| letters(head).count() == self.before)
-            && text
-                .get(self.at.clone())
-                .is_some_and(|own| letters(own).next().is_some() == self.letter);
-        if same {
-            return;
+        let mut all = letters(text);
+        let from = match self.before.checked_sub(1) {
+            Some(last) => all.nth(last).map(|(at, c)| at + c.len_utf8()),
+            None => Some(0),
+        };
+        let from = from.unwrap_or(text.len());
+        let next = all.next().map_or(text.len(), |(at, _)| at);
+        let gap = &text[from..next];
+        if letters(&self.own).next().is_some() {
+            let size = text[next..].graphemes(true).next().map_or(0, str::len);
+            self.at = next..next + size;
+        } else if self.own.is_empty() {
+            // The end of a row, with the signs that close it.
+            let row = gap.split('\n').next().unwrap_or(gap).trim_end();
+            self.at = from + row.len()..from + row.len();
+        } else {
+            // Marks of the layout around it may have gone.
+            let same = gap.grapheme_indices(true).filter(|(_, g)| *g == self.own);
+            let at = same.take(self.nth + 1).last().map(|(at, _)| from + at);
+            self.at = at.map_or(next..next, |at| at..at + self.own.len());
         }
-        let found = letters(text).nth(self.before).map(|(at, _)| at);
-        let start = found.unwrap_or(text.len());
-        let whole = text[start..].graphemes(true).next().map_or(0, str::len);
-        self.at = start..start + if self.letter { whole } else { 0 };
     }
 }
 
@@ -136,42 +156,38 @@ const AROUND: usize = 32;
 /// The letters selected in one entry, and those next to them.
 #[derive(Debug)]
 struct Words {
-    block: u64,
+    /// How many letters of the entry stand before them.
+    index: usize,
     chosen: Vec<char>,
     before: Vec<char>,
     after: Vec<char>,
 }
 
 impl Words {
-    fn new(block: u64, text: &str, part: Range<usize>) -> Self {
+    fn new(text: &str, part: Range<usize>) -> Self {
         let of = |text: &str| letters(text).map(|(_, c)| c).collect::<Vec<_>>();
         let (before, after) = (of(&text[..part.start]), of(&text[part.end..]));
         Self {
-            block,
+            index: before.len(),
             chosen: of(&text[part]),
             before: before[before.len().saturating_sub(AROUND)..].to_vec(),
             after: after[..after.len().min(AROUND)].to_vec(),
         }
     }
 
-    /// Where the same words stand now: the place whose neighbors agree best, and
-    /// the one closest to letter `near` of those.
-    fn find(&self, text: &str, near: usize) -> Option<Range<usize>> {
-        let all: Vec<_> = letters(text).collect();
-        let chars: Vec<_> = all.iter().map(|(_, c)| *c).collect();
+    /// How many letters stand before the same words now: where their neighbors
+    /// agree best, and closest to the old place among those.
+    fn find(&self, text: &str) -> Option<usize> {
+        let all: Vec<_> = letters(text).map(|(_, c)| c).collect();
         let size = self.chosen.len();
-        let agree = |at: &usize| {
-            let before = chars[..*at].iter().rev().zip(self.before.iter().rev());
-            let after = chars[at + size..].iter().zip(&self.after);
+        let agree = |at: usize| {
+            let before = all[..at].iter().rev().zip(self.before.iter().rev());
+            let after = all[at + size..].iter().zip(&self.after);
             before.take_while(|(a, b)| a == b).count() + after.take_while(|(a, b)| a == b).count()
         };
-        let places = chars.windows(size.max(1)).enumerate();
-        let places = places.filter(|(_, found)| *found == self.chosen);
-        let at = places
-            .map(|(at, _)| at)
-            .max_by_key(|at| (agree(at), std::cmp::Reverse(at.abs_diff(near))))?;
-        let (last, c) = all[at + size - 1];
-        Some(all[at].0..last + c.len_utf8())
+        (0..=all.len().checked_sub(size)?)
+            .filter(|at| all[*at..at + size] == self.chosen)
+            .max_by_key(|at| (agree(*at), std::cmp::Reverse(at.abs_diff(self.index))))
     }
 }
 
@@ -182,6 +198,8 @@ pub struct Selection {
     head: Option<Place>,
     /// The letters between both, to notice when the text became another one.
     marked: String,
+    /// It holds more than blanks.
+    solid: bool,
     /// What is selected in the first and the last entry.
     ends: Vec<Words>,
 }
@@ -195,6 +213,7 @@ impl Selection {
             anchor,
             head: None,
             marked: String::new(),
+            solid: false,
             ends: Vec::new(),
         }
     }
@@ -214,11 +233,12 @@ impl Selection {
         }
         self.head = Some(head);
         self.marked = self.letters(entries);
+        self.solid = !self.text(entries).trim().is_empty();
         let parts = self.parts(entries);
         let ends = [parts.first(), parts.last()].into_iter().flatten();
         let words = |(id, part): &(u64, Range<usize>)| {
             let rows = entries.iter().find(|(own, _)| own == id)?.1;
-            Some(Words::new(*id, &plain(rows), part.clone()))
+            Some(Words::new(&plain(rows), part.clone()))
         };
         self.ends = ends.filter_map(words).collect();
     }
@@ -266,50 +286,50 @@ impl Selection {
     /// Keep hold of the same words, for example once an answer that was streamed as
     /// it came is laid out. `false` if they are gone.
     pub fn settle(&mut self, entries: &[Entry]) -> bool {
-        for place in std::iter::once(&mut self.anchor).chain(&mut self.head) {
-            let Some((_, rows)) = entries.iter().find(|(id, _)| *id == place.block) else {
-                return false;
-            };
-            place.settle(&plain(rows));
+        let text = |id: u64| {
+            let rows = entries.iter().find(|(own, _)| *own == id)?.1;
+            Some(plain(rows))
+        };
+        let (Some(top), Some(bottom)) = (
+            text(self.anchor.block),
+            text(self.head.as_ref().map_or(self.anchor.block, |p| p.block)),
+        ) else {
+            return false;
+        };
+        let stand = self.anchor.stands(&top) && self.head.iter().all(|head| head.stands(&bottom));
+        if stand && self.letters(entries) == self.marked {
+            return true;
         }
-        self.letters(entries) == self.marked || self.search(entries)
-    }
-
-    /// The layout can also drop letters, as a link that is its own label shows its
-    /// address once. Look for the words themselves then.
-    fn search(&mut self, entries: &[Entry]) -> bool {
-        let Some(head) = &mut self.head else {
-            return false;
-        };
+        // The layout can drop letters too, as a link that is its own label shows its
+        // address once. The words themselves tell how many.
         let index = |id: u64| entries.iter().position(|(own, _)| *own == id);
-        let order = |place: &Place| (index(place.block), place.before);
-        let (first, last) = if order(&self.anchor) <= order(head) {
-            (&mut self.anchor, head)
-        } else {
-            (head, &mut self.anchor)
+        let order = |place: &Place| (index(place.block), place.before, place.at.start);
+        let forward = (self.head.iter()).all(|head| order(&self.anchor) <= order(head));
+        let (first, last) = match &self.ends[..] {
+            [first, last] if forward => (Some(first), Some(last)),
+            [first, last] => (Some(last), Some(first)),
+            _ => (None, None),
         };
-        let [start, end] = &self.ends[..] else {
-            return false;
-        };
-        let found = |words: &Words, near: usize| {
-            let text = plain(entries[index(words.block)?].1);
-            let part = words.find(&text, near)?;
-            Some((text, part))
-        };
-        let (Some((top, from)), Some((bottom, to))) =
-            (found(start, first.before), found(end, first.before))
-        else {
-            return false;
-        };
-        let one = |text: &str, at: usize| text[at..].graphemes(true).next().map_or(0, str::len);
-        *first = Place::new(
-            start.block,
-            &top,
-            from.start..from.start + one(&top, from.start),
-        );
-        let tail = bottom[..to.end].grapheme_indices(true).next_back();
-        let tail = tail.map_or(to.end, |(at, _)| at);
-        *last = Place::new(end.block, &bottom, tail..to.end);
-        self.letters(entries) == self.marked
+        let ends = [
+            (Some(&mut self.anchor), first, &top),
+            (self.head.as_mut(), last, &bottom),
+        ];
+        for (place, words, text) in ends {
+            let Some(place) = place else { continue };
+            if let Some(words) = words {
+                let Some(now) = words.find(text) else {
+                    return false;
+                };
+                place.before = (place.before + now).saturating_sub(words.index);
+            }
+            place.settle(text);
+        }
+        // From now on they stand here.
+        let parts = self.parts(entries);
+        let ends = [parts.first(), parts.last()].into_iter().flatten();
+        let words = |(id, part): &(u64, Range<usize>)| Some(Words::new(&text(*id)?, part.clone()));
+        self.ends = ends.filter_map(words).collect();
+        let blank = self.text(entries).trim().is_empty();
+        self.letters(entries) == self.marked && !(self.solid && blank)
     }
 }

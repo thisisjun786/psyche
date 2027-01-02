@@ -2427,6 +2427,38 @@ mod tests {
     }
 
     #[test]
+    fn signs_stay_selected_when_the_marks_around_them_go() {
+        let link = "[https://x.org](https://x.org)";
+        for (raw, chosen) in [
+            ("**bold** a != b".to_owned(), "!="),
+            ("**bold** a != b".to_owned(), "a !="),
+            ("**bold** *a* != **b**!".to_owned(), "!="),
+            ("**so** (see `x`), \"yes\".".to_owned(), "\"yes\"."),
+            (format!("{link} a += b, c += d."), "+= d."),
+            (format!("{link} a += b, c += d."), "+= b,"),
+            (format!("{link} ... end"), "..."),
+        ] {
+            for backwards in [false, true] {
+                let mut screen = ready();
+                screen.session.log.chunk("r", &raw);
+                let row = row_of(&screen.frame(120, 16), &raw);
+                let from = MARGIN + raw.rfind(chosen).unwrap();
+                let (mut from, mut to) = (from, from + chosen.len() - 1);
+                if backwards {
+                    (from, to) = (to, from);
+                }
+                mark(&mut screen, (from, row), (to, row));
+                assert_eq!(screen.copies.take().as_deref(), Some(chosen));
+                screen.session.log.finish("r", Some(raw.clone()));
+                let frame = screen.frame(120, 16);
+                assert_eq!(marked(&frame), [chosen], "{raw} {backwards}");
+                assert_eq!(screen.session.log.selected().as_deref(), Some(chosen));
+                assert!(!frame.rows[row].left.text().contains("**"));
+            }
+        }
+    }
+
+    #[test]
     fn a_click_selects_nothing_and_an_edge_scrolls_while_the_button_is_held() {
         let mut screen = ready();
         for n in 0..60 {

@@ -2,7 +2,7 @@
   "ref": "moirai-batch-offline",
   "kind": "Offline integration test",
   "date": "2027-01-02",
-  "finding": "Ten short runs of an open conversation made one extraction with one claim per line. Withdrawing one removed only its claim. Reopening before, during and after the request lost and repeated nothing. A changed run was read again alone. A summary cut, 16K tokens and a closed conversation did not wait.",
+  "finding": "Ten short runs of an open conversation made one extraction with one claim per line. Withdrawing one removed only its claim. Reopening before, during and after the request lost and repeated nothing. A changed run was read again alone. A summary cut, 16K tokens and a closed conversation did not wait. With identical end times, journal order survived a restart in 30 of 30 runs.",
   "takeaway": "Batch whole runs under one key, name every run in the receipt and keep each claim on its own line.",
   "avoid": "A receipt that names only the first run would miss a change in the others.",
   "question": "Do token savings and recall hold on the same live LongMemEval_S questions?",

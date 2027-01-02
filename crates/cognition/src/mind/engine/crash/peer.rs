@@ -1031,7 +1031,7 @@ fn a_card_forms_with_no_list_and_opens_the_next_conversation() {
     for source in [record(seq), SourceRef::from(&entry.evidence[0].line)] {
         assert!(card.from.contains(&source));
     }
-    case.seat.withdraw("line-1");
+    case.seat.withdraw("line-1").unwrap();
     assert!(
         opening(&case.open())
             .iter()

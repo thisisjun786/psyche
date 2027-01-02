@@ -254,6 +254,46 @@ mod reranking {
     }
 
     #[tokio::test]
+    async fn if_none_of_the_best_fits_the_pass_looks_at_the_others_too() {
+        // Which memory fits, and whether the second look gets an answer.
+        for (fits, answered) in [(Some(20), true), (None, true), (None, false)] {
+            let server = MockGateway::answering(move |r| {
+                if !answered
+                    && r.body["questions"]
+                        .as_object()
+                        .is_some_and(|q| q.len() < 32)
+                {
+                    return Reply::Busy(0);
+                }
+                let yes = move |prompt: &str| {
+                    let fits = fits.is_some_and(|n| prompt.contains(&format!("\"Passage {n}\"")));
+                    if fits { 0.9 } else { 0.02 }
+                };
+                lanes::stencil(r, move |p, _| Some(vec![yes(p), 1.0 - yes(p)]), |_| 0.0)
+            });
+            let judge = reranker(&server, None);
+            let owner = Owner::new("a", "b", "c").unwrap();
+            let query = Query::new(&owner, "Where is the cat?", Moment(1));
+            let passages: Vec<_> = (0..32)
+                .map(|n| Passage {
+                    text: format!("Passage {n}"),
+                    support: Support::Itself,
+                })
+                .collect();
+            let scores = judge.score_recall(&query, &passages, &[]).await.unwrap();
+            assert!(scores[..JUDGED].iter().all(|one| one.irrelevant));
+            // Without an answer nobody has read the others, so they stay.
+            assert_eq!(scores.len(), if answered { 32 } else { JUDGED });
+            let kept: Vec<_> = (0..scores.len())
+                .filter(|n| !scores[*n].irrelevant)
+                .collect();
+            assert_eq!(kept, fits.into_iter().collect::<Vec<_>>());
+            let asked = &server.requests()[1].body["questions"];
+            assert_eq!(asked.as_object().unwrap().len(), 24);
+        }
+    }
+
+    #[tokio::test]
     async fn each_axis_of_the_pass_counts_and_the_local_order_follows() {
         /// Prefers the later memories.
         struct Later;

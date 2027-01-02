@@ -1553,7 +1553,7 @@ A key that cannot be used costs one line of warning. The session goes on.
 
 | Setting | Default | What the pass does, and what happens without it |
 | --- | --- | --- |
-| `PSYCHE_STENCIL_JUDGMENT` | on | Answers typed judgments and checks the 8 best memories for relevance, evidence, a wrong premise and hidden instructions. The next 24 follow in the order of the local reranker. Without the pass, the usual model judges and the local reranker orders all 32. |
+| `PSYCHE_STENCIL_JUDGMENT` | on | Answers typed judgments and checks the 8 best memories for relevance, evidence, a wrong premise and hidden instructions. If none of them fits, it looks for one that does among the next 24. Otherwise those follow in the order of the local reranker. Without the pass, the usual model judges and the local reranker orders all 32. |
 | `PSYCHE_STENCIL_SPOTLIGHT` | on | Picks the lines of a long page or file that `web_fetch` or `read` asked `about`, and the parts of long tool output, earlier turns and paths described [below](#shorter-tool-output). The ordinary text comes back. |
 | `PSYCHE_STENCIL_SEARCH` | on | Searches first for `web_search`. DuckDuckGo searches. |
 | `PSYCHE_STENCIL_CHAT` | on | Offers its three writing models for conversations and children. The other models stay. |

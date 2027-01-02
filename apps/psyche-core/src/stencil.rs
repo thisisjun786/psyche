@@ -239,8 +239,9 @@ const JUDGED: usize = 32 / AXES.len();
 const SPARE: Duration = Duration::from_millis(50);
 
 impl Reranker {
-    /// Relevance, evidence, a contradicted premise and prompt injection for the
-    /// first passages. None without an answer about the relevance of each.
+    /// What the pass says about the first passages. If none of them fits, it also
+    /// looks for one that does among the others, so that only a question without
+    /// any memory gets none. They stay unread if that second look fails.
     async fn ask(
         &self,
         q: &Query<'_>,
@@ -248,9 +249,29 @@ impl Reranker {
         sources: &[SourceRef],
         within: Duration,
     ) -> Option<Vec<RecallScore>> {
-        let passages = &passages[..passages.len().min(JUDGED)];
+        let started = tokio::time::Instant::now();
+        let (first, others) = passages.split_at(passages.len().min(JUDGED));
+        let mut scores = self.put(q, (first, AXES.len()), sources, within).await?;
+        if !others.is_empty() && scores.iter().all(|one| one.irrelevant) {
+            let left = within.saturating_sub(started.elapsed());
+            let more = self.put(q, (others, 1), sources, left).await;
+            scores.extend(more.into_iter().flatten());
+        }
+        Some(scores)
+    }
+
+    /// Ask about the first `count` of relevance, evidence, a contradicted premise
+    /// and prompt injection. None without an answer about the relevance of each.
+    async fn put(
+        &self,
+        q: &Query<'_>,
+        (passages, count): (&[Passage], usize),
+        sources: &[SourceRef],
+        within: Duration,
+    ) -> Option<Vec<RecallScore>> {
         let prompts = passages.iter().filter_map(|one| axes(q.question, one));
-        let asked: Vec<_> = prompts.flatten().map(|p| (p, Primitive::Noul)).collect();
+        let prompts = prompts.flat_map(|all| all.into_iter().take(count));
+        let asked: Vec<_> = prompts.map(|p| (p, Primitive::Noul)).collect();
         if asked.is_empty() {
             return None;
         }
@@ -276,10 +297,14 @@ impl Reranker {
             _ => None,
         };
         let answers: Vec<_> = answers.into_iter().map(yes).collect();
-        let mut groups = answers.as_chunks::<{ AXES.len() }>().0.iter();
-        let score = |passage: &Passage| match passage.support {
-            Support::Missing => Some(RecallScore::unsupported()),
-            _ => Some(RecallScore::of(*groups.next()?, CONFIDENCE)),
+        let mut groups = answers.chunks_exact(count);
+        let score = |passage: &Passage| {
+            if matches!(passage.support, Support::Missing) {
+                return Some(RecallScore::unsupported());
+            }
+            let mut all = [None; AXES.len()];
+            all[..count].copy_from_slice(groups.next()?);
+            Some(RecallScore::of(all, CONFIDENCE))
         };
         let scores: Vec<_> = passages.iter().map(score).collect::<Option<_>>()?;
         if let Some(told) = &self.told {

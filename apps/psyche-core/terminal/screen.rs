@@ -701,10 +701,8 @@ impl Screen {
                     self.session.log.stretch(row, grip.column, MARGIN);
                 }
             }
-            MouseEventKind::Up(MouseButton::Left) => {
-                if self.grip.take().is_some() {
-                    self.copies = self.session.log.selected().or(self.copies.take());
-                }
+            MouseEventKind::Up(MouseButton::Left) if self.grip.take().is_some() => {
+                self.copies = self.session.log.selected().or(self.copies.take());
             }
             _ => (),
         }
@@ -2382,6 +2380,22 @@ mod tests {
             .log
             .finish("s", Some("No fruit at all".into()));
         assert!(marked(&screen.frame(60, 16)).is_empty());
+        // The same number of letters is not the same word. An emoji is one of them.
+        for (raw, done, left) in [
+            (
+                "**go** \u{1f44d} apple",
+                "**go** \u{1f44d} apple",
+                "\u{1f44d} apple",
+            ),
+            ("**go** \u{1f44d} apple", "**go** \u{1f44d} grape", ""),
+        ] {
+            screen.session.log.chunk("t", raw);
+            let row = row_of(&screen.frame(60, 16), "**go**");
+            mark(&mut screen, (MARGIN + 7, row), (50, row));
+            assert_eq!(marked(&screen.frame(60, 16)), ["\u{1f44d} apple"]);
+            screen.session.log.finish("t", Some(done.into()));
+            assert_eq!(marked(&screen.frame(60, 16)).concat(), left);
+        }
     }
 
     #[test]

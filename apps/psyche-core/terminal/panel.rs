@@ -436,6 +436,14 @@ mod tests {
         assert_eq!(spent(&tally).unwrap(), "in 220k / out 4.0k");
         tally.add(&usage(3, "nobody-knows", None));
         assert_eq!(cost(&tally).unwrap(), "~$0.15+");
+        // The model that answered counts, not the one that was asked for.
+        let mut other = usage(1, "claude-opus-5-6", None);
+        if let psys::protocol::Event::Usage { used, .. } = &mut other {
+            *used = Some("nobody-knows".into());
+        }
+        let mut tally = Tally::default();
+        tally.add(&other);
+        assert_eq!(cost(&tally), None);
         // Without any price there is none to show, and neither is a free call.
         let mut tally = Tally::default();
         tally.add(&usage(1, "nobody-knows", None));

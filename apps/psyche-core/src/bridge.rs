@@ -720,6 +720,7 @@ impl Bridge {
         let tally = Arc::new(Mutex::new(spent));
         let (spent, turns) = (tally.clone(), watch.turns.clone());
         let feed = events.clone();
+        let interactive = titles.is_some();
         let pump = rt.spawn(async move {
             loop {
                 let inputs = if let Some(event) = stream.recv().await {
@@ -768,6 +769,10 @@ impl Bridge {
                                 public.iter().for_each(|event| spent.add(event));
                             }
                             let all = advice.into_iter().chain(public);
+                            let all = all.map(|event| match interactive {
+                                true => event,
+                                false => event.without_cost(),
+                            });
                             all.map(Input::live).collect()
                         }
                         Err(_) => vec![Input::Disconnected],
@@ -927,7 +932,8 @@ impl Bridge {
             }
             Request::Forget { seq, .. } => {
                 let key = &self.journal.key;
-                let source = user_source(key, &self.journal.db.entries(key)?, seq)?;
+                let before = self.journal.db.entries(key)?;
+                let source = user_source(key, &before, seq)?;
                 let Some((requested, index)) = &self.requested else {
                     return Err(Error::Invalid("Withdrawal is not ready."));
                 };
@@ -946,14 +952,16 @@ impl Bridge {
                 if result.is_ok() {
                     self.exclusions.acted();
                 }
-                let title = (self.titles.as_ref())
-                    .filter(|_| result.is_ok())
-                    .and_then(|titles| titles.forgotten(seq));
+                // Another client can withdraw what a screen has named.
+                match &self.titles {
+                    _ if result.is_err() => (),
+                    Some(titles) => titles.forgotten(seq),
+                    None => crate::live::titles::drop_for(&self.journal.db, key, seq, &before),
+                }
                 if result.is_ok() && requested.verified(seq).is_err() {
                     eprintln!("psyche: The removal is complete, but its progress note remains.");
                 }
-                let receipt = crate::forget::receipt(id, seq, result, index.is_some());
-                return Ok(std::iter::once(receipt).chain(title).collect());
+                crate::forget::receipt(id, seq, result, index.is_some())
             }
             Request::Shorten { words, .. } => {
                 let words = self.exclusions.summary(words).map_err(Error::Invalid)?;
@@ -1710,7 +1718,8 @@ impl Connection for Bridge {
         }
 
         match self.rt.block_on(self.request(request)) {
-            Ok(events) => Ok(events),
+            Ok(events) if self.titles.is_some() => Ok(events),
+            Ok(events) => Ok(events.into_iter().map(Event::without_cost).collect()),
             Err(error @ (Error::Unavailable(_) | Error::Store(_))) => {
                 let module = match error {
                     Error::Unavailable(part) => part,

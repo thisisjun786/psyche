@@ -755,10 +755,10 @@ impl Tally {
         }
         if call > 0 || cost_usd.is_some() {
             let tokens = [plain, read, written, output].map(|part| part.unwrap_or_default());
-            let guess = |name: &String| crate::prices::estimate(name, tokens);
             let reported = cost_usd.as_deref().and_then(crate::prices::charged);
             let price = reported.map(|nanos| (nanos, true)).or_else(|| {
-                let nanos = used.as_ref().and_then(guess).or_else(|| guess(model))?;
+                // The one that answered counts, even if nobody knows its price.
+                let nanos = crate::prices::estimate(used.as_ref().unwrap_or(model), tokens)?;
                 Some((nanos, false))
             });
             self.charge(price);
@@ -1474,6 +1474,21 @@ pub fn usage(item: &Item) -> Option<Event> {
 }
 
 impl Event {
+    /// For a client that did not ask for an interactive session. One from before
+    /// costs were told refuses a line with a field it does not know, and a window
+    /// that stays open during an update is such a client.
+    #[must_use]
+    pub(crate) fn without_cost(mut self) -> Self {
+        match &mut self {
+            Self::Usage { cost_usd, .. } => *cost_usd = None,
+            Self::Status {
+                tally: Some(tally), ..
+            } => tally.cost = None,
+            _ => {}
+        }
+        self
+    }
+
     pub fn send(&self, output: &mut impl Write) -> io::Result<()> {
         serde_json::to_writer(&mut *output, self).map_err(io::Error::other)?;
         output.write_all(b"\n")?;

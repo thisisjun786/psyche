@@ -233,6 +233,50 @@ fn a_title_stands_at_once_is_worded_by_the_small_model_and_survives_a_restart() 
 }
 
 #[test]
+fn another_client_withdraws_the_title_too_and_hears_no_new_fields() {
+    let root = tempfile::tempdir().unwrap();
+    let gateway = MockGateway::concurrent(|request| {
+        if asks_title(request) {
+            return stream(r#"{"title":"Plum count"}"#);
+        }
+        let usage = json!({"input_tokens":1000,"output_tokens":50});
+        Reply::Stream(vec!["Done".into()], Some(usage))
+    });
+    let open = |interactive: bool| {
+        let mut command = command(root.path(), &gateway);
+        command
+            .env("PSYCHE_MODEL", "gpt-6.2-sol")
+            .args(["rpc", "--session", "talk"])
+            .args(interactive.then_some("--interactive"));
+        Core::spawn(&mut command)
+    };
+    let tally = |core: &mut Core| {
+        core.send(json!({"type":"status"}));
+        core.until(is("status")).pop().unwrap()["tally"].clone()
+    };
+    let mut core = open(true);
+    core.send(json!({"type":"prompt","text":"Count the plums"}));
+    core.until(is("done"));
+    while core.title() != "Plum count" {}
+    assert_eq!(tally(&mut core)["cost"]["estimated"], true);
+    core.close();
+    assert_eq!(listed(root.path(), &gateway)["name"], "Plum count");
+
+    let mut core = open(false);
+    let plain = tally(&mut core);
+    assert!(
+        plain["output"].as_u64() > Some(0) && plain["cost"].is_null(),
+        "{plain}"
+    );
+    core.send(json!({"type":"history"}));
+    let history = core.until(is("history")).pop().unwrap();
+    core.send(json!({"type":"forget","seq":history["messages"][0]["seq"]}));
+    core.until(is("forgotten"));
+    core.close();
+    assert_eq!(listed(root.path(), &gateway)["name"], Value::Null);
+}
+
+#[test]
 fn a_chosen_background_model_comes_first_and_a_failure_keeps_the_first_words() {
     for (chosen, wanted) in [
         (Some("tiny"), &["tiny"][..]),

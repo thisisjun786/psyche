@@ -189,7 +189,7 @@ not know it. The `tally` in `status` totals this session's own calls up to the
 `parent` and are not `rejected`. `context` is the size of the conversation after
 the latest call. The share of input that came from the cache is
 `read / (read + plain + written)`.
-`cost_usd` in `usage` is what the provider charged for that call, and is absent if it
+With `--interactive`, `cost_usd` in `usage` is what the provider charged for that call, and is absent if it
 did not say. `cost` in the `tally` adds these up in billionths of a dollar as `nanos`. A
 call without a charge counts at the list price of its model, and `estimated` is then
 true. `partial` says that a call of a model without a known price is missing. Without

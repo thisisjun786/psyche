@@ -153,6 +153,24 @@ const PRICES: &[Price] = &[
     ),
 ];
 
+/// `name-20261201` and `name-2026-12-01` without their dates.
+fn undated(name: &str) -> &str {
+    for form in ["-dddddddd", "-dddd-dd-dd"] {
+        let Some(at) = name.len().checked_sub(form.len()) else {
+            continue;
+        };
+        let (head, date) = name.as_bytes().split_at(at);
+        let fits = |(b, f): (&u8, u8)| match f {
+            b'd' => b.is_ascii_digit(),
+            mark => *b == mark,
+        };
+        if !head.is_empty() && date.iter().zip(form.bytes()).all(fits) {
+            return &name[..at];
+        }
+    }
+    name
+}
+
 fn find(model: &str) -> Option<&'static Price> {
     let name = model.rsplit('/').next().unwrap_or(model);
     // The long window of the official Claude client is the same model.
@@ -165,9 +183,7 @@ fn find(model: &str) -> Option<&'static Price> {
         name => name,
     };
     // A dated snapshot costs what its model does.
-    let (plain, date) = name.rsplit_once('-').unwrap_or((name, ""));
-    let dated = date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit());
-    let name = if dated { plain } else { name };
+    let name = undated(name);
     PRICES.iter().find(|price| price.names.contains(&name))
 }
 
@@ -209,6 +225,10 @@ mod tests {
         assert_eq!(
             estimate("claude-haiku-4-5-20251001", million),
             estimate("claude-haiku-4-5", million)
+        );
+        assert_eq!(
+            estimate("gpt-6.2-sol-2026-12-01", million),
+            estimate("gpt-6.2-sol", million)
         );
         assert_eq!(
             estimate("deepseek-v4.1-flash-value", [0, 1000, 0, 0]),

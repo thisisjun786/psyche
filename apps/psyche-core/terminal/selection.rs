@@ -30,10 +30,35 @@ pub fn start(rows: &[Line], at: usize) -> usize {
         .sum()
 }
 
-/// The letters and digits of a text. Markdown that is laid out keeps them all,
-/// while its marks, spaces and breaks come and go.
+/// The letters of a text, with digits, emoji and every other sign that Markdown
+/// gives no meaning. Its layout keeps them all, while the marks, spaces and breaks
+/// come and go.
 fn letters(text: &str) -> impl Iterator<Item = (usize, char)> {
-    text.char_indices().filter(|(_, c)| c.is_alphanumeric())
+    text.char_indices()
+        .filter(|(_, c)| !c.is_whitespace() && !c.is_ascii_punctuation())
+}
+
+/// The row of `new` that starts with the same words as row `at` of `old`. Blank rows
+/// before it count as far as `new` has them too.
+pub fn same_row(old: &[Line], new: &[Line], at: usize) -> usize {
+    let before = |rows: &[Line]| {
+        let mut sum = 0;
+        let mut counts = vec![0];
+        counts.extend(rows.iter().map(|row| {
+            sum += letters(row.words()).count();
+            sum
+        }));
+        counts
+    };
+    let (old, new) = (before(old), before(new));
+    let letters = old[at];
+    let blank = at - old.partition_point(|n| *n < letters);
+    let first = new.partition_point(|n| *n < letters);
+    let Some(here) = new.get(first) else {
+        return new.len() - 1;
+    };
+    let last = new.partition_point(|n| n <= here) - 1;
+    (first + blank).min(last)
 }
 
 /// One character of an entry, or the end of one of its rows.
@@ -74,8 +99,7 @@ impl Place {
     }
 
     /// Find the same character again after the text around it changed its form.
-    /// `false` if it had moved.
-    fn settle(&mut self, text: &str) -> bool {
+    fn settle(&mut self, text: &str) {
         let same = text
             .get(..self.at.start)
             .is_some_and(|head| letters(head).count() == self.before)
@@ -83,13 +107,12 @@ impl Place {
                 .get(self.at.clone())
                 .is_some_and(|own| letters(own).next().is_some() == self.letter);
         if same {
-            return true;
+            return;
         }
         let found = letters(text).nth(self.before).map(|(at, _)| at);
         let start = found.unwrap_or(text.len());
         let whole = text[start..].graphemes(true).next().map_or(0, str::len);
         self.at = start..start + if self.letter { whole } else { 0 };
-        false
     }
 }
 
@@ -174,13 +197,12 @@ impl Selection {
     /// Keep hold of the same words, for example once an answer that was streamed as
     /// it came is laid out. `false` if they are gone.
     pub fn settle(&mut self, entries: &[Entry]) -> bool {
-        let mut still = true;
         for place in std::iter::once(&mut self.anchor).chain(&mut self.head) {
             let Some((_, rows)) = entries.iter().find(|(id, _)| *id == place.block) else {
                 return false;
             };
-            still &= place.settle(&plain(rows));
+            place.settle(&plain(rows));
         }
-        still || self.letters(entries) == self.marked
+        self.letters(entries) == self.marked
     }
 }

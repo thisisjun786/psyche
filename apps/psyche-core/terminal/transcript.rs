@@ -343,7 +343,7 @@ impl Transcript {
         // The recorded answer replaces what was streamed since the last message.
         for before in (0..at).rev() {
             match self.blocks[before].0 {
-                Content::Message(Role::Assistant, _) => {
+                Content::Message(Role::Assistant, _) | Content::Unfinished(_) => {
                     let id = self.blocks[before].1.id;
                     self.blocks[before] = answer;
                     self.blocks[before].1.id = id;
@@ -384,6 +384,11 @@ impl Transcript {
     /// The run reads a message now. What it says next belongs below that message,
     /// so everything it said before becomes a part of its own.
     pub fn settle(&mut self, run: &str, message: &str) {
+        // Words that redirect it cut off what it was saying. Others waited for the
+        // end of it. Should it have been whole, `answered` still puts that right.
+        let cut = self.blocks.iter().any(
+            |(content, _)| matches!(content, Content::Steer { message: held, .. } if held == message),
+        );
         for (content, block) in &mut self.blocks {
             match content {
                 Content::Steer {
@@ -409,7 +414,11 @@ impl Transcript {
                 } if current == run => {
                     text.push_str(pending);
                     let text = std::mem::take(text);
-                    *content = Content::Message(Role::Assistant, text);
+                    *content = if cut && !text.trim().is_empty() {
+                        Content::Unfinished(text)
+                    } else {
+                        Content::Message(Role::Assistant, text)
+                    };
                     block.width = None;
                 }
                 _ => (),
@@ -619,8 +628,13 @@ impl Transcript {
                 break; // Older text that was never shown, not new text.
             }
             let resized = block.width.is_some_and(|width| width != cols);
+            // Another form of the same text has other rows, so find the words again.
+            let before = (below < old && block.width.is_none()).then(|| block.rows.clone());
             let new = block.render(content, cols, self.expanded).len();
-            let (was, now) = if below < old && resized {
+            let (was, now) = if let Some(before) = before {
+                let edge = selection::same_row(&before, &block.rows, old - below);
+                (below, new - edge)
+            } else if below < old && resized {
                 (below, below * new / old)
             } else {
                 (old, new)
@@ -890,12 +904,13 @@ mod tests {
         let settled = [
             "",
             "First plan. More.",
+            "[interrupted]",
             "",
             "\u{21aa} steer  Skip the tests",
             "",
             "New plan. Done.",
         ];
-        assert_eq!(plain(&log.view(60, 9)), settled);
+        assert_eq!(plain(&log.view(60, 10)), settled);
         log.toggle();
         let steps = plain(&log.view(60, 20)).join("\n");
         assert_eq!(steps.matches("delegate").count(), 1, "{steps}");
@@ -962,6 +977,25 @@ mod tests {
         assert_eq!(*log.view(40, 6).last().unwrap(), "line 29");
         log.notice("Newest");
         assert_eq!(*log.view(40, 6).last().unwrap(), "Newest");
+    }
+
+    #[test]
+    fn scrolled_text_stays_put_when_its_layout_drops_rows_above_it() {
+        let mut log = Transcript::default();
+        let mut text = format!("start{}", "\n".repeat(60));
+        for n in 0..30 {
+            text += &format!("**line {n}**\n\n\n");
+        }
+        log.chunk("r", &text);
+        log.view(40, 9);
+        log.scroll = 20;
+        let last = |view: Vec<Line>| {
+            let rows = view.iter().rev().map(|row| row.text().replace('*', ""));
+            rows.into_iter().find(|row| !row.is_empty()).unwrap()
+        };
+        let reading = last(log.view(40, 9));
+        log.finish("r", Some(text));
+        assert_eq!(last(log.view(40, 9)), reading);
     }
 
     #[test]

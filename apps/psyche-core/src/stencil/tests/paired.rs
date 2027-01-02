@@ -87,6 +87,7 @@ impl Bench {
             place: 1,
             speaker: memory.speaker,
             person: false,
+            other: false,
             at: Moment(n * 3_600_000),
             text: memory.text,
         });

@@ -170,6 +170,7 @@ impl<'a> Proposals<'a> {
         let prefix = if fiction { "[Fiction] " } else { "" };
         let claim = Claim {
             confidence: None,
+            other: false,
             visibility: super::claim::Visibility::Private,
             layer: Default::default(),
             revision_state: None,

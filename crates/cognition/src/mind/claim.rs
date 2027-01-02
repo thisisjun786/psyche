@@ -204,6 +204,10 @@ pub struct Claim {
     pub revision_state: Option<RevisionState>,
     /// Whose claim this is: a speaker's label or an agent.
     pub holder: String,
+    /// The holder is neither the owner nor the agent, even if the name is the
+    /// same. Absent on records from before this was kept.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub other: bool,
     pub origin: Option<String>,
     /// One sentence that can be understood alone.
     pub text: String,

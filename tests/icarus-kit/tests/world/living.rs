@@ -811,6 +811,7 @@ async fn a_meeting_can_be_interpreted_privately_while_world_is_off() {
         holder: "kite".into(),
         kind: Kind::Event,
         confidence: None,
+        other: false,
         visibility: Visibility::Private,
         layer: Default::default(),
         revision_state: None,

@@ -2,11 +2,12 @@
 
 use crate::mind::{
     claim::Layer,
+    korean::stem,
     workspace::{Withdrawn, WorkspaceScope},
 };
 use psys_outlets::{
     BoxFuture, Owner,
-    commit::RecordReader,
+    commit::{Record, RecordReader},
     outlets::{
         Cx, Declaration, Ended, EndedIn, Heard, HeardIn, Look, Note, Opening, OpeningIn, Outlet,
         Plug, PlugError, Plugs, Required, Seen, Shortening, ShorteningIn, SourceRef,
@@ -76,14 +77,188 @@ fn words(text: &str) -> impl Iterator<Item = String> + '_ {
         .filter(|word| !word.is_empty())
         .map(str::to_lowercase)
         .filter(|word| !STOP_WORDS.contains(&word.as_str()))
-        .map(|mut word| {
-            // Use the same key for both sides even when Korean particles differ.
-            let mut chars = word.chars();
-            if let (Some('가'..='힣'), Some('가'..='힣')) = (chars.next(), chars.next()) {
-                word.truncate(word.len() - chars.as_str().len());
-            }
-            word
+        .flat_map(|word| {
+            let mut keys = conjugated(&word);
+            keys.push(key(&word).to_owned());
+            keys
         })
+}
+
+/// More keys for a Korean verb whose ending has grown into its stem. 태어났어 is
+/// also 태어나, 태어난 and 태어날, and 기다려요 and 기다렸어 are also 기다리. Nouns
+/// keep to their own key, because 김민준 must not become 김민주. What a noun
+/// that only looks like a verb adds, like 강아 for 강아지, is no word.
+fn conjugated(word: &str) -> Vec<String> {
+    const VOWELS: u32 = 21;
+    const FINALS: u32 = 28;
+    // What can follow a stem. 기 and 자 also end 비행기 and 소비자.
+    const AFTER_VOWEL: &[&str] = &[
+        "고", "다", "며", "면", "지", "던", "니", "네", "는", "려고", "려면", "세요", "셔", "셨",
+        "시는",
+    ];
+    const AFTER_CONSONANT: &[&str] = &["고", "다", "던", "네", "는", "면", "지만", "지는", "습니"];
+    for (place, (at, c)) in word.char_indices().enumerate().skip(1) {
+        // `verbless` knows the forms of 하다 and 있다.
+        if !matches!(c, '가'..='힣') || "하해했한할합함있없겠".contains(c) {
+            continue;
+        }
+        let rest = &word[at + c.len_utf8()..];
+        let starts = |ends: &[&str]| ends.iter().any(|end| rest.starts_with(end));
+        let last = (c as u32 - '가' as u32) % FINALS;
+        let open = c as u32 - last;
+        let vowel = (open - '가' as u32) / FINALS % VOWELS;
+        // ㅕ comes from ㅣ, ㅘ from ㅗ and ㅝ from ㅜ.
+        let full = match vowel {
+            6 => open + (20 - 6) * FINALS,
+            9 | 14 => open - FINALS,
+            _ => open,
+        };
+        // ㅏ, ㅐ, ㅓ, ㅔ, ㅕ, ㅘ and ㅝ end a verb before 요. 김민주요 is a name.
+        let spoken = matches!(vowel, 0 | 1 | 4 | 5 | 6 | 9 | 14);
+        let sure = match last {
+            // 기다려, 배워 and 돌아와. 고양이와 only adds a word that does not exist.
+            0 if rest.is_empty() => matches!(vowel, 6 | 14) || c == '와',
+            0 => {
+                spoken
+                    && ["요", "서", "도", "야", "줘", "주"]
+                        .iter()
+                        .any(|end| rest.starts_with(end))
+            }
+            4 => starts(&["다", "데"]),
+            8 => starts(&["게", "까", "래", "지"]),
+            17 => starts(&["니"]),
+            20 => true,
+            _ => false,
+        };
+        let stem = match last {
+            // 거주지 is not 거주.
+            0 if rest == "지" && matches!(vowel, 8 | 13) => false,
+            0 => starts(AFTER_VOWEL),
+            4 | 17 | 20 => false,
+            _ => starts(AFTER_CONSONANT),
+        };
+        if !sure && !stem {
+            continue;
+        }
+        let head = &word[..at];
+        let with = |code: u32| char::from_u32(code).map(|c| format!("{head}{c}"));
+        let mut keys = Vec::new();
+        if last == 8 || (stem && last != 0) {
+            // 만들고 is also 만들어.
+            let stem = format!("{head}{c}");
+            keys.extend([format!("{stem}어"), format!("{stem}아"), stem]);
+        }
+        if sure || last == 0 {
+            keys.extend([open, full].into_iter().filter_map(with));
+        }
+        // 지난 is mostly no verb, so a short one goes without these.
+        if sure && place > 1 {
+            keys.extend([full + 4, full + 8].into_iter().filter_map(with));
+        }
+        // 만들었어 and 만들어요 are also 만들.
+        if sure && "어었아았".contains(c) && place > 1 {
+            keys.push(head.to_owned());
+        }
+        return keys;
+    }
+    Vec::new()
+}
+
+/// The same key for a Korean word whatever particle or ending follows it, and
+/// another one for another word: 사과를 is 사과 but 사과문 is not. English
+/// words are their own key.
+fn key(word: &str) -> &str {
+    let bare = stem(verbless(word));
+    // A particle can follow such an ending: 금요일이었던가.
+    stem(verbless(bare))
+}
+
+/// A Korean word without the ending of a verb: 좋아해 and 좋아하는 are 좋아, and
+/// 금요일이야 is 금요일이. What is left has at least two syllables.
+fn verbless(word: &str) -> &str {
+    /// Nouns that only end like 결혼한 and 결혼할.
+    const NOUNS: &[&str] = &[
+        "기한",
+        "제한",
+        "권한",
+        "상한",
+        "하한",
+        "최대한",
+        "최소한",
+        "역할",
+        "분할",
+    ];
+    /// What can follow each form of 하다. 지하철 has none of it.
+    const DO: &[(char, &[&str])] = &[
+        (
+            '하',
+            &[
+                "다", "고", "는", "며", "면", "지", "자", "던", "려", "게", "기", "니", "네", "세",
+                "시", "여", "였",
+            ],
+        ),
+        ('해', &["", "서", "요", "도", "줘", "주", "야"]),
+        (
+            '했',
+            &["", "다", "어", "던", "는", "지", "고", "으", "습", "네"],
+        ),
+        ('한', &["", "다", "데"]),
+        ('할', &["", "게", "까", "래", "수", "지"]),
+        ('합', &["니"]),
+        ('함', &[""]),
+    ];
+    const ENDINGS: &[&str] = &[
+        "었습니다",
+        "았습니다",
+        "였습니다",
+        "었어요",
+        "았어요",
+        "였어요",
+        "입니다",
+        "에요",
+        "예요",
+        "었다",
+        "았다",
+        "였다",
+        "었어",
+        "았어",
+        "였어",
+        "었던",
+        "았던",
+        "였던",
+        "인데",
+        "야",
+    ];
+    let long =
+        |stem: &str| stem.chars().count() > 1 && stem.ends_with(|c| matches!(c, '가'..='힣'));
+    if NOUNS.iter().any(|noun| word.ends_with(noun)) {
+        return word;
+    }
+    for (at, c) in word.char_indices() {
+        let rest = &word[at + c.len_utf8()..];
+        // 재미있는 and 재미있어 are 재미있.
+        if matches!(c, '있' | '없') && long(&word[..at]) {
+            return &word[..at + c.len_utf8()];
+        }
+        let follows = |ends: &[&str]| {
+            ends.iter().any(|end| {
+                if end.is_empty() {
+                    rest.is_empty()
+                } else {
+                    rest.starts_with(end)
+                }
+            })
+        };
+        if long(&word[..at]) && DO.iter().any(|(form, ends)| *form == c && follows(ends)) {
+            return &word[..at];
+        }
+    }
+    // Only the last syllable, so that 고양이다 stays a cat.
+    let cut = ENDINGS
+        .iter()
+        .find_map(|end| word.strip_suffix(end))
+        .or_else(|| word.strip_suffix('다').filter(|rest| rest.ends_with('이')));
+    cut.filter(|rest| long(rest)).unwrap_or(word)
 }
 
 #[derive(Default)]
@@ -283,10 +458,15 @@ impl Recall {
                 Some(local)
             }
         };
+        // What each correction says, for a reader who has to tell which part of
+        // a longer sentence it corrects. Forgotten words say nothing.
+        let corrections: Vec<_> = (replaced.iter())
+            .map(|change| (change.clone(), correcting(change, &records, &gone)))
+            .collect();
         let obsolete = |p: &super::FactPlace| {
             replaced
                 .iter()
-                .any(|(line, start, end)| p.line == *line && p.start < *end && *start < p.end)
+                .any(|change| change.covers(&p.line, p.start, p.end))
         };
         let state = index.lock().unwrap_or_else(PoisonError::into_inner);
         if state.epoch != epoch || stopped(cx) {
@@ -456,10 +636,46 @@ impl Recall {
             invalidated,
             notes,
             covered,
-            replaced,
+            corrections,
         }))
     }
 }
+
+/// The words of a correction. A direct one holds them under its own key. Any
+/// other names only its line, which can have been quoted more than once.
+/// Forgotten words say nothing.
+fn correcting(change: &super::Replaced, records: &[Record], gone: &HashSet<SourceRef>) -> String {
+    let key = super::told::replacement_key(&change.line, change.start, change.end, &change.by);
+    let rows = || {
+        records.iter().filter(|row| {
+            let sources = &row.proposal.made_from;
+            row.proposal.kind == "memory"
+                && (sources.iter()).any(|s| s.id == change.by && !gone.contains(s))
+        })
+    };
+    let quotes = |row: &Record| -> Vec<String> {
+        let body = serde_json::from_str::<Value>(&row.proposal.body.0).unwrap_or_default();
+        (body["facts"].as_array().into_iter().flatten())
+            .filter(|fact| fact["message"] == change.by)
+            .filter_map(|fact| fact["quote"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let said = match rows().find(|row| row.key == key) {
+        Some(row) => quotes(row),
+        None => rows().flat_map(quotes).collect(),
+    };
+    // The same words kept twice are still one statement.
+    let mut distinct: Vec<String> = Vec::new();
+    for quote in said {
+        if !distinct.iter().any(|kept| kept.contains(&quote)) {
+            distinct.retain(|kept| !quote.contains(kept.as_str()));
+            distinct.push(quote);
+        }
+    }
+    distinct.join("\n")
+}
+
+pub(crate) type Correction = (super::Replaced, String);
 
 // Only suppress the facts once all contributions to this outlet succeeded.
 pub(crate) struct Delivery {
@@ -470,7 +686,8 @@ pub(crate) struct Delivery {
     invalidated: Vec<FactId>,
     pub notes: Vec<Note>,
     pub covered: Vec<(SourceRef, usize, usize)>,
-    pub replaced: Vec<(String, usize, usize)>,
+    /// The words taken back, each with the words that correct them.
+    pub corrections: Vec<Correction>,
 }
 
 impl Delivery {
@@ -583,9 +800,75 @@ mod tests {
     }
 
     #[test]
-    fn matches_two_initial_hangul_syllables_or_exact_english_words() {
+    fn a_korean_verb_is_the_same_in_every_form() {
+        for forms in [
+            "기다려 기다려요 기다려서 기다렸어 기다렸습니다 기다렸는데 기다린다 기다립니다 기다리고 \
+             기다리면 기다리는 기다리지 기다리던 기다리니 기다리세요 기다릴게 기다릴까",
+            "가르쳐 가르쳐요 가르쳤어 가르친다 가르칩니다 가르치고 가르치는 가르치지만",
+            "태어나 태어나요 태어났어 태어났습니다 태어난다 태어나고 태어나면 태어나는",
+            "돌아와 돌아와요 돌아왔어 돌아온다 돌아옵니다 돌아오고 돌아오는 돌아오면",
+            "마셔 마셔요 마셨어 마신다 마십니다 마시고 마시는 마시면 마시지",
+            "만나 만나요 만났어 만난다 만납니다 만나고 만나는 만나면",
+            "배워 배워요 배웠어 배운다 배웁니다 배우고 배우는 배우면",
+            "만들어 만들어요 만들었어 만들었습니다 만들고 만들면 만들지 만들지만 만들게",
+            "좋아 좋아요",
+            "운동해 운동해요 운동했어 운동한다 운동합니다 운동하고 운동하는 운동한 운동할",
+        ] {
+            let forms: Vec<_> = forms.split_whitespace().collect();
+            for query in &forms {
+                for fact in &forms {
+                    assert!(matches(query, fact), "{query} / {fact}");
+                }
+            }
+        }
+        for (form, verb) in [
+            ("기다린", "기다려"),
+            ("기다릴", "기다립니다"),
+            ("태어난", "태어났어"),
+        ] {
+            assert!(matches(form, verb), "{form} / {verb}");
+        }
+    }
+
+    #[test]
+    fn matches_korean_words_with_any_ending_or_exact_english_words() {
         assert!(matches("서울에서?", "서울로"));
         assert!(matches("커피", "커피를"));
+        for (query, fact) in [
+            ("사과 좋아해?", "사과를 산다"),
+            ("좋아하는 음식", "국수를 좋아한다"),
+            ("싫어하는 게 뭐야", "오이를 싫어해요"),
+            ("운동 언제 해", "매일 운동했어"),
+            ("마감이 언제였지", "마감은 금요일이야."),
+            ("금요일에 뭐 해", "마감은 금요일이었어요"),
+            ("고양이 이름", "그건 고양이다"),
+            ("고속도로에서", "고속도로를 탄다"),
+            ("만들었던 것", "빵을 만들었다"),
+            ("결혼한 날짜가 언제야?", "나는 2020년에 결혼했어."),
+            ("운동할 시간", "아침마다 운동했어"),
+            ("언제 태어난 거야", "1990년에 태어났어"),
+            ("태어나는 날", "1990년에 태어났습니다"),
+            ("오래 기다린 버스", "버스를 기다렸어"),
+            ("돌아온 날", "집에 돌아왔다"),
+            ("재미있는 영화", "그 책은 재미있어"),
+        ] {
+            assert!(matches(query, fact), "{query} / {fact}");
+        }
+        for (query, fact) in [
+            ("김민준", "김민주"),
+            ("김민준", "김민주요"),
+            ("일본", "일본어"),
+            ("거주", "거주지"),
+            ("소비", "소비자"),
+            ("비행", "비행기"),
+            ("사과", "사과문이다"),
+            ("지난 주", "시간이 지나요"),
+            ("결혼식", "결혼했어"),
+            ("유통기", "유통기한"),
+            ("최대", "최대한"),
+        ] {
+            assert!(!matches(query, fact), "{query} / {fact}");
+        }
         assert!(matches("I prefer TEA", "the tea."));
     }
 
@@ -594,6 +877,19 @@ mod tests {
         assert!(!matches("I saw the moon", "i heard THE rain"));
         assert!(!matches("저는 서울", "저는 서점"));
         assert!(!matches("서울", "남서울"));
+        // Words that only begin alike.
+        for (query, fact) in [
+            ("사과", "사과문을 썼다"),
+            ("사과는", "사과문은 길다"),
+            ("고속", "고속도로를 탄다"),
+            ("강원", "강원도에 산다"),
+            ("스페인", "스페인어를 배운다"),
+            ("지하", "지하철을 탄다"),
+            ("유통", "유통기한이 지났다"),
+            ("대학", "대학원에 간다"),
+        ] {
+            assert!(!matches(query, fact), "{query} / {fact}");
+        }
         assert!(!matches("tea", "team"));
     }
 }

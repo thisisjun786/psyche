@@ -49,11 +49,13 @@ fn scene(texts: &[&str]) -> Material {
             place: seq,
             speaker: "ξ".into(),
             person: false,
+            other: false,
             at,
             text: text.to_string(),
         });
         let claim = Claim {
             confidence: None,
+            other: false,
             visibility: Default::default(),
             layer: Default::default(),
             revision_state: None,

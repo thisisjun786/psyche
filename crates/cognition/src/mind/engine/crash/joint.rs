@@ -21,6 +21,7 @@ fn joint_proposals() {
     for (text, lines) in [(JOINT, &LINES[..2]), (CONTROL, &LINES[2..])] {
         let claim = Claim {
             confidence: None,
+            other: false,
             visibility: Default::default(),
             layer: Default::default(),
             revision_state: None,

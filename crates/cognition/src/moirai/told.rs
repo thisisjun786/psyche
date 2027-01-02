@@ -59,6 +59,21 @@ impl FactPlace {
     }
 }
 
+/// Words that a correction took back, and the line that corrects them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Replaced {
+    pub line: String,
+    pub start: usize,
+    pub end: usize,
+    pub by: String,
+}
+
+impl Replaced {
+    pub fn covers(&self, line: &str, start: usize, end: usize) -> bool {
+        self.line == line && self.start < end && start < self.end
+    }
+}
+
 pub(super) fn replacement_key(old: &str, start: usize, end: usize, new: &str) -> StepKey {
     fn encode(line: &str) -> String {
         line.replace('%', "%25").replace('/', "%2F")
@@ -70,7 +85,7 @@ pub(super) fn replacement_key(old: &str, start: usize, end: usize, new: &str) ->
     ))
 }
 
-pub(crate) fn replaced(key: &StepKey) -> Option<(String, usize, usize)> {
+pub(crate) fn replaced(key: &StepKey) -> Option<Replaced> {
     let (old, rest) = key.0.strip_prefix("replace/")?.split_once('/')?;
     let (range, new) = rest.split_once('/')?;
     let (start, end) = range.split_once('-')?;
@@ -80,9 +95,14 @@ pub(crate) fn replaced(key: &StepKey) -> Option<(String, usize, usize)> {
         return None;
     }
     let decode = |s: &str| s.replace("%2F", "/").replace("%25", "%");
-    let old = decode(old);
+    let (line, by) = (decode(old), decode(new));
     // Reject malformed escapes, extra segments and noncanonical ranges.
-    (replacement_key(&old, start, end, &decode(new)) == *key).then_some((old, start, end))
+    (replacement_key(&line, start, end, &by) == *key).then_some(Replaced {
+        line,
+        start,
+        end,
+        by,
+    })
 }
 
 fn span(line: &Line, quote: &str) -> Result<(usize, usize), WorkerError> {
@@ -171,9 +191,7 @@ impl Remember {
         // corrections against the last sequence observed in this same scan.
         let (prior, seen) = self
             .scan(owner, |k| {
-                replaced(k).is_some_and(|(line, start, end)| {
-                    line == old.line && start < old.end && old.start < end
-                })
+                replaced(k).is_some_and(|change| change.covers(&old.line, old.start, old.end))
             })
             .await?;
         if prior.as_ref().is_some_and(|k| k != &key) {
@@ -430,7 +448,13 @@ mod tests {
     fn replacement_keys_preserve_line_boundaries() {
         let key = replacement_key("a/%2F/한", 3, 9, "b/%");
         assert_eq!(key.0, "replace/a%2F%252F%2F한/3-9/b%2F%25");
-        assert_eq!(replaced(&key), Some(("a/%2F/한".into(), 3, 9)));
+        let change = Replaced {
+            line: "a/%2F/한".into(),
+            start: 3,
+            end: 9,
+            by: "b/%".into(),
+        };
+        assert_eq!(replaced(&key), Some(change));
         for bad in [
             "replace/1/two",
             "replace/a/1-1/b",

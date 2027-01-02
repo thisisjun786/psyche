@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Preserve original observations. Only a person or a settled act can support a fact.
-use super::super::{FactPlace, day, told::replacement_key};
+use super::super::{FactPlace, Replaced, day, told::replacement_key};
 use super::{proposal, rules};
 use psys_outlets::{
     At, Json,
@@ -19,7 +19,7 @@ fn invalid() -> WorkerError {
 pub(super) fn bundle(
     stretch: Stretch,
     memories: &[Record],
-    replaced: &[(String, usize, usize)],
+    replaced: &[Replaced],
 ) -> Result<Value, WorkerError> {
     let mut ids = HashSet::new();
     let mut lines = Vec::new();
@@ -54,8 +54,8 @@ pub(super) fn bundle(
                 }
             }
         }
-        for (id, start, end) in replaced.iter().filter(|(id, _, _)| *id == line.source.id) {
-            kept.push(json!({"message":id,"start":start,"end":end}));
+        for old in replaced.iter().filter(|old| old.line == line.source.id) {
+            kept.push(json!({"message":old.line,"start":old.start,"end":old.end}));
         }
         item["id"] = json!(line.source.id);
         item["revision"] = json!(line.source.revision);
@@ -356,18 +356,17 @@ fn recorded_act_status_wins_over_any_claim_of_success() {
     }
 }
 
-pub(in super::super) fn approved_ranges(
-    records: &[Record],
-) -> Result<Vec<(String, usize, usize)>, WorkerError> {
+pub(in super::super) fn approved_ranges(records: &[Record]) -> Result<Vec<Replaced>, WorkerError> {
     let mut ranges = Vec::new();
     for row in records.iter().filter(|r| r.proposal.kind == "selection") {
         let body: Value = serde_json::from_str(&row.proposal.body.0).map_err(|_| invalid())?;
         for change in body["corrections"].as_array().ok_or_else(invalid)? {
-            ranges.push((
-                change["old"].as_str().ok_or_else(invalid)?.to_owned(),
-                change["start"].as_u64().ok_or_else(invalid)? as usize,
-                change["end"].as_u64().ok_or_else(invalid)? as usize,
-            ));
+            ranges.push(Replaced {
+                line: change["old"].as_str().ok_or_else(invalid)?.to_owned(),
+                start: change["start"].as_u64().ok_or_else(invalid)? as usize,
+                end: change["end"].as_u64().ok_or_else(invalid)? as usize,
+                by: change["line"].as_str().ok_or_else(invalid)?.to_owned(),
+            });
         }
     }
     Ok(ranges)

@@ -17,6 +17,7 @@ Use `with_past` to read the host journal. `Past::ended` lists stretches by end
 time. `Past::stretch` supplies original lines with message IDs and revisions,
 including actions, actual settlements and the notes that were supplied.
 Agent words and recalled notes can give context but cannot support a fact.
+A participant with the name of the agent stays somebody else (`Said::other`).
 Each proposal names the lines it quotes. Before building a request, the
 worker checks the stretch, lines and note sources together with `RecordReader::fallen`.
 This also covers an original journal that still contains words forgotten in
@@ -43,7 +44,9 @@ The next recall can use the new fact without waiting for the session to end.
 Background extraction drops overlapping quotes. A replacement receipt
 names the old line and byte range and the new line. Overlapping quotes stay
 excluded from recall and extraction even after the replacement is forgotten.
-Other facts from the same record remain eligible.
+Other facts from the same record remain eligible. Statements that the background
+drew from the corrected sentence fall only if they say what was corrected, or if
+that cannot be told.
 Another session which saw the old fact receives one appended invalidation.
 Each recall note names the contributing memory records and their sources.
 An exhausted immediate write settles as `give_up` and returns an error.
@@ -97,8 +100,9 @@ Clone one `Recall` into the opening, heard, shortening and ended Outlets.
 Shortening chooses the standing facts again for a history that is cut. Opening returns
 standing facts, the newest six within the size limit. Everything saved with
 `remember` is standing, so many later facts can push out an older one.
-Heard ignores common words and matches whole words or the
-first two Hangul syllables. It omits facts already supplied.
+Heard ignores common words and matches whole words. A Korean word matches
+whatever particle or verb ending follows it, and never another word that only
+begins like it. It omits facts already supplied.
 Ended suggests looking for work after a session. Record the model-only notes
 before sending them. On replay or when discarding a note, call `restore` with
 the retained notes. The host checks their sources before each request and resets

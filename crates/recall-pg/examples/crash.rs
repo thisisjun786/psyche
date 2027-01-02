@@ -36,6 +36,7 @@ fn batch(n: u64) -> Result<Batch> {
         place: n,
         speaker: "writer".into(),
         person: false,
+        other: false,
         at: Moment(i64::try_from(n)?),
         text: format!("Line {n} contains three facts."),
     };
@@ -46,6 +47,7 @@ fn batch(n: u64) -> Result<Batch> {
     for seq in 3 * n - 2..=3 * n {
         let claim = Claim {
             confidence: None,
+            other: false,
             visibility: Default::default(),
             layer: Default::default(),
             revision_state: None,

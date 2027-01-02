@@ -519,7 +519,7 @@ struct Entry {
 
 /// A reply that must leave room for what the person said elsewhere.
 fn reply(brief: Option<&str>, line: &Said) -> bool {
-    !line.person && brief.is_some_and(|agent| line.speaker == agent)
+    brief.is_some_and(|agent| line.by_agent(agent))
 }
 
 /// The first share of an original. [`Pack::extend`] returns to those that

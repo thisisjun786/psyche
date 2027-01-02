@@ -141,6 +141,7 @@ impl PgView {
                     session: serde_json::from_value(b["session"].take()).map_err(unsure)?,
                     speaker: serde_json::from_value(b["speaker"].take()).map_err(unsure)?,
                     person: b["person"] == true,
+                    other: b["other"] == true,
                     at: serde_json::from_value(b["at"].take()).map_err(unsure)?,
                     text: serde_json::from_value(b["text"].take()).map_err(unsure)?,
                 };

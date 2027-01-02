@@ -473,6 +473,7 @@ impl Originals {
             // The source says so. Whether it is true is for whoever reads it.
             kind: Kind::Hearsay,
             confidence: None,
+            other: false,
             visibility: Default::default(),
             layer: Default::default(),
             revision_state: None,

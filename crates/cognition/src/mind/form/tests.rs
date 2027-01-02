@@ -20,6 +20,7 @@ fn lines(texts: &[&str]) -> Vec<Said> {
             place: i.try_into().unwrap(),
             speaker: "Assistant".into(),
             person: true,
+            other: false,
             at: Moment(-1),
             text: (*text).into(),
         })
@@ -894,4 +895,58 @@ fn work_promises_and_accepted_proposals_of_the_agent_stay() {
         let rows = told(&[("core", "배포는 금요일에 나눠서 하죠."), ("local", answer)]);
         assert_eq!(kept(&rows, 1, "fact", plan), expected, "{answer}");
     }
+}
+
+/// Another participant can have the agent's name. Their words are theirs.
+#[test]
+fn somebody_with_the_name_of_the_agent_is_not_the_agent() {
+    let owner = Owner::new("studio", "준", "리나").unwrap();
+    let mut rows = lines(&[
+        "다들 어때?",
+        "준은 매운 음식을 좋아해.",
+        "준은 매운 음식을 좋아해.",
+    ]);
+    for (row, (speaker, person, other)) in rows.iter_mut().zip([
+        ("준", true, false),
+        ("리나", false, true),
+        ("리나", false, false),
+    ]) {
+        row.speaker = speaker.into();
+        (row.person, row.other) = (person, other);
+    }
+    let lens = Lens::new(ExtractSourceFilter::PersonAndActions, owner.agent());
+    let chunk = grouped_chunks(&rows, 0, false, &[], &lens).remove(0);
+    let data: Value = serde_json::from_str(&chunk.request(&model(&owner)).input).unwrap();
+    let roles: Vec<_> = (0..3).map(|i| &data["new"][i]["role"]).collect();
+    assert_eq!(roles, ["person", "other", "assistant"]);
+
+    let told = |line: usize| json!({"line":line,"text":rows[line - 1].text,"holder":"리나","kind":"opinion"});
+    let formed = draw(&chunk, json!([told(2), told(3)]));
+    let [claim] = formed.claims.as_slice() else {
+        panic!("only the participant may say this: {formed:?}");
+    };
+    assert_eq!(claim.evidence[0].line, rows[1].source);
+    assert_eq!((claim.holder.as_str(), claim.other), ("리나", true));
+    assert_eq!(formed.coverage.dropped[0].line, Some(3));
+    assert_eq!(formed.coverage.dropped[0].reason, Reason::PersonFromReply);
+
+    // A long message of theirs is no reply to shorten.
+    rows[1].text = "준은 매운 음식을 좋아해. ".repeat(60);
+    assert_eq!(lens.text(&rows[1], &rows[1].text), rows[1].text);
+    rows[1].other = false;
+    assert_ne!(lens.text(&rows[1], &rows[1].text), rows[1].text);
+
+    // Recall offers the one and leaves the other out, also after a restart.
+    let saved = serde_json::to_string(claim).unwrap();
+    let mut row = crate::mind::ports::Kept {
+        seq: 1,
+        claim: serde_json::from_str(&saved).unwrap(),
+        replaced_by: None,
+        undecided: vec![],
+        repeats: vec![],
+    };
+    let names = [owner.agent(), owner.person(), "준"];
+    assert!(!row.misattributed(&owner, names));
+    row.claim.other = false;
+    assert!(row.misattributed(&owner, names));
 }

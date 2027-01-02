@@ -260,6 +260,7 @@ fn said(id: &str, text: &str) -> Said {
         place: 1,
         speaker: "A".into(),
         person: true,
+        other: false,
         at: Moment(1),
         text: text.into(),
     }

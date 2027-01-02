@@ -40,6 +40,7 @@ fn rare_word_beats_repeated_common_word_and_cosine_ignores_scale() {
 fn location(city: &str) -> Claim {
     Claim {
         confidence: None,
+        other: false,
         visibility: Default::default(),
         layer: Default::default(),
         revision_state: None,

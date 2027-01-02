@@ -17,7 +17,8 @@ export async function probe(core: ChildProcessWithoutNullStreams, started?: Prom
       const line = await lines.next()
       assert(!line.done, `EOF waiting for ${JSON.stringify(expected)}`)
       const event = JSON.parse(line.value)
-      if (event.type === 'usage') continue
+      // Extension events of Psyche Core. Without PostgreSQL it says that records stay in files.
+      if (['usage', 'privacy_notice'].includes(event.type)) continue
       assert.equal(pipe.observe(event), meaning, line.value)
       assert.partialDeepStrictEqual(event, expected)
       return event

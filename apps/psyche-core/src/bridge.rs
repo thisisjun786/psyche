@@ -130,6 +130,9 @@ pub struct Bridge {
     watch: Arc<crate::debug::Watch>,
     /// Absent where nobody looks at a screen.
     titles: Option<crate::live::titles::Titles>,
+    /// What goes on with the window closed.
+    leaving: Option<crate::clotho::studio::Leaving>,
+    spaces: crate::clotho::spaces::Spaces,
     /// Presents due reports and check-ins while the conversation is open.
     presenter: Option<JoinHandle<()>>,
     rt: Runtime,
@@ -162,6 +165,9 @@ pub(crate) struct Opened {
     pub via: Via,
     pub watch: Arc<crate::debug::Watch>,
     pub titles: Option<crate::live::titles::Titles>,
+    pub leaving: Option<crate::clotho::studio::Leaving>,
+    /// Every space of this conversation, once it is open.
+    pub spaces: crate::clotho::spaces::Spaces,
 }
 
 #[derive(Clone)]
@@ -650,6 +656,8 @@ impl Bridge {
             via,
             watch,
             titles,
+            leaving,
+            spaces,
         } = opened;
         let journal = Journal { db, key };
         let announce = |event| {
@@ -879,6 +887,8 @@ impl Bridge {
             tally,
             watch,
             titles,
+            leaving,
+            spaces,
             presenter,
         })
     }
@@ -1189,6 +1199,15 @@ impl Bridge {
             | Request::CheckIn { .. }
             | Request::Offer { .. } => self.contact(request).await?,
             Request::Undecided { .. } | Request::Decide { .. } => self.undecided(request).await?,
+            Request::Spaces { .. } => {
+                const NONE: &str =
+                    "No spaces here. They need Clotho, and an agent that may open them.";
+                let desk = self.spaces.desk().ok_or(Error::Invalid(NONE))?;
+                let spaces = desk.all.list().await;
+                let spaces =
+                    spaces.map_err(|_| Error::Invalid("The spaces cannot be read now."))?;
+                Event::Spaces { id, spaces }
+            }
             Request::Due { due } => return self.keep_promise(&due).await,
         }])
     }
@@ -1754,6 +1773,7 @@ impl Connection for Bridge {
             // A screen asks for these by itself. The question on it still stands.
             Request::Status { .. }
             | Request::Debug { .. }
+            | Request::Spaces { .. }
             | Request::Models { .. }
             | Request::Due { .. } => Ok(Resolution::Ordinary),
             _ => {
@@ -1923,6 +1943,9 @@ impl Connection for Bridge {
         // Keep the writer available until draining workers have recorded their
         // last failure or recovery. The event pump no longer holds a wake sender.
         self.rt.block_on(self.background.finish(interrupted));
+        if let Some(leaving) = &self.leaving {
+            self.rt.block_on(leaving.start());
+        }
         self.rt.block_on(self.live.close()).map_err(|error| {
             // Losing the journal is worse than whatever stopped a module before it.
             io::Error::other(match (error, self.live.health().cause()) {

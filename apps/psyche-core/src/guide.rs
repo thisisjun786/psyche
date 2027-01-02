@@ -86,8 +86,10 @@ const SOURCES: &[Source] = &[
         None, &["Update and go back"]),
     ("recovery/sessions", "go on after a crash, and exit codes",
         None, &["Continuing after a forced end", "Exit codes"]),
-    ("world", "simulate daily life with Clotho",
-        None, &["Simulating a world"]),
+    ("spaces", "open, look up, stop and forget spaces by talking",
+        None, &["Spaces beside the conversation"]),
+    ("world", "go on with a village from an earlier version",
+        None, &["A village from an earlier version"]),
     ("world/clock", "move the world without a conversation",
         None, &["Moving the world without a conversation"]),
     ("world/advice", "ask the advisory room",
@@ -102,7 +104,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("commands/settings", "where things are kept, and PSYCHE_ settings",
         "Psyche keeps everything in"),
     ("commands/options", "options and input of chat, run and rpc", "OPTIONS for chat, run"),
-    ("commands/more", "world, advise, directory, mail, scenario, doctor", "Move the world without"),
+    ("commands/more", "spaces, world, advise, directory, mail, scenario, doctor", "Spaces open by talking"),
     ("commands/run", "run without questions, forced ends, exit codes", "Run only:\n"),
 ];
 

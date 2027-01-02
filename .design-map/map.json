@@ -4815,7 +4815,7 @@
         "0010",
         "0012"
       ],
-      "status": "planned",
+      "status": "verified",
       "dialogue": "aligned",
       "scene": "\"이 결제 구조 바꿔도 될까?\"에 바로 답하고, 뒤에서 Jev가 쟁점을 알아채 검토실을 연다. 결론 한 줄은 알맞은 때 라케시스가 전한다.",
       "must_keep": [
@@ -4830,7 +4830,7 @@
         "판정 모델이 없거나 실패하면 대화나 직접 요청한 방까지 멈추는 구현",
         "공간을 쓰려면 사용자가 여전히 `cradle.json`이나 JSON 파일을 직접 써야 하는 구현"
       ],
-      "current_gap": "폴더 관찰은 켜져 있지만 복귀 때 말하지 않는다. 자동 개설, 대화로 공간을 여는 도구, `/spaces` 화면이 없고 안내는 아직 `cradle.json` 작성을 권한다.",
+      "current_gap": "대본 판정으로만 증명했고 실제 Jev가 쟁점을 얼마나 맞히는지는 재지 않았다. 이미지는 그림이 아니라 이름과 함께 온 말로만 거른다.",
       "evidence": [
         "clotho-universal-engine-audit",
         "review-multi-agent-debate-limits"
@@ -4876,7 +4876,12 @@
       ],
       "issues": [
         824
-      ]
+      ],
+      "proof": {
+        "commit": "1478b36d31d145ddc9cc52f971ac1ad9cd05b348",
+        "checked_at": "2027-01-02",
+        "evidence": "The real binary with mock models: one issue opens one room after the answer, small talk none, early end, stop, forget, one line on return. 2416 tests in 4 crates passed."
+      }
     },
     {
       "id": "mnemosyne/pg-single-backup",

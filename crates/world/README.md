@@ -50,6 +50,10 @@ limit. One turn is one step in the seat, so two never speak at once. `Opening` h
 question and what was said in the open, never the evidence of one member. Without a `Floor`, or
 when it cannot tell, people speak in the order in which they waited.
 
+A talk can end before its last turn. After everybody has spoken, `Floor::settled` says whether they
+agree, and then the comparison follows at once. Without a `Floor`, without an answer or in
+doubt, the remaining turns are taken.
+
 Each member can speak with a model of their own (`Room::with_profiles`). `Evidence::files` holds
 pictures and other files beside the words, and only those who may see the evidence are shown them.
 

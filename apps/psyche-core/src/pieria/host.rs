@@ -73,23 +73,27 @@ impl Talk {
     /// The last answer, if its turn ended with it. Withdrawn lines are left
     /// out, and so is an answer without words.
     pub fn exchange(&self) -> Result<Option<Exchange>, String> {
+        Ok(self.given(None)?.pop().map(|(_, said)| said))
+    }
+
+    /// Every answer after this line whose turn ended with it, the oldest first.
+    pub fn exchanges(&self, after: u64) -> Result<Vec<(u64, Exchange)>, String> {
+        self.given(Some(after))
+    }
+
+    /// The last line there is.
+    pub fn end(&self) -> u64 {
+        let items = self.db.history(&self.key).unwrap_or_default();
+        items.last().map_or(0, |item| item.seq)
+    }
+
+    /// The last one alone without `after`.
+    fn given(&self, after: Option<u64>) -> Result<Vec<(u64, Exchange)>, String> {
         let items = self.db.history(&self.key).map_err(unreadable)?;
         let entries = self.db.entries(&self.key).map_err(unreadable)?;
         let source = |item| psys_kit::evidence::source(&self.key, item, &entries.origins);
         let standing = |item: &&Item| !entries.withdrawn.contains(&item.seq);
-        let mut back = items.iter().rev().filter(standing);
-        let found = back.by_ref().find_map(|item| {
-            let Entry::Answer { answer, .. } = &item.event else {
-                return None;
-            };
-            let whole = matches!(answer.end, Some(Stop::Done) | None);
-            let text = answer.blocks.iter().filter_map(|block| match block {
-                Block::Text(text) => Some(text.as_str()),
-                _ => None,
-            });
-            let text: String = text.collect();
-            (!text.trim().is_empty()).then_some((item, text, whole))
-        });
+        let lines: Vec<_> = items.iter().filter(standing).collect();
         // An answer that was cut off, held back or is still being worked on was
         // never given. An older one is no longer what the person replies to.
         let given = |run| {
@@ -98,25 +102,47 @@ impl Talk {
                     && matches!(&item.event, Entry::Ended { why, .. } if why == "Answer")
             })
         };
-        let Some((item, answer, _)) = found.filter(|(item, _, whole)| *whole && given(item.run))
-        else {
-            return Ok(None);
-        };
-        let mut said = Exchange {
-            answer,
-            at: item.at,
-            asked: String::new(),
-            sources: vec![source(item)],
-        };
-        let asked = back.find_map(|item| match &item.event {
-            Entry::Words(message) => Some((item, message.text.clone())),
-            _ => None,
-        });
-        if let Some((item, text)) = asked {
-            said.asked = self.exclusions.receipt(text).unwrap_or_default();
-            said.sources.push(source(item));
+        let (mut all, mut runs) = (vec![], vec![]);
+        for (at, item) in lines.iter().enumerate().rev() {
+            if after.is_some_and(|after| item.seq <= after) {
+                break;
+            }
+            let Entry::Answer { answer, .. } = &item.event else {
+                continue;
+            };
+            let text = answer.blocks.iter().filter_map(|block| match block {
+                Block::Text(text) => Some(text.as_str()),
+                _ => None,
+            });
+            let text: String = text.collect();
+            // Only the last words of a turn are its answer.
+            if text.trim().is_empty() || runs.contains(&item.run) {
+                continue;
+            }
+            runs.push(item.run);
+            if matches!(answer.end, Some(Stop::Done) | None) && given(item.run) {
+                let mut said = Exchange {
+                    answer: text,
+                    at: item.at,
+                    asked: String::new(),
+                    sources: vec![source(item)],
+                };
+                let asked = lines[..at].iter().rev().find_map(|item| match &item.event {
+                    Entry::Words(message) => Some((item, message.text.clone())),
+                    _ => None,
+                });
+                if let Some((item, text)) = asked {
+                    said.asked = self.exclusions.receipt(text).unwrap_or_default();
+                    said.sources.push(source(item));
+                }
+                all.push((item.seq, said));
+            }
+            if after.is_none() {
+                break;
+            }
         }
-        Ok(Some(said))
+        all.reverse();
+        Ok(all)
     }
 }
 

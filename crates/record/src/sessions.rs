@@ -146,6 +146,12 @@ impl Sessions {
             .map(|library| Shelf::new(library, owner.clone()));
         Vault::beside(journal).sharing(shelf)
     }
+    /// Every original that came with a message or a result of this owner's conversations.
+    #[must_use]
+    pub fn files(&self, owner: &Owner) -> Arc<dyn psys_outlets::store::Files> {
+        let library = self.library.clone();
+        Arc::new(super::Originals::of(&self.root, owner, library))
+    }
     /// Accepted for callers. These values change nothing while automatic
     /// masking is off by default.
     pub fn with_hidden(self, _hidden: Vec<String>) -> Self {

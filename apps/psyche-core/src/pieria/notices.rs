@@ -163,6 +163,22 @@ impl Desk {
     }
 }
 
+/// Names what is only supposed right at its address. A model may forget to say so, in whatever
+/// language it writes.
+fn labelled(mut say: String, news: &[Notice]) -> String {
+    for one in news.iter().filter(|one| one.is_supposed()) {
+        let Some(at) = say.find(&one.address) else {
+            continue;
+        };
+        let mark = " (Hypothetical)";
+        let end = at + one.address.len();
+        if !say[end..].starts_with(mark) {
+            say.insert_str(end, mark);
+        }
+    }
+    say
+}
+
 impl Port for Desk {
     fn write<'a>(
         &'a self,
@@ -179,7 +195,7 @@ impl Port for Desk {
             let say = written.say.trim().to_owned();
             // An address that got lost would leave nothing to look up.
             let whole = news.iter().all(|one| say.contains(&one.address));
-            (whole && !say.is_empty()).then_some(say)
+            (whole && !say.is_empty()).then(|| labelled(say, news))
         })
     }
 

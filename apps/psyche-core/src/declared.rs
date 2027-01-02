@@ -186,14 +186,26 @@ impl Declared {
 /// The switch of the field in `PSYCHE_SPACES`.
 const FIELD: &str = "field";
 
+/// The switch in `PSYCHE_SPACES` of the rooms that the judge opens by itself.
+const ROOMS: &str = "rooms";
+
 /// Whether the person left the field of the coding agent on.
 pub(crate) fn field_wanted() -> Result<bool, Failure> {
+    wanted(FIELD)
+}
+
+/// Whether rooms may open for an issue that nobody asked about.
+pub(crate) fn rooms_wanted() -> Result<bool, Failure> {
+    wanted(ROOMS)
+}
+
+fn wanted(name: &str) -> Result<bool, Failure> {
     let named = env::var_os("PSYCHE_SPACES");
     let named = named.as_deref().map(|text| text.to_str());
     if named == Some(None) {
         return Err(config("PSYCHE_SPACES must be UTF-8"));
     }
-    Ok(switches(named.flatten())?.get(FIELD) != Some(&false))
+    Ok(switches(named.flatten())?.get(name) != Some(&false))
 }
 
 /// The space in which the coding agent follows the documents of its folder. Each folder has
@@ -213,6 +225,11 @@ pub(crate) fn field(folder: &Path) -> Space {
         limit: None,
         models: BTreeMap::new(),
     }
+}
+
+/// Whether this is the space of this followed folder. A product may name its own ones alike.
+pub(crate) fn follows(id: &str, folder: &Path) -> bool {
+    id == field(folder).id
 }
 
 /// The stream of one space.
@@ -367,10 +384,21 @@ pub(crate) fn contacts(core: &CoreDeclaration) -> Option<psys_behavior::contacts
     }
     let daily = |one: &CheckIn| 24_u32.div_ceil(one.every_hours.get());
     let cap = check_ins.iter().map(daily).sum::<u32>() + if news { NEWS } else { 0 };
+    policy(cap, !check_ins.is_empty())
+}
+
+fn policy(cap: u32, check_ins: bool) -> Option<psys_behavior::contacts::Policy> {
     let policy = serde_json::json!({
         "cap":cap,"window_ms":24 * 60 * 60 * 1000_u64,"first_gap_ms":10 * 60 * 1000_u64,
-        "check_ins":!check_ins.is_empty()
+        "check_ins":check_ins
     });
+    psys_behavior::contacts::Policy::parse(&policy.to_string())
+}
+
+/// The policy for an agent whose spaces are opened by talking: promises and news from them.
+/// Lachesis weighs each piece, and nobody chose a limit, so none holds back what is worth telling.
+pub(crate) fn news_alone() -> Option<psys_behavior::contacts::Policy> {
+    let policy = serde_json::json!({"cap":u32::MAX,"window_ms":1,"first_gap_ms":1});
     psys_behavior::contacts::Policy::parse(&policy.to_string())
 }
 

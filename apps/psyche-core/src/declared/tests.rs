@@ -458,6 +458,7 @@ async fn a_space_that_ends_while_a_conversation_is_open_hands_on_nothing_and_is_
             title: "plan".into(),
             text: "The fee went up.".into(),
             address: "notes/plan.md".into(),
+            manner: Default::default(),
             reality: canon::Reality::Real,
             sources: vec![],
         };
@@ -476,6 +477,9 @@ async fn a_space_that_ends_while_a_conversation_is_open_hands_on_nothing_and_is_
         seat: seat.clone(),
         memory: None,
         notices: Some(notices.clone()),
+        manner: Default::default(),
+        back: None,
+        seen: Default::default(),
         landed: Default::default(),
         told: Default::default(),
         research: None,
@@ -543,4 +547,12 @@ async fn a_picture_that_is_missing_holds_back_only_its_own_question() {
     assert_eq!(asked().await, ["plain"]);
     std::fs::write(dir.path().join("spaces/plan.png"), b"berth").unwrap();
     assert_eq!(asked().await, ["drawn", "plain"]);
+}
+
+#[test]
+fn only_the_followed_folder_is_quiet_and_not_a_space_that_is_named_alike() {
+    let (here, other) = (Path::new("/work/quay"), Path::new("/work/pier"));
+    assert!(follows(&field(here).id, here));
+    assert!(!follows(&field(other).id, here));
+    assert!(!follows("field-reports", here));
 }

@@ -181,6 +181,30 @@ pub struct Background {
     activities: Activities,
 }
 
+/// How another background beside this one opens. See [`Background::apart`].
+#[derive(Clone)]
+pub struct Apart {
+    wait: bool,
+    outlive_outage: bool,
+    model_advice: String,
+    engines: Engines,
+    report: Report,
+    activities: Activities,
+}
+
+impl Apart {
+    /// Its workers show among the activities of the first one.
+    #[must_use]
+    pub fn open(&self) -> Background {
+        let engines = self.engines.clone();
+        let mut background = Background::new(self.wait, engines, self.report.clone());
+        background.outlive_outage = self.outlive_outage;
+        background.model_advice.clone_from(&self.model_advice);
+        background.activities = self.activities.clone();
+        background
+    }
+}
+
 impl Background {
     pub fn new(wait: bool, engines: Engines, report: Report) -> Self {
         Self {
@@ -220,7 +244,32 @@ impl Background {
         owner: Owner,
         worker: impl Worker + 'static,
     ) {
-        self.launch::<true>(rt.handle(), host, seat, owner, worker, Arc::new(wall));
+        self.start_on(rt.handle(), host, seat, owner, worker);
+    }
+
+    /// The same from a task, which knows only the handle of its runtime.
+    pub fn start_on(
+        &mut self,
+        rt: &tokio::runtime::Handle,
+        host: Arc<PrivateHost>,
+        seat: Arc<dyn DriverSeat>,
+        owner: Owner,
+        worker: impl Worker + 'static,
+    ) {
+        self.launch::<true>(rt, host, seat, owner, worker, Arc::new(wall));
+    }
+
+    /// Opens further backgrounds whose workers come and go while this one runs. One that cannot
+    /// go on ends neither these workers nor the conversation.
+    pub fn apart(&self) -> Apart {
+        Apart {
+            wait: self.wait,
+            outlive_outage: self.outlive_outage,
+            model_advice: self.model_advice.clone(),
+            engines: self.engines.clone(),
+            report: self.report.clone(),
+            activities: self.activities.clone(),
+        }
     }
 
     #[cfg(test)]

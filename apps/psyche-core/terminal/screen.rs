@@ -1408,7 +1408,7 @@ impl Screen {
                     "/status" => Some(Reply::Status),
                     "/history" => Some(Reply::History),
                     "/rules" | "/rule" | "/correct" | "/case" | "/contacts" | "/undecided"
-                    | "/decide" => Some(Reply::Whole),
+                    | "/decide" | "/spaces" => Some(Reply::Whole),
                     _ => None,
                 };
                 let request = self.session.workflow(text);

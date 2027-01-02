@@ -9,6 +9,9 @@ pub(super) struct Settings {
     /// The spaces that leave a word in what the model or the person is shown.
     pub watched: Vec<String>,
     pub field_on: bool,
+    /// Whether spaces can be opened by talking, and by the judge.
+    pub opens_spaces: bool,
+    pub finds_issues: bool,
     pub village_on: bool,
     /// Whether the project is checked after a change.
     pub checks: bool,
@@ -33,6 +36,8 @@ pub(super) fn read(product: &Product, options: &Options) -> Result<Settings, Fai
         None => vec![],
     };
     let field_on = product.field(named)?;
+    let opens_spaces = product.opens_spaces(named)?;
+    let finds_issues = product.finds_issues(named)?;
     crate::declared::spaces::check(&spaces, &product.members())?;
     // A village that is off leaves no word in anything the model or the person is shown.
     let village_on = product.village(named)?;
@@ -74,6 +79,8 @@ pub(super) fn read(product: &Product, options: &Options) -> Result<Settings, Fai
         spaces,
         watched,
         field_on,
+        opens_spaces,
+        finds_issues,
         village_on,
         checks,
         engines,

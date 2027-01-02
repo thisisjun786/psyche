@@ -450,6 +450,11 @@ jobs:
         env:
           PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
         run: cargo test --locked -p psys --test directory -- --ignored
+      - name: Open, stop and forget spaces by talking
+        if: matrix.shard == 2
+        env:
+          PSYCHE_RECOVERY_TEST_URL: host=127.0.0.1 user=postgres dbname=postgres
+        run: cargo test --locked -p psys --test opened_spaces -- --ignored
       - name: Keep, find, delete and restore the originals of captures
         if: matrix.shard == 1
         env:

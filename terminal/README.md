@@ -115,7 +115,7 @@ you close the program.
 | --- | --- |
 | Session | Title, folder, branch, model, effort, provider, mode and session ID |
 | Agents | What the main agent does now, each running worker with its task and time, and the last five that ended with their outcome, short session ID and time |
-| Engines | What Atropos, Lachesis and Clotho are doing, the first two under their old names Moirai and Pieria, while `/debug` is on. Lachesis lists corrections and check-ins below its rules, and says how often in a row its judgments failed and why, from the second failure on |
+| Engines | What Atropos, Lachesis and Clotho are doing, the first two under their old names Moirai and Pieria, while `/debug` is on. Lachesis lists corrections and check-ins below its rules, and says how often in a row its judgments failed and why, from the second failure on. Clotho names the folder it follows, how many spaces are active and what happened last |
 | Changes | Changed files. Only in a Git repository |
 
 The title starts as your first sentence. A small background model then words a shorter
@@ -157,6 +157,7 @@ pasted text open no menu.
 | `/stop`, `/interrupt TEXT`, `/follow TEXT` | Stop work, redirect it now as Enter does, or queue a message. |
 | `/copy [code]` | Copy the last answer, or only its last block of code. |
 | `/debug [on\|off]` | Show or hide the background engines. |
+| `/spaces` | Show the spaces beside the conversation: what is real, only supposed or fiction, their state and latest line. It only looks. Ask the agent to open or stop one. |
 | `/forget SEQ` | Withdraw a message by its number in `/history`. |
 | `/compact [NOTE]` | Have the model summarize the earlier messages before it answers the next one. |
 | `/shorten TEXT` | Replace the earlier messages with your own summary. |

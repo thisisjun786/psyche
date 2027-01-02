@@ -994,7 +994,10 @@ impl Session {
                 self.log.notice(skill_added(&skill, project));
             }
             Event::Map { text, .. } | Event::Goal { text, .. } => self.log.notice(text),
-            Event::Contacts { id, .. } | Event::Rules { id, .. } | Event::Undecided { id, .. }
+            Event::Contacts { id, .. }
+            | Event::Rules { id, .. }
+            | Event::Undecided { id, .. }
+            | Event::Spaces { id, .. }
                 if self.asked.iter().any(|(asked, _)| *asked == id) =>
             {
                 self.shown(id);

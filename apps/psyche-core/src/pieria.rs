@@ -462,10 +462,29 @@ impl Product {
         Ok(clotho && declared::field_wanted()?)
     }
 
+    /// Whether spaces can be opened by talking: with the coding agent of this binary, and with a
+    /// product that gives its agent the tool.
+    pub fn opens_spaces(&self, named: Option<&str>) -> Result<bool, Failure> {
+        let given = self.agent.tools.as_ref();
+        let given = given.is_some_and(|tools| tools.contains(psys_kit::space::TOOL));
+        let clotho = self.engines(named)?.iter().any(|name| name == "clotho");
+        Ok((self.coding || given) && clotho)
+    }
+
+    /// Whether the judge may open a room for an issue that nobody asked about.
+    pub fn finds_issues(&self, named: Option<&str>) -> Result<bool, Failure> {
+        Ok(self.coding && self.opens_spaces(named)? && declared::rooms_wanted()?)
+    }
+
     /// The launcher's switches, with what the product declares where the launcher is silent.
-    pub fn switches(&self) -> Result<Switches, Failure> {
+    /// `opens` says whether spaces can be opened by talking, as [`Self::opens_spaces`] does.
+    pub fn switches(&self, opens: bool) -> Result<Switches, Failure> {
         let mut switches = Switches::from_env()?;
         let Some(core) = &self.core else {
+            let unset = env::var_os("PSYCHE_CONTACTS").is_none();
+            if unset && opens {
+                switches.contacts = declared::news_alone();
+            }
             return Ok(switches);
         };
         if !switches.chosen && !core.behavior.contains(&Part::RulesAndIntervention) {
@@ -474,8 +493,10 @@ impl Product {
         if env::var_os("PSYCHE_CONTACTS").is_none() {
             // Promises belong to the same part as the rules.
             let promises = core.behavior.contains(&Part::RulesAndIntervention);
-            switches.contacts =
-                declared::contacts(core).or_else(|| promises.then(Policy::promises_only));
+            switches.contacts = declared::contacts(core)
+                // Who asked for a room waits for what it comes to.
+                .or_else(|| opens.then(declared::news_alone).flatten())
+                .or_else(|| promises.then(Policy::promises_only));
         }
         Ok(switches)
     }
@@ -760,6 +781,7 @@ fn check_names(
             psys_kit::browser::TOOL,
             psys_kit::desktop::TOOL,
             psys_kit::scenario::TOOL,
+            psys_kit::space::TOOL,
         ])
         .collect();
     if let Some((field, name)) = agent.declared_tools().find(|(_, name)| {
@@ -834,7 +856,7 @@ mod tests {
         let parts = memory.parts(false).unwrap();
         assert!(!parts.self_preference_and_growth && !parts.mood_and_closeness);
         assert!(memory.engines(Some("pieria")).is_err());
-        let switches = memory.switches().unwrap();
+        let switches = memory.switches(false).unwrap();
         assert!(switches.adaptation.is_none() && switches.contacts.is_none());
         assert!(memory.check_ins().is_empty());
 
@@ -844,18 +866,31 @@ mod tests {
         let parts = close.parts(true).unwrap();
         assert!(parts.mood_and_closeness && !parts.self_preference_and_growth);
         assert!(close.feelings);
-        let switches = close.switches().unwrap();
+        let switches = close.switches(false).unwrap();
         assert!(switches.contacts.is_some() && switches.adaptation.is_none());
         // Nobody set a switch, so none is named in a warning.
         assert!(switches.named().is_empty());
         assert_eq!(close.check_ins().len(), 1);
         let rules = core.replace("mood_and_closeness", "rules_and_intervention");
-        let rules = product(&rules, "").switches().unwrap();
+        let rules = product(&rules, "").switches(false).unwrap();
         assert_eq!(rules.adaptation, Some(CASES));
         // Without a check-in of its own, the same part still keeps promises.
         let kept = "core: {engines: {required: [lachesis]}, behavior: [rules_and_intervention]}\n";
-        let kept = product(kept, "").switches().unwrap();
+        let kept = product(kept, "").switches(false).unwrap();
         assert!(!kept.contacts.unwrap().check_ins());
+        // Who can open a room also hears what it came to, whatever else the product declares.
+        let same = |one: &Policy| format!("{one:?}") == format!("{:?}", Policy::promises_only());
+        let core = "core: {engines: {required: [lachesis, clotho]}}\n";
+        let rules = core.replace("}}", "}, behavior: [rules_and_intervention]}");
+        for core in [core, &rules] {
+            let opens = product(core, "tools: [space]\n");
+            assert!(opens.opens_spaces(None).unwrap());
+            let told = opens.switches(true).unwrap();
+            let told = told.contacts.unwrap();
+            assert!(!told.check_ins() && !same(&told));
+            let without = product(core, "tools: [read]\n").switches(false).unwrap();
+            assert!(without.contacts.is_none_or(|policy| same(&policy)));
+        }
     }
 
     #[test]

@@ -18,6 +18,8 @@ pub(super) struct World {
     pub wake: Arc<tokio::sync::watch::Sender<()>>,
     pub members: Members,
     pub pictures: Arc<Pictures>,
+    /// Who the people of a space are. `None` until the world is open.
+    pub cast: Option<crate::pieria::people::Cast>,
 }
 
 pub(super) fn open(
@@ -41,7 +43,8 @@ pub(super) fn open(
         talk.exclusions.clone(),
         store.views.clone(),
     )?
-    .judged_by(Arc::new(models.bench.clone()));
+    .judged_by(Arc::new(models.bench.clone()))
+    .advised_by(models.adviser.clone());
     if settings.village_on {
         let talks = JournalTalks {
             db: db.clone(),
@@ -80,9 +83,12 @@ pub(super) fn open(
             links: declared.map_or(&[], |declared| declared.links()),
             receipts: models.tiers.receipts.clone(),
             wake: Arc::downgrade(&world.wake),
+            briefs: &[],
+            peers: &[],
         };
         let attaching = ground.attach(&mut world.kernel, &spaces, Wall.now());
         world.attached = ask.rt.block_on(crate::seat::announced(attaching))?;
     }
+    world.cast = Some(cast);
     Ok(world)
 }

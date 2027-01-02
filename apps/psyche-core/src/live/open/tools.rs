@@ -15,6 +15,8 @@ pub(super) struct Tools {
     pub scenarios: Arc<crate::scenarios::Scenarios>,
     pub goals: Arc<crate::goals::Goals>,
     pub goal_note: Option<String>,
+    /// The spaces are attached later. The tool finds them once they are.
+    pub spaces: crate::clotho::spaces::Spaces,
 }
 
 pub(super) fn bind(ask: Ask, base: &Base, held: Held) -> Result<(Tools, Assembly), Failure> {
@@ -167,6 +169,8 @@ pub(super) fn bind(ask: Ask, base: &Base, held: Held) -> Result<(Tools, Assembly
         key.clone(),
         Arc::new(crate::scenarios::Desk(scenarios.clone())),
     );
+    let spaces = crate::clotho::spaces::Spaces::default();
+    let hands = psys_kit::space::wrap(hands, db.clone(), key.clone(), Arc::new(spaces.clone()));
     let external = access.servers_in(&grant.folder)?;
     if !ask.bridged {
         external.serve_programs(&mut parts);
@@ -233,6 +237,7 @@ pub(super) fn bind(ask: Ask, base: &Base, held: Held) -> Result<(Tools, Assembly
         scenarios,
         goals,
         goal_note,
+        spaces,
     };
     Ok((
         tools,

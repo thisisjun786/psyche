@@ -7,7 +7,7 @@ use psys_behavior::{
     host::{Host, Judges, Store},
     people::{Lived, People, Person, Presence},
 };
-use psys_kit::exclusions::Exclusions;
+use psys_kit::{exclusions::Exclusions, judgments::Judge};
 use psys_outlets::{BoxFuture, Owner, conduct::Parts, run::WorkerError, seat::SessionSeat};
 use psys_types::Cancel;
 use psys_world::{Ended, Scene, Toward, Voice, Voices, space::Reality};
@@ -27,6 +27,8 @@ pub(crate) struct Cast {
     declared: BTreeMap<String, Person>,
     /// Who weighs what a talk did to them. Without one it changes nobody.
     judges: Option<Arc<dyn Judges>>,
+    /// Who says whether a talk has come to its end. The background model never does.
+    adviser: Option<Judge>,
 }
 
 impl Cast {
@@ -52,12 +54,19 @@ impl Cast {
             },
             declared: product.people.clone(),
             judges: None,
+            adviser: None,
         })
     }
 
     #[must_use]
     pub fn judged_by(mut self, judges: Arc<dyn Judges>) -> Self {
         self.judges = Some(judges);
+        self
+    }
+
+    #[must_use]
+    pub fn advised_by(mut self, adviser: Option<Judge>) -> Self {
+        self.adviser = adviser;
         self
     }
 
@@ -77,6 +86,7 @@ impl Cast {
             },
             declared: BTreeMap::new(),
             judges: None,
+            adviser: None,
         }
     }
 
@@ -91,9 +101,16 @@ impl Cast {
 
     /// Who tells a shared room whether someone has something to add.
     pub fn chair(&self, space: &str) -> Option<super::floor::Chair> {
-        let judges = self.judges.clone()?;
+        let (judges, adviser) = (self.judges.clone(), self.adviser.clone());
+        if judges.is_none() && adviser.is_none() {
+            return None;
+        }
         let space = space.into();
-        Some(super::floor::Chair { space, judges })
+        Some(super::floor::Chair {
+            space,
+            judges,
+            adviser,
+        })
     }
 
     /// Whether the product itself says who this is.

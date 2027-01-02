@@ -688,6 +688,32 @@ async fn a_hub_that_slept_does_not_start_a_running_job_again() {
     assert!(bench.take(&other).await > epoch);
 }
 
+#[tokio::test(start_paused = true)]
+async fn an_idle_hub_with_a_short_lease_does_not_take_its_own_rounds_for_pauses() {
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = SqliteLedger::open(&dir.path().join("hub.db")).unwrap();
+    let begun = tokio::time::Instant::now();
+    let clock = move || 1_000_000 + begun.elapsed().as_millis() as u64;
+    let policy = Policy {
+        lease: 10_000,
+        ..Policy::default()
+    };
+    let hub = Hub::new(Arc::new(ledger), policy);
+    let bench = Bench {
+        hub: hub.with_clock(Arc::new(clock)).noticing_pauses(),
+        time: Arc::default(),
+        _dir: dir,
+    };
+    let worker = bench.machine(&[]).await;
+    bench.hub.assign(job("left")).await.unwrap();
+    bench.take(&worker).await;
+    // Nobody but the hub itself is there.
+    let silence = std::time::Duration::from_secs(60);
+    let tended = tokio::time::timeout(silence, bench.hub.tend()).await;
+    assert!(tended.is_err());
+    assert_ne!(bench.shown("left").await, Shown::Running);
+}
+
 #[tokio::test]
 async fn an_answer_that_got_lost_is_sent_again_with_the_same_number() {
     let bench = Bench::new();

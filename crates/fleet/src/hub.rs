@@ -135,13 +135,21 @@ impl Hub {
         // Whoever comes second waits here until the leases are renewed.
         let mut heard = heard.lock().await;
         let now = self.now();
-        if heard.is_some_and(|last| now.saturating_sub(last) >= self.policy.lease / 2) {
+        // Several rounds of a hub that is there, whatever the policy.
+        let away = (self.policy.lease / 2).max(4 * self.round());
+        if heard.is_some_and(|last| now.saturating_sub(last) >= away) {
             self.ledger
                 .commit(self.change_at(now, Command::Wake))
                 .await?;
             *heard = Some(now);
         }
         Ok(now)
+    }
+
+    /// Milliseconds between two looks at silent holders.
+    fn round(&self) -> u64 {
+        let Policy { lease, grace, .. } = self.policy;
+        (grace / 4).min(lease / 8).clamp(50, 5_000)
     }
 
     async fn job_of(&self, command: Command) -> Result<Job, Error> {
@@ -355,7 +363,7 @@ impl Hub {
 
     /// Take jobs from silent holders, forever.
     pub async fn tend(&self) {
-        let pause = Duration::from_millis((self.policy.grace / 4).clamp(50, 5_000));
+        let pause = Duration::from_millis(self.round());
         loop {
             sleep(pause).await;
             // The store may be away for a moment. The next round tries again.

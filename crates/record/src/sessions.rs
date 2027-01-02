@@ -326,6 +326,12 @@ impl Sessions {
             && run.any(|i| matches!(i.event, Entry::Words(_))))
     }
 
+    /// What the conversation is called, if it has a name.
+    pub fn title(&self, key: &SessionKey) -> Result<Option<String>, StoreError> {
+        Ok(self.journals.title(key)?.filter(|title| !title.is_empty()))
+    }
+
+    /// An empty title takes the name away.
     pub fn set_title(&self, key: &SessionKey, title: &str) -> io::Result<()> {
         self.journals.set_title(key, title)
     }

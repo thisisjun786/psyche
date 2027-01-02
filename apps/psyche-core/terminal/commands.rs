@@ -112,6 +112,12 @@ pub const GROUPS: &[(&str, &[Command])] = &[
             command("/stop", "", "Stop the work", Running),
             command("/interrupt", "TEXT", "Redirect it now, like Enter", Running),
             command("/follow", "TEXT", "Queue a message for afterwards", Running),
+            command(
+                "/copy",
+                "[code]",
+                "Copy the last answer, or its code",
+                Always,
+            ),
             command("/history", "", "List the messages with numbers", Always),
             command("/forget", "SEQ", "Withdraw a message by number", Always),
             command("/compact", "[NOTE]", "Summarize the earlier messages", Idle),
@@ -157,7 +163,7 @@ const KEYS: &[(&str, &str)] = &[
     ("Shift+Enter, Option+Enter, Ctrl+J", "New line"),
     (
         "Ctrl+C",
-        "Stop the work, close a menu or clear the input. On an empty input, twice closes Psyche",
+        "Copy what is selected. Otherwise stop the work, close a menu or clear the input. On an empty input, twice closes Psyche",
     ),
     ("Ctrl+D", "Close Psyche when nothing is running"),
     ("Ctrl+O", "Show or hide the steps of the work"),
@@ -185,10 +191,18 @@ const KEYS: &[(&str, &str)] = &[
     ),
     ("Ctrl+Z, Ctrl+_", "Undo in the input, like Cmd+Z"),
     ("Page Up / Page Down", "Scroll"),
+    ("End", "On an empty input, jump to the latest message"),
     ("Mouse wheel", "Scroll what is under the pointer"),
     ("Click the effort", "Choose another one"),
     ("Drag the divider", "Change the width of the board"),
-    ("Shift+drag", "Select text, in most terminals"),
+    (
+        "Drag over the conversation",
+        "Select text. Letting go copies it, and Cmd+C copies it again",
+    ),
+    (
+        "Shift+drag in Ghostty and Warp",
+        "Let the terminal select instead. In iTerm2 hold Option, in Terminal.app Fn",
+    ),
     ("F1 F2 F3", "Open a recent conversation on the start screen"),
     (
         "Tab",
@@ -298,7 +312,7 @@ pub fn choices(text: &str, known: &Known) -> Choices {
 
 /// The commands that make sense while a message is being written. None of them
 /// leaves the conversation or takes anything out of it.
-const INLINE: [&str; 4] = ["/effort", "/model", "/compact", "/skill"];
+const INLINE: [&str; 5] = ["/effort", "/model", "/compact", "/skill", "/copy"];
 
 /// What the menu shows for a command name inside a message.
 pub fn inline(typed: &str, running: bool) -> Choices {
@@ -404,6 +418,7 @@ fn arguments(name: &str, typed: &str, known: &Known) -> Choices {
             skills.filter(starts).collect()
         }
         "/plan" => vec![word("off", "Return to ordinary permissions")],
+        "/copy" => vec![word("code", "Only the last block of code")],
         "/debug" => vec![
             word("on", "Show the background engines"),
             word("off", "Hide the background engines"),
@@ -606,7 +621,7 @@ mod tests {
             rows.map(|row| row.fill).collect::<Vec<_>>()
         };
         assert_eq!(names("/", false), INLINE);
-        assert_eq!(names("/", true), ["/effort", "/model"]);
+        assert_eq!(names("/", true), ["/effort", "/model", "/copy"]);
         assert_eq!(names("/sk", false), ["/skill"]);
         for typed in ["/new", "/exit", "/forget", "/logout", "/f", "/stop"] {
             assert!(names(typed, false).is_empty(), "{typed}");

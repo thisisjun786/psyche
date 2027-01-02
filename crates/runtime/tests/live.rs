@@ -6,6 +6,8 @@ mod compact_excerpt;
 mod deferred;
 #[path = "live/instructions.rs"]
 mod instructions;
+#[path = "live/interactive.rs"]
+mod interactive;
 #[path = "live/interrupt.rs"]
 mod interrupt;
 #[path = "common/paused.rs"]

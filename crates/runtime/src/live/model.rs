@@ -46,8 +46,10 @@ impl Driver {
 
     /// Whether text waits until the run has ended safely. The words beside a
     /// tool call do not: the journal publishes them once their turn is saved.
+    /// A screen that can mark an unfinished answer need not wait.
     pub(super) fn defer_preview(&self) -> bool {
-        self.app.parts.seat.is_some() || self.app.health.engines().next().is_some()
+        !self.app.parts.interactive_preview
+            && (self.app.parts.seat.is_some() || self.app.health.engines().next().is_some())
     }
 
     async fn place_selected(
@@ -496,10 +498,11 @@ impl Driver {
             })
             .collect();
         let end = report.answer.end.clone();
+        let spoke = !report.text.is_empty();
         // A finished block can replace or supply the deltas. Flush only the
         // suffix the checked answer confirms, never a failed attempt's tail.
         self.session.redact_copies(&mut report.text);
-        let tail = match report.shown {
+        let mut tail = match report.shown {
             _ if self.defer_preview() || report.error.is_some() || report.text.is_empty() => None,
             // The recorded turn publishes the whole text as `Progress`.
             _ if end == Some(Stop::Calls) => None,
@@ -548,6 +551,15 @@ impl Driver {
                 Input::Called { attempt, kinds }
             }
         };
+        // The run goes on after words that looked like its answer. On a screen that
+        // has shown them, the next ones start a paragraph of their own.
+        if self.app.parts.interactive_preview
+            && spoke
+            && end != Some(Stop::Calls)
+            && matches!(event, Input::Called { .. })
+        {
+            tail.get_or_insert_default().push_str("\n\n");
+        }
         let first = self.run.acts.len();
         self.transition(event, entries).await?;
         // Only accepted calls allocate acts, in proposal order.

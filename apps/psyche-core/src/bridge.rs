@@ -81,6 +81,8 @@ pub struct Bridge {
     events: SyncSender<Input>,
     tally: Arc<Mutex<Tally>>,
     watch: Arc<crate::debug::Watch>,
+    /// Absent where nobody looks at a screen.
+    titles: Option<crate::live::titles::Titles>,
     /// Presents due reports and check-ins while the conversation is open.
     presenter: Option<JoinHandle<()>>,
     rt: Runtime,
@@ -111,6 +113,7 @@ pub(crate) struct Opened {
     pub switch: Arc<Switch>,
     pub via: Via,
     pub watch: Arc<crate::debug::Watch>,
+    pub titles: Option<crate::live::titles::Titles>,
 }
 
 #[derive(Clone)]
@@ -597,6 +600,7 @@ impl Bridge {
             switch,
             via,
             watch,
+            titles,
         } = opened;
         let journal = Journal { db, key };
         let announce = |event| {
@@ -610,6 +614,9 @@ impl Bridge {
                 session: journal.key.name.clone(),
                 resumed,
             })?;
+            if let Some(title) = titles.as_ref().and_then(|titles| titles.now()) {
+                announce(title)?;
+            }
             if let Some(scope) = &removal {
                 announce(Event::PrivacyNotice {
                     id: 0,
@@ -812,6 +819,7 @@ impl Bridge {
             events: feed,
             tally,
             watch,
+            titles,
             presenter,
         })
     }
@@ -938,10 +946,14 @@ impl Bridge {
                 if result.is_ok() {
                     self.exclusions.acted();
                 }
+                let title = (self.titles.as_ref())
+                    .filter(|_| result.is_ok())
+                    .and_then(|titles| titles.forgotten(seq));
                 if result.is_ok() && requested.verified(seq).is_err() {
                     eprintln!("psyche: The removal is complete, but its progress note remains.");
                 }
-                crate::forget::receipt(id, seq, result, index.is_some())
+                let receipt = crate::forget::receipt(id, seq, result, index.is_some());
+                return Ok(std::iter::once(receipt).chain(title).collect());
             }
             Request::Shorten { words, .. } => {
                 let words = self.exclusions.summary(words).map_err(Error::Invalid)?;
@@ -1362,6 +1374,9 @@ impl Bridge {
             message: message.0.to_string(),
         });
         events.extend(closed);
+        if let (Some(titles), Entry::Words(words)) = (&self.titles, &arrival.item.event) {
+            events.extend(titles.heard(arrival.item.seq, &words.text));
+        }
         // The message itself steers this answer. The record steers later ones.
         if hear(self.behaving.as_deref(), &self.live, &self.journal.key).await
             && let Some(rules) = &self.adaptation

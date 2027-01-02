@@ -351,6 +351,11 @@ impl Editor {
         Some(anchor.min(self.at)..anchor.max(self.at))
     }
 
+    /// Keep the cursor and let go of the selection.
+    pub fn deselect(&mut self) {
+        self.anchor = None;
+    }
+
     fn replace(&mut self, range: Range<usize>, s: &str) {
         self.typing = false;
         self.column = None;

@@ -679,9 +679,46 @@ pub struct Tally {
     pub read: u64,
     pub written: u64,
     pub output: u64,
+    /// Absent before the first call whose price is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<Cost>,
+}
+
+/// What the calls cost, or would cost at list prices.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cost {
+    /// Billionths of a US dollar.
+    pub nanos: u64,
+    /// Some of it is a list price, because the provider named no charge.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub estimated: bool,
+    /// A call of a model without a known price is missing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
 }
 
 impl Tally {
+    /// What one call cost, and whether the provider said so.
+    fn charge(&mut self, call: Option<(u64, bool)>) {
+        let spoken = self.context > 0;
+        match call {
+            Some((nanos, reported)) => {
+                let cost = self.cost.get_or_insert_with(|| Cost {
+                    partial: spoken,
+                    ..Cost::default()
+                });
+                cost.nanos = cost.nanos.saturating_add(nanos);
+                cost.estimated |= !reported;
+            }
+            None => {
+                if let Some(cost) = &mut self.cost {
+                    cost.partial = true;
+                }
+            }
+        }
+    }
+
     /// Add one `usage`. Refused calls and those of delegated sessions change nothing.
     pub fn add(&mut self, event: &Event) {
         let Event::Usage {
@@ -693,6 +730,9 @@ impl Tally {
             read,
             written,
             output,
+            model,
+            used,
+            cost_usd,
             ..
         } = event
         else {
@@ -712,6 +752,16 @@ impl Tally {
             let part = part.unwrap_or_default();
             *total = total.saturating_add(part);
             call += part;
+        }
+        if call > 0 || cost_usd.is_some() {
+            let tokens = [plain, read, written, output].map(|part| part.unwrap_or_default());
+            let guess = |name: &String| crate::prices::estimate(name, tokens);
+            let reported = cost_usd.as_deref().and_then(crate::prices::charged);
+            let price = reported.map(|nanos| (nanos, true)).or_else(|| {
+                let nanos = used.as_ref().and_then(guess).or_else(|| guess(model))?;
+                Some((nanos, false))
+            });
+            self.charge(price);
         }
         // A provider that reports nothing says nothing about the size either.
         // Neither does a summary made beside the conversation.
@@ -902,6 +952,12 @@ pub enum Event {
         version: u32,
         session: String,
         resumed: bool,
+    },
+    /// What the conversation is called now, only with `rpc --interactive`. The first
+    /// words of the person stand in until a background model has worded it. Empty
+    /// once the message behind it was withdrawn and no other is left.
+    SessionTitle {
+        title: String,
     },
     Accepted {
         id: u64,
@@ -1167,6 +1223,9 @@ pub enum Event {
         written: Option<u64>,
         output: Option<u64>,
         miss: Option<String>,
+        /// What the provider charged in US dollars, as a decimal number.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cost_usd: Option<String>,
     },
     /// An answer the run gave before it read the message `before`. It precedes
     /// `done`, which carries only the last answer.
@@ -1410,6 +1469,7 @@ pub fn usage(item: &Item) -> Option<Event> {
         written: receipt.written,
         output: receipt.output,
         miss: receipt.miss_reason.clone(),
+        cost_usd: receipt.cost_usd.clone(),
     })
 }
 

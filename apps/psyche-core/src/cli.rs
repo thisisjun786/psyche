@@ -122,6 +122,8 @@ OPTIONS for chat, run and rpc:
   --mode default|plan          Set the session mode between turns (plan is read-only)
   --unconfined                 Run approved shell commands without the sandbox and
                                let file tools use any path. Approves nothing itself
+  --interactive                Only for rpc, and only for a person at a screen. Send an
+                               answer while it is written, and a session title
 
 PIERIA is the kernel: Psyche Core fills its Core Slot, Icarus runs sessions and Daedalus
 keeps the steps and evidence of a goal. A Plug adds behavior at a named Outlet.
@@ -334,6 +336,9 @@ pub struct Options {
     pub mode: Option<WorkMode>,
     /// Lift the sandbox without approving any action.
     pub unconfined: bool,
+    /// A person follows a screen that can mark an unfinished answer and replace text.
+    /// Nothing that forwards text elsewhere may ask for this.
+    pub interactive: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -680,6 +685,9 @@ fn conversation(
                     _ => return Err("expected default or plan"),
                 });
             }
+            "--interactive" if mode == Mode::Rpc && !options.interactive => {
+                options.interactive = true;
+            }
             "--unconfined" if !options.unconfined => options.unconfined = true,
             "--file" if mode != Mode::Rpc => {
                 input.push(Input::File(nonblank(args.next())?.into()));
@@ -1020,6 +1028,18 @@ mod tests {
                 options: Options::default(),
             })
         );
+        assert_eq!(
+            parse_words(&["rpc", "--interactive"]),
+            Ok(Command::Rpc {
+                options: Options {
+                    interactive: true,
+                    ..Options::default()
+                },
+            })
+        );
+        for words in [["chat", "--interactive"], ["run", "--interactive"]] {
+            assert!(parse_words(&words).is_err());
+        }
         assert_eq!(
             parse_words(&[
                 "rpc",

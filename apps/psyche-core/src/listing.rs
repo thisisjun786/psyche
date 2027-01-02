@@ -678,6 +678,7 @@ mod tests {
             written: Some(12),
             output: None,
             miss: miss.map(String::from),
+            cost_usd: None,
         }
     }
 

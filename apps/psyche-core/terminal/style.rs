@@ -84,13 +84,26 @@ impl Theme {
 }
 
 /// One screen row, or text on its way to being wrapped into rows.
-#[derive(Clone, Default, Debug, PartialEq)]
+#[derive(Clone, Default, Debug)]
 pub(crate) struct Line {
     text: String,
     /// Each run's ink and where it ends in `text`.
     runs: Vec<(Ink, usize)>,
     /// Draw on the highlight band. Only cells that hold text or padding get it.
     pub tint: bool,
+    /// The next row goes on with the same line of text, after as many spaces as
+    /// were left out between them. `None` where the text itself breaks.
+    pub soft: Option<usize>,
+    /// The bytes at the start that only the layout put there, such as the margin
+    /// below a list mark. They are no part of what is copied.
+    lead: usize,
+}
+
+/// How rows look. What they say when copied makes no difference on the screen.
+impl PartialEq for Line {
+    fn eq(&self, other: &Self) -> bool {
+        (self.tint, &self.text, &self.runs) == (other.tint, &other.text, &other.runs)
+    }
 }
 
 impl Line {
@@ -137,6 +150,35 @@ impl Line {
         &self.text
     }
 
+    /// Put `row` after a `margin` of the layout. What it knows about the next row
+    /// stays true.
+    pub fn after(margin: Self, row: &Self) -> Self {
+        let mut line = margin;
+        line.lead = line.text.len() + row.lead;
+        line.append(row);
+        line.soft = row.soft;
+        line
+    }
+
+    pub fn lead(&self) -> &str {
+        &self.text[..self.lead]
+    }
+
+    /// The text without what the layout put before it.
+    pub fn words(&self) -> &str {
+        &self.text[self.lead..]
+    }
+
+    /// Mark these bytes of [`Self::words`].
+    pub fn select(&self, range: Range<usize>) -> Self {
+        let (from, to) = (self.lead + range.start, self.lead + range.end);
+        let mut out = self.slice(0..from);
+        out.push(Ink::Selected, &self.text[from..to]);
+        out.append(&self.slice(to..self.text.len()));
+        out.tint = self.tint;
+        out
+    }
+
     pub fn is_empty(&self) -> bool {
         self.text.is_empty()
     }
@@ -170,11 +212,14 @@ impl Line {
     pub fn map(&self, change: impl Fn(&str) -> String) -> Self {
         let mut out = Self {
             tint: self.tint,
+            soft: self.soft,
             ..Self::default()
         };
         for (ink, text) in self.runs() {
             out.push(ink, &change(text));
         }
+        // A margin has nothing in it to change.
+        out.lead = self.lead.min(out.text.len());
         out
     }
 
@@ -184,6 +229,8 @@ impl Line {
         let end = editor::clip(&line.text, columns).len();
         Self {
             tint: self.tint,
+            soft: self.soft,
+            lead: line.lead.min(end),
             ..line.slice(0..end)
         }
     }
@@ -203,8 +250,10 @@ impl Line {
         let mut at = 0;
         let rows = editor::wrap(&self.text, columns).into_iter().map(|row| {
             let end = at + row.len();
-            let line = self.slice(at..end);
-            at = end + usize::from(self.text[end..].starts_with('\n'));
+            let mut line = self.slice(at..end);
+            let feeds = self.text[end..].starts_with('\n');
+            line.soft = (!feeds && end < self.text.len()).then_some(0);
+            at = end + usize::from(feeds);
             line
         });
         rows.collect()
@@ -212,8 +261,14 @@ impl Line {
 
     /// Wrap at spaces, and inside a word only when it is wider than a row.
     pub fn wrap_words(&self, columns: usize) -> Vec<Self> {
-        let rows = editor::wrap_words(&self.text, columns).into_iter();
-        rows.map(|row| self.slice(row)).collect()
+        let rows = editor::wrap_words(&self.text, columns);
+        let next = rows.iter().skip(1).map(|row| Some(row.start));
+        let next = next.chain([None]);
+        let line = |(row, next): (&Range<usize>, Option<usize>)| Self {
+            soft: next.map(|next| next - row.end),
+            ..self.slice(row.clone())
+        };
+        rows.iter().zip(next).map(line).collect()
     }
 
     /// Lay the highlight band across `columns`, past the end of the text.

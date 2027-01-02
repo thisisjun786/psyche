@@ -2325,8 +2325,8 @@ conversation that is still in files, an unregistered table or a second journal b
 Use an absolute `sessions` setting if you run with `--sessions DIR`.
 Update and rollback require the session folder at `data/sessions` so the
 database and conversations switch together. They replace the `data` folder as a
-whole, so they refuse one that is `PSYCHE_HOME` or contains it: the managed
-database is there. Use `--sessions` for this layout.
+whole. With the managed database they refuse one that is `PSYCHE_HOME` or contains
+it, because that database is there. Use `--sessions` for this layout.
 Open a conversation once before the first backup of a folder that began in files.
 That [moves it](#a-folder-that-began-in-files) into PostgreSQL.
 

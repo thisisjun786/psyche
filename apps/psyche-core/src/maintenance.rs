@@ -120,21 +120,24 @@ impl Settings {
         })
     }
 
-    pub fn check_release_layout(&self) -> Result<()> {
+    pub fn check_release_layout(&self, setting: &str) -> Result<()> {
         // Rollback switches data in a single rename. An external journal
         // would keep the newer conversations attached to the older database.
         if self.session_dir()? != self.data.join("sessions") {
             return Err("update and rollback require the sessions folder at data/sessions".into());
         }
-        // The same rename would take the database, the settings and the sign-ins along,
-        // and the next start would make an empty database in their place.
+        if setting != database::MANAGED {
+            return Ok(());
+        }
+        // The same rename would take the managed database along, and the next start
+        // would make an empty one in its place.
         let home = std::path::absolute(psys::config::home()?)?;
         let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
         if real(&home).starts_with(real(&self.data)) {
             return Err(format!(
                 "update and rollback replace the data folder {} as a whole, and the home of \
-                 Psyche, {}, with its database is in it. Nothing was changed. Use a data folder \
-                 that does not contain that home",
+                 Psyche, {}, with its managed database is in it. Nothing was changed. Use a data \
+                 folder that does not contain that home",
                 self.data.display(),
                 home.display()
             )

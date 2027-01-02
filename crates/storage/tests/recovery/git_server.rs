@@ -283,7 +283,8 @@ async fn a_shallow_clone_brings_only_what_is_whole_with_it() {
         fs::create_dir(&full.0).unwrap();
         full.run(&["init", "-qb", "main"]).await;
         let first = full.commit(&[("a", "1")], "one").await;
-        let second = full.commit(&[("a", "2")], "two").await;
+        full.commit(&[("a", "2")], "two").await;
+        let second = full.commit(&[("a", "3")], "three").await;
         let source = full.0.to_str().unwrap();
         full.run(&["reset", "-q", "--hard", &first]).await;
         forge
@@ -295,7 +296,7 @@ async fn a_shallow_clone_brings_only_what_is_whole_with_it() {
         let out = git(&dir.0, &["clone", "-q", "--depth=1", &address, "shallow"]).await;
         assert!(out.status.success(), "{}", said(&out));
         let shallow = Checkout(dir.0.join("shallow"));
-        let third = shallow.commit(&[("b", "3")], "three").await;
+        let third = shallow.commit(&[("b", "4")], "four").await;
 
         let refused = forge
             .take(&mut db, &owner, "app", "topic", &shallow.0, &third)
@@ -315,7 +316,7 @@ async fn a_shallow_clone_brings_only_what_is_whole_with_it() {
         let kept = forge.folder(&mut db, "app").await.unwrap();
         let kept = Checkout(kept);
         kept.run(&["fsck", "--connectivity-only"]).await;
-        assert_eq!(kept.run(&["rev-list", "--count", "topic"]).await, "3");
+        assert_eq!(kept.run(&["rev-list", "--count", "topic"]).await, "4");
     })
     .await;
 }

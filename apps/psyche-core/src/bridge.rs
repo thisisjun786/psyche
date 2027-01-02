@@ -45,7 +45,7 @@ fn outage_text(reason: Option<&'static str>, resumes: Option<At>) -> String {
 }
 
 /// The recall index to erase from after the seat confirms a withdrawal.
-type Durable = (
+pub(crate) type Durable = (
     Arc<crate::recall::RecallIndex>,
     Arc<dyn psys_kit::seat::CoreSeat>,
 );

@@ -196,11 +196,11 @@ jobs:
           # Split before Cargo builds the binaries. Each half still needs
           # two runners for its long tests. New packages join the workspace.
           if (( SHARD <= 2 )); then
-            scope=(--workspace --exclude psys --features psys-mind-cli/test-embed,psyche-system/full)
+            scope=(--workspace --exclude psys --exclude psys-evaluation --features psys-mind-cli/test-embed,psyche-system/full)
           else
             # The CLI expects its worker beside it, even in the first test.
             cargo build --locked -p psys-tools --bin psyche-worker
-            scope=(-p psys)
+            scope=(-p psys -p psys-evaluation)
           fi
           cargo nextest run --locked "${scope[@]}" --partition "hash:$(( (SHARD - 1) % 2 + 1 ))/2" --no-tests fail
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

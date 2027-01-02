@@ -2,9 +2,11 @@
 //! What one worker did, read from the two journals that already record it.
 //! Nothing here is stored again, so a receipt cannot disagree with them.
 use super::{WorkerSpec, script::CODE_TOOL};
+use crate::live::{TaskEnds, task_detached, task_started};
 use psys_types::{
     Block, ChildGrant, ChildHow, ChildStarted, Entry, How, Item, Receipt, SessionKey,
 };
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkerReceipt {
@@ -38,6 +40,8 @@ pub struct WorkerUsage {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkerAct {
     pub tool: String,
+    /// For a command in the background this is how it ended, or `Unknown` while
+    /// the worker's journal does not tell.
     pub how: How,
 }
 
@@ -186,6 +190,7 @@ impl WorkerReceipt {
         let mut usage = WorkerUsage::default();
         let mut evidence = Vec::new();
         let mut model = None;
+        let (mut ends, mut started) = (TaskEnds::default(), HashMap::new());
         // A continued child records each call in the next run.
         let round = Self::started(before)
             .filter(|(_, earlier)| earlier.child == start.child)
@@ -195,14 +200,28 @@ impl WorkerReceipt {
             if index > 0 && Some(item.run.0) != run {
                 continue;
             }
+            for (task, how) in ends.read(item) {
+                if let Some(act) = started.remove(task) {
+                    let act: &mut WorkerAct = &mut evidence[act];
+                    act.how = how;
+                }
+            }
             match &item.event {
                 Entry::Opened(opening) => model = Some(opening.model.clone()),
                 Entry::Used(receipt) => usage.add(receipt),
-                Entry::ToolResult { id, how, .. } | Entry::LateTool { id, how, .. } => {
-                    if let Some((tool, _)) = called(&worker[..index], id) {
+                Entry::ToolResult { id, how, text, .. } | Entry::LateTool { id, how, text, .. } => {
+                    if let Some((tool, args)) = called(&worker[..index], id) {
+                        let mut how = *how;
+                        // This answer only says that the command started.
+                        if how == How::Done && tool == "shell" && task_detached(args) {
+                            how = How::Unknown;
+                            if let Some(task) = task_started(args, text) {
+                                started.insert(task, evidence.len());
+                            }
+                        }
                         evidence.push(WorkerAct {
                             tool: tool.into(),
-                            how: *how,
+                            how,
                         });
                     }
                 }

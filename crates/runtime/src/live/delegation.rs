@@ -142,19 +142,24 @@ impl Driver {
         }
         let spec = WorkerSpec::parse(&call.args).ok_or(UNAVAILABLE)?;
         if let Some(who) = &spec.resume {
-            return self.continued(&spec, who, opening);
+            return self.continued(&spec, who, opening).await;
         }
         // The host names a request that is too wide. The grant would only say no.
-        let brief = match &self.app.parts.child_brief {
-            Some(word) => word(self.session.items().map_err(|_| UNAVAILABLE)?, &spec).await?,
-            None => None,
-        };
+        let brief = self.brief(&spec).await?;
         Ok(Offer {
             grant: self.fresh_grant(&spec, opening).ok_or(UNAVAILABLE)?,
             resumed: None,
             route: self.fresh_route(&spec, opening)?,
             brief,
         })
+    }
+
+    /// The host's words for this piece of work, or why it is too wide.
+    async fn brief(&self, spec: &WorkerSpec) -> Result<Option<String>, String> {
+        match &self.app.parts.child_brief {
+            Some(word) => word(self.session.items().map_err(|_| UNAVAILABLE)?, spec).await,
+            None => Ok(None),
+        }
     }
 
     /// The host decides whether a hint is configured, signed in and allowed.
@@ -271,7 +276,12 @@ impl Driver {
 
     /// Only this conversation's own record can name a child to continue, and
     /// only once its last end is certain. It keeps the grant it opened with.
-    fn continued(&self, spec: &WorkerSpec, who: &str, opening: &Opening) -> Result<Offer, String> {
+    async fn continued(
+        &self,
+        spec: &WorkerSpec,
+        who: &str,
+        opening: &Opening,
+    ) -> Result<Offer, String> {
         let refuse = |why: &str| Err(format!("Cannot continue {who:?}. {why}"));
         let served = receipt::find(self.session.items().map_err(|_| UNAVAILABLE)?, who);
         let Some(last) = served.last() else {
@@ -329,11 +339,33 @@ impl Driver {
                 "Its model connection {name} is unavailable ({why}). Omit resume to start a new one."
             ));
         }
+        // The work can belong to another step by now. The host checks it as it
+        // would for a fresh child with what this one keeps.
+        // The grant tells this even after the first call was withdrawn.
+        let mut kept = spec.clone();
+        kept.kit = kept
+            .kit
+            .or_else(|| opened.and_then(|first| first.kit.clone()));
+        if kept.folder.is_none() {
+            let within = std::path::Path::new(&grant.folder).strip_prefix(&opening.grant.folder);
+            let within = within.ok().and_then(std::path::Path::to_str);
+            kept.folder = within.filter(|f| !f.is_empty()).map(Into::into);
+        }
+        // One that can also change things may still be asked to only look.
+        if kept.mode.is_none()
+            && grant
+                .tools
+                .iter()
+                .all(|t| (parts.classify)(t) == Kind::Read)
+        {
+            kept.mode = Some(crate::WorkerMode::ReadOnly);
+        }
+        let brief = self.brief(&kept).await?;
         Ok(Offer {
             grant: grant.clone(),
             resumed: Some(last.start.child.clone()),
             route,
-            brief: None,
+            brief,
         })
     }
 

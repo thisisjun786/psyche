@@ -5,7 +5,7 @@ use psys_runtime::host::dispatch::Clock;
 use std::time::{Duration, Instant};
 
 impl App {
-    /// Start the evaluation's plug clock at the supplied Unix millisecond.
+    /// Start the clock that Plugs read, and nothing else, at the supplied Unix millisecond.
     pub fn with_evaluation_time(mut self, at: At) -> Self {
         self.evaluation_time = Some(at);
         self

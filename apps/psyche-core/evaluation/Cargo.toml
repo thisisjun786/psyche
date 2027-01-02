@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "psys-evaluation"
+description = "Memory evaluation of Psyche Core, which no installation contains"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+autobins = false
+
+[[bin]]
+name = "memory-eval"
+path = "main.rs"
+
+[dependencies]
+psys = { path = ".." }
+psys-cognition.workspace = true
+psys-model.workspace = true
+psys-outlets = { workspace = true, features = ["requests"] }
+psys-permission.workspace = true
+psys-runtime.workspace = true
+psys-session-journal.workspace = true
+psys-types.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_norway = "0.9.42"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+
+[dev-dependencies]
+psys-mock-gateway = { path = "../../../crates/mock-gateway" }

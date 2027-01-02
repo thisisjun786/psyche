@@ -79,7 +79,9 @@ pub(super) fn detaches(call: &Call) -> bool {
     call.tool == "shell" && detached(&call.args)
 }
 
-pub(super) fn detached(args: &str) -> bool {
+/// Whether a `shell` call with these arguments only starts its command. An
+/// answer that says it worked then proves the start alone.
+pub fn detached(args: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(args).is_ok_and(|args| args["background"] == true)
 }
 
@@ -215,10 +217,48 @@ pub fn task_started<'a>(args: &str, answer: &'a str) -> Option<&'a str> {
     named(answer).filter(|_| detached(args) && answer.starts_with("Started "))
 }
 
+/// Follows what a journal tells about the end of its background commands. Pass
+/// every item in order. What a command printed never counts.
+#[derive(Default)]
+pub struct TaskEnds<'a> {
+    /// How many lines of the answer to an open call are about a command.
+    looks: std::collections::BTreeMap<&'a str, usize>,
+}
+
+impl<'a> TaskEnds<'a> {
+    /// The background commands that this item says have ended, and how.
+    pub fn read(&mut self, item: &'a Item) -> Vec<(&'a str, Outcome)> {
+        match &item.event {
+            Entry::Answer { answer, .. } => {
+                for block in &answer.blocks {
+                    let Block::Call { id, tool, args, .. } = block else {
+                        continue;
+                    };
+                    // A provider may use the ID of an earlier call again.
+                    self.looks.remove(id.as_str());
+                    if serves(tool) {
+                        // About one command only the first line is no output of it.
+                        let args = serde_json::from_str::<serde_json::Value>(&args.0);
+                        let one = args.is_ok_and(|args| args["id"].is_string());
+                        self.looks.insert(id, if one { 1 } else { usize::MAX });
+                    }
+                }
+                vec![]
+            }
+            Entry::ToolResult { id, text, .. } | Entry::LateTool { id, text, .. } => {
+                let lines = self.looks.remove(id.as_str()).unwrap_or_default();
+                text.lines().take(lines).filter_map(task_end).collect()
+            }
+            Entry::Note(name, note) => task_noted(name, &note.text).into_iter().collect(),
+            _ => vec![],
+        }
+    }
+}
+
 /// The background command that this line of an answer of [`OUTPUT`] or [`STOP`]
 /// says has ended, and how. Without an `id` each line of such an answer is about
 /// one command. With one only the first is, and the rest is what it printed.
-pub fn task_end(line: &str) -> Option<(&str, Outcome)> {
+fn task_end(line: &str) -> Option<(&str, Outcome)> {
     let id = named(line)?;
     let rest = line.strip_prefix(id)?.strip_prefix(' ')?;
     // The command itself can hold any text, so only what follows it counts.
@@ -230,7 +270,7 @@ pub fn task_end(line: &str) -> Option<(&str, Outcome)> {
 }
 
 /// The same for a note that the runtime left in the conversation.
-pub fn task_noted<'a>(name: &str, note: &'a str) -> Option<(&'a str, Outcome)> {
+fn task_noted<'a>(name: &str, note: &'a str) -> Option<(&'a str, Outcome)> {
     let note = note.strip_prefix("Background ").filter(|_| name == NOTE)?;
     let id = named(note)?;
     ended(note.strip_prefix(id)?.trim_start()).map(|how| (id, how))

@@ -106,6 +106,7 @@
     "applications": [
       "psyche-system",
       "psys",
+      "psys-evaluation",
       "psys-mind-cli",
       "psys-second-core"
     ],
@@ -317,6 +318,22 @@
             "psys-tools",
             "psys-types",
             "psys-world"
+          ],
+          "tests_use": [
+            "psys-mock-gateway"
+          ]
+        },
+        "psys-evaluation": {
+          "path": "apps/psyche-core/evaluation",
+          "uses": [
+            "psys",
+            "psys-cognition",
+            "psys-model",
+            "psys-outlets",
+            "psys-permission",
+            "psys-runtime",
+            "psys-session-journal",
+            "psys-types"
           ],
           "tests_use": [
             "psys-mock-gateway"

@@ -196,7 +196,9 @@ fn psyche(home: &Path, writer: &MockGateway, judge: Option<&Gateway>) -> Command
             .env("PSYCHE_JUDGMENT_MODEL", "Clef");
     }
     if let Ok(url) = fs::read_to_string(home.join(DATABASE)) {
-        command.env("PSYCHE_SEAT_POSTGRES", url);
+        command
+            .env("PSYCHE_SEAT_STORAGE", "")
+            .env("PSYCHE_SEAT_POSTGRES", url);
     }
     command
 }

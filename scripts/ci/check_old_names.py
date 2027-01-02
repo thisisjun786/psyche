@@ -270,12 +270,13 @@ TERMS = ("Icarus", "Pieria", "Moirai", "Cradle", "Mnemosyne", "Themis", "Rhea", 
 # Brand v1.2 (docs/decisions/0013). TERMS keeps the group names and the one that stored records still use.
 BRAND = ("Gaia", "Clotho", "Lachesis", "Atropos")
 # The modules that v1.2 added, and the line that counts all of them.
-SYSTEM = ("Daedalus", "Theia", "Phoebe", "Tethys", "1 Kernel · 2 Engines · 12 Modules")
+ADDED = ("Daedalus", "Theia", "Phoebe", "Tethys")
+SYSTEM = (*ADDED, "1 Kernel · 2 Engines · 12 Modules")
 GUIDES = {
     "README.md": TERMS + BRAND + SYSTEM,
     MODULES: TERMS + BRAND + SYSTEM,
-    # The help names the modules as v1.2 does and keeps the old names only as typed values.
-    "apps/psyche-core/src/cli.rs": tuple(t for t in TERMS if t not in ("Pieria", "Moirai", "Cradle")) + BRAND[1:],
+    # The help names all twelve modules as v1.2 does and keeps the old names only as typed values.
+    "apps/psyche-core/src/cli.rs": tuple(t for t in TERMS if t not in ("Pieria", "Moirai", "Cradle")) + BRAND[1:] + ADDED,
     "apps/psyche-core/README.md": TERMS + BRAND[1:],
     "model-gateway/README.md": ("Rhea",),
     "crates/model/README.md": ("Rhea", "Outlet"),

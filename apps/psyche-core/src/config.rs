@@ -180,7 +180,7 @@ pub(crate) fn recall_chars(value: Option<&OsStr>) -> Result<Option<usize>, &'sta
         .transpose()
 }
 
-/// Which original lines memory extraction reads. Unset reads all of them.
+/// Which original lines memory extraction reads. Unset leaves out what lookups printed.
 pub(crate) fn extract_sources(value: Option<&OsStr>) -> Result<ExtractSourceFilter, &'static str> {
     value.map_or(Ok(ExtractSourceFilter::default()), |value| {
         value.to_str().and_then(|name| name.parse().ok()).ok_or(

@@ -1020,7 +1020,7 @@ setting stops the start. With the route set:
   another effort clearly suits it better, a note after the answer names the `/effort` command, once
   for each change. Psyche never changes the effort itself.
 - A `find` that describes a file gets its eight likeliest files checked against a part of their
-  text, and a look of the [browser](#accounts-screens-and-a-browser) can name the element it seeks.
+  text, and a look of the [browser](#accounts-screens-a-browser-and-the-desktop) can name the element it seeks.
 - Lachesis asks it before a check-in or draft and about a repeated correction, as
   described below. A direct question goes straight to the writing model.
 - Judgment calls share the token, cost and call limits above, but not the
@@ -1613,7 +1613,9 @@ A conversation goes there only if you choose one of its models with `/model` or
 `--model`, or set `PSYCHE_GATEWAY=coralbricks`. If the pass has the same model, the pass
 answers. A conversation never moves from there by itself. The
 [model crate](../../crates/model/README.md#coralbricks) also offers the Flex tier for work
-that can take hours. Psyche Core does not use it yet.
+that can take hours. With a CoralBricks key, a space that
+[watches documents](#a-space-that-watches-your-documents) hands its longer questions to it.
+`PSYCHE_RESEARCH_MODEL` chooses their model, or `off`.
 
 ### Shorter tool output
 
@@ -2241,8 +2243,8 @@ later and text in other languages than English and Korean are outside the rule.
 Start a private answer when the session is idle. If you say “don't keep it”
 after the message with the value, even while its answer is being written, Core
 sets the rule, hides the value in that answer, refuses tool calls that repeat it
-and asks whether to forget the earlier message. If Core cannot isolate the
-value, it requests a stop for the running answer. For example, after “My room
+and asks whether to forget the earlier message. The answer goes on, even if Core
+cannot isolate the value. For example, after “My room
 number is 4417 or 5528”, “Don't keep my room number” sets the rule for future
 messages. The earlier numbers can still appear in later answers until you
 withdraw the message. When “that” could mean several details, Core sets no

@@ -187,3 +187,20 @@ def test_a_listed_exception_may_use_channel_otherwise(tmp_path: Path):
         "crates/storage/postgres/migrations/0379_a.sql": "-- " + text,
     })
     assert proc.returncode == 0, proc.stderr
+
+
+def test_the_help_has_to_name_all_twelve_modules(tmp_path: Path):
+    path = "apps/psyche-core/src/cli.rs"
+    text = (REPO / path).read_text(encoding="utf-8")
+    proc = _check(tmp_path, {path: text})
+    assert proc.returncode == 0, proc.stderr
+    modules = ("Core Slot", "Icarus", "Daedalus", "Clotho", "Lachesis", "Atropos", "Mnemosyne", "Themis", "Rhea",
+               "Theia", "Phoebe", "Tethys")
+    for module in modules:
+        text = text.replace(module, "")
+    other = tmp_path / "without"
+    other.mkdir()
+    proc = _check(other, {path: text})
+    assert proc.returncode == 1
+    for module in modules:
+        assert f"missing official term {module}" in proc.stderr

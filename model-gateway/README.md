@@ -90,8 +90,11 @@ Use a fresh session when changing formats. A conflicting model or account
 in the response stops the call.
 
 For any other endpoint compatible with OpenAI Responses or Anthropic Messages,
-set `PSYCHE_GATEWAY=external` (the default), its `ICARUS_BASE_URL` and its own
-`ICARUS_API_KEY`. This mode rejects Rhea key references. A failed request leaves the
+set its `ICARUS_BASE_URL` and its own `ICARUS_API_KEY`. `PSYCHE_GATEWAY=external` names
+this mode, and it also holds if you leave `PSYCHE_GATEWAY` unset beside those two. With
+none of them set, Psyche uses a
+[sign-in that it finds on this computer](#change-the-provider-in-a-conversation).
+This mode rejects Rhea key references. A failed request leaves the
 selected mode unchanged.
 
 `PSYCHE_GATEWAY=omp-pass` and `PSYCHE_GATEWAY=coralbricks` select one of two optional services by

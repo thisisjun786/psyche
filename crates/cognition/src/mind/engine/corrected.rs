@@ -309,10 +309,12 @@ pub(super) fn corrected(claim: &Claim, (change, words): &Correction, line: Optio
             .max()
             .unwrap_or_default()
     };
-    if verb.is_some_and(|verb| near(verb, false) == 0 || near(verb, false) < near(verb, true)) {
+    let (kept, fell) = verb.map_or((0, 0), |verb| (near(verb, false), near(verb, true)));
+    if verb.is_some() && (kept == 0 || kept < fell) {
         return true;
     }
-    !only(says.clone(), &left).is_empty() || !shares(&says, &only(left, &taken))
+    // Both facts can be about the same thing. Then only the verb tells them apart.
+    !only(says.clone(), &left).is_empty() || (kept <= fell && !shares(&says, &only(left, &taken)))
 }
 
 #[cfg(test)]

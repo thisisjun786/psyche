@@ -25,10 +25,15 @@ use serde::Deserialize;
 use std::{collections::BTreeMap, fs, io::ErrorKind, path::Path, sync::Arc};
 
 pub(crate) mod field;
+pub(crate) mod issues;
 pub(crate) mod later;
 pub(crate) mod minutes;
+pub(crate) mod opened;
 mod remembered;
 pub(crate) mod sieve;
+pub(crate) mod spaces;
+pub(crate) mod studio;
+pub(crate) mod tending;
 pub(crate) use remembered::{Fresh, Recollection};
 
 /// Who goes first when several spaces want a model. A question in a room on real work comes from
@@ -301,6 +306,19 @@ pub(crate) fn life(
     let people: Village = serde_json::from_slice(&bytes).map_err(|cause| cause.to_string())?;
     let living = people.start(stream.clone(), Some(space), seat, profile, cast)?;
     Ok(Some(living))
+}
+
+/// The same for a story that somebody told in a conversation.
+pub(crate) fn told(
+    people: &serde_json::Value,
+    space: &Space,
+    stream: &Owner,
+    seat: Arc<dyn Commit>,
+    profile: &CallProfile,
+    cast: &Cast,
+) -> Result<Living, String> {
+    let people = Village::deserialize(people).map_err(|cause| cause.to_string())?;
+    people.start(stream.clone(), Some(space), seat, profile, cast)
 }
 
 pub(crate) enum Engine {

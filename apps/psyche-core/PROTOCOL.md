@@ -101,6 +101,7 @@ each request. The runtime supplies `run`, `message` and `permission` identifiers
 {"type":"goal","id":39,"action":{"done":{"goal":"quay","step":"berths/waiting-list/red","seen":true}}}
 {"type":"goal","id":40,"action":{"close":{"goal":"quay","reason":"The harbor moved"}}}
 {"type":"debug","id":34}
+{"type":"spaces","id":41}
 {"type":"models","id":35}
 ```
 
@@ -150,6 +151,9 @@ that an arbitrary write has a safe inverse.
 
 ### Other requests
 
+`Spaces` lists every space beside the conversation and changes none: its `kind`, its `reality`
+(`real`, `hypothetical` or `fiction`), its `state`, who opened it and the latest line. Words in the
+conversation open and end spaces.
 `Status` and `History` return snapshots. `Shorten`, `Compact` and `Close` require idle.
 `Forget` takes the sequence of a user message from `History`. The runtime
 withdraws its source from the commit seat before recording the withdrawal.
@@ -221,6 +225,10 @@ caught up with. `latest` is the engine's latest model call. `advisory` is one li
 about engines that failed several times in a row or gave up on their last steps. It
 is absent while there are none. `Status` and `Debug`
 leave an open `forget_question` standing.
+
+`Spaces` returns every space of this agent that was not forgotten. `state` is
+`watching`, `running`, `finished`, `stopped`, or `resting` for a watch that goes on
+once a conversation opens in its `folder`.
 
 `Shorten` replaces the conversation with the given `words`. `Compact` has the
 model write that summary instead, with `focus` as a hint. It takes effect when
@@ -438,7 +446,8 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"child_activity","run":"r1","call":"c5","tool":"read"}
 {"type":"child_activity","run":"r1","call":"c5"}
 {"type":"child_ended","seq":33,"run":"r1","call":"c5","name":"counter","session":"child-counter-0f3a91c2","outcome":"done"}
-{"type":"debug","id":34,"moirai":{"state":"running","model":"example","done":3,"pending":1,"latest":{"model":"example","step":"Reading a turn for memories","ended_ms":1700000000400,"input":900,"output":40}},"pieria":{"rules":2,"proposed":1,"failures":3,"reason":"the model did not answer in time"},"cradle":{"state":"waiting","reason":"The model is unavailable.","model":"example","done":0}}
+{"type":"debug","id":34,"moirai":{"state":"running","model":"example","done":3,"pending":1,"latest":{"model":"example","step":"Reading a turn for memories","ended_ms":1700000000400,"input":900,"output":40}},"pieria":{"rules":2,"proposed":1,"failures":3,"reason":"the model did not answer in time"},"cradle":{"state":"waiting","reason":"The model is unavailable.","model":"example","done":0,"folder":"/work/quay","active":2,"recent":"The ferry timetable changed."}}
+{"type":"spaces","id":41,"spaces":[{"id":"review-1a2b3c4d","title":"The notice","kind":"review","reality":"hypothetical","state":"finished","opened_by":"judge","always_on":false,"latest":"Give notice on the 15th.","latest_ms":1700000000400}]}
 {"type":"history","id":8,"messages":[{"seq":2,"role":"user","text":"Read the guide."}]}
 {"type":"forget_question","id":12,"matches":[2,8],"proposed":8}
 {"type":"forget_cancelled","id":13}

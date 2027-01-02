@@ -24,7 +24,7 @@ pub use observe::{Look, Observer, Sight, Surroundings};
 pub use psys_outlets::canon::{Reality, Withdrawal};
 pub use room::{
     Advice, Agenda, Dispute, End, Evidence, Floor, Matter, Minute, Minutes, Opening, Passed, Point,
-    Room, Stop, Supposition, check,
+    Room, Stop, Supposition, Talk, check,
 };
 
 use crate::schedule::valid_id;

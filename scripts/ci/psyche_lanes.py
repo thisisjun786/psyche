@@ -98,6 +98,7 @@ SEAT_ONLY_TESTS = (
     "apps/psyche-core/tests/git/",
     "apps/psyche-core/tests/living_field.rs",
     "apps/psyche-core/tests/maintenance.rs",
+    "apps/psyche-core/tests/opened_spaces.rs",
     "apps/psyche-core/tests/originals.rs",
     "apps/psyche-core/tests/recall_models.rs",
     "apps/psyche-core/tests/safety.rs",

@@ -2,7 +2,7 @@
 //! Interactive line input and terminal output for the public protocol.
 use crate::protocol::{
     Arrives, Event, GoalAction, GoalPlan, LeftOut, MapAction, Outcome, QuestionReason, Request,
-    Role, SkillView, When, WorkMode, WorkPart, provider_title,
+    Role, SkillView, SpaceView, When, WorkMode, WorkPart, provider_title,
 };
 use psys_tools::catalog::WAITING;
 use psys_types::Door;
@@ -224,6 +224,8 @@ files: Vec::new(), speaker: None,
                 choice: word(choice).ok_or(USAGE)?,
             })
         }
+        "/spaces" if args.is_empty() => Ok(Request::Spaces { id }),
+        "/spaces" => Err("expected /spaces alone. Ask the agent to open, stop or forget one"),
         "/contacts" => Ok(Request::Contacts {
             id,
             preference: match args {
@@ -235,6 +237,33 @@ files: Vec::new(), speaker: None,
         }),
         _ => Err("unknown command"),
     }
+}
+
+/// What a person reads about the spaces: what each is, how it stands and what it came to last.
+pub fn space_lines(spaces: &[SpaceView]) -> Vec<String> {
+    if spaces.is_empty() {
+        return vec![
+            "No spaces. Ask for one in your own words, such as a review of a decision.".into(),
+        ];
+    }
+    let lines = spaces.iter().flat_map(|one| {
+        let reality = match one.reality.as_str() {
+            "hypothetical" => "Hypothetical",
+            "fiction" => "Fiction",
+            _ => "Real",
+        };
+        let mut head = format!("{reality}  {}: {}", one.state, one.title);
+        if one.always_on {
+            head.push_str(" (always on)");
+        }
+        if one.opened_by == "judge" {
+            head.push_str(" (opened by itself)");
+        }
+        let about = format!("  {} {}", one.kind.replace('_', "-"), one.id);
+        let latest = one.latest.as_ref().map(|text| format!("  {text}"));
+        [Some(head), Some(about), latest]
+    });
+    lines.flatten().collect()
 }
 
 /// The answer to `/help` in the line-by-line chat.
@@ -257,6 +286,7 @@ Type a message and press Enter to send it. Commands:
   /case, /correct, /rules, /rule
                                 Teach the agent how you like the work done
   /undecided, /decide           Keep and settle open decisions
+  /spaces                       Show what is watched, reviewed or tried out
   /contacts                     Show or change how agents may reach you
   /exit                         Leave. The conversation is kept
 ";
@@ -873,6 +903,11 @@ pub fn display(event: &Event, out: &mut impl Write) -> io::Result<()> {
                     Safe(&report.agent),
                     Safe(&report.text)
                 )?;
+            }
+        }
+        Event::Spaces { spaces, .. } => {
+            for line in space_lines(spaces) {
+                writeln!(out, "{}", Safe(&line))?;
             }
         }
         Event::Undecided { decisions, .. } => {
@@ -1579,6 +1614,38 @@ mod tests {
         )
         .unwrap();
         String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn spaces_say_what_is_real_and_what_is_only_supposed() {
+        let one = |reality: &str, by: &str| SpaceView {
+            id: "what-if-1".into(),
+            title: "The notice".into(),
+            kind: "what_if".into(),
+            reality: reality.into(),
+            state: "finished".into(),
+            opened_by: by.into(),
+            latest: Some("Give notice.".into()),
+            ..SpaceView::default()
+        };
+        let lines = space_lines(&[one("hypothetical", "judge"), one("fiction", "person")]);
+        assert_eq!(
+            lines,
+            [
+                "Hypothetical  finished: The notice (opened by itself)",
+                "  what-if what-if-1",
+                "  Give notice.",
+                "Fiction  finished: The notice",
+                "  what-if what-if-1",
+                "  Give notice.",
+            ]
+        );
+        assert!(space_lines(&[])[0].starts_with("No spaces."));
+        assert!(matches!(
+            command("/spaces", 7, None),
+            Ok(Request::Spaces { id: 7 })
+        ));
+        assert!(command("/spaces open", 1, None).is_err());
     }
 
     #[test]

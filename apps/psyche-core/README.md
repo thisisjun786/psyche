@@ -602,7 +602,7 @@ behavior parts, check-ins and spaces it runs. Psyche Core then starts exactly th
   A space that was once real cannot come back as fiction, or the other way round.
 - **The field of a coding agent.** The coding agent has one real `observe` space for its folder
   without any declaration, so it notices what changed there. `PSYCHE_SPACES=field=off` switches
-  it off. Daily life in a village still needs `cradle.json` or a product.
+  it off. Other spaces are [opened by talking](#spaces-beside-the-conversation).
 
 ### What a declared space does
 
@@ -633,10 +633,10 @@ The other protocols take questions from
 [the advisory room](#asking-the-advisory-room) with an optional `at` in Unix milliseconds.
 Evidence can name pictures and other files that lie in the same folder, as in `"files": ["plan.png"]`.
 A model that cannot see them is told so, and a file that is missing holds back only its own question.
-A fictional space with the protocol `turns` runs daily life instead if that file holds an object in the
-format of `cradle.json`. So several lives can go on beside each other.
+A fictional space with the protocol `turns` runs daily life instead if that file holds an object with
+people and places. So several lives can go on beside each other.
 The product's agents are the members, so it needs two or more, and they speak with their voice
-from Lachesis. The ID `village` stands for the village of `cradle.json`.
+from Lachesis. The ID `village` stands for an [imported village](#a-village-from-an-earlier-version).
 Its events stay when a source is withdrawn, so a village with `withdrawal: remove_derived` does
 not start. A long absence there closes as one gap, whatever its `missed_time` says.
 
@@ -670,8 +670,9 @@ waited longer than a full round goes first. Each sees only their own evidence an
 ### A space that watches your documents
 
 A product that declares a space with `reality: real` and `protocol: observe` has an agent that
-follows the documents in the folder of the conversation. The coding agent does too, but it
-brings up no news by itself. News is for declared spaces only.
+follows the documents in the folder of the conversation. The coding agent does too, without any setting, and stays quiet
+about it: [what changed while you were away](#spaces-beside-the-conversation) is one line on your return.
+What follows about news is for declared spaces and for a watch that you asked for.
 
 - **What it reads.** Files ending in `md`, `markdown`, `txt`, `rst`, `adoc`, `org`, `tex`, `csv`,
   `tsv` or `html`, the first 64 KB of each and 1,000 files at most. What lay there before is the
@@ -696,8 +697,9 @@ brings up no news by itself. News is for declared spaces only.
   as what was true until then.
 - **News.** Lachesis decides whether you hear of a change now, later with other news or only when
   you ask. Say when you want it, as in "summarize it for me every 30 minutes" or "no more of these",
-  and how you take the news teaches it too. Without `PSYCHE_CONTACTS` it speaks up eight times a day at most,
-  not counting times that you named. `PSYCHE_CONTACTS=off` ends all of it. If no judge answers,
+  and how you take the news teaches it too. Without `PSYCHE_CONTACTS` a product that declares
+  such a space speaks up eight times a day at most, not counting times that you named. The coding agent has no such
+  limit. `PSYCHE_CONTACTS=off` ends all of it. If no judge answers,
   news waits for a time that you named or until you ask.
 
 ```sh
@@ -1912,85 +1914,56 @@ The bundled products check the project by default, whichever engines are
 selected and with or without a village. `PSYCHE_PROJECT_CHECK=off` leaves it out. A product
 loaded through `PSYCHE_PRODUCT` gets it only with `PSYCHE_PROJECT_CHECK=on`.
 
-### Simulating a world
+### Spaces beside the conversation
 
-Clotho simulates nothing without a plan. An agent other than the coding one also needs
-`--engines lachesis,atropos,clotho`. A mistake in the file stops the start and names the
-field or place that is wrong. For a meeting, put a JSON
-array like this in `$PSYCHE_HOME/cradle.json`. The examples use dates in
-2030. Before trying them, replace `at` or the first `slots` value with
-the current Unix time in milliseconds. In a macOS or Linux shell, run
-`echo $(( $(date +%s) * 1000 ))` and copy the number into the JSON.
-For `close`, add 3600000 to that number for one hour later. Keep the
-chosen times stable across restarts. Future slots wait until they are
-due. Clotho can close work a day or more overdue as a gap.
+A space works beside your conversation and never holds up an answer. Say what you want in your own
+words, and the coding agent opens it, writes what it needs and tells you what came of it. You edit
+no file. A product that lists its `tools` offers this if the list names `space`.
 
-```json
-[
-  {"kind":"meet","at":1893456000000,"place":"garden","topic":"seeds",
-   "participants":[
-     {"agent_id":"a","character":"Gardener","place":"garden","free":true,"stance":"curious"},
-     {"agent_id":"b","character":"Botanist","place":"garden","free":true,"stance":"friendly"}
-   ]}
-]
-```
+| Say something like | What opens |
+| --- | --- |
+| "Keep an eye on the documents here, also when I close this" | A watch of this folder that tells its news and goes on with the window closed |
+| "Let several people look at this before I sign" | A review. Each member answers alone, then the evidence is compared |
+| "What if we moved the release to March?" | A what-if. Members talk it through, and the result stays marked as supposed |
+| "Draft this, take it apart and improve it" | A workshop of drafts, criticism and a better version |
+| "Tell a story about two people in a harbor town" | A life in fiction, which goes on while Psyche is open |
 
-A day entry requires a stable `name` unique to that character. Keep it
-unchanged across restarts. Names must be nonempty and cannot contain
-control characters, `/`, `+` or surrounding whitespace. Each slot must
-be strictly earlier than `close`. All times are Unix milliseconds.
+Ask "which spaces are there?", "show me that review", "stop it", "go on with it" or "forget it" in the
+same way. A space that is stopped keeps what it found. Only forgetting removes it, with all that was made
+from it. `/spaces` shows all of them at a glance and changes nothing: what is real, only supposed or fiction, the
+state and the latest line. In the full screen, the side panel names the folder that is followed, how
+many spaces are active and what happened last. A watch of another folder that is not always on rests until you
+open a conversation there.
 
-```json
-[
-  {"kind":"day","name":"first watch","slots":[1893456000000],"close":1893492000000,
-   "agent":{"agent_id":"a","character":"Gardener","place":"garden","free":true,"stance":"curious"}}
-]
-```
+- **Your folder.** The coding agent follows the documents of its folder from the start and says nothing
+  while you work. If some changed since you were last here, you get one line when you come back. Ask when
+  you want to know more.
+- **Rooms that open by themselves.** After an answer is out, and when a document changed, the
+  [judge](#model-settings) looks at whether something deserves several views or a what-if: evidence that
+  conflicts, or a real decision with good reasons on both sides. Only then a room opens in the background. It only supposes,
+  and Lachesis weighs when to tell you what it came to. Greetings and plain questions open nothing and
+  cost no writing model. Without an OMP Pass or a dedicated judge nothing opens by itself, and
+  what you ask for still starts at once.
+- **Early ends.** A talk ends as soon as the judge finds that all agree. Without a judge it takes its turns.
+- **With the window closed.** A room that has begun and a watch that is always on go on in a process of their own,
+  which ends when nothing is left. So does a room that one `psyche run` asked for. The next conversation tells
+  what they came to.
 
-`character`, `voice` and `stance` in this file are how people start out, and optional for
-an agent that the product declares. From then on Lachesis keeps how each
-person speaks, feels and stands with the others, for a conversation and the village alike.
-Clotho reads it once when a scene starts and reports once what happened when it ends.
+`PSYCHE_SPACES=rooms=off` keeps rooms from opening by themselves, `field=off` ends following the folder,
+and both can stand together as `rooms=off,field=off`. With `--engines` or `PSYCHE_ENGINES` these need `clotho` in the list.
 
-A missing or repeated day name stops startup when Clotho is enabled.
-Correct the plan before resuming.
+### A village from an earlier version
 
-Use an object instead of an array for characters who choose their own
-days. They wake, make plans, meet and sleep while Psyche is open. A long
-absence closes as one gap. `begin` is a Unix time in milliseconds, and no
-day starts before it. `wakes`, `sleeps` and `open` count local minutes
-from midnight, and `utc_offset_min` says how far local time is from UTC.
+Earlier versions described a village in a file of its own, `cradle.json` in `$PSYCHE_HOME`. A file that is
+already there is read as before, and nothing has to be changed or moved. Nothing new needs one: a
+story [opens by talking](#spaces-beside-the-conversation). An agent other than the coding one also needs
+`--engines lachesis,atropos,clotho`. A mistake in the file stops the start and names the field or place
+that is wrong. Keep the file unchanged once the first day has begun.
 
-```json
-{
-  "begin":1893456000000,"utc_offset_min":540,
-  "cast":[
-    {"id":"a","name":"Ari","character":"Gardener","voice":"brief","home":"cottage","wakes":420,"sleeps":1380},
-    {"id":"b","name":"Bo","character":"Botanist","voice":"warm","home":"cottage","wakes":480,"sleeps":1410}
-  ],
-  "places":[{"id":"cottage","name":"Cottage"},{"id":"garden","name":"Garden","open":[[360,1200]]}],
-  "ties":[{"from":"a","toward":"b","stance":"trusts them","unsettled":null}]
-}
-```
-
-`travel_min`, `ties`, `seeds`, `promises`, `turns` and a character's `knows`,
-`wants`, `secrets` and `outside` are optional. `turns` is the most turns one meeting
-takes, from 2 to 100 (default 20). Text in `secrets` stays out of what a
-meeting supplies until they have talked with that person before, so a
-quarrel at a first meeting cannot draw it out. `wants` lists what a character
-hopes to get out of a talk, such as `["A room for the night, since the inn is
-full"]`. They pursue it in meetings and may explain their reasons, so keep
-goals and ordinary circumstances there and only what must stay hidden in
-`secrets`. Text in `knows` that no other character shares stays out of what
-others can see of their day, but a character with no `secrets` may mention it
-in a talk. An `outside` character has no day of their own. Another program
-speaks for them, as described below. Keep the file unchanged once the first
-day has begun. A name or place that does not exist prevents startup with Clotho enabled.
-
-To connect the village to a conversation, include the agent you talk to
-in `cast`. The built-in agent uses the ID `core`. For example, change Ari's
-`id` and the tie's `from` in the example to `core` before starting the
-village. The original example runs independently of your conversations.
+The people there wake, make plans, meet and sleep while Psyche is open, and a long absence closes as one gap.
+How they are described is how they start out. From then on Lachesis keeps how each person speaks, feels and stands with the others, for a
+conversation and the village alike. Clotho reads it once when a scene starts and reports once what happened when it ends.
+An agent of yours lives there if its ID is among the people. The built-in agent has the ID `core`.
 
 After your first casual words in a session, `cradle.heard` can describe the
 character's day. It can also add news whose sources have not already been
@@ -2039,7 +2012,7 @@ meeting or grants permission to act.
 `psyche advise` puts one real question before several members who hold different
 evidence. Each answers alone. Then the evidence is compared, and the result is
 printed as one JSON line. It is a proposal: it changes nothing, approves nothing
-and needs neither the village nor `--engines`. The decision stays with you.
+and needs neither a village nor `--engines`. The decision stays with you.
 
 ```json
 {
@@ -2085,13 +2058,12 @@ to 1.25 the case is `comparable`. The last line adds up the results and costs of
 only, with the cost of the whole run in `spent`. The three
 bundled [cases](evaluation/advisory/cases.json) are a pilot for the runner and no
 basis for a verdict. Nothing of a comparison is kept. The larger comparison once planned is
-cancelled. Review and what-if rooms that open in the background are decided but not built
-([0012](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#review-rooms-drafts-and-suppositions)).
+cancelled. In a conversation, [ask for a review](#spaces-beside-the-conversation) instead of writing a file.
 
 ### Moving the world without a conversation
 
-`psyche world` needs `PSYCHE_PRESET=companion` or a product with a village, the
-village object in `cradle.json` and the usual gateway settings. It uses the
+`psyche world` needs `PSYCHE_PRESET=companion` or a product with a village,
+[its people](#a-village-from-an-earlier-version) and the usual gateway settings. It uses the
 `world` and `world_meeting` settings of `PSYCHE_CALL_KINDS`.
 
 ```sh

@@ -40,6 +40,7 @@ pub mod seat_test;
 pub mod served;
 #[cfg(feature = "tools")]
 pub mod slots;
+pub mod space;
 pub mod status;
 pub mod tool_help;
 pub mod work_list;

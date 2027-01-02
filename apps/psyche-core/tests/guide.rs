@@ -211,6 +211,23 @@ fn the_parts_of_the_command_help_are_all_of_it() {
     );
 }
 
+/// Spaces are opened by talking. A file of an earlier version is read and never asked for.
+#[test]
+fn nothing_teaches_how_to_write_a_world_file() {
+    let help = support::binary().arg("--help").output().unwrap();
+    let help = String::from_utf8(help.stdout).unwrap();
+    assert!(help.contains("Spaces open by talking") && !help.contains("cradle.json"));
+    let manual = manual();
+    let naming = manual.topics.iter();
+    let naming: Vec<_> = naming
+        .filter(|topic| topic.text.contains("cradle.json"))
+        .collect();
+    assert_eq!(naming.len(), 1);
+    assert_eq!(naming[0].name, "world");
+    assert!(naming[0].text.contains("is read as before"));
+    assert!(!naming[0].text.contains("```json"));
+}
+
 #[test]
 fn one_search_finds_the_part_that_answers_a_question() {
     let manual = manual();
@@ -227,6 +244,7 @@ fn one_search_finds_the_part_that_answers_a_question() {
         ("phone telegram voice message", "telegram", "oice"),
         ("install PostgreSQL pgvector", "memory/storage", "pgvector"),
         ("fork a session", "", "psyche fork"),
+        ("review what-if spaces", "spaces", "what-if"),
     ] {
         let found = manual.search(question);
         assert!(found.contains(answer), "{question}: {found}");

@@ -100,6 +100,38 @@ pub(super) struct Judges {
     pub adviser: Option<Judge>,
 }
 
+/// The judge of spaces that go on without a conversation. As beside one, the background model
+/// never takes its place.
+pub(super) fn alone(
+    tiers: &tiers::Tiers,
+    dir: &Path,
+    owner: &psys_types::Owner,
+    seat: Arc<dyn Commit>,
+) -> Result<Option<Judge>, Failure> {
+    let (key, receipts) = (
+        crate::index::session(owner, "spaces"),
+        crate::accessory::receipts(dir, owner),
+    );
+    let dedicated = JudgmentGateway::from_env();
+    if let Some(gateway) = dedicated.map_err(|why| Failure::new(Exit::Config, why))? {
+        let route = route((gateway, receipts), &key, tiers, None, seat, None);
+        // No run of a conversation can end it.
+        route.bind(psys_runtime::RunHealth::new([]));
+        return Ok(Some(Judge::Dedicated(Arc::new(route))));
+    }
+    let Some(cloud) = crate::stencil::pass() else {
+        return Ok(None);
+    };
+    let refusals = crate::stencil::refusals(crate::accessory::savings(dir, &key));
+    let judge = cloud.judge(Arc::new(Nobody), tiers.meter.clone(), receipts, &refusals);
+    Ok(judge.map(|judge| Judge::Model {
+        judge,
+        seat,
+        owner: owner.clone(),
+        witness: None,
+    }))
+}
+
 pub(super) fn judge(
     dedicated: Option<Arc<Route>>,
     (tiers, opening, receipts, refusals): (&tiers::Tiers, &Opening, Receipts, &Notice),

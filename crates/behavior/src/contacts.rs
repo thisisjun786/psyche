@@ -1560,6 +1560,13 @@ impl Room {
         Ok(())
     }
 
+    /// Whether a line that greets somebody who comes back may be shown. It is no contact out of
+    /// the blue, so no limit counts it, but the person can have switched all of them off.
+    pub(crate) async fn greets(&self) -> Result<bool, &'static str> {
+        let open = self.load().await?.preference == Preference::Open;
+        Ok(open && !self.quiet_at(self.now()))
+    }
+
     pub(crate) async fn admits(&self, named: Option<At>) -> Result<Result<(), Held>, &'static str> {
         Ok(self.admitted(&self.load().await?, named))
     }

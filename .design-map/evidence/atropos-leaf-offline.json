@@ -1,5 +1,5 @@
 {
-  "ref": "moirai-leaf-offline",
+  "ref": "atropos-leaf-offline",
   "kind": "Offline integration test",
   "date": "2026-12-28",
   "finding": "Two Shortened ranges in one ended run produced two draws. Withdrawing the second fact removed its claim, summary text and raw hit. Raw search found the skipped tutorial with both neighbors before withdrawal and only the first fact afterward.",

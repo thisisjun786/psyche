@@ -61,8 +61,8 @@ pub fn classify(name: &str) -> Kind {
 }
 
 /// The kind of one call. [`provider_auth`](crate::provider_auth), [`forge`](crate::forge),
-/// [`browser`](crate::browser), [`desktop`](crate::desktop) and [`scenario`](crate::scenario) read
-/// and act, so their arguments decide. By name alone they act.
+/// [`browser`](crate::browser), [`desktop`](crate::desktop), [`scenario`](crate::scenario) and
+/// [`space`](crate::space) read and act, so their arguments decide. By name alone they act.
 #[must_use]
 pub fn classify_call(name: &str, args: &str) -> Kind {
     match name {
@@ -71,6 +71,7 @@ pub fn classify_call(name: &str, args: &str) -> Kind {
         crate::browser::TOOL => crate::browser::kind(args),
         crate::desktop::TOOL => crate::desktop::kind(args),
         crate::scenario::TOOL => crate::scenario::kind(args),
+        crate::space::TOOL => crate::space::kind(args),
         _ => classify(name),
     }
 }

@@ -111,7 +111,7 @@ pub(super) fn open(
     };
     let world = clotho::open(ask, &base, Arc::downgrade(&held.writer.file))?;
     // A setting that cannot work is refused before the conversation takes any words.
-    let later = workers::later(&base, &world)?;
+    let later = workers::later(ask, &base, &world)?;
     let (tools, mut assembly) = tools::bind(ask, &base, held)?;
     let behavior = lachesis::open(ask, &base, &world, &tools, &mut assembly)?;
     let memory = memory::open(ask, &base, &behavior, &mut assembly.plugs)?;

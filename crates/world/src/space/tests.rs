@@ -1437,3 +1437,43 @@ fn a_talk_reads_voices_and_memories_once_and_drops_what_is_forgotten_meanwhile()
         ("kite", "reed")
     );
 }
+
+/// Says what the judge of a core would say about a talk, and counts how often it is asked.
+struct Judge(Option<bool>, Arc<AtomicU64>);
+
+impl Floor for Judge {
+    fn reaction<'a>(
+        &'a self,
+        _: Opening<'a>,
+    ) -> psys_outlets::BoxFuture<'a, Option<crate::life::group::Reaction>> {
+        Box::pin(async { None })
+    }
+    fn settled<'a>(&'a self, talk: Talk<'a>) -> psys_outlets::BoxFuture<'a, Option<bool>> {
+        assert!(!talk.evidence.contains(FEE), "what one member knows alone");
+        assert!(!talk.sources.is_empty());
+        self.1.fetch_add(1, Ordering::Relaxed);
+        Box::pin(async { self.0 })
+    }
+}
+
+#[test]
+fn a_talk_ends_once_all_agree_and_goes_on_without_a_judge() {
+    let turns = |sent: &[Private]| sent.iter().filter(|run| run.label == "space_turn").count();
+    for (verdict, expected) in [(Some(true), 2), (Some(false), 6), (None, 6)] {
+        let place = start(&["space/lab"]);
+        let seat = &place.1;
+        let asked = Arc::new(AtomicU64::new(0));
+        let lab = space("lab", Reality::Hypothetical, Protocol::Turns { limit: 6 });
+        let room = room(seat, lab, vec![matter("move")]);
+        let room = room.with_floor(Arc::new(Judge(verdict, asked.clone())));
+        let sent = drive(seat, &room, NOON, &reply);
+        assert_eq!(turns(&sent), expected, "{verdict:?}");
+        // What was said is compared with the evidence all the same, once.
+        assert_eq!(sent.last().unwrap().label, "space_advice");
+        assert_eq!(sent.len(), expected + 1);
+        // Nobody is asked before both have spoken.
+        let asked = asked.load(Ordering::Relaxed);
+        assert_eq!(asked, if verdict == Some(true) { 1 } else { 4 });
+        assert!(drive(seat, &room, NOON, &reply).is_empty());
+    }
+}

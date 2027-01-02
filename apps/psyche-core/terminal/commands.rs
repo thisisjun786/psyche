@@ -152,6 +152,7 @@ pub const GROUPS: &[(&str, &[Command])] = &[
             command("/correct", "SEQ KIND TEXT", "Save a correction", Always),
             command("/case", "TASK CASE", "Name the current case", Idle),
             command("/contacts", "[LEVEL]", "Choose who may write first", Always),
+            command("/spaces", "", "Show what is watched or tried out", Always),
             command("/undecided", "[SEQ TEXT]", "List open decisions", Always),
             command("/decide", "ID CHOICE", "Settle an open decision", Always),
         ],

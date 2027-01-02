@@ -6,7 +6,7 @@ use psys_behavior::{
     contacts::{Policy, Room},
     host::Host,
     initiative::Preference,
-    notices::{Choice, Line, News, Notice, Notices, Port, Speaks, Untold, Why},
+    notices::{Choice, Line, Manner, News, Notice, Notices, Port, Speaks, Untold, Why},
     voice::Voice,
 };
 use psys_outlets::{
@@ -95,7 +95,12 @@ impl World {
     }
 
     async fn version(&self, about: &str, version: u64, text: &str) -> bool {
+        self.as_to(Manner::Weighed, about, version, text).await
+    }
+
+    async fn as_to(&self, manner: Manner, about: &str, version: u64, text: &str) -> bool {
         let news = News {
+            manner,
             key: format!("{about}/{text}"),
             about: about.into(),
             version,
@@ -369,6 +374,7 @@ fn only_real_standing_and_permitted_news_gets_in() {
     block(async {
         let world = World::new(script(|_| TELL, |_| "none")).await;
         let news = News {
+            manner: Manner::Weighed,
             key: "tale".into(),
             about: "tale".into(),
             version: 1,
@@ -405,6 +411,7 @@ fn a_supposition_says_so_and_what_was_stopped_is_no_news() {
     block(async {
         let world = World::new(script(|_| TELL, |_| "none")).await;
         let news = |key: &str, version| News {
+            manner: Manner::Weighed,
             key: format!("{key}/{version}"),
             about: key.into(),
             version,
@@ -526,5 +533,71 @@ fn a_long_piece_of_news_is_told_to_its_end() {
         assert_eq!(world.notices.waiting().await.unwrap()[0].text, text);
         let told = world.until(5).await;
         assert!(told[0].1.contains("Only once the contract has ended."));
+    });
+}
+
+#[test]
+fn a_result_that_was_asked_for_comes_at_once_and_without_a_judge() {
+    block(async {
+        let world = World::new(Script::away()).await;
+        world.news("prices", "The fee rises.").await;
+        world.talk.say("m1", "Open a room on the move");
+        world.as_to(Manner::Asked, "move", 1, "Wait a week.").await;
+        let told = world.until(5).await;
+        let text = "move: Wait a week. (notes/move.md)".to_owned();
+        assert_eq!(told, [(0, text)], "and it takes nothing else along");
+        // Once the person wants to hear of nothing, that holds here too.
+        let off = Preference::NotificationsOff;
+        world.room.prefer(off).await.unwrap();
+        world.as_to(Manner::Asked, "fee", 1, "Pay it.").await;
+        assert_eq!(world.until(10).await, []);
+    });
+}
+
+#[test]
+fn the_talk_goes_on_after_a_result_that_was_asked_for() {
+    block(async {
+        let world = World::new(script(|_| TELL, |_| "was bothered")).await;
+        // What came by itself before does not make the next words an answer to it.
+        world.news("prices", "The fee rises.").await;
+        assert_eq!(world.until(1).await.len(), 1);
+        world.judge.asked.lock().unwrap().clear();
+        world.talk.say("m1", "Open a room on the move");
+        world.as_to(Manner::Asked, "move", 1, "Wait a week.").await;
+        assert_eq!(world.until(5).await.len(), 1);
+        world.say("m2", "Fix the build").await;
+        assert!(world.judge.asked.lock().unwrap().is_empty());
+        assert!(world.desk.rows("pieria_notice_feedback").is_empty());
+        // Words about the news themselves still count.
+        world.say("m3", "Stop sending me news").await;
+        assert_eq!(world.judge.asked.lock().unwrap().len(), 1);
+    });
+}
+
+#[test]
+fn a_quiet_change_waits_for_a_question_or_for_somebody_who_comes_back() {
+    block(async {
+        let world = World::new(script(|_| TELL, |_| "none")).await;
+        let arrival = world.notices.arrival().unwrap();
+        let quiet = |about: &'static str, text| world.as_to(Manner::Quiet, about, 1, text);
+        quiet("prices", "The fee rises.").await;
+        quiet("rules", "The form\nchanged.").await;
+        quiet("old", "Long known.").await;
+        assert_eq!(world.until(5).await, [], "it never speaks up");
+        assert!(world.judge.asked.lock().unwrap().is_empty());
+        let about = ["prices", "rules"].map(String::from).into();
+        let line = world.notices.returned(&arrival, &about).await.unwrap();
+        assert_eq!(
+            line.unwrap().text,
+            "Since you were last here: rules: The form changed. (notes/rules.md) \
+             One more document changed."
+        );
+        // What was not named is still there for whoever asks.
+        let waiting = world.notices.waiting().await.unwrap();
+        assert_eq!(waiting.len(), 2);
+        // Whoever has begun to work is not interrupted.
+        world.talk.say("m1", "Fix the build");
+        let line = world.notices.returned(&arrival, &about).await.unwrap();
+        assert_eq!(line, None);
     });
 }

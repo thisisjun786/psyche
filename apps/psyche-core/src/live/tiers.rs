@@ -25,7 +25,7 @@ pub(super) const MEMORY: [CallKind; 4] = [
     CallKind::Reaction,
 ];
 
-pub(super) struct Tiers {
+pub(crate) struct Tiers {
     pub meter: Arc<Meter>,
     /// Where the work of every space waits for its turn.
     pub line: Line,

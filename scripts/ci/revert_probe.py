@@ -192,6 +192,7 @@ _RUST_STEPS = {
         "Collect for training, export and survive a store that hangs": "test",
         "Check sparse pages, withdrawal plans and competing writers": "test",
         "Keep, restore and separate the messages that were read in": "test",
+        "Open, stop and forget spaces by talking": "test",
         "Check the recall index, its upgrades and owner isolation": "test",
         "Preserve conversation order after withdrawal and restart": "test",
         "Withdraw either original on both seats with the PostgreSQL index": "test",

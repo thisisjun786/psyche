@@ -11,7 +11,7 @@ use super::{
     space,
     standing::{Gate, Gated, Handing, Nothing, Standing},
 };
-use crate::{live::tiers::Members, pieria::people::Cast, program::Failure};
+use crate::{clotho::opened::Opened, live::tiers::Members, pieria::people::Cast, program::Failure};
 use psys_contract::core::{Link, Space};
 use psys_kit::exclusions::Exclusions;
 use psys_outlets::{
@@ -75,6 +75,10 @@ pub(crate) struct Ground<'a> {
     pub receipts: Arc<FileReceipts>,
     /// Wakes the other spaces when one of them has something to hand on.
     pub wake: Weak<watch::Sender<()>>,
+    /// What those are for that somebody opened by talking.
+    pub briefs: &'a [Opened],
+    /// Spaces that follow the folder of the conversation already.
+    pub peers: &'a [(world::Space, Owner)],
 }
 
 /// A space that others can have something from.
@@ -94,7 +98,7 @@ impl Ground<'_> {
     ) -> Result<Attached, Failure> {
         let mut all = Attached::default();
         let mut sources = BTreeMap::<&str, Source>::new();
-        let mut boards = vec![];
+        let mut boards = self.peers.to_vec();
         for declared in spaces {
             let id = &declared.id;
             let owner = owner(id, self.home)?;
@@ -124,6 +128,9 @@ impl Ground<'_> {
                     ));
                     continue;
                 };
+                let other = self.brief(id).and_then(|one| one.brief.folder.as_deref());
+                let other = other.map(Path::new).filter(|other| *other != folder);
+                let folder = other.unwrap_or(folder);
                 let around = Arc::new(Folder::new(folder, self.exclusions.clone()));
                 let watch = Observer::new(space.clone(), stream.clone(), seat.clone(), around);
                 let watch = watch.map_err(refused)?;
@@ -140,7 +147,7 @@ impl Ground<'_> {
                         board = board.with_sieve(sieve.clone());
                     }
                     // They watch the same folder, so one of them reads a change for all.
-                    for (space, stream) in &boards {
+                    for (space, stream) in boards.iter().filter(|_| other.is_none()) {
                         let peer = Reader::new(
                             world::Space::clone(space),
                             Owner::clone(stream),
@@ -155,7 +162,9 @@ impl Ground<'_> {
                         upstream: Arc::new(Handing { upstream, gate }),
                     };
                     sources.insert(id, source);
-                    boards.push((space.clone(), stream.clone()));
+                    if other.is_none() {
+                        boards.push((space.clone(), stream.clone()));
+                    }
                     all.watching.push((space.clone(), stream, bell));
                     self.attach_one(kernel, space, owner, board)
                 }
@@ -163,7 +172,13 @@ impl Ground<'_> {
                 self.attach_one(kernel, space, owner, living)
             } else {
                 let members = self.members.clone();
-                let agenda = self.agenda(id, &sources, &all.ended);
+                let agenda = match self.brief(id) {
+                    Some(one) => {
+                        let matter = one.matter(&members);
+                        Arc::new(Vec::from_iter(matter)) as Arc<dyn Agenda>
+                    }
+                    None => self.agenda(id, &sources, &all.ended),
+                };
                 let profile = self.profile.clone();
                 let seat = seat.clone();
                 let room = Room::new(
@@ -204,6 +219,10 @@ impl Ground<'_> {
             all.running += 1;
         }
         Ok(all)
+    }
+
+    fn brief(&self, id: &str) -> Option<&Opened> {
+        self.briefs.iter().find(|one| one.brief.id == id)
     }
 
     /// Every space asks the ledger first whether somebody ended it.
@@ -262,8 +281,14 @@ impl Ground<'_> {
             return Ok(None);
         }
         let seat = self.seat.clone();
-        let living =
-            crate::clotho::life(&self.files, space, stream, seat, &self.profile, self.cast);
+        let told = self.brief(space.id()).map(|one| &one.brief.people);
+        let living = match told {
+            Some(None) => return Ok(None),
+            Some(Some(people)) => {
+                crate::clotho::told(people, space, stream, seat, &self.profile, self.cast).map(Some)
+            }
+            None => crate::clotho::life(&self.files, space, stream, seat, &self.profile, self.cast),
+        };
         let living = living.map_err(|why| config(format!("the space {}: {why}", space.id())))?;
         let Some(living) = living else {
             return Ok(None);

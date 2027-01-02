@@ -280,11 +280,9 @@ async fn what_was_said_in_a_worktree_stays_with_the_project_after_its_removal() 
     std::fs::create_dir_all(side.join(".git")).unwrap();
     check(&bench.recalled(&side).await, true, false);
     // A folder that becomes a repository later keeps what was said in it.
-    let own = "The ferry ledger opens with the word lilac.";
-    bench.talk(&beta, "second", &[own]).await;
+    bench.talk(&beta, "second", &[FACT]).await;
     std::fs::create_dir_all(beta.join(".git")).unwrap();
-    let engine = bench.recalled(&beta).await;
-    assert!(engine.contains("lilac"), "{engine}");
+    check(&bench.recalled(&beta).await, true, true);
 }
 
 #[tokio::test]

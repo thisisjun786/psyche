@@ -111,7 +111,9 @@ async fn after(root: &Path) {
         .iter()
         .all(|i| !matches!(i.event, Entry::Note(..)))
     );
-    assert!(text.contains(PARAPHRASE));
+    // The original stands for the claim that was drawn from it.
+    assert!(text.contains(ORIGINAL), "{text}");
+    assert!(!text.contains(PARAPHRASE), "{text}");
     assert!(from.contains(&line.source));
     assert!(
         from.iter()
@@ -213,6 +215,6 @@ async fn memory_across_a_kill() {
     let item = &extraction["output_config"]["format"]["schema"]["properties"]["claims"]["items"];
     assert_eq!(item["required"], json!(["line", "text", "holder", "kind"]));
     assert!(item["properties"].get("quote").is_none());
-    assert!(body(2).contains(PARAPHRASE) && body(2).contains(QUERY));
+    assert!(body(2).contains(ORIGINAL) && body(2).contains(QUERY));
     assert!(body(3).contains(OTHER) && !body(3).contains("amber"));
 }

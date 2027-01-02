@@ -5,7 +5,7 @@
 use super::{Phrase, View, around};
 use crate::evidence;
 use psys_outlets::BoxFuture;
-use psys_session_journal::{Sessions, tools::Tools, visible};
+use psys_session_journal::{Sessions, tools::Tools};
 use psys_types::{ActResult, Entry, Json, SessionKey, SourceRef, Tool};
 use serde::Deserialize;
 use serde_json::json;
@@ -206,9 +206,8 @@ fn delete(sessions: &Sessions, key: &SessionKey, places: &[Place]) -> Result<Ans
             owner: key.owner.clone(),
             name: name.into(),
         };
-        let parts = parts(sessions, &holder, &seqs);
         let gone = sessions.clear(&holder, &seqs).unwrap_or_default();
-        lines.extend(sources(sessions, &holder, &gone, &parts));
+        lines.extend(sources(sessions, &holder, &gone));
         let place = |seq: u64| match name == key.name {
             true => format!("seq {seq}"),
             false => format!("seq {seq} of session {}", json!(name)),
@@ -241,26 +240,8 @@ fn delete(sessions: &Sessions, key: &SessionKey, places: &[Place]) -> Result<Ans
     }
 }
 
-/// How many parts an answer has for an engine. Deletion can leave fewer of them.
-fn parts(sessions: &Sessions, holder: &SessionKey, seqs: &[u64]) -> BTreeMap<u64, usize> {
-    let items = sessions.entries(holder).map_or(vec![], |all| all.items);
-    let answers = items.into_iter().filter_map(|item| match item.event {
-        Entry::Answer { mut answer, .. } if seqs.contains(&item.seq) => {
-            visible(&mut answer);
-            Some((item.seq, answer.blocks.len()))
-        }
-        _ => None,
-    });
-    answers.collect()
-}
-
 /// The lines that an engine reads at these places, as they stand now.
-fn sources(
-    sessions: &Sessions,
-    holder: &SessionKey,
-    seqs: &[u64],
-    parts: &BTreeMap<u64, usize>,
-) -> Vec<SourceRef> {
+fn sources(sessions: &Sessions, holder: &SessionKey, seqs: &[u64]) -> Vec<SourceRef> {
     let Ok(entries) = sessions.entries(holder) else {
         return vec![];
     };
@@ -268,7 +249,12 @@ fn sources(
     let lines = items.flat_map(|item| {
         let first = evidence::source(holder, item, &entries.origins);
         let entry = first.id.strip_suffix('0').unwrap_or_default().to_owned();
-        (0..parts.get(&item.seq).copied().unwrap_or(1).max(1)).map(move |part| SourceRef {
+        // A deleted answer keeps at least as many blocks as it had parts.
+        let parts = match &item.event {
+            Entry::Answer { answer, .. } => answer.blocks.len().max(1),
+            _ => 1,
+        };
+        (0..parts).map(move |part| SourceRef {
             id: format!("{entry}{part}"),
             revision: first.revision,
         })

@@ -394,8 +394,18 @@ fn a_followed_folder(home: &Path) {
 
     let mut open = start(None, "first");
     open.say("Good morning.");
-    let state = open.debug();
-    assert!(state["cradle"]["done"].is_u64(), "{state}");
+    // What lies there at the first look is no news, so wait until the folder and the
+    // board have both taken theirs.
+    let end = Instant::now() + PATIENCE;
+    loop {
+        let state = open.debug();
+        let field = &state["cradle"];
+        if field["state"] == "idle" && field["done"].as_u64().unwrap() >= 2 {
+            break;
+        }
+        assert!(Instant::now() < end, "waited for the first look: {state}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert!(of(&seen, "space_grasp").is_empty());
     write(home, &format!("# Ferry\n{MONDAY}\n"), 20);
     open.say("I am making coffee.");

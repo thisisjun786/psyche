@@ -2,7 +2,7 @@
 use super::{driver::Driver, *};
 use psys_loop::{Event as Input, Run, State, Why};
 use psys_session_journal::Session;
-use psys_types::{Entry, Message};
+use psys_types::{Entry, Message, Speaker};
 fn respond<T>(reply: Reply<T>, result: Result<T, Error>) -> Result<(), Error> {
     let fatal = match &result {
         Err(error @ (Error::Store(_) | Error::Unavailable(_))) => Err(error.clone()),
@@ -70,6 +70,7 @@ impl Driver {
         text: String,
         files: Vec<Attachment>,
         delivery: Delivery,
+        speaker: Option<Speaker>,
     ) -> Result<MessageId, Error> {
         self.check_files(&files)?;
         if !self.children.unconfirmed.is_empty() {
@@ -150,6 +151,7 @@ impl Driver {
             text,
             delivery,
             files,
+            speaker,
         });
         if self.active {
             self.transition(Input::Said { id, delivery }, vec![words])
@@ -184,13 +186,13 @@ impl Driver {
                 let _ = reply.send(result.clone());
                 result?;
             }
-            Command::Say(_, _, _, r) if self.deferred.is_some() => respond(r, Err(Error::Busy))?,
+            Command::Say(_, _, _, _, r) if self.deferred.is_some() => respond(r, Err(Error::Busy))?,
             Command::Answer(_, _, r) if self.deferred.is_some() => respond(r, Err(Error::Busy))?,
             Command::Worker(part, success, reply) => {
                 respond(reply, self.worker_progress(part, success).await)?;
             }
-            Command::Say(text, files, delivery, r) => {
-                respond(r, self.say(text, files, delivery).await)?;
+            Command::Say(text, files, delivery, speaker, r) => {
+                respond(r, self.say(text, files, delivery, speaker).await)?;
             }
             Command::Answer(id, d, r) => {
                 respond(r, self.decide(id, d).await)?;

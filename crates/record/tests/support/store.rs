@@ -97,6 +97,7 @@ pub async fn exchange(
             delivery: Delivery::Immediate,
             text: ask.into(),
             files,
+            speaker: None,
         }),
         Entry::Placed(id),
         Entry::Answer {

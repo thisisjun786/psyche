@@ -202,6 +202,7 @@ async fn say(session: &mut Session<SessionStore>, bytes: &[u8]) -> (SourceRef, F
                 delivery: Delivery::Immediate,
                 text: "look".into(),
                 files,
+                speaker: None,
             }),
             Entry::Placed(id),
             Entry::Ended {

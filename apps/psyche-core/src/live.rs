@@ -1429,8 +1429,11 @@ impl Backend for App {
             key.owner.clone(),
             witness,
         );
-        let judges: Arc<dyn psys_behavior::host::Judges> =
-            Arc::new(crate::pieria::host::Bench(judge.clone()));
+        let bench = crate::pieria::host::Bench {
+            judge,
+            last: Default::default(),
+        };
+        let judges: Arc<dyn psys_behavior::host::Judges> = Arc::new(bench.clone());
         let cast = crate::pieria::people::Cast::new(
             product,
             pieria,
@@ -1796,12 +1799,16 @@ impl Backend for App {
         // News needs a space that the product declared, and a person who wants to be told
         // anything at all. What the field of the coding agent finds goes to the memory alone.
         let news = match engine.as_ref().and_then(|engine| engine.room.clone()) {
-            Some(room) if outlive_outage && !field_on && !attached.watching.is_empty() => {
+            Some(room)
+                if outlive_outage
+                    && !field_on
+                    && !(attached.watching.is_empty() && attached.meeting.is_empty()) =>
+            {
                 let ground = crate::pieria::notices::Ground {
                     seat: seat.clone(),
                     host: Arc::new(crate::pieria::host::Desk(exclusions.clone())),
                     talk: talk.clone(),
-                    judges: Arc::new(crate::pieria::host::Bench(judge.clone())),
+                    judges: Arc::new(bench.clone()),
                     agent: product.behaves(),
                     room,
                 };
@@ -2194,7 +2201,7 @@ impl Backend for App {
                 owner,
                 model: tiers.profile(CallKind::World).model,
             }),
-            pieria,
+            pieria: pieria.then_some(bench),
         };
         let mut background = psys_kit::background::Background::new(
             options.wait_engines,
@@ -2403,7 +2410,26 @@ impl Backend for App {
             let (wakes, cancel) = (background.wake.subscribe(), background.cancel.clone());
             background.beside(rt.spawn(field.run(wakes, cancel)));
         }
-        if let (Some(notices), Some(own)) = (news, &behaving) {
+        let mut rooms = vec![];
+        for (space, owner, ended) in attached.meeting {
+            use psys_world::space::Minutes;
+            let id = space.id().to_owned();
+            let minutes = Arc::new(Minutes::new(space, owner, seat.clone()));
+            rooms.push((id.clone(), minutes.clone()));
+            let Some(notices) = news.clone() else {
+                continue;
+            };
+            let rounds = crate::clotho::minutes::Rounds {
+                space: id,
+                minutes,
+                notices,
+                ended,
+                told: told.clone(),
+            };
+            let (wakes, cancel) = (background.wake.subscribe(), background.cancel.clone());
+            background.beside(rt.spawn(rounds.run(wakes, cancel)));
+        }
+        if let (Some(notices), Some(own)) = (news.clone(), &behaving) {
             let desk = crate::pieria::notices::Desk {
                 notices,
                 engine: own.engine.clone(),
@@ -2434,6 +2460,13 @@ impl Backend for App {
             let rhythm = crate::declared::rhythm::Rhythm {
                 check_ins,
                 engine: behaving.as_ref().expect("has a room").engine.clone(),
+                grounds: crate::declared::grounds::Grounds {
+                    goals: goals.clone(),
+                    room: room.clone(),
+                    notices: news,
+                    rooms,
+                    reported: Default::default(),
+                },
                 room,
                 talk: beside,
                 seat: seat.clone(),
@@ -2495,7 +2528,7 @@ impl Backend for App {
                 .map_err(|e| runtime_failure(e, &hidden))?;
         }
         if let Some((words, delivery)) = delayed {
-            rt.block_on(live.say_with(words, attachments, delivery))
+            rt.block_on(live.say_with(words, attachments, delivery, None))
                 .map_err(|e| runtime_failure(e, &hidden))?;
         }
         if let Some(name) = options.name {

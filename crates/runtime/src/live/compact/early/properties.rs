@@ -72,6 +72,7 @@ impl Talk {
             delivery: Delivery::Immediate,
             text: text.clone(),
             files: vec![],
+            speaker: None,
         });
         let answer = Entry::Answer {
             request: 1,

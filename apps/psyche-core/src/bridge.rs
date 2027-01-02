@@ -4,7 +4,9 @@ use crate::guides::Snapshot;
 use crate::live::switch::{Switch, Via};
 use crate::pieria::{persona::Behaving, questions, turns::Due};
 use crate::program::{Connection, Failure};
-use crate::protocol::{self, Event, Outcome, Request, Role, Tally, VisibleMessage, WorkMode};
+use crate::protocol::{
+    self, Event, Outcome, Request, Role, Speaker, Tally, VisibleMessage, WorkMode,
+};
 use crate::session::Input;
 use psys_kit::forget::user_source;
 use psys_model::meter::{Meter, Totals};
@@ -839,8 +841,15 @@ impl Bridge {
     async fn request(&self, request: Request) -> Result<Vec<Event>, Error> {
         let id = request.id();
         Ok(vec![match request {
-            Request::Prompt { text, .. } => return self.say(id, text, Delivery::Immediate).await,
-            Request::Words { text, when, .. } => return self.say(id, text, when.into()).await,
+            Request::Prompt { text, speaker, .. } => {
+                return self.say(id, text, Delivery::Immediate, speaker).await;
+            }
+            Request::Words {
+                text,
+                when,
+                speaker,
+                ..
+            } => return self.say(id, text, when.into(), speaker).await,
             Request::TakeBack { message, .. } => {
                 let number = message
                     .parse()
@@ -1260,7 +1269,9 @@ impl Bridge {
             let (_, end) = tokio::sync::oneshot::channel();
             due.started(end);
         };
-        let said = self.live.say_with(&due.words, vec![], Delivery::Immediate);
+        let said = self
+            .live
+            .say_with(&due.words, vec![], Delivery::Immediate, None);
         let message = match said.await {
             Ok(message) => message,
             Err(error) => {
@@ -1297,7 +1308,13 @@ impl Bridge {
         ])
     }
 
-    async fn say(&self, id: u64, text: String, delivery: Delivery) -> Result<Vec<Event>, Error> {
+    async fn say(
+        &self,
+        id: u64,
+        text: String,
+        delivery: Delivery,
+        speaker: Option<Box<Speaker>>,
+    ) -> Result<Vec<Event>, Error> {
         let (text, notice) = self
             .exclusions
             .input(
@@ -1341,7 +1358,7 @@ impl Bridge {
         let files = std::mem::take(&mut *self.attachments.lock().expect("attached files"));
         let message = self
             .live
-            .say_with(text, files, delivery)
+            .say_with(text, files, delivery, speaker.map(|by| (*by).into()))
             .await
             .inspect_err(|error| {
                 self.exclusions.take_back(None);
@@ -1489,7 +1506,7 @@ fn visible_history(
 
 fn visible(item: Item) -> Option<VisibleMessage> {
     let (seq, role, text) = match item.event {
-        Entry::Words(message) => (Some(item.seq), Role::User, message.text),
+        Entry::Words(message) => (Some(item.seq), Role::User, message.shown().into_owned()),
         Entry::Note(_, note) => (None, Role::User, note.text),
         Entry::Answer { answer, .. } if answer.end == Some(psys_types::Stop::Done) => {
             let text = answer
@@ -1554,26 +1571,35 @@ impl Connection for Bridge {
                 id,
                 skill,
                 text: Some(text),
+                speaker,
             } => {
                 let mut events = self.send(Request::UseSkill {
                     id,
                     skill,
                     text: None,
+                    speaker: None,
                 })?;
                 if !events.iter().any(|e| matches!(e, Event::Error { .. })) {
                     events.extend(self.send(Request::Prompt {
                         id,
                         text,
                         files: Vec::new(),
+                        speaker,
                     })?);
                 }
                 return Ok(events);
             }
-            Request::Prompt { id, text, files } if !files.is_empty() => {
+            Request::Prompt {
+                id,
+                text,
+                files,
+                speaker,
+            } if !files.is_empty() => {
                 return self.send_files(id, text, &files, |text| Request::Prompt {
                     id,
                     text,
                     files: Vec::new(),
+                    speaker,
                 });
             }
             Request::Words {
@@ -1582,6 +1608,7 @@ impl Connection for Bridge {
                 when,
                 text,
                 files,
+                speaker,
             } if !files.is_empty() => {
                 return self.send_files(id, text, &files, |text| Request::Words {
                     id,
@@ -1589,6 +1616,7 @@ impl Connection for Bridge {
                     when,
                     text,
                     files: Vec::new(),
+                    speaker,
                 });
             }
             request => request,
@@ -1860,6 +1888,7 @@ mod tests {
                 delivery: Delivery::Immediate,
                 text: "hello".into(),
                 files: vec![],
+                speaker: None,
             }),
         };
         let private = Item {

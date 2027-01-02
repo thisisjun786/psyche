@@ -227,6 +227,12 @@ fn an_outage_of_the_judge_never_stops_the_conversation() {
     alive.store(true, Ordering::Relaxed);
     rpc.ask(json!({"type":"check_in","text":"Hello"}));
     rpc.wait("check_in");
+    // The board names the judge, not the model that writes, and its last call.
+    let board = rpc.ask(json!({"type":"debug"}))["pieria"].clone();
+    assert_eq!(board["model"], "Clef", "{board}");
+    assert_eq!(board["latest"]["model"], "Clef", "{board}");
+    assert_eq!(board["latest"]["step"], "judgment", "{board}");
+    assert!(board["latest"]["input"].as_u64() > Some(0), "{board}");
     rpc.close();
     let log = fs::read_to_string(log).unwrap();
     // The person learns once what is missing, and nothing blames the model.

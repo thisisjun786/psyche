@@ -4,6 +4,8 @@ use crate::life::support::*;
 use psys_outlets::Json;
 use serde_json::{Value, json};
 
+#[path = "crowd.rs"]
+mod crowd;
 #[path = "privacy.rs"]
 mod privacy;
 
@@ -15,6 +17,7 @@ fn encounter(why: Meaning) -> Encounter {
         agents: ["kite".into(), "reed".into()],
         why,
         sought_by: None,
+        joined: vec![],
     }
 }
 

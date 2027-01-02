@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use crate::life::ledger::Character;
+use super::Called;
 use std::collections::BTreeMap;
 
 /// Include inactive seats when disambiguating names.
-pub(super) fn resolve<'a>(text: &str, people: &[&'a Character]) -> Vec<&'a str> {
+pub(super) fn resolve<'a>(text: &str, people: &[Called<'a>]) -> Vec<&'a str> {
     let mut names = BTreeMap::new();
-    for person in people {
-        let name = normalize(&person.name);
+    for &(person, name) in people {
+        let name = normalize(name);
         if !name.is_empty() {
             names
                 .entry(name)
-                .and_modify(|id| *id = None)
-                .or_insert(Some(person.id.as_str()));
+                .and_modify(|id| {
+                    // One person under the same name twice is no doubt.
+                    if *id != Some(person) {
+                        *id = None;
+                    }
+                })
+                .or_insert(Some(person));
         }
     }
     let text = normalize(text);

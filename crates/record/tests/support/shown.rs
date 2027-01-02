@@ -7,6 +7,7 @@ fn said(id: u64, text: &str) -> Entry {
         text: text.into(),
         delivery: Delivery::Immediate,
         files: vec![],
+        speaker: None,
     })
 }
 
@@ -186,6 +187,7 @@ async fn a_cancelled_follow_up_is_neither_shown_nor_remembered() {
         delivery: Delivery::FollowUp,
         text: "waiting".into(),
         files: vec![],
+        speaker: None,
     }))
     .await
     .unwrap();

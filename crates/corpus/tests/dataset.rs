@@ -820,6 +820,7 @@ fn journal_of(format: psys_types::Format) -> (SessionKey, Vec<Item>) {
             delivery: Delivery::Immediate,
             text: text.into(),
             files: Vec::new(),
+            speaker: None,
         };
         push(&mut items, turn, Entry::Words(message));
         push(&mut items, turn, Entry::Placed(MessageId(turn)));

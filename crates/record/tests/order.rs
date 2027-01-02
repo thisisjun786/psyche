@@ -84,6 +84,7 @@ fn words(id: u64) -> Entry {
         delivery: Delivery::Immediate,
         text: "wait, one more thing".into(),
         files: vec![],
+        speaker: None,
     })
 }
 fn calls(ids: &[&str]) -> Entry {

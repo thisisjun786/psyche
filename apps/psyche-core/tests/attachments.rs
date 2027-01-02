@@ -200,7 +200,16 @@ fn forgetting_a_file_deletes_its_original_and_ends_its_sending() {
     let chat = Chat::new();
     chat.ok(MODEL, &["--file", "report.pdf"]);
     let hash = chat.words()[0].files[0].sha256.clone();
-    let receipt = chat.ok(MODEL, &["Forget the file report.pdf."]);
+    let asked = chat
+        .command("run", MODEL)
+        .arg("Forget the file report.pdf.")
+        .output()
+        .unwrap();
+    assert!(!asked.status.success(), "{asked:?}");
+    let question = String::from_utf8(asked.stdout).unwrap();
+    assert!(question.contains("Reply yes or no"), "{question}");
+    assert_eq!(chat.originals().len(), 1);
+    let receipt = chat.ok(MODEL, &["Forget message 2."]);
     assert!(receipt.contains("Forgot message"), "{receipt}");
     assert!(chat.originals().is_empty(), "{:?}", chat.originals());
     assert!(chat.words()[0].files.is_empty());

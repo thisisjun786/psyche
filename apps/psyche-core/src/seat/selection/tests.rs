@@ -249,7 +249,7 @@ async fn lived_in(path: &Path) -> FileSeat {
 async fn a_folder_of_files_moves_whole_however_often_it_is_interrupted() {
     use psys_backend::{
         Restored,
-        store::{Change, SharedStore, Store},
+        store::{Change, RowError, SharedStore, Store},
     };
     use psys_ledger_pg::backend::PgStore;
     let setting = local_database();
@@ -265,14 +265,15 @@ async fn a_folder_of_files_moves_whole_however_often_it_is_interrupted() {
 
     // Two people were promised something, and only one of them comes back.
     let people = ["reports-a", "reports-b"];
+    let row = |expect, body: &str| Change {
+        key: "clock/schedule/one".into(),
+        expect,
+        body: Some(body.into()),
+    };
     for name in people {
-        let row = Change {
-            key: "clock/schedule/one".into(),
-            expect: 0,
-            body: Some(name.into()),
-        };
         let reports = SharedStore::at(dir.join(name));
-        reports.commit(vec![row]).await.unwrap();
+        reports.commit(vec![row(0, "early")]).await.unwrap();
+        reports.commit(vec![row(1, name)]).await.unwrap();
     }
 
     // Stopped after the records are saved and before the folder is bound. The
@@ -308,8 +309,12 @@ async fn a_folder_of_files_moves_whole_however_often_it_is_interrupted() {
     for name in people {
         let store = format!("{}/{name}", journal.id);
         let store = PgStore::open_as(config.clone(), &store, &Restored, None).await;
-        let row = store.unwrap().get("clock/schedule/one").await.unwrap();
-        assert_eq!(row.unwrap().body, name);
+        let store = store.unwrap();
+        // Whoever read it before its last change in the file is still too late.
+        let late = store.commit(vec![row(1, "late")]).await;
+        assert_eq!(late, Err(RowError::Conflict));
+        let saved = store.get("clock/schedule/one").await.unwrap().unwrap();
+        assert_eq!((saved.version, saved.body.as_str()), (2, name));
         assert!(dir.join(name).join("log.jsonl.imported").exists());
     }
     assert!(book::waiting(dir).unwrap().is_empty());

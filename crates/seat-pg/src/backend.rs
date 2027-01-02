@@ -360,6 +360,35 @@ impl PgStore {
         .await
     }
 
+    /// Bring in rows from another store in one transaction. They keep their versions,
+    /// so a writer that read one of them there before it changed still ends in
+    /// [`Error::Conflict`] here. A row that this store already has stays as it is.
+    ///
+    /// # Errors
+    /// Fails if PostgreSQL does or cannot hold a row, such as one with a zero character.
+    pub async fn take_over(&self, rows: &[(String, Row)]) -> Result<(), Error> {
+        if rows
+            .iter()
+            .any(|(key, row)| unknown(key) || unknown(&row.body))
+        {
+            return Err(Error::Invalid("a row holds no zero character"));
+        }
+        let keys: Vec<_> = rows.iter().map(|(key, _)| key.as_str()).collect();
+        let versions: Vec<_> = rows.iter().map(|(_, row)| bits(row.version)).collect();
+        let bodies: Vec<_> = rows.iter().map(|(_, row)| row.body.as_str()).collect();
+        self.with(async |session| {
+            let sql = "INSERT INTO psyche_backend.rows(store,key,version,body)
+                SELECT $1,* FROM unnest($2::text[],$3::bigint[],$4::text[])
+                ON CONFLICT DO NOTHING";
+            let tx = begin(&mut session.client).await.map_err(unsure)?;
+            tx.execute(sql, &[&self.name, &keys, &versions, &bodies])
+                .await
+                .map_err(failed)?;
+            tx.commit().await.map_err(failed)
+        })
+        .await
+    }
+
     /// Run `work` on the connection. A caller that goes away in the middle leaves
     /// none behind, and the dropped one takes its transaction back.
     async fn with<T>(

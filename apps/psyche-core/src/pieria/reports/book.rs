@@ -188,18 +188,9 @@ async fn move_in(folder: &Path, store: &PgStore) -> Result<(), RowError> {
             Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
         }
     };
-    let mut missing = vec![];
-    for (key, row) in file.scan("").await? {
-        if store.get(&key).await?.is_none() {
-            missing.push(Change {
-                key,
-                expect: 0,
-                body: Some(row.body),
-            });
-        }
-    }
-    if !missing.is_empty() {
-        store.commit(missing).await?;
+    let rows = file.scan("").await?;
+    if !rows.is_empty() {
+        store.take_over(&rows).await?;
         touch(folder)?;
     }
     file.retire().map_err(unsure)

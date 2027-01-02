@@ -1633,16 +1633,21 @@ impl Backend for App {
         );
         let worker =
             psys_kit::look_back::counted(worker, db.clone(), key.clone(), Some(savings.clone()));
-        // The recall index copies every line, so it follows a deletion at once.
-        let refresh = durable.clone().map(|index| -> delete::Refresh {
-            let (owner, seat, past) = (key.owner.clone(), seat.clone(), db.clone());
-            Arc::new(move || {
-                let (index, owner) = (index.clone(), owner.clone());
+        // Memory and its recall index follow a deletion at once.
+        let refresh: delete::Refresh = {
+            let (owner, index) = (key.owner.clone(), durable.clone());
+            let (seat, past) = (seat.clone(), db.clone());
+            Arc::new(move |lines| {
+                let (owner, index) = (owner.clone(), index.clone());
                 let (seat, past) = (seat.clone(), past.clone());
-                Box::pin(async move { index.erase(&owner, seat, past).await.is_ok() })
+                Box::pin(async move {
+                    crate::memory::deleted(seat, past, &owner, &lines, index.as_deref())
+                        .await
+                        .is_ok()
+                })
             })
-        });
-        let worker = delete::wrap(worker, db.clone(), key.clone(), refresh);
+        };
+        let worker = delete::wrap(worker, db.clone(), key.clone(), Some(refresh));
         let worker = crate::directory::wrap(worker, seat.clone(), key.owner.clone());
         let worker = psys_kit::guide::wrap(worker, crate::guide::manual());
         let hands = list.wrap(worker);

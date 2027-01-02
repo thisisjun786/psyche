@@ -1307,10 +1307,11 @@ audition". The model finds the messages with `delete_messages`, in this and earl
 conversations, decides which belong to the request and deletes them for good. It
 needs no approval. The text and files leave every fork and every search result
 that quoted them. The order of the conversation stays, with a mark where the
-words were. Memory stops quoting a deleted line at once, and the
-copy in the PostgreSQL recall index goes before the tool reports success. If the index
-cannot be reached, the result says so. A memory or summary in
-other words can remain, and so can an old backup.
+words were. What memory kept from a deleted line goes with it, on files and in PostgreSQL,
+and so does the copy in the recall index, before the tool reports success. If memory
+cannot be reached, the result says so, and deleting the same messages again finishes it.
+What the other engines learned can remain, such as a mood, a habit or an event in the
+world. So can a summary in other words and an old backup.
 
 "Forget message N" and the exact requests under
 [What withdrawal covers](#what-withdrawal-covers) still work, and go further.

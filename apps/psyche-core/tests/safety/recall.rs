@@ -145,13 +145,13 @@ impl<'a> Home<'a> {
         home
     }
 
-    fn command(&self, command: &mut Command, gateway: &Gateway) {
+    fn command(&self, command: &mut Command, url: String) {
         command
             .current_dir(self.dir.path().join("work"))
             .env("PSYCHE_HOME", self.dir.path())
             .env("PSYCHE_SEAT_POSTGRES", &self.database.url)
             .env("PSYCHE_FORMAT", "openai-responses")
-            .env("ICARUS_BASE_URL", gateway.base_url())
+            .env("ICARUS_BASE_URL", url)
             .env("ICARUS_API_KEY", "local");
     }
 
@@ -162,7 +162,7 @@ impl<'a> Home<'a> {
     fn exchange(&self, session: &str, text: &str, reply: &'static str) -> String {
         let gateway = Gateway::routed(1000, |_| Some(answer(reply)));
         let mut command = binary();
-        self.command(&mut command, &gateway);
+        self.command(&mut command, gateway.base_url());
         let args = arguments("run", session, "none", &[text]);
         let output = command.args(args).stdin(Stdio::null()).output().unwrap();
         assert!(output.status.success(), "{output:?}");
@@ -188,7 +188,7 @@ impl<'a> Home<'a> {
             .args(["--exact", "recall::scripted_host", "--nocapture"])
             .env("PSYCHE_TEST_MODEL", model)
             .env("PSYCHE_TEST_SESSION", session);
-        self.command(&mut command, &gateway);
+        self.command(&mut command, gateway.base_url());
         let output = command.stdin(Stdio::null()).output().unwrap();
         let log = String::from_utf8_lossy(&output.stderr).into_owned();
         assert!(output.status.success(), "{log}");
@@ -212,11 +212,67 @@ impl<'a> Home<'a> {
         panic!("{model} never found the memory: {logs}");
     }
 
+    /// Hold a conversation with memory until its engine has read everything. Each
+    /// claim is the word that a line must have, and what to keep of that line.
+    fn remember(&self, session: &str, claims: &[(&str, &str)]) {
+        let claims: Vec<_> = (claims.iter())
+            .map(|(word, kept)| ((*word).to_owned(), (*kept).to_owned()))
+            .collect();
+        let reply = |text: &str| Reply::Raw(answer(text));
+        let gateway = MockGateway::answering(move |request| {
+            let body = &request.body;
+            if body["text"]["format"].is_null() {
+                return reply("DONE");
+            }
+            let input = body["input"].as_array().unwrap().last().unwrap();
+            let input = input["content"][0]["text"].as_str().unwrap_or_default();
+            let input: Value = serde_json::from_str(input).unwrap_or_default();
+            let lines = input["new"].as_array().into_iter().flatten();
+            let drawn: Vec<_> = lines
+                .filter_map(|line| {
+                    let text = line["text"].as_str()?;
+                    let (_, kept) = claims.iter().find(|(word, _)| text.contains(word))?;
+                    Some(json!({"line":line["line"],"text":kept,
+                        "holder":line["speaker"],"kind":"fact"}))
+                })
+                .collect();
+            reply(&json!({"claims":drawn}).to_string())
+        });
+        let mut command = binary();
+        self.command(&mut command, gateway.base_url());
+        let args = arguments(
+            "run",
+            session,
+            "moirai",
+            &["--wait-engines", "Good morning."],
+        );
+        let output = command.args(args).stdin(Stdio::null()).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+
+    /// Delete one message from another conversation that does not use memory itself.
+    fn delete(&self, session: &str, said_in: &str, seq: i64) {
+        let args = json!({"delete":[{"session":said_in,"seq":seq}]});
+        let call = response(
+            json!({"type":"function_call","id":"fc-1","call_id":"call-1",
+            "name":"delete_messages","arguments":args.to_string()}),
+        );
+        let gateway = Gateway::new(vec![call, answer("Deleted.")]);
+        let mut command = binary();
+        self.command(&mut command, gateway.base_url());
+        let args = arguments("run", session, "none", &["Drop what I said about it."]);
+        let output = command.args(args).stdin(Stdio::null()).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let sent = gateway.requests()[1]["input"].to_string();
+        assert!(sent.contains("Deleted the text"), "{sent}");
+        assert!(!sent.contains("could not follow"), "{sent}");
+    }
+
     /// Withdraw through an open session instead of a single command.
     fn forget_live(&self, session: &str, request: &str) -> String {
         let gateway = Gateway::routed(1000, |_| Some(answer("DONE")));
         let mut command = binary();
-        self.command(&mut command, &gateway);
+        self.command(&mut command, gateway.base_url());
         let mut child = command
             .env("PSYCHE_ENGINES", "none")
             .args(["rpc", "--model", "fixture", "--session", session])
@@ -350,23 +406,7 @@ async fn deleted_messages_leave_no_row_of_any_table_behind() {
         let said = "SELECT min(seq) FROM psyche_session.lines WHERE body LIKE '%' || $1 || '%'
             GROUP BY session ORDER BY session LIMIT 1";
         let said = source.db.query_one(said, &[&MEMORY]).await.unwrap();
-        let args = json!({"delete":[{"session":"day-0","seq":said.get::<_, i64>(0)}]});
-
-        // The session that deletes does not use memory itself.
-        let call = response(
-            json!({"type":"function_call","id":"fc-1","call_id":"call-1",
-            "name":"delete_messages","arguments":args.to_string()}),
-        );
-        let gateway = Gateway::new(vec![call, answer("Deleted.")]);
-        let mut command = binary();
-        home.command(&mut command, &gateway);
-        let asked = "Drop what I said about the kitchen.";
-        let args = arguments("run", "clean", "none", &[asked]);
-        let output = command.args(args).stdin(Stdio::null()).output().unwrap();
-        assert!(output.status.success(), "{output:?}");
-        let sent = gateway.requests()[1]["input"].to_string();
-        assert!(sent.contains("Deleted the text"), "{sent}");
-        assert!(!sent.contains("could not follow"), "{sent}");
+        home.delete("clean", "day-0", said.get(0));
 
         assert!(source.versions("granite").await.is_empty());
         assert_eq!(source.holding("granite").await, Vec::<String>::new());
@@ -376,6 +416,56 @@ async fn deleted_messages_leave_no_row_of_any_table_behind() {
         assert!(!sent.contains("granite"), "{sent}");
         assert!(!log.contains("STORED"), "{log}");
         assert_eq!(source.holding("granite").await, Vec::<String>::new());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires PSYCHE_RECOVERY_TEST_URL for disposable local PostgreSQL 18 with pgvector"]
+async fn deleted_messages_take_the_memories_drawn_from_them() {
+    const SECRET: &str = "marigold-seventeen";
+    const KEPT: &str = "blue kettle";
+    postgres::databases(|source, _| async move {
+        let home = Home::new(
+            &source,
+            &[
+                &format!("My locker phrase is {SECRET}."),
+                "I just bought a blue kettle.",
+            ],
+        );
+        home.remember(
+            "learns",
+            &[
+                (
+                    SECRET,
+                    "The locker of the person opens with marigold-seventeen.",
+                ),
+                (KEPT, "The person owns a blue kettle."),
+            ],
+        );
+        for table in ["psyche_seat.memories", "psyche_seat.records"] {
+            assert!(source.holding(SECRET).await.contains(&table.into()));
+            assert!(source.holding(KEPT).await.contains(&table.into()));
+        }
+
+        let said = "SELECT min(seq) FROM psyche_session.lines WHERE body LIKE '%' || $1 || '%'
+            GROUP BY session ORDER BY session LIMIT 1";
+        let said = source.db.query_one(said, &[&SECRET]).await.unwrap();
+        home.delete("clean", "day-0", said.get(0));
+        assert_eq!(source.holding(SECRET).await, Vec::<String>::new());
+        // A step that read the text before can no longer store anything from it.
+        let stale = "SELECT count(*) FROM psyche_seat.sources WHERE revision=2
+            AND id LIKE 'line/%\"day-0\"%/' || $1 || '/0'";
+        let seq = said.get::<_, i64>(0).to_string();
+        let stale: i64 = source.db.query_one(stale, &[&seq]).await.unwrap().get(0);
+        assert_eq!(stale, 1);
+        // What came from another message stays.
+        for table in ["psyche_seat.memories", "psyche_seat.records"] {
+            assert!(source.holding(KEPT).await.contains(&table.into()));
+        }
+        // Nor does a later conversation with memory bring it back.
+        home.remember("later", &[]);
+        assert_eq!(source.holding(SECRET).await, Vec::<String>::new());
     })
     .await;
 }
@@ -525,7 +615,7 @@ impl Home<'_> {
     fn ask_remote(&self, session: &str, service: &MockGateway) -> (String, String) {
         let gateway = Gateway::routed(1000, |_| Some(answer("DONE")));
         let mut command = binary();
-        self.command(&mut command, &gateway);
+        self.command(&mut command, gateway.base_url());
         let output = command
             .env("OPENGATEWAY_API_KEY", "opengateway-secret-0001")
             .env("OPENGATEWAY_BASE_URL", service.base_url())
@@ -567,7 +657,7 @@ async fn an_index_of_the_service_outlives_an_outage_and_joins_an_open_session() 
         // memory is sent for an index of its own.
         let gateway = Gateway::routed(1000, |_| Some(answer("DONE")));
         let mut command = binary();
-        home.command(&mut command, &gateway);
+        home.command(&mut command, gateway.base_url());
         let mut open = command
             .env("PSYCHE_EMBED_MODEL", "off")
             .env("PSYCHE_JUDGE_MODEL", "off")

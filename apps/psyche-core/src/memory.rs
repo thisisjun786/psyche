@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Person-directed memory. A correction records the original location so that
 //! checking its outcome never depends on the old fact remaining visible.
+use crate::recall::RecallIndex;
 use psys_behavior::habits::Habits;
 use psys_cognition::{
-    mind::claim::Layer,
+    mind::{claim::Layer, deleted::withdraw_deleted},
     moirai::{FactPlace, Remember},
 };
-use psys_kit::actions::Actions;
-use psys_outlets::{BoxFuture, commit::Commit, past::Line, seat::SourceSeat};
-use psys_session_journal::tools::Effect;
-use psys_types::{At, Call, Json, Owner, Tool};
+use psys_kit::{actions::Actions, seat::CoreSeat};
+use psys_outlets::{
+    BoxFuture,
+    commit::{Commit, Unsure},
+    past::Line,
+    seat::SourceSeat,
+};
+use psys_session_journal::{Sessions, tools::Effect};
+use psys_types::{At, Call, Json, Owner, SourceRef, Tool};
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::{Arc, OnceLock};
@@ -102,6 +108,26 @@ fn parse(call: &Call) -> Result<(String, Asked), &'static str> {
             ))
         }
         _ => Err("invalid memory location"),
+    }
+}
+
+/// Let memory and its recall index follow the deletion of these lines.
+pub(crate) async fn deleted(
+    seat: Arc<dyn CoreSeat>,
+    past: Sessions,
+    owner: &Owner,
+    lines: &[SourceRef],
+    index: Option<&RecallIndex>,
+) -> Result<(), Unsure> {
+    // A step that read the text before its deletion can no longer be stored.
+    for line in lines {
+        seat.register_source(line).await?;
+    }
+    withdraw_deleted(seat.as_ref(), &past, owner).await?;
+    match index {
+        Some(index) => (index.erase(owner, seat, past).await)
+            .map_err(|_| Unsure("the recall index could not follow".into())),
+        None => Ok(()),
     }
 }
 

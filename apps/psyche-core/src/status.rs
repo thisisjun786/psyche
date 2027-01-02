@@ -97,7 +97,9 @@ impl Sources {
             "Lachesis".into(),
             pieria.map_or_else(off, |view| {
                 filled(json!({
-                    "state": "active", "base_rules": "on", "model": view.model,
+                    "state": if view.failures.is_some() { "failing" } else { "active" },
+                    "failures_in_a_row": view.failures, "failing_because": view.reason,
+                    "base_rules": "on", "model": view.model,
                     "corrections": if view.rules.is_some() { "on" } else { "off" },
                     "messages_read": view.messages,
                     "corrections_noticed": view.noticed,

@@ -19,8 +19,10 @@ leaves the handle available for `stop`. On restart use `Session::recover`.
 An arbitrary shell effect without a receipt stays unknown after termination.
 
 Install the worker and host from the same workspace build. Before sending
-a new request, the host asks the launched process for its protocol and
-package version on the private metadata pipe. A mismatch or missing reply
+a new request, the host asks the launched process for its protocol, its
+package version and `catalog::BUILD` on the private metadata pipe. `BUILD` is a hash of the sources
+of this crate without a time or path, so a worker from older sources of the same version is found as
+well, and building the same sources again changes nothing. A mismatch or missing reply
 within two seconds blocks dispatch. Recovery of a previous launch still
 uses its saved identity and never resends the request.
 
@@ -232,6 +234,10 @@ reference. `STENCIL_SEARCH_URL` names another address for the second one, and `o
 the key to other uses. The address and key of a search service reach only the
 worker of `web_search`. `web_fetch` never receives them, other tool processes
 start without any `STENCIL_` variable, and no result or error repeats them.
+
+Pass `Hands::with_receipts` a sink to get one `LaneReceipt` for every request of a
+`web_search`, also if it failed or was stopped. Its `account` is `own`, `stencil` or
+`duckduckgo`, and it never holds the query, an address or a key.
 
 A request ends after 25 seconds. Without a network, or after a refusal, the
 call fails with its reason and the session goes on.

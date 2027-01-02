@@ -8,7 +8,7 @@ use crate::{
     stencil::StencilSearch,
     tree,
 };
-use psys_outlets::{BoxFuture, Relevance, media};
+use psys_outlets::{BoxFuture, Relevance, media, receipt::Receipts};
 use psys_session_journal::{
     Begun,
     tools::{
@@ -53,6 +53,7 @@ pub struct Hands {
     search: Option<String>,
     stencil: Option<StencilSearch>,
     relevance: Option<Arc<dyn Relevance>>,
+    receipts: Option<Receipts>,
     kept: Kept,
     quiet: Duration,
     environment: Vec<(String, OsString)>,
@@ -69,6 +70,7 @@ impl Hands {
             search: None,
             stencil: None,
             relevance: None,
+            receipts: None,
             kept: Kept::default(),
             quiet: crate::idle::LIMIT,
             environment: Vec::new(),
@@ -97,6 +99,13 @@ impl Hands {
     /// it shows what the same call returns without that.
     pub fn with_relevance(mut self, relevance: Option<Arc<dyn Relevance>>) -> Self {
         self.relevance = relevance;
+        self
+    }
+
+    /// Leave one receipt here for every request of a `web_search` to a service,
+    /// also if it failed or was stopped.
+    pub fn with_receipts(mut self, receipts: Option<Receipts>) -> Self {
+        self.receipts = receipts;
         self
     }
 
@@ -363,6 +372,7 @@ impl Tools for Hands {
                 _ => None,
             };
             let cloud = cloud.filter(|_| call.tool == "web_search").cloned();
+            let receipts = self.receipts.clone();
             std::thread::Builder::new()
                 .spawn(move || {
                     if wait.recv().is_err() {
@@ -370,9 +380,14 @@ impl Tools for Hands {
                         let _ = process.child.wait();
                         return;
                     }
-                    let mut ended = drive(&mut process, &cancel);
-                    if let (Some(cloud), Ok(text)) = (cloud, &mut ended) {
-                        cloud.hear(text, process.raw_len);
+                    let ended = drive(&mut process, &cancel);
+                    let notes = process.notes();
+                    if let Some(cloud) = cloud {
+                        cloud.hear(&notes);
+                    }
+                    if let Some(receipts) = receipts {
+                        let sends = crate::searches::receipts(&notes, process.interrupted);
+                        sends.into_iter().for_each(|send| receipts(send));
                     }
                     let raw_len = process.raw_len;
                     let result = match ended {

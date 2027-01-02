@@ -19,7 +19,7 @@ path = "src/main.rs"
 [dependencies]
 psys-contract.workspace = true
 psys-types.workspace = true
-psys-outlets = { workspace = true, features = ["catalog", "signatures"] }
+psys-outlets = { workspace = true, features = ["catalog", "requests", "signatures"] }
 psys-session-journal.workspace = true
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 libc = "0.2.192"

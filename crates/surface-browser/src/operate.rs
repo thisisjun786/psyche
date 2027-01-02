@@ -87,6 +87,33 @@ const CHOOSE: &str = r"function(wanted) {
   return '';
 }";
 
+/// How far everything below this point is scrolled: the page, each box that holds
+/// what is there, and the same inside a frame that this document may read.
+const SCROLLED: &str = r"((x, y) => {
+  const far = [];
+  const walk = (page, x, y) => {
+    far.push(page.defaultView.scrollX, page.defaultView.scrollY);
+    let e = page.elementFromPoint(x, y);
+    for (let in_; (in_ = e?.shadowRoot?.elementFromPoint(x, y)) && in_ !== e;) e = in_;
+    for (let n = e; n; n = n.assignedSlot ?? n.parentNode ?? n.host)
+      if (n.nodeType === 1) far.push(n.scrollLeft, n.scrollTop);
+    let inner = null;
+    try { inner = e?.contentDocument; } catch {}
+    if (!inner?.defaultView) return;
+    const box = e.getBoundingClientRect();
+    walk(inner, x - box.left - e.clientLeft, y - box.top - e.clientTop);
+  };
+  walk(document, x, y);
+  return far;
+})";
+
+/// The browser answers a turn of the wheel before it moves anything, and then may glide.
+/// This is how long the first movement may take to show, and how long all of it.
+const STIRS: Duration = Duration::from_millis(400);
+const GLIDES: Duration = Duration::from_secs(2);
+/// Two looks this far apart that agree tell that it stands still.
+const LOOKS: Duration = Duration::from_millis(50);
+
 /// An element that is still on the page.
 struct Node {
     id: i64,
@@ -209,10 +236,17 @@ impl Page {
                         ((width / 2.0, height / 2.0), false)
                     }
                 };
+                let before = timeout(STIRS, self.scrolled(x, y)).await;
                 self.may(lease, moved)?;
                 let wheel =
                     json!({"type": "mouseWheel", "x": x, "y": y, "deltaX": right, "deltaY": down});
-                self.fire("Input.dispatchMouseEvent", [wheel], moved).await
+                self.fire("Input.dispatchMouseEvent", [wheel], moved)
+                    .await?;
+                if let Ok(Ok(before)) = before {
+                    // The wheel has turned. Whatever this cannot tell, the next look does.
+                    timeout(GLIDES, self.settle(x, y, before)).await.ok();
+                }
+                Ok(())
             }
             Act::Choose { from, option } => {
                 let node = self.node(from).await?;
@@ -224,6 +258,29 @@ impl Page {
                 }
             }
             Act::Answer { .. } => Ok(()),
+        }
+    }
+
+    async fn scrolled(&self, x: f64, y: f64) -> Result<Value, Fail> {
+        let frames = self.frames().await?;
+        let page = frames.first().ok_or(Fail::Closed)?;
+        let script = format!("{SCROLLED}({x}, {y})");
+        result(self.run(page, &script, HANDLES, true).await?)
+    }
+
+    /// Wait until what was scrolled stands still, so that the next look sees where it
+    /// ended. At the end of a page nothing moves, and then this gives up soon.
+    async fn settle(&self, x: f64, y: f64, before: Value) -> Result<(), Fail> {
+        let start = Instant::now();
+        let mut last = before.clone();
+        loop {
+            sleep(LOOKS).await;
+            let now = self.scrolled(x, y).await?;
+            let still = now == last;
+            if still && (now != before || start.elapsed() >= STIRS) {
+                return Ok(());
+            }
+            last = now;
         }
     }
 

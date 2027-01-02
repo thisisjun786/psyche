@@ -2,7 +2,7 @@
 //! Bind a session's tools to the installed worker.
 use crate::boundary::Workspace;
 use crate::slots::Slot;
-use psys_outlets::{BoxFuture, Relevance};
+use psys_outlets::{BoxFuture, Relevance, receipt::Receipts};
 use psys_session_journal::Begun;
 use psys_session_journal::tools::{Effect, Gone, Identity, Pending, Reopened, Survivors, Tools};
 use psys_tools::{Access, Hands, Kept, StencilSearch, outbound::Outbound};
@@ -174,6 +174,8 @@ pub struct WebAccess {
     pub search: Option<StencilSearch>,
     /// Finds the lines of a long page that a call is about.
     pub relevance: Option<Arc<dyn Relevance>>,
+    /// Where each request of a web search leaves its receipt.
+    pub receipts: Option<Receipts>,
 }
 
 static WEB: RwLock<Option<WebAccess>> = RwLock::new(None);
@@ -188,7 +190,7 @@ fn web() -> WebAccess {
     let chosen = WEB.read().unwrap_or_else(PoisonError::into_inner).clone();
     chosen.unwrap_or_else(|| WebAccess {
         search: StencilSearch::from_env(),
-        relevance: None,
+        ..WebAccess::default()
     })
 }
 
@@ -198,7 +200,8 @@ pub fn bound(hands: Hands, access: Access) -> Hands {
     let hands = hands
         .with_search(std::env::var(psys_tools::SEARCH_URL).ok())
         .with_stencil(web.search)
-        .with_relevance(web.relevance);
+        .with_relevance(web.relevance)
+        .with_receipts(web.receipts);
     match access {
         Access::Confined => hands.with_confinement(true),
         Access::Session => hands.with_confinement(false),

@@ -5,6 +5,7 @@ use futures_util::{SinkExt, StreamExt};
 use psys_surface::Hands;
 use serde_json::{Value, json};
 use std::{
+    collections::VecDeque,
     net::SocketAddr,
     sync::{Arc, Mutex},
 };
@@ -44,6 +45,8 @@ pub struct State {
     /// The person starts to type while this command is answered.
     pub person_at: Option<(&'static str, Hands)>,
     pub inner: Option<Inner>,
+    /// How far the page is scrolled at each look, as it glides to the last one.
+    pub tops: VecDeque<u32>,
     /// The tab is gone and its ID can be used again before the answer arrives.
     pub closing: Option<(
         tokio::sync::oneshot::Sender<()>,
@@ -186,6 +189,18 @@ impl State {
                     ..Self::default()
                 };
                 Some(json!({"frameId": "F"}))
+            }
+            // How far it is scrolled. The last place stays.
+            "Runtime.evaluate"
+                if params["expression"]
+                    .as_str()
+                    .is_some_and(|script| script.contains("elementFromPoint")) =>
+            {
+                let top = match self.tops.len() {
+                    0 | 1 => self.tops.front().copied(),
+                    _ => self.tops.pop_front(),
+                };
+                value(json!([0, top.unwrap_or_default()]))
             }
             "Runtime.evaluate" => value(json!({
                 "address": self.address, "title": "Order", "state": "complete", "drawn": 0,

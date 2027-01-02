@@ -415,7 +415,7 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"child_activity","run":"r1","call":"c5","tool":"read"}
 {"type":"child_activity","run":"r1","call":"c5"}
 {"type":"child_ended","seq":33,"run":"r1","call":"c5","name":"counter","session":"child-counter-0f3a91c2","outcome":"done"}
-{"type":"debug","id":34,"moirai":{"state":"running","model":"example","done":3,"pending":1,"latest":{"model":"example","step":"Reading a turn for memories","ended_ms":1700000000400,"input":900,"output":40}},"pieria":{"rules":2,"proposed":1},"cradle":{"state":"waiting","reason":"The model is unavailable.","model":"example","done":0}}
+{"type":"debug","id":34,"moirai":{"state":"running","model":"example","done":3,"pending":1,"latest":{"model":"example","step":"Reading a turn for memories","ended_ms":1700000000400,"input":900,"output":40}},"pieria":{"rules":2,"proposed":1,"failures":3,"reason":"the model did not answer in time"},"cradle":{"state":"waiting","reason":"The model is unavailable.","model":"example","done":0}}
 {"type":"history","id":8,"messages":[{"seq":2,"role":"user","text":"Read the guide."}]}
 {"type":"forget_question","id":12,"matches":[2,8],"proposed":8}
 {"type":"forget_cancelled","id":13}

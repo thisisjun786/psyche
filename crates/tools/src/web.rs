@@ -16,7 +16,9 @@ mod page;
 
 use page::Hit;
 use psys_tools::excerpt::{self, Rest};
+use psys_tools::searches;
 use std::collections::BTreeSet;
+use std::io::Write;
 
 /// The most of one reply that is read, before extraction.
 const MAX_BODY: u64 = 4 * 1024 * 1024;
@@ -181,6 +183,16 @@ pub fn search(
     search_or(query, endpoint, cloud, public_search)
 }
 
+/// Ask one service, and tell the host about it for its receipt.
+fn sent<T, E>(service: &str, ask: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+    // Without a note only the receipt is missing, so the search goes on.
+    let tell = |note: String| drop(std::io::stderr().write_all(note.as_bytes()));
+    tell(searches::asked(service));
+    let answer = ask();
+    tell(searches::ended(answer.is_ok()));
+    answer
+}
+
 fn search_or(
     query: &str,
     endpoint: Option<&str>,
@@ -188,14 +200,17 @@ fn search_or(
     public: impl FnOnce(&str) -> Result<Vec<Hit>, String>,
 ) -> (Result<String, String>, Option<Duration>) {
     if let Some(endpoint) = endpoint {
-        return (own_search(query, endpoint).map(|hits| listed(&hits)), None);
+        let found = sent(searches::OWN, || own_search(query, endpoint));
+        return (found.map(|hits| listed(&hits)), None);
     }
-    let pause = match cloud.map(|(url, key)| cloud::search(query, url, key)) {
+    let first = |(url, key)| sent(searches::STENCIL, || cloud::search(query, url, key));
+    let pause = match cloud.map(first) {
         Some(Ok(found)) => return (Ok(listed(&found)), None),
         Some(Err(pause)) => pause,
         None => None,
     };
-    (public(query).map(|hits| listed(&hits)), pause)
+    let found = sent(searches::DUCKDUCKGO, || public(query));
+    (found.map(|hits| listed(&hits)), pause)
 }
 
 fn own_search(query: &str, endpoint: &str) -> Result<Vec<Hit>, String> {

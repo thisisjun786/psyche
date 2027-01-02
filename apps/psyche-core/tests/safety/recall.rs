@@ -2,7 +2,7 @@
 //! The recall index beside the PostgreSQL seat, end to end. Settings come from
 //! the environment, so a host with a scripted model runs in a child process.
 use crate::{
-    conversation::answer,
+    conversation::{answer, response},
     postgres::{self, Database},
     support::{Gateway, binary},
 };
@@ -238,6 +238,22 @@ impl Database {
         rows.iter().map(|row| row.get(0)).collect()
     }
 
+    /// The tables of Psyche with a row that holds a text, whatever its column.
+    async fn holding(&self, text: &str) -> Vec<String> {
+        let tables = "SELECT format('%I.%I',schemaname,tablename) FROM pg_tables
+            WHERE schemaname LIKE 'psyche%' ORDER BY 1";
+        let mut found = Vec::new();
+        for table in self.db.query(tables, &[]).await.unwrap() {
+            let table: String = table.get(0);
+            let sql = format!("SELECT count(*) FROM {table} t WHERE position($1 in t::text)>0");
+            let count: i64 = self.db.query_one(&sql, &[&text]).await.unwrap().get(0);
+            if count > 0 {
+                found.push(table);
+            }
+        }
+        found
+    }
+
     /// The row versions that hold a text. Rebuilding would replace them.
     async fn versions(&self, text: &str) -> Vec<String> {
         self.db
@@ -317,6 +333,49 @@ async fn a_reopened_folder_searches_the_kept_index_and_forgets_with_it() {
         );
         assert!(!log.contains("STORED"), "{log}");
         assert!(source.versions("granite").await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires PSYCHE_RECOVERY_TEST_URL for disposable local PostgreSQL 18 with pgvector"]
+async fn deleted_messages_leave_no_row_of_any_table_behind() {
+    postgres::databases(|source, _| async move {
+        let home = Home::new(&source, &[MEMORY, OTHER]);
+        // The index and two conversations that recalled the line hold copies.
+        home.find("one", "first", MEMORY);
+        home.find("two", "first", MEMORY);
+        assert!(!source.versions("granite").await.is_empty());
+        assert!(!source.holding("granite").await.is_empty());
+        let said = "SELECT min(seq) FROM psyche_session.lines WHERE body LIKE '%' || $1 || '%'
+            GROUP BY session ORDER BY session LIMIT 1";
+        let said = source.db.query_one(said, &[&MEMORY]).await.unwrap();
+        let args = json!({"delete":[{"session":"day-0","seq":said.get::<_, i64>(0)}]});
+
+        // The session that deletes does not use memory itself.
+        let call = response(
+            json!({"type":"function_call","id":"fc-1","call_id":"call-1",
+            "name":"delete_messages","arguments":args.to_string()}),
+        );
+        let gateway = Gateway::new(vec![call, answer("Deleted.")]);
+        let mut command = binary();
+        home.command(&mut command, &gateway);
+        let asked = "Drop what I said about the kitchen.";
+        let args = arguments("run", "clean", "none", &[asked]);
+        let output = command.args(args).stdin(Stdio::null()).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let sent = gateway.requests()[1]["input"].to_string();
+        assert!(sent.contains("Deleted the text"), "{sent}");
+        assert!(!sent.contains("could not follow"), "{sent}");
+
+        assert!(source.versions("granite").await.is_empty());
+        assert_eq!(source.holding("granite").await, Vec::<String>::new());
+        // Nothing else went with it.
+        assert!(!source.versions(OTHER).await.is_empty());
+        let (sent, log) = home.ask("three", "first");
+        assert!(!sent.contains("granite"), "{sent}");
+        assert!(!log.contains("STORED"), "{log}");
+        assert_eq!(source.holding("granite").await, Vec::<String>::new());
     })
     .await;
 }

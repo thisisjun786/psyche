@@ -8,6 +8,7 @@ mod rpc;
 mod support;
 
 use psys_mock_gateway::{MockGateway, Reply, Request, lanes};
+use psys_outlets::capability::Lane;
 use psys_outlets::receipt::{LaneReceipt, Outcome, Saving};
 use psys_runtime::drive::receipts::{FileLanes, FileSavings};
 use psys_types::{Entry, Format, Item, Owner, SessionKey};
@@ -50,6 +51,10 @@ impl Scene {
     }
 
     fn open(&self, gateway: &Gateway) -> Rpc {
+        self.open_with(gateway, &[])
+    }
+
+    fn open_with(&self, gateway: &Gateway, settings: &[(&str, &str)]) -> Rpc {
         let mut command = support::binary();
         command
             .env_remove("PSYCHE_PRESET")
@@ -62,7 +67,8 @@ impl Scene {
             .env("ICARUS_BASE_URL", gateway.base_url())
             .env("ICARUS_API_KEY", "fixture-only")
             .env("PSYCHE_STENCIL_JUDGMENT", "0")
-            .args(["rpc", "--session", "work", "--model", "fixture"]);
+            .args(["rpc", "--session", "work", "--model", "fixture"])
+            .envs(settings.iter().copied());
         if let Some(pass) = &self.pass {
             command
                 .env("STENCIL_API_KEY", "stencil-pass-0001")
@@ -362,6 +368,49 @@ fn a_refused_pass_is_told_once_in_each_session() {
     );
     assert_eq!(refusals.count(), 1);
     assert_eq!(scene.asked().len(), 1);
+}
+
+/// Stencil answers the first search and turns the second down, and then a
+/// service of the host's own answers without a pass.
+#[test]
+fn every_web_search_leaves_a_receipt_without_its_words() {
+    let search = || call("web_search", json!({"query":"quiet harbour"}));
+    let answering = MockGateway::answering(|_: &Request| {
+        let found = json!({"results":[{"url":"https://a.example/","title":"A","excerpts":["b"]}]});
+        Reply::Status(200, found.to_string())
+    });
+    let scene = Scene::new(Some(answering));
+    let sent = scene.turn(false, "Look it up.", &[search(), text("Found.")]);
+    let shown = result(&sent[1]);
+    assert!(
+        shown.contains("https://a.example/") && !shown.contains("[psyche:"),
+        "{shown}"
+    );
+    let sends = scene.receipts();
+    let sends: Vec<_> = sends.iter().filter(|s| s.lane == Lane::Search).collect();
+    let [send] = &sends[..] else {
+        panic!("{sends:?}")
+    };
+    assert_eq!(
+        (&*send.account, send.outcome),
+        ("stencil", Outcome::Completed)
+    );
+    assert!(send.sent_ms > 0 && send.ended_ms >= send.sent_ms);
+    assert!(!serde_json::to_string(send).unwrap().contains("harbour"));
+
+    // Nobody listens there. The request still counts, and no pass is needed.
+    let scene = Scene::new(None);
+    let gateway = Gateway::new(vec![search(), text("Nothing.")]);
+    let mut rpc = scene.open_with(
+        &gateway,
+        &[("PSYCHE_WEB_SEARCH_URL", "http://127.0.0.1:9/")],
+    );
+    rpc.prompt("Look it up.");
+    rpc.until("done");
+    rpc.finish(0);
+    let sends = scene.receipts();
+    let sends: Vec<_> = sends.iter().map(|s| (&*s.account, s.outcome)).collect();
+    assert_eq!(sends, [("own", Outcome::Failed)]);
 }
 
 /// What the real model did in three of four runs: it read gap after gap until

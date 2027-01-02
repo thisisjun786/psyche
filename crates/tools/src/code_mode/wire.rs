@@ -11,7 +11,12 @@ use serde_json::value::RawValue;
 use std::collections::BTreeMap;
 
 /// Both programs come from the same build.
-pub const HELLO: &str = concat!("psyche-code-mode/2 ", env!("CARGO_PKG_VERSION"));
+pub const HELLO: &str = concat!(
+    "psyche-code-mode/3 ",
+    env!("CARGO_PKG_VERSION"),
+    " ",
+    env!("PSYCHE_TOOLS_BUILD")
+);
 
 #[derive(Serialize, Deserialize)]
 pub struct Start {

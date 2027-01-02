@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Read-only CLI views of sessions and recorded model usage.
 use crate::{cli::valid_session, protocol::Event};
+use psys_outlets::capability::Lane;
 use psys_outlets::receipt::{LaneReceipt, Saving, SavingReceipt};
 use psys_types::{At, Receipt, Reset, RunId};
 use std::{
@@ -316,13 +317,15 @@ pub(crate) fn lanes(out: &mut impl Write, sends: &[LaneReceipt], jsonl: bool) ->
             .as_ref()
             .unwrap_or(&send.requested_model);
         let input = send.input_tokens.map(|count| count.to_string());
+        // A search has no tokens to miss.
+        let none = if send.lane == Lane::Search { "-" } else { "?" };
         writeln!(
             out,
             "{}\t{}\t{}\t{}\t{}\t{}",
             send.account.escape_debug(),
             send.lane.name(),
             model.escape_debug(),
-            input.as_deref().unwrap_or("?"),
+            input.as_deref().unwrap_or(none),
             send.cost_usd.as_deref().unwrap_or("?").escape_debug(),
             row["outcome"].as_str().unwrap_or("?"),
         )?;
@@ -331,7 +334,12 @@ pub(crate) fn lanes(out: &mut impl Write, sends: &[LaneReceipt], jsonl: bool) ->
         let known: Vec<_> = sends.iter().filter_map(|send| send.input_tokens).collect();
         let input: u128 = known.iter().map(|count| u128::from(*count)).sum();
         // Like the other sums, a partial one says what the services did report.
-        let partial = if known.len() < sends.len() { "+?" } else { "" };
+        let counted = sends.iter().filter(|send| send.lane != Lane::Search);
+        let partial = if known.len() < counted.count() {
+            "+?"
+        } else {
+            ""
+        };
         writeln!(
             out,
             "services\tsent={}\tinput={input}{partial}",

@@ -18,7 +18,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
 
-/// The kinds of work a model can be registered for.
+/// The kinds of work that leave receipts. A model can be registered for each
+/// of [`Lane::ALL`].
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Lane {
@@ -27,9 +28,12 @@ pub enum Lane {
     Rerank,
     Decision,
     Image,
+    /// A web search. A service does it, not a model.
+    Search,
 }
 
 impl Lane {
+    /// What a model can be registered for.
     pub const ALL: [Self; 5] = [
         Self::Text,
         Self::Embed,
@@ -46,6 +50,7 @@ impl Lane {
             Self::Rerank => "rerank",
             Self::Decision => "decision",
             Self::Image => "image",
+            Self::Search => "search",
         }
     }
 
@@ -56,7 +61,7 @@ impl Lane {
             Self::Text => Some(Capability::Answer),
             Self::Rerank => Some(Capability::Rank),
             Self::Image => Some(Capability::Generate),
-            Self::Embed | Self::Decision => None,
+            Self::Embed | Self::Decision | Self::Search => None,
         }
     }
 }

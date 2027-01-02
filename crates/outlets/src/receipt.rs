@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! One record per send of an embedding, reranking, decision or image request.
+//! One record per send of an embedding, reranking, decision or image request,
+//! or of a web search.
 //! A text request has [`Receipt`](psys_types::Receipt) instead.
 use crate::capability::Lane;
 use psys_types::Usage;

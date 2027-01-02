@@ -62,6 +62,58 @@ fn a_command_explains_itself_before_it_needs_any_setting() {
     );
 }
 
+/// Without the programs of PostgreSQL everything stays in files. No advice here may
+/// lead to a command that refuses in turn.
+#[test]
+fn status_without_a_database_says_what_works() {
+    let home = tempfile::tempdir().unwrap();
+    let away = home.path().join("absent");
+    let run = |args: &[&str], settings: &[(&str, &str)]| {
+        let mut command = binary(args);
+        command.env("PSYCHE_HOME", home.path());
+        command.env("PSYCHE_POSTGRES_PROGRAMS", &away);
+        let output = command.envs(settings.iter().copied()).output().unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (
+            output.status.code().unwrap(),
+            text(output.stdout),
+            text(output.stderr),
+        )
+    };
+    let (code, said, wrong) = run(&["status"], &[]);
+    assert_eq!((code, &*wrong), (0, ""));
+    assert!(said.starts_with("no database: conversations and memory stay in files\n"));
+    assert!(said.contains("archive that includes PostgreSQL"), "{said}");
+    assert!(!said.contains("managed"), "{said}");
+    let asked = [("PSYCHE_SEAT_STORAGE", "file")];
+    let (code, said, _) = run(&["status"], &asked);
+    assert_eq!(code, 0);
+    assert_eq!(
+        said,
+        "no database: conversations and memory stay in files\n"
+    );
+    let (code, _, why) = run(&["start"], &asked);
+    assert!(code == 3 && why.contains("Unset it to use one"), "{why}");
+    // What needs the database names the missing programs at once, also with the setting.
+    let managed = [("PSYCHE_SEAT_POSTGRES", "managed")];
+    for (args, settings) in [
+        (["start"], &[][..]),
+        (["migrate"], &[]),
+        (["start"], &managed),
+        (["status"], &managed),
+    ] {
+        let (code, _, why) = run(&args, settings);
+        assert_eq!(code, 3, "{args:?}");
+        assert!(why.contains(away.to_str().unwrap()), "{args:?} {why}");
+    }
+    // Conversations that already moved cannot be opened without it.
+    std::fs::create_dir(home.path().join("sessions")).unwrap();
+    std::fs::write(home.path().join("sessions/engines.postgres"), "").unwrap();
+    let (code, said, why) = run(&["status"], &[]);
+    assert_eq!((code, &*said), (3, ""));
+    assert!(why.contains("its programs are not in"), "{why}");
+}
+
 #[test]
 fn the_package_name_starts_the_program_beside_it() {
     let short = env!("CARGO_BIN_EXE_psys");

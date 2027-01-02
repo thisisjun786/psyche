@@ -234,7 +234,7 @@ impl Core {
             Some(hands) => look_back::wrap(hands, sessions.clone(), key.clone()),
             None => look_back::alone(sessions.clone(), key.clone()),
         };
-        let hands = look_back::delete::wrap(hands, sessions.clone(), key.clone());
+        let hands = look_back::delete::wrap(hands, sessions.clone(), key.clone(), None);
         let hands = guide::wrap(hands, manual());
         #[cfg(feature = "tools")]
         let hands = external.wrap(hands, key.clone());

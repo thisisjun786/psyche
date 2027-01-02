@@ -266,7 +266,7 @@ impl Reader<'_> {
             let known = match script.trim() {
                 "pwd" => reader.here(),
                 "whoami" | "id -un" => reader.user().map(ToOwned::to_owned),
-                _ => None,
+                script => looked_up(script),
             };
             known.unwrap_or_else(|| "$".into())
         };
@@ -497,6 +497,7 @@ impl Reader<'_> {
                 }
                 found
             }
+            "rsync" => emptied(args).is_some_and(|to| self.whole(to)),
             "dd" => (args.iter().filter_map(|a| a.strip_prefix("of="))).any(disk),
             "shred" | "wipefs" | "blkdiscard" => args.iter().any(|a| disk(a)),
             "diskutil" => args.first().is_some_and(|verb| {
@@ -580,6 +581,89 @@ fn recursive(args: &[String]) -> bool {
         Some(name) => !name.is_empty() && "recursive".starts_with(name),
         None => a.starts_with('-') && a.contains(['r', 'R']),
     })
+}
+
+/// The program that `$(which rm)` or `$(command -v rm)` stands for.
+fn looked_up(script: &str) -> Option<String> {
+    let words: Vec<_> = script.split_whitespace().collect();
+    let (["which", name] | ["command", "-v", name] | ["type", "-P" | "-p", name]) = words[..]
+    else {
+        return None;
+    };
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._+-".contains(c);
+    (name.chars().all(plain) && name.contains(|c: char| c.is_ascii_alphanumeric()))
+        .then(|| name.to_owned())
+}
+
+/// The folder in which `rsync` deletes all that its sources lack. A source without a slash
+/// at its end gets a folder of its own there, and nothing beside that one goes.
+fn emptied(args: &[String]) -> Option<&str> {
+    // These take the next word with them.
+    let pairs = [
+        "--rsh",
+        "--exclude",
+        "--include",
+        "--exclude-from",
+        "--include-from",
+        "--files-from",
+        "--filter",
+        "--log-file",
+        "--backup-dir",
+        "--link-dest",
+        "--compare-dest",
+        "--copy-dest",
+        "--temp-dir",
+        "--partial-dir",
+        "--suffix",
+        "--password-file",
+        "--port",
+        "--bwlimit",
+        "--timeout",
+        "--max-delete",
+        "--max-size",
+        "--min-size",
+        "--rsync-path",
+        "--chmod",
+        "--chown",
+        "--out-format",
+        "--info",
+        "--debug",
+        "--block-size",
+        "--modify-window",
+    ];
+    let (mut deletes, mut places) = (false, Vec::new());
+    let mut words = args.iter().map(String::as_str);
+    while let Some(word) = words.next() {
+        match word {
+            "--" => places.extend(words.by_ref()),
+            // Nothing goes in a rehearsal, and with whole paths each source has its own place.
+            "--dry-run" | "--list-only" | "--relative" => return None,
+            "--del" | "--delete" | "--delete-before" | "--delete-during" | "--delete-delay"
+            | "--delete-after" | "--delete-excluded" => deletes = true,
+            word if word.starts_with("--") => {
+                if pairs.contains(&word) {
+                    words.next();
+                }
+            }
+            word if word.len() > 1 && word.starts_with('-') => {
+                // The rest of the word, or the next one, belongs to an option with a value.
+                let value = word.find(|c| "efBTM@".contains(c));
+                if word[..value.unwrap_or(word.len())].contains(['n', 'R']) {
+                    return None;
+                }
+                if value == Some(word.len() - 1) {
+                    words.next();
+                }
+            }
+            word => places.push(word),
+        }
+    }
+    let to = places.pop().filter(|_| deletes)?;
+    let inside = |from: &str| {
+        let last = from.rsplit(['/', ':']).next().unwrap_or_default();
+        ["", ".", ".."].contains(&last)
+    };
+    places.into_iter().any(inside).then_some(to)
 }
 
 /// The arguments of the `rm` that `find` starts.

@@ -48,7 +48,7 @@ you close the program.
 | --- | --- |
 | Session | Folder, branch, model, effort, session ID and tokens |
 | Agents | What the main agent does now, each running worker with its task and time, and the last five that ended with their outcome, short session ID and time |
-| Engines | What Atropos, Lachesis and Clotho are doing, the first two under their old names Moirai and Pieria, while `/debug` is on. Lachesis lists corrections and check-ins below its rules |
+| Engines | What Atropos, Lachesis and Clotho are doing, the first two under their old names Moirai and Pieria, while `/debug` is on. Lachesis lists corrections and check-ins below its rules, and says how often in a row its judgments failed and why, from the second failure on |
 | Changes | Changed files. Only in a Git repository |
 
 `/debug`, `/debug on` and `/debug off` show or hide the engines. They start

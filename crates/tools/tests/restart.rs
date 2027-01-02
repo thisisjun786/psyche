@@ -11,7 +11,7 @@ mod tree;
 
 use process::Process;
 use psys_session_journal::tools::{Identity, Survivors, Tools};
-use psys_tools::{CLEANUP_UNCONFIRMED, Kept, TOOL_FAILED, catalog, excerpt, output};
+use psys_tools::{CLEANUP_UNCONFIRMED, Kept, TOOL_FAILED, catalog, excerpt, output, searches};
 use psys_types::{Owner, SessionKey};
 use serde_json::json;
 use std::fs;

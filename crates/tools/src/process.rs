@@ -4,7 +4,7 @@
 use crate::CLEANUP_UNCONFIRMED;
 use crate::Kept;
 use crate::catalog::{
-    Access, Action, FOLDER_BUSY, FOLDER_FREE, WAITING, WORKER_HELLO, parse, time_limit,
+    Access, Action, BUILD, FOLDER_BUSY, FOLDER_FREE, WAITING, WORKER_HELLO, parse, time_limit,
 };
 use crate::idle::{self, Idle};
 use crate::output::{FILE, MAX_BYTES};
@@ -44,6 +44,7 @@ pub(crate) struct Process {
     most: usize,
     /// A flood from a shell is shortened. Anything else over the limit stops.
     shell: bool,
+    search: bool,
     exceeded: bool,
     failed: bool,
     pub interrupted: bool,
@@ -82,8 +83,15 @@ fn check_worker(stderr: &mut std::process::ChildStderr) -> io::Result<()> {
         }
     }
     if greeting != WORKER_HELLO {
-        return Err(io::Error::other(concat!(
-            "incompatible or missing psyche-worker version, expected ",
+        // An older worker may greet in fewer bytes and then wait for its request.
+        let old = greeting[..filled].starts_with(b"psyche-worker/");
+        let what = match old {
+            true => "psyche-worker comes from another build than this program",
+            false => "psyche-worker is missing or incompatible",
+        };
+        return Err(io::Error::other(format!(
+            "{what}. Install both from one release, or from one checkout with \
+             cargo install --locked --path crates/tools. Expected {} build {BUILD}",
             env!("CARGO_PKG_VERSION")
         )));
     }
@@ -159,6 +167,19 @@ impl Process {
             None => near.take(3).take_while(|b| inside(b)).count(),
         };
         (&start[..cut], self.tail.range(skip..).copied().collect())
+    }
+
+    /// What the worker of a search noted for the host. No result shows it.
+    pub(crate) fn notes(&self) -> String {
+        if self.has_notes() {
+            String::from_utf8_lossy(&self.metadata).into_owned()
+        } else {
+            String::new()
+        }
+    }
+
+    fn has_notes(&self) -> bool {
+        self.search && self.metadata.starts_with(crate::searches::START.as_bytes())
     }
 
     pub fn partial(&self) -> String {
@@ -310,6 +331,7 @@ impl Process {
                 MAX_BYTES
             },
             shell: name == "shell",
+            search: name == "web_search",
             exceeded: false,
             failed: false,
             interrupted: false,
@@ -502,7 +524,9 @@ impl Process {
                     );
                     text.push_str(&note);
                 }
-                text.push_str(std::str::from_utf8(&self.metadata).map_err(io::Error::other)?);
+                if !self.has_notes() {
+                    text.push_str(std::str::from_utf8(&self.metadata).map_err(io::Error::other)?);
+                }
                 if self.raw_len == 0 && status.success() && !text.is_empty() {
                     text = if text == "\n[exit status: 0]" {
                         "(no output)".into()
@@ -522,8 +546,9 @@ impl Process {
         if !tree::stop(self.pid(), self.start, &self.nonce)? {
             return Err(io::Error::other("tool may still be running"));
         }
-        // A read may have announced a file since the last look.
-        if self.most > MAX_BYTES {
+        // A read may have announced a file since the last look, and a search
+        // may have asked a service.
+        if self.most > MAX_BYTES || self.search {
             let _ = self.read_metadata();
         }
         let until = Instant::now() + Duration::from_secs(1);

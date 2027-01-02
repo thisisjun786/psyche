@@ -18,7 +18,8 @@ mod kept;
 
 use process::Process;
 use psys_tools::{
-    Access, CLEANUP_UNCONFIRMED, Kept, SEARCH_URL, TOOL_FAILED, catalog, excerpt, output, stencil,
+    Access, CLEANUP_UNCONFIRMED, Kept, SEARCH_URL, TOOL_FAILED, catalog, excerpt, output, searches,
+    stencil,
 };
 use serde_json::json;
 use std::fs;
@@ -749,30 +750,40 @@ fn catalog_edit_preserves_unmatched_text() {
 #[test]
 fn an_incompatible_worker_never_gets_the_request() {
     use std::os::unix::fs::PermissionsExt;
-    let session = Session::new();
-    let path = session.0.join("old-worker");
-    fs::write(
-        &path,
-        "#!/bin/sh\nprintf 'psyche-worker/1 0.0.0\\n' >&2\ncat > received\n",
-    )
-    .unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
-    let result = gated(
-        &path,
-        &session.0,
-        "shell",
-        r#"{"command":"echo work"}"#,
-        Access::Session,
-        &[],
-        &Kept::default(),
-    );
-    let error = result.err().expect("launched an incompatible worker");
-    assert!(error.to_string().contains("version"), "{error}");
-    assert!(
-        fs::read(session.0.join("received"))
-            .unwrap_or_default()
-            .is_empty()
-    );
+    let version = env!("CARGO_PKG_VERSION");
+    let build = psys_tools::catalog::BUILD;
+    assert!(build.len() == 16 && build.bytes().all(|b| b.is_ascii_hexdigit()));
+    let own = format!("psyche-worker/3 {version} {build}");
+    assert_eq!(catalog::WORKER_HELLO, format!("{own}\n").as_bytes());
+    for (greeting, old) in [
+        ("psyche-worker/1 0.0.0".to_owned(), true),
+        // Programs of the same version, from before a build had a name and after.
+        (format!("psyche-worker/2 {version}"), true),
+        (format!("psyche-worker/3 {version}"), true),
+        (own.replace(build, "0000000000000000"), true),
+        ("hello".to_owned(), false),
+    ] {
+        let session = Session::new();
+        let path = session.0.join("old-worker");
+        let worker = format!("#!/bin/sh\nprintf '{greeting}\\n' >&2\ncat > received\n");
+        fs::write(&path, worker).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        let result = gated(
+            &path,
+            &session.0,
+            "shell",
+            r#"{"command":"echo work"}"#,
+            Access::Session,
+            &[],
+            &Kept::default(),
+        );
+        let error = result.err().expect("launched an incompatible worker");
+        let error = error.to_string();
+        assert_eq!(error.contains("from another build"), old, "{error}");
+        assert!(error.contains("Install both") && error.contains(build));
+        let received = fs::read(session.0.join("received")).unwrap_or_default();
+        assert!(received.is_empty(), "{greeting}");
+    }
 }
 
 fn run(session: &Session, access: Access, name: &str, args: serde_json::Value) -> (String, bool) {

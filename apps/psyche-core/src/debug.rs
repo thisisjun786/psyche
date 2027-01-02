@@ -5,8 +5,14 @@ use crate::{
     pieria::host::Bench,
     protocol::{ClothoView, EngineCall, EngineState, Event, MoiraiView, PieriaView, RuleState},
 };
-use psys_kit::background::{Activities, Activity, Doing};
-use psys_outlets::seat::DriverSeat;
+use psys_kit::{
+    background::{Activities, Activity, Doing},
+    judgments::Missing,
+};
+use psys_outlets::{
+    judgment::{FallbackReason, JudgmentError},
+    seat::DriverSeat,
+};
 use psys_runtime::drive::receipts::{Attempt, FileReceipts};
 use psys_types::{At, Owner};
 use std::{
@@ -125,6 +131,8 @@ impl Watch {
         let pieria = if let Some(bench) = &self.models.pieria {
             let mut view = self.behavior().await;
             view.model = Some(bench.judge.model().into());
+            let steps = self.activities.of(PIERIA).unwrap_or_default();
+            (view.failures, view.reason) = failing(bench.last.missed(), steps);
             // A judge that is no text model leaves no receipt of this engine.
             view.latest = latest(&mine, PIERIA)
                 .into_iter()
@@ -227,6 +235,34 @@ fn trouble(name: &str, now: Activity, given_up: u32) -> Option<String> {
         0 => None,
         1 => Some(format!("{name} gave up on its last step{why}.")),
         n => Some(format!("{name} gave up on its last {n} steps{why}.")),
+    }
+}
+
+/// How often in a row the behavior engine got nothing, from its judge or in its
+/// own steps, and why. Nothing for a single failure.
+fn failing(judge: Option<(u32, Missing)>, steps: Activity) -> (Option<u32>, Option<String>) {
+    let judged = judge.map(|(times, why)| (times, Some(missing(why))));
+    let worked = match steps.doing {
+        Doing::Waiting(why) => (steps.failures, Some(why)),
+        _ => (steps.failures, None),
+    };
+    let worst = judged.into_iter().chain([worked]);
+    let worst = worst.filter(|(times, _)| *times >= FAILURES);
+    let (times, why) = worst.max_by_key(|(times, _)| *times).unzip();
+    (times, why.flatten().map(Into::into))
+}
+
+fn missing(why: Missing) -> &'static str {
+    match why {
+        Missing::Answer(FallbackReason::Unconfigured) => "no model is set up",
+        Missing::Answer(FallbackReason::TimedOut) => "the model did not answer in time",
+        Missing::Answer(FallbackReason::BudgetDeferred(_)) => "its budget is used up",
+        Missing::Answer(FallbackReason::UnsupportedPrimitive) => {
+            "the model does not take these questions"
+        }
+        Missing::Answer(FallbackReason::InvalidResponse) => "the model sent an unusable answer",
+        Missing::Batch(JudgmentError::InvalidRequest) => "the question was not valid",
+        _ => "the model is unavailable",
     }
 }
 
@@ -357,6 +393,32 @@ mod tests {
         ] {
             assert_eq!(trouble("Atropos", activity, given_up).as_deref(), line);
         }
+    }
+
+    #[test]
+    fn behavior_says_how_often_in_a_row_it_got_nothing_and_why() {
+        let steps = |failures, doing| Activity {
+            doing,
+            failures,
+            ..Activity::default()
+        };
+        let down = Missing::Answer(FallbackReason::Transient);
+        let late = Missing::Answer(FallbackReason::TimedOut);
+        let told = |judge, steps| {
+            let (times, why) = failing(judge, steps);
+            (times, why.unwrap_or_default())
+        };
+        let well = steps(0, Doing::Idle);
+        assert_eq!(told(None, well), (None, String::new()));
+        // A single failure is retried without a word.
+        assert_eq!(told(Some((1, down)), well), (None, String::new()));
+        let cause = "the model is unavailable".to_owned();
+        assert_eq!(told(Some((5, down)), well), (Some(5), cause));
+        let cause = "the model did not answer in time".to_owned();
+        let busy = steps(2, Doing::Waiting("model busy"));
+        assert_eq!(told(Some((3, late)), busy), (Some(3), cause));
+        let cause = "model busy".to_owned();
+        assert_eq!(told(Some((1, late)), busy), (Some(2), cause));
     }
 
     #[test]

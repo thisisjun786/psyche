@@ -1075,10 +1075,10 @@ mod held {
             fs::copy(&built, bin.join("psyche")).unwrap();
             // Like the real one, it does nothing before the request arrives. A
             // launch that is called off ends its input without one.
-            let worker = concat!(
-                "#!/bin/sh\nprintf 'psyche-worker/2 %s\\n' ",
-                env!("CARGO_PKG_VERSION"),
-                " >&2\ntest \"$(wc -c)\" -gt 0 || exit\nsleep 60 &\necho $$ $! > pids.new\nmv pids.new pids\nwait\n"
+            let hello = std::str::from_utf8(psys_tools::catalog::WORKER_HELLO).unwrap();
+            let worker = format!(
+                "#!/bin/sh\nprintf '%s\\n' '{}' >&2\ntest \"$(wc -c)\" -gt 0 || exit\nsleep 60 &\necho $$ $! > pids.new\nmv pids.new pids\nwait\n",
+                hello.trim()
             );
             fs::write(bin.join("psyche-worker"), worker).unwrap();
             let mode = fs::Permissions::from_mode(0o755);

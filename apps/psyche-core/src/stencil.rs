@@ -216,7 +216,8 @@ impl Pass {
         let search = || psys_tools::StencilSearch::with_key(self.hidden());
         WebAccess {
             search: self.search.then(search).flatten(),
-            relevance: self.relevance(receipts, refusals),
+            relevance: self.relevance(receipts.clone(), refusals),
+            receipts: Some(receipts),
         }
     }
 }

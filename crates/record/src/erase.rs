@@ -754,6 +754,7 @@ impl<S: Store> Session<S> {
                 late.keep_codes_in(&m.text);
             }
         }
+        let at = self.now()?;
         self.failed = Some(StoreError::Unsure("journal erasure interrupted".into()));
         let Some(purge) = self.writer.purge() else {
             return Err(StoreError::Unsure(
@@ -761,7 +762,7 @@ impl<S: Store> Session<S> {
             ));
         };
         let lines = purge
-            .purge(&self.writer, self.lines.len() as u64, fallen)
+            .purge(&self.writer, self.lines.len() as u64, fallen, at)
             .await?;
         if lines.len() < self.lines.len() {
             return Err(StoreError::Taken);
@@ -844,12 +845,14 @@ pub struct Swept {
 /// Apply confirmed withdrawals to every journal of one owner, for a store that
 /// keeps them elsewhere than in files. The first journal asked for it. Write all
 /// of the result in one transaction, in which the journals were read as well.
+/// Added markers are recorded at `at`.
 ///
 /// # Errors
 /// Fails on a journal that cannot be read. Nothing may be written then.
 pub fn sweep(
     journals: Vec<(SessionKey, Vec<Json>)>,
     fallen: &[SourceRef],
+    at: At,
 ) -> Result<Vec<Swept>, StoreError> {
     let fallen = fallen.iter().map(|source| source.id.clone()).collect();
     let mut snapshots = Vec::with_capacity(journals.len());
@@ -866,7 +869,7 @@ pub fn sweep(
     let scopes = scope(&all, &copies, &codes);
     let mut swept = Vec::new();
     for (journal, (mut snapshot, copies)) in snapshots.into_iter().zip(scopes).enumerate() {
-        if snapshot.rewrite(&copies, journal == 0)? {
+        if snapshot.rewrite(&copies, journal == 0, at)? {
             let lines = snapshot.lines;
             swept.push(Swept { journal, lines });
         }

@@ -29,7 +29,7 @@ pub(super) struct Job {
     /// See `Icarus::task_sources`.
     pub sources: Vec<Vec<psys_types::SourceRef>>,
     pub parent_filter: psys_session_journal::WithdrawalFilter,
-    pub expires: u64,
+    pub started: psys_types::At,
     pub book: Children,
     pub feed: Feed,
 }
@@ -230,11 +230,8 @@ impl Job {
                 |_| Err(std::io::Error::other("premature child end")),
             )
             .map_err(|_| Error::Invalid("child does not match start"))?;
-        let now = stream::now_ms();
-        let remaining = self
-            .expires
-            .saturating_sub(now)
-            .min(grant.limits.effective().ms);
+        let waited = app.parts.plugs.waited_ms(self.started);
+        let remaining = grant.limits.effective().ms.saturating_sub(waited);
         let initial = *control.borrow_and_update();
         // Only dedicated workers can reuse a different recorded prefix.
         // Older journals may contain the parent's private instructions or notes.

@@ -90,6 +90,8 @@ fn receipt() -> Receipt {
 }
 #[path = "support/cases.rs"]
 mod cases;
+#[path = "support/clock.rs"]
+mod clock;
 #[path = "support/entries.rs"]
 mod entries;
 #[path = "support/free_text.rs"]

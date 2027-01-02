@@ -301,12 +301,12 @@ impl<S: Store> Session<S> {
 
     /// Return the requested item, including any conversion to a late result.
     pub async fn record(&mut self, event: Entry) -> Result<Item, StoreError> {
-        self.record_at(now()?, event).await
+        self.record_at(self.now()?, event).await
     }
 
     /// One durable append, including any generated pending results.
     pub async fn record_batch(&mut self, events: Vec<Entry>) -> Result<Vec<Item>, StoreError> {
-        self.record_batch_at(now()?, events).await
+        self.record_batch_at(self.now()?, events).await
     }
 
     pub async fn record_at(&mut self, at: At, event: Entry) -> Result<Item, StoreError> {
@@ -336,7 +336,7 @@ impl<S: Store> Session<S> {
             return Err(StoreError::Taken);
         }
         self.write_batch(
-            now()?,
+            self.now()?,
             vec![Entry::Shortened(summary)],
             Append::Rebuilt(view.omissions),
         )
@@ -353,7 +353,7 @@ impl<S: Store> Session<S> {
     ) -> Result<Vec<Item>, StoreError> {
         let number = self.doubtful_tail.ok_or(codec::BAD)?;
         let batch = self
-            .write_batch(now()?, events, Append::Settle(number))
+            .write_batch(self.now()?, events, Append::Settle(number))
             .await?;
         self.doubtful_tail = None;
         Ok(batch)

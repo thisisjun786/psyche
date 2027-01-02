@@ -2,7 +2,7 @@
 use super::{driver::Driver, workers::Workers, *};
 use crate::host::session::opening_batch;
 use psys_session_journal::Session;
-use psys_types::{Cancel, Entry, Item};
+use psys_types::{At, Cancel, Entry, Item};
 
 #[path = "recovery.rs"]
 mod recovery;
@@ -62,7 +62,12 @@ fn settings(
     Ok(())
 }
 
-fn remaining_retry_ms(items: &[Item], run_id: RunId, failures: u64) -> u64 {
+fn remaining_retry_ms(
+    items: &[Item],
+    run_id: RunId,
+    failures: u64,
+    waited: impl Fn(At) -> u64,
+) -> u64 {
     // Replay already counted the failure. Older journals can lack its marker.
     let fallback = crate::retry_ms(failures.saturating_sub(1), None);
     for item in items.iter().rev().filter(|item| item.run == run_id) {
@@ -71,7 +76,7 @@ fn remaining_retry_ms(items: &[Item], run_id: RunId, failures: u64) -> u64 {
             Entry::Loop(psys_loop::Event::Failed { .. }) => fallback,
             _ => continue,
         };
-        return delay.saturating_sub(super::stream::now_ms().saturating_sub(item.at.0));
+        return delay.saturating_sub(waited(item.at));
     }
     fallback
 }
@@ -87,7 +92,9 @@ impl Driver {
         };
         let items = self.session.items()?.to_vec();
         if self.run.retry {
-            self.delay = remaining_retry_ms(&items, self.session.run(), self.run.fails);
+            self.delay = remaining_retry_ms(&items, self.session.run(), self.run.fails, |at| {
+                self.app.parts.plugs.waited_ms(at)
+            });
         }
         // Failed recovery still owns a crash, not a clean park. Keep the
         // marker through reconciliation and the last health check.
@@ -132,9 +139,10 @@ impl Driver {
             .await
             .expect("one session factory")
             .map_err(|_| Error::Failure("Could not open session storage.".into()))??;
-        let mut session = Session::open(key.clone(), RunId(1), &parts.gate, journal.clone())
+        let session = Session::open(key.clone(), RunId(1), &parts.gate, journal.clone())
             .await?
             .with_arrival(app.arrival());
+        let mut session = parts.plugs.on_clock(session);
         let opened = session.read().len() as u64;
         let items = session.items()?.to_vec();
         let limits = opening.grant.limits.effective();
@@ -266,7 +274,7 @@ impl Driver {
         };
         let (run, clean) = recovery::restore(bounds, &mut session, &items).await?;
         let delay = if run.retry {
-            remaining_retry_ms(&items, run_id, run.fails)
+            remaining_retry_ms(&items, run_id, run.fails, |at| parts.plugs.waited_ms(at))
         } else {
             0
         };

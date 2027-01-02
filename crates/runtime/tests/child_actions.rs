@@ -15,6 +15,7 @@ use psys_outlets::{
     store::StoreError,
 };
 use psys_permission::{Gate, Rules};
+use psys_runtime::host::dispatch::{Clock, Dispatcher};
 use psys_runtime::{EventKind, How as Open, Icarus, Parts};
 use psys_session_journal::{
     Begun, FileStore, Session,
@@ -233,6 +234,11 @@ impl Model for Script {
 }
 
 async fn drive(dir: &Path, format: Format, resume: bool) {
+    let plugs = Dispatcher::new(Default::default()).unwrap();
+    drive_with(dir, format, resume, plugs).await;
+}
+
+async fn drive_with(dir: &Path, format: Format, resume: bool, plugs: Dispatcher) {
     let root = dir.to_owned();
     let mut parts = Parts::new(
         Arc::new(Script(format)),
@@ -251,6 +257,7 @@ async fn drive(dir: &Path, format: Format, resume: bool) {
         .into(),
         kit_tools: Some(vec!["read".into()]),
     });
+    parts.plugs = plugs;
     parts.classify = |_| Kind::Read;
     parts.hands = Some(Arc::new(Hands(dir.into())));
     let root = dir.to_owned();
@@ -400,4 +407,31 @@ async fn child_actions_messages() {
 #[tokio::test]
 async fn child_actions_responses() {
     exercise(Format::Responses, "child_actions_responses").await;
+}
+
+/// Every reading is an hour after the last, as in a fast simulation.
+#[derive(Default)]
+struct Racing(std::sync::atomic::AtomicU64);
+impl Clock for Racing {
+    fn now(&self) -> At {
+        let hours = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        At(1_775_034_000_000 + hours * 3_600_000)
+    }
+    fn until(&self, _: At) -> BoxFuture<'_, ()> {
+        Box::pin(std::future::pending())
+    }
+}
+
+#[tokio::test]
+async fn a_racing_host_clock_never_uses_up_the_time_of_a_child() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugs = Dispatcher::with_clock(Default::default(), Arc::<Racing>::default()).unwrap();
+    drive_with(dir.path(), Format::Messages, false, plugs).await;
+    let child = verify(dir.path(), true).await;
+    // The child records by the clock of its parent.
+    for key in [parent(), child] {
+        for item in journal(dir.path(), key).await {
+            assert_eq!(item.at.0 % 3_600_000, 0, "{item:?}");
+        }
+    }
 }

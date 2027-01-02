@@ -32,7 +32,7 @@ mod script;
 mod store;
 mod stream;
 mod tasks;
-pub(crate) use stream::{said, visible};
+pub(crate) use stream::{now_ms, said, visible};
 pub use tasks::{OUTPUT as TASK_OUTPUT, STOP as TASK_STOP, task_tools};
 mod workers;
 use crate::host::{dispatch::Dispatcher, private::PrivateHost};

@@ -23,6 +23,13 @@ unless there is a [library](#files-of-a-conversation) for them.
 `backup_originals` and `restore_originals` carry those of a store that has no
 journal files. `take_file_journals` hands the files of a folder to another store.
 
+## Time of a line
+
+Lines are recorded at the system time. `Session::with_clock(clock)` records later
+ones at the date of a simulation or a replay instead, and `with_offset_lookup` sets
+its offset from UTC. Only recorded times follow the clock. `record_at` and
+`record_batch_at` take a single time.
+
 ## Session directory
 
 `Sessions::at(folder)` works for a chat client or a batch review service.

@@ -68,6 +68,9 @@ pub struct Record {
     /// Time in which a request was ready and something else, such as a
     /// summary, had to end before it was sent.
     pub stall_ms: u64,
+    /// Answered requests missing from `stall_ms`, because the conversation was
+    /// recorded by a host's clock and the call was timed by the real one.
+    pub unmeasured: u64,
     /// Cache read of the first answered request after each cut. None if the
     /// provider did not say.
     pub read_after: Vec<Option<u64>>,
@@ -82,7 +85,7 @@ impl Record {
         json!({
             "cuts": self.cuts, "prepared": self.prepared, "chat": self.chat.json(),
             "summaries": self.summaries.json(), "discarded": self.discarded.json(),
-            "stall_ms": self.stall_ms, "read_after": self.read_after,
+            "stall_ms": self.stall_ms, "unmeasured": self.unmeasured, "read_after": self.read_after,
             "right": self.right, "asked": self.asked,
         })
     }
@@ -127,7 +130,12 @@ pub fn record(items: &[Item], probes: &[Probe<'_>]) -> Record {
                     {
                         record.chat.add(receipt);
                         if let Some(at) = ready.take() {
-                            record.stall_ms += receipt.sent_ms.saturating_sub(at);
+                            // On one clock the call lies between the two lines.
+                            if at <= receipt.sent_ms && receipt.ended_ms <= item.at.0 {
+                                record.stall_ms += receipt.sent_ms - at;
+                            } else {
+                                record.unmeasured += 1;
+                            }
                         }
                         if std::mem::take(&mut fresh) {
                             record.read_after.push(receipt.read);

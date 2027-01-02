@@ -147,7 +147,7 @@ impl Sessions {
                 let path = self.path(&snapshot.key);
                 originals.append(&mut backup.files);
                 let mut file = new_file(&path)?;
-                if snapshot.rewrite(&copies, false)? {
+                if snapshot.rewrite(&copies, false, crate::entries::now()?)? {
                     snapshot.write_batches(&mut file)?;
                 } else {
                     file.write_all(backup.journal.as_bytes()).map_err(unsure)?;

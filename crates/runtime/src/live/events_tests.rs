@@ -35,6 +35,7 @@ impl psys_outlets::store::Purge for MemStore {
         _: &'a Writer,
         after: u64,
         fallen: &'a [SourceRef],
+        _: psys_types::At,
     ) -> BoxFuture<'a, Result<Vec<Json>, StoreError>> {
         Box::pin(async move {
             // The projection test withdraws a source nobody ever consumed.

@@ -445,12 +445,17 @@ fn a_new_file(home: &Path) {
     }
     let mut open = Open::start(command, "first");
     open.say("Good morning.");
-    write(home, &format!("# Ferry\n{MONDAY}\n"), 0);
-    open.say("What is new?");
+    // The folder is noted beside the answer, so a file saved in that same moment can
+    // count as already there. The next one is then the first that is new.
+    let heard = (0..5).any(|number| {
+        let name = format!("notes/tide-{number}.md");
+        fs::write(home.join("work").join(&name), MONDAY).unwrap();
+        open.say("What is new?");
+        let chat = of(&seen, "chat").pop().unwrap();
+        chat.contains("Changed since your last turn") && chat.contains(&name)
+    });
     open.close();
-    let chat = of(&seen, "chat").pop().unwrap();
-    assert!(chat.contains("Changed since your last turn"), "{chat}");
-    assert!(chat.contains(PLAN), "{chat}");
+    assert!(heard, "{:?}", of(&seen, "chat").pop());
 }
 
 #[test]

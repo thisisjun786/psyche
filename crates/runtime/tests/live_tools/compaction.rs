@@ -286,16 +286,22 @@ async fn proactive_summary_length_refusal_extracts_the_goal_instead_of_the_retai
         &dir.path().join("chat"),
         Format::Responses,
         WINDOW,
-        vec![Batch("one"), Long, Text("finished")],
+        vec![Batch("one"), Long, Long, Long, Text("finished")],
     )
     .await;
     finish(live, 1).await;
     let sent = script.sent.lock().unwrap();
-    assert_eq!(sent.len(), 3);
+    assert_eq!(sent.len(), 5);
     assert!(body(&sent[1]).contains("concise handoff"));
-    assert!(body(&sent[2]).contains(GOAL));
-    assert_eq!(body(&sent[2]).matches("sample data").count(), 2);
-    assert!(sent[2].plain.len() < sent[1].plain.len());
+    // Then only what the cut replaces, and half of that.
+    for part in &sent[2..4] {
+        assert!(body(part).contains("concise handoff"));
+        assert!(body(part).contains(GOAL) && !body(part).contains("sample data"));
+    }
+    assert!(sent[3].plain.len() < sent[2].plain.len());
+    assert!(body(&sent[4]).contains(GOAL));
+    assert_eq!(body(&sent[4]).matches("sample data").count(), 2);
+    assert!(sent[4].plain.len() < sent[1].plain.len());
 }
 
 #[tokio::test]

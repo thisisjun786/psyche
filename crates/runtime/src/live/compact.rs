@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod cost;
 mod early;
+mod pieces;
 mod quotes;
 mod rebuild;
 
@@ -243,8 +244,10 @@ fn reduce(
     trigger: Trigger<'_>,
 ) -> Result<Option<Reduction>, Error> {
     // A cut is durable before the next send. PowerOn, retries and the
-    // post-cut Ready do not themselves create more conversation work.
-    if compacted || !new_work(items) {
+    // post-cut Ready do not themselves create more conversation work. The
+    // person can always ask, or a message that is too long would stay for good.
+    let asked = matches!(trigger, Trigger::Manual { .. });
+    if !asked && (compacted || !new_work(items)) {
         return Ok(None);
     }
     let costs = Costs::apart(items);
@@ -300,9 +303,13 @@ impl Driver {
             return self.no_room(attempt).await;
         };
         self.discard_early();
-        let through = recovery.through;
-        self.summary = Some(Summary::Overflow(Box::new(recovery), receipt));
-        self.quote(through)?;
+        self.quote(recovery.through)?;
+        let summary = Summary::Overflow(Box::new(recovery), receipt);
+        let used = prompt_tokens(&items, &prompt, Some(&summary));
+        let Some(summary) = self.fold_first(summary, &prompt, used)? else {
+            return Ok(());
+        };
+        self.summary = Some(summary);
         self.launch_model(format, prompt, reset, Some(&items))?;
         Ok(())
     }
@@ -364,6 +371,10 @@ impl Driver {
         mut report: Report,
     ) -> Result<(), Error> {
         let attempt = self.run.attempt;
+        let (mut summary, mut pieces) = match summary {
+            Summary::Folded(summary, pieces) => (*summary, Some(*pieces)),
+            whole => (whole, None),
+        };
         let overflow = matches!(summary, Summary::Overflow(..));
         if let Err(error) = self.sync_withdrawals(None).await
             && !self.stopping(&error)
@@ -383,6 +394,7 @@ impl Driver {
             }
             _ => None,
         };
+        let out = unavailable.is_some();
         if let Some(event) = unavailable {
             self.feed.transient(self.session.run(), event);
             if !overflow {
@@ -413,10 +425,7 @@ impl Driver {
         }
         let mut items = self.session.items()?.to_vec();
         history::Withdrawals::project(&self.session, &mut items);
-        let through = match &summary {
-            Summary::Automatic(r) => r.through,
-            Summary::Overflow(r, _) => r.through,
-        };
+        let through = *summary.through();
         // Unplaced arrivals remain queued in the reducer and are not inputs.
         if items
             .iter()
@@ -436,6 +445,39 @@ impl Driver {
                 Do::CallModel { attempt }
             });
             return Ok(());
+        }
+        // What a summary in parts has read, and what it has not.
+        let mut rest = None;
+        let said = report.error.is_none()
+            && report.answer.end == Some(Stop::Done)
+            && !report.text.trim().is_empty();
+        let long = report.error.is_some() && !out;
+        match &mut pieces {
+            Some(pieces) if said => pieces.read(std::mem::take(&mut report.text)),
+            Some(pieces) if long => pieces.refused(),
+            // The estimate allowed the whole, and the model did not. An accepted
+            // request that is refused now keeps its one attempt.
+            None if long && !overflow => pieces = self.pieces(&summary, true)?,
+            _ => {}
+        }
+        if (said || long)
+            && let Some(mut parts) = pieces.take()
+        {
+            if let Some(next) = parts.ask() {
+                self.receipt(&mut report).await?;
+                // This receipt is no change to what the summary covers.
+                let last = self.session.items()?.last().ok_or(Error::Missing)?.seq;
+                *summary.through() = last;
+                return self.launch_piece(summary, parts, next);
+            }
+            let (read, unread) = parts.end();
+            match read {
+                Some(text) if unread.is_empty() => report.text = text,
+                read => {
+                    report.error = Some(ModelError::TooLong);
+                    rest = Some((read, unread));
+                }
+            }
         }
         let text = match report.error.take() {
             Some(ModelError::TooLong) => None,
@@ -457,6 +499,7 @@ impl Driver {
                 r.finish(Some(summary), vec![])
                     .map_err(|_| Error::Invalid("empty summary"))?
             }
+            Summary::Folded(..) => return Err(Error::Invalid("nested summary")),
             Summary::Overflow(r, _) => r
                 .finish(text.ok_or(ModelError::TooLong), vec![])
                 .map_err(|_| Error::Invalid("invalid recovery summary"))?,
@@ -464,28 +507,17 @@ impl Driver {
         if local {
             // Extract only from the omitted prefix. Later withdrawals must
             // still apply, even if the note itself lies before this cut.
-            let prefix: Vec<_> = items
-                .into_iter()
-                .filter_map(|mut i| {
-                    if let Entry::Shortened(s) = &mut i.event {
-                        // Earlier views of the surviving tail are not part
-                        // of this temporary projection of the prefix.
-                        s.views.retain(|(seq, _)| *seq <= shortened.cut);
-                    } else if i.seq > shortened.cut
-                        && !matches!(
-                            i.event,
-                            Entry::Withdrawn { .. } | Entry::ModelChanged { .. }
-                        )
-                    {
-                        return None;
-                    }
-                    Some(i)
-                })
-                .collect();
-            let (_, request, _) = replay(self.session.key(), &prefix)
-                .map_err(|_| Error::Invalid("invalid recovery prefix"))?;
-            shortened.summary.push('\n');
-            shortened.summary.push_str(&extract(&request.messages));
+            let (read, unread) = match rest {
+                Some(rest) => rest,
+                None => (
+                    None,
+                    pieces::front(self.session.key(), items, shortened.cut)?,
+                ),
+            };
+            for text in read.into_iter().chain([extract(&unread)]) {
+                shortened.summary.push('\n');
+                shortened.summary.push_str(&text);
+            }
         }
         let batch = report
             .receipt
@@ -557,6 +589,28 @@ impl Driver {
 pub(super) enum Summary {
     Automatic(Reduction),
     Overflow(Box<Recovery>, Receipt),
+    /// One of these in parts, for a model that cannot read the whole.
+    Folded(Box<Summary>, Box<pieces::Pieces>),
+}
+
+impl Summary {
+    /// The last item that it knows of.
+    fn through(&mut self) -> &mut u64 {
+        match self {
+            Self::Automatic(r) => &mut r.through,
+            Self::Overflow(r, _) => &mut r.through,
+            Self::Folded(whole, _) => whole.through(),
+        }
+    }
+
+    /// Whether the conversation can go on without it.
+    pub(super) fn automatic(&self) -> bool {
+        match self {
+            Self::Automatic(_) => true,
+            Self::Overflow(..) => false,
+            Self::Folded(whole, _) => whole.automatic(),
+        }
+    }
 }
 
 // A local budget cut has no model receipt. For a masked reason recognize
@@ -648,6 +702,8 @@ pub(super) fn prompt_tokens(items: &[Item], request: &Request, summary: Option<&
         // This prompt stops at the last accepted input, not at the last item.
         Some(Summary::Overflow(_, accepted)) => psys_outlets::usage::total(accepted)
             .unwrap_or_else(|| Costs::new(&[]).used(&[], request)),
+        // Nothing has measured a part yet.
+        Some(Summary::Folded(..)) => estimate(request),
         _ => Costs::new(items).used(items, request),
     }
 }
@@ -665,6 +721,14 @@ fn budget(window: u64, request: &Request) -> Budget {
 }
 
 fn new_work(items: &[Item]) -> bool {
+    // A message that no model could take ended its run without an answer. What
+    // the person says next can push it out of the way.
+    let last = |found: fn(&Entry) -> bool| items.iter().rposition(|i| found(&i.event));
+    let cut = last(|e| matches!(e, Entry::Shortened(_)));
+    let ended = last(|e| matches!(e, Entry::Ended { .. }));
+    if ended > cut && last(|e| matches!(e, Entry::Placed(_))) > ended {
+        return true;
+    }
     items
         .iter()
         .rev()

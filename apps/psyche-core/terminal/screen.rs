@@ -1323,7 +1323,8 @@ impl Screen {
             return self.doubt(text, when, format!("{word} takes no text."));
         }
         let running = self.session.run.is_some();
-        if !command.available(running) {
+        let leaves = command.name == "/exit" && !self.session.busy();
+        if !command.available(running) && !leaves {
             return self.notice(if running {
                 format!("Stop the work before using {word}. Use /stop or Ctrl+C.")
             } else {
@@ -1561,10 +1562,7 @@ impl Screen {
         if let Some(act) = self.with_picker(|picker, source| picker.key(key, source)) {
             return self.decided(act);
         }
-        if key.modifiers == KeyModifiers::CONTROL
-            && key.code == Char('d')
-            && self.session.run.is_none()
-        {
+        if key.modifiers == KeyModifiers::CONTROL && key.code == Char('d') && !self.session.busy() {
             if self.editor.text().trim().is_empty() {
                 return self.session.request_close(Next::Exit);
             }
@@ -2339,6 +2337,34 @@ mod tests {
             assert_eq!(screen.copies.take().as_deref(), Some("\u{d55c}\u{ae00}"));
             assert_eq!(marked(&screen.frame(77, 30)), ["\u{d55c}\u{ae00}"]);
         }
+    }
+
+    #[test]
+    fn a_makefile_keeps_its_tabs_when_it_is_copied_from_the_screen() {
+        let mut screen = ready();
+        let code = "```make\nall:\n\tgo build ./...\n\t\ttest -f \"a b\"\n```";
+        screen.session.log.message(Role::Assistant, code.into());
+        // While it streams it looks the same.
+        screen.session.log.chunk("r", code);
+        let frame = screen.frame(60, 30);
+        let rows: Vec<_> = frame.rows.iter().map(|row| row.left.text()).collect();
+        assert!(!rows.concat().contains("\\t"), "{rows:?}");
+        let first = row_of(&frame, "all:");
+        mark(&mut screen, (MARGIN, first), (59, first + 2));
+        let copied = screen.copies.take().unwrap();
+        assert_eq!(copied, "all:\n\tgo build ./...\n\t\ttest -f \"a b\"");
+        // Each of its cells is the tab, and the letters stand behind all of them.
+        mark(
+            &mut screen,
+            (MARGIN + 3, first + 1),
+            (MARGIN + 5, first + 1),
+        );
+        assert_eq!(screen.copies.take().as_deref(), Some("\tgo"));
+        let mut drawn = Vec::new();
+        let frame = screen.frame(60, 30);
+        frame.rows[first + 1].left.draw(None, &mut drawn).unwrap();
+        let drawn = String::from_utf8(drawn).unwrap();
+        assert!(drawn.contains("    ") && !drawn.contains('\t'), "{drawn:?}");
     }
 
     #[test]

@@ -135,6 +135,8 @@ pub(super) fn http_failure(status: u16, body: &Value, retry: Option<&str>) -> Ht
 
 /// Never interpolate provider messages, credentials or request URLs into diagnostics.
 pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelError {
+    // Google puts the error of a stream into a list.
+    let body = body.get(0).unwrap_or(body);
     let error = body
         .pointer("/response/error")
         .or_else(|| body.get("error"))
@@ -155,6 +157,8 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
     let code = flat.or_else(|| error["code"].as_str()).unwrap_or(kind);
     let message = flat.map_or(&error["message"], |_| &body["message"]);
     let message = message.as_str().unwrap_or_default().to_ascii_lowercase();
+    // xAI puts its whole message where others have a code.
+    let words = flat.map(str::to_ascii_lowercase).unwrap_or_default();
     // Some services name an empty balance an invalid request or nothing at all.
     if status == 402 || code == "insufficient_credits" {
         return ModelError::Fatal(NO_CREDITS.into());
@@ -220,9 +224,16 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
             "exceeds the context window",
             "input exceeds the context window",
             "input is too long",
+            // xAI
+            "maximum prompt length",
+            // Google
+            "exceeds the maximum number of tokens allowed",
         ]
         .iter()
-        .any(|phrase| message.contains(phrase)))
+        .any(|phrase| message.contains(phrase) || words.contains(phrase))
+            // Google on Vertex
+            || message.contains("input token count")
+                && message.contains("model only supports up to"))
     {
         return ModelError::TooLong;
     }
@@ -277,6 +288,8 @@ pub(crate) fn classify(status: u16, body: &Value, retry: Option<&str>) -> ModelE
                 | "server_error"
                 | "overloaded"
                 | "overloaded_error"
+                | "server_is_overloaded"
+                | "slow_down"
                 | "api_error"
         )
     {
@@ -401,6 +414,44 @@ mod tests {
         assert_eq!(refusal(GROK_LEVELS).text, GROK_LEVELS);
         // No words of a provider get through.
         assert!(!refusal("private words").text.contains("private"));
+    }
+
+    #[test]
+    fn an_overload_inside_a_stream_is_tried_again() {
+        for code in ["server_is_overloaded", "slow_down"] {
+            for body in [
+                json!({"type":"response.failed","response":{"error":{"code":code,"message":"Busy"}}}),
+                json!({"type":"error","code":code,"message":"Busy"}),
+            ] {
+                assert_eq!(classify(200, &body, None), later(), "{body}");
+                let wait = ModelError::Later {
+                    after_ms: Some(2000),
+                };
+                assert_eq!(classify(200, &body, Some("2")), wait, "{body}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_length_refusal_of_gemini_or_xai_asks_to_shorten() {
+        let gemini = "The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).";
+        let vertex = "Unable to submit request because the input token count is 32770 but the model only supports up to 32767.";
+        let xai =
+            "This model's maximum prompt length is 131072 but the request contains 150000 tokens.";
+        let google =
+            |text| json!({"error":{"code":400,"message":text,"status":"INVALID_ARGUMENT"}});
+        for body in [
+            google(gemini),
+            google(vertex),
+            json!([google(gemini)]),
+            json!({"code":"Client specified an invalid argument","error":xai}),
+            json!({"error":{"message":xai,"type":"invalid_request_error"}}),
+        ] {
+            assert_eq!(classify(400, &body, None), ModelError::TooLong, "{body}");
+        }
+        // Other complaints about tokens are about the request and not its length.
+        let output = "max_output_tokens must be at most 8192, the model only supports up to 8192";
+        assert_ne!(classify(400, &google(output), None), ModelError::TooLong);
     }
 
     #[test]

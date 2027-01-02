@@ -115,6 +115,10 @@ impl Driver {
         let Some(reduction) = reduce(self.run.compacted, items, budget, due)? else {
             return Ok(None);
         };
+        // A cut that is due takes the time to read it in parts.
+        if self.too_small(request, used) {
+            return Ok(None);
+        }
         // Only shorter results would be gained. That needs no summary yet.
         if reduction.candidates().is_empty() {
             return Ok(None);

@@ -83,7 +83,12 @@ pub fn decisions(
     model: &str,
     shares: impl Fn(&str, usize) -> Option<Vec<f64>>,
 ) -> Reply {
-    let questions = &request.body["questions"];
+    let mut questions = request.body["questions"].clone();
+    let state = [&request.body["state"], &request.body["input"]];
+    let state = state.iter().find_map(|state| state.as_str());
+    each(&mut questions, |question| {
+        write_out(question, state.unwrap_or_default());
+    });
     if let Some(questions) = questions.as_array() {
         let answers: Vec<_> = questions
             .iter()
@@ -104,6 +109,26 @@ pub fn decisions(
         .collect();
     let usage = json!({"input_tokens":40,"output_tokens":answers.len(),"cost":0.000_021});
     ok(&json!({"model":model,"answers":answers,"usage":usage}))
+}
+
+fn each(questions: &mut Value, change: impl Fn(&mut Value)) {
+    match questions {
+        Value::Array(all) => all.iter_mut().for_each(change),
+        Value::Object(all) => all.values_mut().for_each(change),
+        _ => {}
+    }
+}
+
+/// Put the inputs that a request gives once, as `<input_1>: "..."` lines of its
+/// state, where a question names them. `shares` then sees the whole question.
+fn write_out(question: &mut Value, state: &str) {
+    let mut whole = instructions(question).to_owned();
+    for (name, text) in state.lines().filter_map(|line| line.split_once(": ")) {
+        if name.starts_with("<input_") {
+            whole = whole.replace(name, text);
+        }
+    }
+    question["instructions"] = whole.into();
 }
 
 fn instructions(question: &Value) -> &str {

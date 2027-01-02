@@ -74,14 +74,14 @@ impl Reader {
     }
 
     fn answers(&self, questions: &[JudgmentQuestion]) -> Vec<JudgmentOutcome> {
-        questions.iter().map(|q| (self.answer)(&q.prompt)).collect()
+        questions.iter().map(|q| (self.answer)(&q.text())).collect()
     }
 
     fn prompts(&self) -> Vec<Vec<String>> {
         let calls = self.calls.lock().unwrap();
         calls
             .iter()
-            .map(|c| c.questions.iter().map(|q| q.prompt.clone()).collect())
+            .map(|c| c.questions.iter().map(JudgmentQuestion::text).collect())
             .collect()
     }
 }
@@ -137,7 +137,7 @@ fn typed_axes_are_independent_and_a_suspected_injection_outranks_nothing() {
         assert!(
             !batch[..i]
                 .iter()
-                .any(|other| other.id == question.id || other.prompt == question.prompt)
+                .any(|other| other.id == question.id || other.text() == question.text())
         );
     }
 }

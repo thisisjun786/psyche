@@ -477,6 +477,7 @@ fn question(id: u64, prompt: &str, primitive: Primitive) -> JudgmentQuestion {
             deadline: At(u64::MAX),
         },
         prompt: prompt.into(),
+        inputs: vec![],
         primitive,
         min_confidence: 0.0,
         depends_on: None,

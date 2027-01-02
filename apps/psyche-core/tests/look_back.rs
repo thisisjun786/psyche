@@ -274,12 +274,13 @@ fn a_saved_session_keeps_the_tools_it_opened_with() {
         let mut lines = store(path).open(key("work")).await.unwrap().lines;
         let mut opening: Value = serde_json::from_str(&lines[0].0).unwrap();
         let data = &mut opening["item"]["data"];
-        let own = |tool: &Value| tool != "look_back" && tool["name"] != "look_back";
+        let later = ["look_back", "tool_help"];
+        let own = |tool: &Value| !later.iter().any(|one| tool == one || tool["name"] == *one);
         for tools in ["/tools", "/grant/tools"] {
             let tools = data.pointer_mut(tools).unwrap().as_array_mut().unwrap();
             let before = tools.len();
             tools.retain(own);
-            assert_eq!(tools.len(), before - 1);
+            assert_eq!(tools.len(), before - later.len());
         }
         lines[0].0 = opening.to_string();
         let old = path.with_extension("old");

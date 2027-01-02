@@ -81,7 +81,7 @@ impl JudgmentOutlet for Asked {
         _: &'a Cancel,
     ) -> BoxFuture<'a, Result<Vec<JudgmentOutcome>, JudgmentError>> {
         let mut asked = self.0.lock().unwrap();
-        asked.extend(request.questions.iter().map(|q| q.prompt.clone()));
+        asked.extend(request.questions.iter().map(JudgmentQuestion::text));
         let answers = vec![Ok(Judgment::Noul { yes: 0.8 }); request.questions.len()];
         Box::pin(async { Ok(answers) })
     }

@@ -29,13 +29,13 @@ struct Asset<'a> {
     data_base64: &'a str,
 }
 
-struct Questions<'a>(&'a [JudgmentQuestion]);
+struct Questions<'a>(&'a [JudgmentQuestion], &'a SharedInputs<'a>);
 
 impl Serialize for Questions<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(self.0.len()))?;
         for (index, question) in self.0.iter().enumerate() {
-            map.serialize_entry(&name(index), &Question::of(question))?;
+            map.serialize_entry(&name(index), &Question::of(question, self.1))?;
         }
         map.end()
     }
@@ -68,8 +68,8 @@ impl Serialize for Criteria<'_> {
 }
 
 impl<'a> Question<'a> {
-    fn of(question: &'a JudgmentQuestion) -> Self {
-        let mut instructions = question.prompt.clone();
+    fn of(question: &'a JudgmentQuestion, shared: &SharedInputs<'_>) -> Self {
+        let mut instructions = shared.question(question);
         let (r#type, criteria) = match &question.primitive {
             Primitive::Noul => ("noul", None),
             Primitive::Choice { options } => ("choice", Some(Criteria::Options(options))),
@@ -123,10 +123,17 @@ pub(super) fn encode(
         Some(_) => return Err(Unsent::Unsupported),
     };
     let pictured = image.is_some();
+    let shared = SharedInputs::of(questions);
+    let state = match (shared.inputs(), pictured) {
+        (None, false) => STATE.into(),
+        (None, true) => PICTURE.into(),
+        (Some(inputs), false) => inputs,
+        (Some(inputs), true) => format!("{PICTURE}\n{inputs}"),
+    };
     let request = Request {
         model,
-        state: if pictured { PICTURE } else { STATE },
-        questions: Questions(questions),
+        state: &state,
+        questions: Questions(questions, &shared),
         assets: image.map(|image| Assets { image }),
     };
     serde_json::to_writer(body, &request).map_err(|_| Unsent::Invalid)?;

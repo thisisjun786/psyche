@@ -217,10 +217,10 @@ fn an_agent_with_one_kind_of_work_carries_no_table_of_contents() {
     let request = &gateway.requests()[0];
     let words = request["tools"].to_string() + &request["instructions"].to_string();
     assert!(!words.contains("use_kit") && !words.contains("\"kit\""));
-    assert_eq!(
-        tool(request, "delegate").unwrap()["parameters"],
-        serde_json::from_str::<Value>(&psys_runtime::delegate_tool().schema.0).unwrap()
-    );
+    let delegate = tool(request, "delegate").unwrap()["parameters"]["properties"].clone();
+    let full: Value = serde_json::from_str(&psys_runtime::delegate_tool().schema.0).unwrap();
+    let names = |all: &Value| all.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    assert_eq!(names(&delegate), names(&full["properties"]));
 
     // An agent that works with a single kit opens with its text.
     let root = work();
@@ -440,4 +440,93 @@ fn an_open_kit_changes_no_tool_and_answers_no_approval() {
     rpc.finish(0);
     assert!(!root.path().join("outside.md").exists());
     assert_append_only(&gateway.requests());
+}
+
+/// The definitions that most conversations never use open as outlines. Reading
+/// one in full adds a result, so the front of every request keeps its bytes, also
+/// after the session is opened again.
+#[test]
+fn a_rare_tool_is_read_in_full_on_demand_without_touching_the_cached_front() {
+    let root = work();
+    let gateway = Gateway::new(vec![
+        answer(),
+        call("h", "tool_help", json!({"name":"delete_messages"})),
+        call("f", "delete_messages", json!({"find":"walnut"})),
+        answer(),
+        // An outline is enough to call a tool.
+        call(
+            "l",
+            "work_list",
+            json!({"items":[{"text":"Water the fern","done":true}]}),
+        ),
+        answer(),
+        answer(),
+    ]);
+    let start = || {
+        let mut command = command(root.path(), &gateway);
+        command.env("PSYCHE_ENGINES", "none");
+        open(&mut command)
+    };
+    let mut rpc = start();
+    say(&mut rpc, 1, "My safe word is walnut.");
+    say(&mut rpc, 2, "Where did I say walnut?");
+    say(&mut rpc, 3, "Water the fern.");
+    rpc.finish(0);
+    let mut rpc = start();
+    say(&mut rpc, 1, "Thanks.");
+    rpc.finish(0);
+
+    let requests = gateway.requests();
+    assert_eq!(requests.len(), 7);
+    assert_append_only(&requests);
+    let full = psys_kit::look_back::delete::tool();
+    let front = requests[0]["tools"].to_string();
+    assert!(!front.contains("Judge by meaning"));
+    let output =
+        |at: usize| requests[at]["input"].as_array().unwrap().last().unwrap()["output"].to_string();
+    assert!(output(2).contains(&full.about), "{}", output(2));
+    assert!(output(3).contains("walnut"), "{}", output(3));
+    assert!(output(5).contains("1 done, 0 open"), "{}", output(5));
+
+    // What the same opening weighs with every definition in full.
+    let weigh = |tool: &Value| tool.to_string().len();
+    let size = |name: &str| weigh(tool(&requests[0], name).unwrap());
+    let mut all = psys_kit::hands::workspace_tools();
+    all.extend([
+        full,
+        psys_kit::work_list::tool(),
+        psys_kit::look_back::tool(),
+        psys_kit::provider_auth::tool(),
+        psys_kit::scenario::tool(),
+    ]);
+    let (mut before, mut after) = (0, size("tool_help"));
+    for name in [
+        "delegate",
+        "delete_messages",
+        "look_back",
+        "provider_auth",
+        "scenario",
+        "work_list",
+    ] {
+        let tool = all.iter().find(|tool| tool.name == name).unwrap();
+        let schema: Value = serde_json::from_str(&tool.schema.0).unwrap();
+        before += weigh(
+            &json!({"type":"function","name":name,"description":tool.about,
+            "strict":false,"parameters":schema}),
+        );
+        after += size(name);
+    }
+    println!(
+        "rare tools: {before} bytes before, {after} after, all tools {}",
+        front.len()
+    );
+    assert!(after * 10 < before * 7, "{before} to {after}");
+    // The tools of ordinary work lose nothing.
+    for name in ["read", "edit", "shell", "task_output"] {
+        let whole = all.iter().find(|tool| tool.name == name).unwrap();
+        assert_eq!(
+            tool(&requests[0], name).unwrap()["description"],
+            whole.about
+        );
+    }
 }

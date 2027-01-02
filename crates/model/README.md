@@ -541,6 +541,11 @@ revision, reference time, deadline and confidence thresholds stay local.
 | `Score` | `score` | `score` |
 | `Box` | `box`, with pictures as assets | Not supported |
 
+Put a text that several questions are about, such as a memory, in
+`JudgmentQuestion::inputs`. A batch then sends it once, in the `state` or `input`
+field in front of the questions, and each question names it. A text that only
+one question has stays in that question.
+
 Answers are matched by question name and option, never by position. The same
 model has to answer every question once with the requested type. Prose, a
 missing answer or an extra one invalidates the whole reply. A typed refusal

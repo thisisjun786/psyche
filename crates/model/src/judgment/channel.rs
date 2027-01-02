@@ -75,10 +75,19 @@ impl ModelJudge {
 
     fn request(&self, questions: &[JudgmentQuestion]) -> Option<Request> {
         let mut shapes = Map::new();
+        let shared = SharedInputs::of(questions);
         let mut input = String::new();
+        if let Some(inputs) = shared.inputs() {
+            input.push_str(&inputs);
+            input.push_str("\n\n");
+        }
         for (index, question) in questions.iter().enumerate() {
             shapes.insert(name(index), shape(&question.primitive)?);
-            input.push_str(&format!("{}: {}\n\n", name(index), question.prompt));
+            input.push_str(&format!(
+                "{}: {}\n\n",
+                name(index),
+                shared.question(question)
+            ));
         }
         // The schema only constrains the output. A model that reasons first never
         // sees it, and would be forced into options it did not know about.

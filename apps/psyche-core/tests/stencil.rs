@@ -130,6 +130,7 @@ fn question(id: u64, prompt: &str, primitive: Primitive) -> JudgmentQuestion {
             deadline: At(u64::MAX),
         },
         prompt: prompt.into(),
+        inputs: vec![],
         primitive,
         min_confidence: 0.0,
         depends_on: None,
@@ -511,7 +512,7 @@ async fn independent_questions_travel_together_and_keep_their_order() {
     let asked: Vec<_> = (0..40)
         .map(|n| {
             let kind = if n % 2 == 1 { "odd" } else { "even" };
-            (format!("{n} is {kind}"), Primitive::Noul)
+            (format!("{n} is {kind}"), vec![], Primitive::Noul)
         })
         .collect();
     let standing: &SourceCheck<'_> = &|| Box::pin(async { true });

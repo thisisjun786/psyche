@@ -35,6 +35,7 @@ fn question(id: u64, primitive: Primitive) -> JudgmentQuestion {
             deadline: At(u64::MAX),
         },
         prompt: "grounded?".into(),
+        inputs: vec![],
         primitive,
         min_confidence: 0.9,
         depends_on: None,

@@ -195,6 +195,10 @@ fn prepare(
         if product.code_mode {
             psys_kit::code_mode::offer(&mut opening, psys_kit::code_mode::program_tool);
         }
+        // A product that names its tools wants each of them at hand.
+        if agent.tools.is_none() {
+            psys_kit::tool_help::shorten(&mut opening, &hands::rare());
+        }
     }
     known_tools(&folder.child_allow, &opening, external)?;
     let start = Prepared {

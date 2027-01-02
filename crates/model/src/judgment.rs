@@ -590,6 +590,7 @@ impl Subject for JudgmentGateway {
                     deadline: At(u64::MAX),
                 },
                 prompt: prompt.clone(),
+                inputs: vec![],
                 primitive: primitive.clone(),
                 min_confidence: 0.0,
                 depends_on: None,

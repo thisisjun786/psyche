@@ -104,6 +104,7 @@ pub(super) fn bind(ask: Ask, base: &Base, held: Held) -> Result<(Tools, Assembly
     let hands = delete::wrap(hands, db.clone(), key.clone(), Some(refresh));
     let hands = crate::directory::wrap(hands, seat.clone(), key.owner.clone());
     let hands = psys_kit::guide::wrap(hands, crate::guide::manual());
+    let hands = psys_kit::tool_help::wrap(hands, hands::rare());
     let hands = list.wrap(hands);
     let status = Arc::new(crate::status::Status::default());
     let hands = access

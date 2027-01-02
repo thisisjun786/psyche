@@ -274,7 +274,13 @@ impl<'a> Home<'a> {
         let gateway = Gateway::new(vec![]);
         let mut command = binary();
         self.command(&mut command, gateway.base_url());
-        command.args(arguments("rpc", session, "none", &[]));
+        command.env("PSYCHE_ENGINES", "none").args([
+            "rpc",
+            "--model",
+            "fixture",
+            "--session",
+            session,
+        ]);
         crate::support::forget(command, text)
     }
 

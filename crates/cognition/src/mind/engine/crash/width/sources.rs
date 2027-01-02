@@ -529,6 +529,36 @@ fn changing_the_filter_midway_neither_skips_nor_repeats_a_line() {
 }
 
 #[test]
+fn a_receipt_of_an_earlier_division_settles_only_the_lines_it_names() {
+    let said = |text: String| What::Said {
+        by: By::Person,
+        text,
+    };
+    let log = "2027-01-02T10:00:01Z INFO server: request 812 done\n".repeat(1200);
+    let talk = talk(vec![said(log), said(TASTE.into()), said(PROJECT.into())]);
+    for filter in [ExtractSourceFilter::default(), All] {
+        let (_dir, seat) = started();
+        let engine = worker(&seat, &talk, filter, "alpha");
+        let (mut step, _) = forms(&engine, 1).pop().unwrap();
+        // The log filled the first request then, and the rest had to wait.
+        let key = step.key.0.replace("cut2/", "");
+        assert!(key != step.key.0 && key.ends_with("batch/0/0"), "{key}");
+        step.key.0 = key;
+        let body = json!({"ids":[Ref::from(&talk.lines[0].source)],"undrawn":[],
+            "context":[],"dropped":[],"partial":null});
+        let receipt = Proposal {
+            kind: crate::mind::engine::kind::LEFT_OUT.into(),
+            body: Json(body.to_string()),
+            at: NOW,
+            made_from: vec![],
+        };
+        write(&seat, lease(&seat, step, NOW), vec![receipt]);
+        assert_eq!(settle(&seat, &engine).len(), 1);
+        assert_eq!(texts(&seat), [TASTE, PROJECT]);
+    }
+}
+
+#[test]
 fn returning_to_a_filter_does_not_reuse_the_receipt_of_another_division() {
     let (_dir, seat) = started();
     // A reply too long for one request ends the first division after one line.

@@ -160,11 +160,16 @@ impl Coverage {
     }
 }
 
+/// Names how lines are divided into requests, in the step keys. Change it along
+/// with the size estimate or with what a filter shows. An ordinal from before
+/// stands for other lines, and counts only through its coverage.
+const DIVISION: &str = "cut2";
+
 /// The filter that divided a conversation, from the rest of a step key. Keys
 /// of single lines and redraws hold for every filter.
 fn divided_by(key: &str) -> Option<ExtractSourceFilter> {
     match key.split('/').next()? {
-        "batch" | "leaf" | "many" | "after" => Some(ExtractSourceFilter::All),
+        DIVISION | "batch" | "leaf" | "many" | "after" => Some(ExtractSourceFilter::All),
         name => name.parse().ok(),
     }
 }
@@ -321,8 +326,8 @@ impl Engine {
         // ordinals nor ours from before its last step fit the lines left
         // now. Keyed apart, both count only through their coverage below.
         let mut sources = match self.sources {
-            ExtractSourceFilter::All => String::new(),
-            other => format!("{}/", other.name()),
+            ExtractSourceFilter::All => format!("{DIVISION}/"),
+            other => format!("{}/{DIVISION}/", other.name()),
         };
         let other = ledger.forms.get(&id).into_iter().flatten().rev();
         let other = other.map(|&i| &ledger.rows[i]).find(|row| {

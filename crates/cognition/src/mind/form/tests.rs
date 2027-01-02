@@ -999,6 +999,7 @@ fn only_a_long_paste_of_nothing_but_logs_and_numbers_is_left_out() {
     let log = "2027-01-02T10:00:01Z INFO server: request 812 done\n".repeat(40);
     let hex = "00000010: 7f45 4c46 0201 0100 0000 | 0.12, 99\n".repeat(40);
     let diary = "2027-01-02 10:00 점심은 민지와 함께 먹었다\n".repeat(40);
+    let journal = format!("2027年1月2日，{}", "我和敏智一起吃了午饭。".repeat(60));
     let table = format!("month,rent\n{}", "2027-01,812000\n".repeat(100));
     let code = "    let total = add(first, 2);\n    }\n".repeat(40);
     let lens = Lens::new(ExtractSourceFilter::default(), "Pip");
@@ -1010,6 +1011,7 @@ fn only_a_long_paste_of_nothing_but_logs_and_numbers_is_left_out() {
         &log[..200],
         &format!("The server stopped here:\n{log}"),
         &diary,
+        &journal,
         &table,
         &code,
     ] {

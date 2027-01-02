@@ -99,17 +99,19 @@ fn noise(text: &str) -> bool {
             "TRACE", "DEBUG", "INFO", "WARN", "WARNING", "ERROR", "FATAL",
         ];
         let mut words = line.split_whitespace().take(5);
+        let counted = |word: &str| word.contains(|c: char| c.is_ascii_digit());
         let level = |word: &str| LEVELS.contains(&word.trim_matches(|c: char| !c.is_alphabetic()));
         // A diary has dates as well, but no level.
-        line.contains(|c: char| c.is_ascii_digit()) && words.any(level)
+        words.clone().any(counted) && words.any(level)
     }
     fn numbers(line: &str) -> bool {
         let (mut letters, mut all) = (0, 0);
         for word in line.split(|c: char| c.is_whitespace() || ",;|".contains(c)) {
             let count = word.chars().count();
             all += count;
-            // Letters of a hash or an address are no words.
-            if !word.contains(|c: char| c.is_ascii_digit()) {
+            // Letters of a hash or an address are no words. A script without
+            // spaces can have a whole sentence around one number.
+            if !word.is_ascii() || !word.contains(|c: char| c.is_ascii_digit()) {
                 letters += word.chars().filter(|c| c.is_alphabetic()).count();
             }
         }

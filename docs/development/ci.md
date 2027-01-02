@@ -64,6 +64,12 @@ of every proof exists.
 Use `--root DIR` or `--repo DIR` to check another checkout. Fix errors in
 `.design-map/` and leave `docs/DESIGN-MAP.md` out of feature PRs.
 
+On pull requests, `Checks` also runs
+`python3 scripts/ci/check_design_map_doc.py --base HEAD^1 --head HEAD --event pull_request --head-ref "$HEAD_REF"`,
+which rejects changes to `docs/DESIGN-MAP.md` unless the PR comes from
+`automation/design-map-summary` (the branch maintained by `sync-design-map-doc.yml`).
+Run `python3 -m pytest tests/ci/test_check_design_map_doc.py` to test the check.
+
 Verify Card runs the same native check and reports the paths flagged by
 Changes. A separate job updates the PR comment without checking out PR code.
 Review Gate, workflow lint and Scope Canary also run from this repository.
@@ -173,7 +179,8 @@ Each crate has one entry, under the module that owns it:
 - `path` is its folder, and `note` says why an exception is there.
 
 `python3 scripts/ci/check_module_graph.py` derives from the same entries which module may
-use which. It refuses a cycle between modules and a workspace crate without a module.
+use which. It refuses a cycle between modules, a workspace crate without a module, and
+unused `uses` or `tests_use` edges declared in `contracts/module-graph.json`.
 
 `invariants` in the same file holds the rules that no entry may break. There, every package has
 one place: a module in `separate_modules`, a PostgreSQL adapter in `adapters`, the Core Slot in
@@ -219,6 +226,16 @@ two. The check also compares its list with `PROJECTIONS` in
 literals and SQL files, and skips comments, tests and examples. To fix a finding,
 pass the result through the ledger or a typed contract. Run
 `python3 -m pytest tests/ci/test_check_projections.py` to test the check.
+
+## Table definitions
+
+Run `python3 scripts/ci/check_table_ddl.py` from the root. It fails when production
+SQL (`CREATE TABLE` / `ALTER TABLE`) appears in `.rs` string literals or `.sql` files
+outside `crates/storage/`, skipping comments, `#[cfg(test)]` items, `tests.rs` files,
+tests, and examples. Only the local SQLite stores listed in `ALLOWED`
+(`crates/fleet/src/spool.rs`, `crates/fleet/src/sqlite.rs`, and `crates/mind-cli/src/ledger.rs`)
+are exempted, and stale entries in `ALLOWED` also fail. Run
+`python3 -m pytest tests/ci/test_check_table_ddl.py` to test the check.
 
 ## Published packages
 

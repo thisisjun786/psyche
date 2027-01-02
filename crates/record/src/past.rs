@@ -13,8 +13,7 @@ use std::{
 };
 
 mod outline;
-use outline::Journal;
-pub(super) use outline::Outlines;
+pub(super) use outline::{Journal, Outlines, Want};
 #[cfg(test)]
 mod tests;
 
@@ -485,7 +484,10 @@ impl Sessions {
                 .is_some_and(|w| w.contains(crate::identity(key).to_string().as_str()))
         };
         let journals = self
-            .outlined(owner, full)
+            .outlined(owner, |key| match full(key) {
+                true => Want::Full,
+                false => Want::Outline,
+            })
             .map_err(|e| Unsure(format!("cannot read session: {e:?}")))?;
         let mut fallen = HashSet::new();
         let mut cleared = HashSet::new();
@@ -495,7 +497,7 @@ impl Sessions {
             if let Some(last) = journal.last {
                 readable_through.insert(key.name.clone(), last);
             }
-            fallen.extend(withdrawals(&journal.items));
+            fallen.extend(journal.fallen.iter().cloned());
             cleared.extend(journal.cleared(key));
         }
         spread(&journals, &mut fallen);

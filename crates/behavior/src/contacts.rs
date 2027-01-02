@@ -286,8 +286,6 @@ pub struct Promised {
     pub session: Option<String>,
     /// The place given to [`Room::with_origin`] when it was made.
     pub origin: Option<String>,
-    /// Whether it may also alert the person now.
-    pub notify: bool,
     /// Whether its words are the report, or a turn of the agent has to make one.
     pub kind: Kind,
 }
@@ -357,8 +355,8 @@ impl Ledger {
         self.promises.values().filter(posted)
     }
 
-    fn view(&self, log: &Log, preference: Preference) -> Vec<Promised> {
-        let mut open: Vec<_> = self.open().map(|p| promised(log, p, preference)).collect();
+    fn view(&self, log: &Log) -> Vec<Promised> {
+        let mut open: Vec<_> = self.open().map(|p| promised(log, p)).collect();
         open.sort_by_key(|p| p.due_ms);
         open
     }
@@ -383,7 +381,7 @@ fn permitted(log: &Log, text: &str) -> String {
         .unwrap_or_else(|| "The text of this report is unavailable.".into())
 }
 
-fn promised(log: &Log, p: &SavedPromise, preference: Preference) -> Promised {
+fn promised(log: &Log, p: &SavedPromise) -> Promised {
     Promised {
         promise: p.promise.clone(),
         agent: p.agent.clone(),
@@ -392,9 +390,6 @@ fn promised(log: &Log, p: &SavedPromise, preference: Preference) -> Promised {
         spoken: p.spoken,
         session: p.session.clone(),
         origin: p.origin.clone(),
-        // The person was promised this very hour. Quiet hours and a wish for
-        // distance hold back only what nobody promised.
-        notify: preference != Preference::NotificationsOff,
         kind: p.kind,
     }
 }
@@ -417,22 +412,19 @@ impl Promises {
         self.0.start().await
     }
 
-    async fn load(&self) -> Result<(u64, Ledger, Preference), &'static str> {
-        let (mut ledger, mut preference) = (Ledger::default(), Preference::Open);
+    async fn load(&self) -> Result<(u64, Ledger), &'static str> {
+        let mut ledger = Ledger::default();
         let saved = self.0.read().await?;
         for row in &saved.rows {
-            if row.proposal.kind == PREFERENCE {
-                preference = read::<SavedPreference>(&row.proposal.body.0)?.preference;
-            }
             ledger.take(row)?;
         }
-        Ok((saved.latest, ledger, preference))
+        Ok((saved.latest, ledger))
     }
 
     /// Every promise whose report is not in the room, soonest first.
     pub async fn open(&self) -> Result<Vec<Promised>, &'static str> {
-        let (_, ledger, preference) = self.load().await?;
-        Ok(ledger.view(&self.0, preference))
+        let (_, ledger) = self.load().await?;
+        Ok(ledger.view(&self.0))
     }
 
     /// Record what became of a report. Doing it again changes nothing. The agent
@@ -444,7 +436,7 @@ impl Promises {
         outcome: Outcome,
     ) -> Result<(), &'static str> {
         for _ in 0..ATTEMPTS {
-            let (latest, ledger, _) = self.load().await?;
+            let (latest, ledger) = self.load().await?;
             let Some(row) = ledger.report(promise, session, outcome) else {
                 return Ok(());
             };
@@ -826,7 +818,7 @@ impl Room {
     /// Every promise whose report is not in the room, soonest first.
     pub async fn promised(&self) -> Result<Vec<Promised>, &'static str> {
         let room = self.load().await?;
-        Ok(room.ledger.view(&self.log, room.preference))
+        Ok(room.ledger.view(&self.log))
     }
 
     /// The same, each with the record that it stands on.
@@ -835,7 +827,7 @@ impl Room {
     /// The engine's storage could not be read.
     pub async fn obligations(&self) -> Result<Vec<(Promised, SourceRef)>, &'static str> {
         let room = self.load().await?;
-        let open = room.ledger.view(&self.log, room.preference).into_iter();
+        let open = room.ledger.view(&self.log).into_iter();
         let with = |p: Promised| {
             let accepted = record(room.ledger.accepted[&p.promise]);
             (p, accepted)
@@ -1616,7 +1608,7 @@ impl Room {
                 text: p.text.clone(),
             };
             if room.book.post_report(&report, now) {
-                let report = promised(&self.log, &p, room.preference);
+                let report = promised(&self.log, &p);
                 return Ok(Next::Report(report));
             }
         }

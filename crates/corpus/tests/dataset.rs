@@ -124,6 +124,8 @@ struct Shelf {
     found: HashMap<String, Found>,
     /// What a model call was asked, by its position.
     prompts: HashMap<u64, Found>,
+    /// Questions that nobody says any more.
+    unsaid: Vec<&'static str>,
 }
 
 impl Originals for Shelf {
@@ -135,6 +137,11 @@ impl Originals for Shelf {
     fn prompt<'a>(&'a self, _: &'a Episode, call: &'a Step) -> BoxFuture<'a, Found> {
         let found = self.prompts.get(&call.address.position).cloned();
         Box::pin(async { found.unwrap_or(Found::Here) })
+    }
+
+    fn question<'a>(&'a self, _: &'a Episode, words: &'a str) -> BoxFuture<'a, Found> {
+        let unsaid = self.unsaid.contains(&words);
+        Box::pin(async move { if unsaid { Found::Gone } else { Found::Here } })
     }
 }
 
@@ -614,6 +621,42 @@ async fn a_ranking_gives_what_was_right_and_what_was_dropped() {
     assert_eq!(made[0]["positive"], json!(["here"]));
     assert_eq!(made[0]["negative"], json!(["far", "near"]));
     assert_eq!(made[1]["positive"], json!(["b"]));
+}
+
+#[tokio::test]
+async fn a_ranking_goes_with_the_question_that_somebody_deleted() {
+    let key = SessionKey {
+        owner: Owner::new("desk", "a/person", "mara").unwrap(),
+        name: "a/talk".into(),
+    };
+    let named = |words: &str| {
+        let source = journal::question(&key, words);
+        let (of, hash) = journal::asked_in(&source.id).unwrap();
+        assert_eq!((of, hash), (key.clone(), &*hex(&sha256(words.as_bytes()))));
+        assert!(!source.id.contains(words));
+        journal::original(&source, "folder")
+    };
+    let drop = [("here", 2.0), ("far", 1.0)];
+    let mut talk = Talk::new("asks");
+    for words in ["where are they", "what is my locker number"] {
+        // An older collection copied the question, and this one names it.
+        talk.ranks(words, &drop);
+        talk.ranks(words, &drop).refs[0].target = named(words);
+    }
+    let mut shelf = Shelf::default();
+    let Target::Original(Original::Session, source) = named("where are they") else {
+        panic!("a question stands in its session");
+    };
+    shelf
+        .found
+        .insert(source.id, Found::Text("where are they".into()));
+    shelf.unsaid.push("what is my locker number");
+    let criteria = Format::Reranker.criteria();
+    let export = take(&criteria, vec![talk], &shelf).await;
+    assert_eq!(export.left_out.get(&Reason::Gone), Some(&2));
+    let made = lines(&Bundle::new(Format::Reranker, &export).unwrap());
+    let asked: Vec<_> = made.iter().map(|line| &line["query"]).collect();
+    assert_eq!(asked, ["where are they", "where are they"]);
 }
 
 #[tokio::test]

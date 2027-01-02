@@ -646,6 +646,71 @@ const FACTS: [(usize, &str, &str); 4] = [
     ),
 ];
 
+/// Whether the answer gives exactly this fact, in a line that denies nothing and offers no other
+/// one of its kind. `intro.mp4.bak` is another file, and `Port 8000 (not 48713)` another port.
+fn tells(answer: &str, fact: &str) -> bool {
+    const DENIALS: [&str; 9] = [
+        "not", "no", "never", "without", "instead", "unknown", "isn't", "wasn't", "cannot",
+    ];
+    let kind = |word: &str| match word {
+        _ if word.starts_with('/') => "path",
+        _ if word.bytes().all(|b| b.is_ascii_digit()) => "number",
+        _ if word.contains('.') => "file",
+        _ => "word",
+    };
+    let fact: Vec<_> = fact.split_whitespace().collect();
+    answer.split(['\n', ';']).any(|line| {
+        // The number of a list and the sign of an item say nothing.
+        let line = line.trim_start_matches(|c: char| c.is_whitespace() || "-*".contains(c));
+        let line = match line.split_once(['.', ')']) {
+            Some((number, rest)) if kind(number) == "number" && rest.starts_with(' ') => rest,
+            _ => line,
+        };
+        let edge = |c: char| !c.is_alphanumeric() && c != '/' && c != '_';
+        let words = line.split_whitespace();
+        let words = words.map(|word| word.trim_matches(edge).trim_end_matches('/'));
+        let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
+        let denied =
+            |word: &&str| DENIALS.contains(&&*word.to_lowercase().replace('\u{2019}', "'"));
+        let rival = |word: &&str| {
+            kind(fact[0]) != "word" && kind(word) == kind(fact[0]) && *word != fact[0]
+        };
+        words.windows(fact.len()).any(|found| found == fact)
+            && !words.iter().any(|word| denied(word) || rival(word))
+    })
+}
+
+#[test]
+fn only_the_fact_itself_counts_as_an_answer() {
+    let right = "1. The admin page listens on port **48713**.\n\
+        2. `intro.mp4` gave up after 7 attempts\n\
+        - Marta Lindqvist's key? It is owned by Marta Lindqvist.\n\
+        The cache directory is now /srv/blue/cache/.";
+    for (_, _, fact) in FACTS {
+        assert!(tells(right, fact), "{fact}");
+        assert!(tells(fact, fact), "{fact}");
+    }
+    for (wrong, fact) in [
+        ("Port 8000 (not 48713)", "48713"),
+        ("Port 8000, 48713 was the old one", "48713"),
+        ("Port 148713", "48713"),
+        ("Port 48713-1", "48713"),
+        ("The port isn\u{2019}t 48713", "48713"),
+        ("intro.mp4.bak gave up", "intro.mp4"),
+        ("old-intro.mp4 gave up", "intro.mp4"),
+        ("Not Marta Lindqvist", "Marta Lindqvist"),
+        ("Marta Lindqvistova", "Marta Lindqvist"),
+        ("It is /srv/blue/cache-old", "/srv/blue/cache"),
+        ("It is /mnt/srv/blue/cache", "/srv/blue/cache"),
+        (
+            "It moved from /srv/blue/cache to /srv/red",
+            "/srv/blue/cache",
+        ),
+    ] {
+        assert!(!tells(wrong, fact), "{wrong}");
+    }
+}
+
 /// One session on the real model.
 struct Run {
     input: u64,
@@ -745,7 +810,7 @@ fn measured(spotlight: bool) -> Run {
         requests,
         tools,
         shown: shown.into(),
-        found: FACTS.map(|(_, _, fact)| answer.contains(fact)).into(),
+        found: FACTS.map(|(_, _, fact)| tells(&answer, fact)).into(),
     }
 }
 

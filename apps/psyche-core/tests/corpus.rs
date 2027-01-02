@@ -7,12 +7,21 @@ mod database;
 mod support;
 
 use database::{connect, database, number};
+use psys_corpus::{Batch, Store as _, hex, journal, sha256};
+use psys_corpus_pg::PgCorpus;
 use psys_mock_gateway::{MockGateway, Reply, Request};
+use psys_outlets::corpus::{
+    Address, Called, Episode, EpisodeKind, Lineage, Module, Observation, Origin, Outcome,
+    Reference, Step, StepKind, Target,
+};
+use psys_types::{At, Json, Owner, SessionKey};
 use serde_json::json;
 use std::{
     fs,
+    io::Read as _,
     path::Path,
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -21,14 +30,30 @@ const CORE: &str = "core:
   behavior: [mood_and_closeness]
 ";
 
+fn answer(request: &Request) -> Reply {
+    let chat = request.body["text"]["format"]["name"].is_null();
+    let text = if chat { "DONE" } else { "{}" };
+    let event = json!({"type":"response.completed","response":{"model":"fixture-7","output":[
+        {"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}]}});
+    Reply::Raw(format!("data: {event}\n\n"))
+}
+
 fn gateway() -> MockGateway {
-    MockGateway::answering(|request: &Request| {
-        let chat = request.body["text"]["format"]["name"].is_null();
-        let text = if chat { "DONE" } else { "{}" };
-        let event = json!({"type":"response.completed","response":{"model":"fixture-7","output":[
-            {"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}]}});
-        Reply::Raw(format!("data: {event}\n\n"))
-    })
+    MockGateway::answering(answer)
+}
+
+/// The same, and when it last answered the conversation.
+fn timed() -> (MockGateway, Arc<Mutex<Option<Instant>>>) {
+    let replied = Arc::new(Mutex::new(None));
+    let noted = replied.clone();
+    let gateway = MockGateway::answering(move |request: &Request| {
+        let reply = answer(request);
+        if request.body["text"]["format"]["name"].is_null() {
+            *noted.lock().unwrap() = Some(Instant::now());
+        }
+        reply
+    });
+    (gateway, replied)
 }
 
 fn product(home: &Path, more: &str) {
@@ -55,9 +80,96 @@ fn psyche(home: &Path, gateway: &MockGateway, url: &str) -> Command {
     command
 }
 
+/// What recall would have told about its rankings for this question: one that names it, and one
+/// of an older collection that copied it.
+async fn ranked(db: &tokio_postgres::Client, url: &str, question: &str) {
+    let episode = "SELECT e.id, s.person, s.agent, s.product,
+            (extract(epoch FROM e.started_at)*1000)::bigint
+        FROM psyche_corpus.episodes e JOIN psyche_corpus.scopes s ON s.id=e.scope
+        WHERE e.id LIKE 'session/%'";
+    let row = db.query_one(episode, &[]).await.unwrap();
+    let id: String = row.get(0);
+    let parts = id.strip_prefix("session/").unwrap();
+    let [seat, .., name]: [String; 5] = serde_json::from_str(parts).unwrap();
+    let owner = Owner::new(row.get(3), row.get(1), row.get(2)).unwrap();
+    let key = SessionKey {
+        owner: owner.clone(),
+        name,
+    };
+    let named = journal::original(&journal::question(&key, question), &seat);
+    let steps = [named, Target::Text(question.into())];
+    let steps = (0..).zip(steps).map(|(position, query)| {
+        let refer = |role: &'static str, target| Reference {
+            role: role.into(),
+            target,
+        };
+        Step {
+            address: Address {
+                stream: format!("judgment/test/{}", hex(&sha256(question.as_bytes()))),
+                position,
+                revision: 1,
+            },
+            module: Module::Rhea,
+            kind: StepKind::Ranking,
+            turn: None,
+            call: Some(Called::new(Some("local"), Some("short"))),
+            outcome: Outcome::Done,
+            body: Json(json!({"scores":[2.0,1.0],"asked_by":"atropos"}).to_string()),
+            refs: vec![
+                refer("query", query),
+                refer("candidate", Target::Text("a memory".into())),
+                refer("candidate", Target::Text("another one".into())),
+            ],
+            at: At(row.get::<_, i64>(4).cast_unsigned()),
+        }
+    });
+    let episode = Episode {
+        lineage: Lineage::top(&id, Origin::Person),
+        owner,
+        module: Module::Icarus,
+        kind: EpisodeKind::Conversation,
+        at: At(row.get::<_, i64>(4).cast_unsigned()),
+        id,
+    };
+    let batch = Batch {
+        observations: vec![Observation {
+            episode,
+            steps: steps.collect(),
+        }],
+        signals: vec![],
+    };
+    let (config, _) = psys_ledger_pg::local_config(url).unwrap();
+    assert_eq!(PgCorpus::new(config).keep(&batch).await.unwrap().added, 2);
+}
+
 fn talk(mut command: Command, words: &str) -> Output {
     command.args(["run", "--model", "fixture", "--wait-engines"]);
     command.args(["--session", "talk", words]).output().unwrap()
+}
+
+/// The same, and when the answer stood on the screen, which can be long before the end.
+fn heard(mut command: Command, words: &str) -> (Output, Instant) {
+    command.args(["run", "--model", "fixture", "--wait-engines"]);
+    command.args(["--session", "talk", words]);
+    let piped = command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = piped.spawn().unwrap();
+    let mut out = child.stdout.take().unwrap();
+    let reading = std::thread::spawn(move || {
+        let (mut said, mut at, mut part) = (Vec::new(), None, [0; 1024]);
+        loop {
+            let count = out.read(&mut part).unwrap();
+            if count == 0 {
+                break (said, at.expect("an answer"));
+            }
+            said.extend_from_slice(&part[..count]);
+            if at.is_none() && said.windows(4).any(|word| word == b"DONE") {
+                at = Some(Instant::now());
+            }
+        }
+    });
+    let output = child.wait_with_output().unwrap();
+    let (stdout, at) = reading.join().unwrap();
+    (Output { stdout, ..output }, at)
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -174,6 +286,10 @@ async fn the_owner_takes_out_files_and_deletes_what_was_collected() {
             let output = talk(psyche(home, &gateway, &url), words);
             assert!(output.status.success(), "{output:?}");
         }
+        let db = connect(&url).await;
+        for question in ["Please call me Captain.", "My locker number is 4417."] {
+            ranked(&db, &url, question).await;
+        }
         let corpus = |words: &[&str]| {
             let mut command = psyche(home, &gateway, &url);
             // Turning the collection off keeps nobody from what it has.
@@ -207,10 +323,13 @@ async fn the_owner_takes_out_files_and_deletes_what_was_collected() {
         );
         assert!(sft.contains("Trusts tide tables"), "{sft}");
         assert!(read(&out, "atif").contains("ATIF-v2.0"));
+        let questions = read(&out, "reranker");
+        for question in ["Please call me Captain.", "My locker number is 4417."] {
+            assert_eq!(questions.matches(question).count(), 2, "{questions}");
+        }
         // Files are never written over.
         let (done, ..) = corpus(&["export", "sft", out.to_str().unwrap()]);
         assert!(!done);
-        let db = connect(&url).await;
         let noted = "SELECT count(*) FROM psyche_corpus.datasets";
         assert_eq!(number(&db, noted).await, 4);
 
@@ -238,6 +357,12 @@ async fn the_owner_takes_out_files_and_deletes_what_was_collected() {
         assert!(done && said.contains(" gone"), "{said}");
         let rest = read(&after, "atif");
         assert!(rest.contains("Captain") && !rest.contains("4417"), "{rest}");
+        // Nor does a ranking keep the question, whether it names or copied it.
+        let (done, said, _) = corpus(&["export", "reranker", after.to_str().unwrap()]);
+        assert!(done && said.contains(" gone"), "{said}");
+        let questions = read(&after, "reranker");
+        assert_eq!(questions.matches("Captain").count(), 2, "{questions}");
+        assert!(!questions.contains("4417"), "{questions}");
 
         // No model is here to order anything again, and nobody is asked instead.
         let asked = gateway.requests().len();
@@ -274,21 +399,27 @@ async fn a_collection_that_hangs_or_is_broken_changes_no_answer() {
         let home = dir.path();
         // This product says nothing about feedback, and runs like any other.
         product(home, "");
-        let gateway = gateway();
-        let started = Instant::now();
-        let good = talk(psyche(home, &gateway, &url), "Hello.");
-        let usual = started.elapsed();
+        let (gateway, replied) = timed();
+        let begun = Instant::now();
+        let (good, first) = heard(psyche(home, &gateway, &url), "Hello.");
+        let (usual, soon) = (begun.elapsed(), first - begun);
         assert!(good.status.success(), "{good:?}");
         let mut db = connect(&url).await;
         let held = db.transaction().await.unwrap();
         held.batch_execute("LOCK TABLE psyche_corpus.steps IN ACCESS EXCLUSIVE MODE")
             .await
             .unwrap();
-        let started = Instant::now();
-        let hung = talk(psyche(home, &gateway, &url), "Hello again.");
-        let waited = started.elapsed();
+        let begun = Instant::now();
+        let (hung, answered) = heard(psyche(home, &gateway, &url), "Hello again.");
+        let waited = begun.elapsed();
         assert!(hung.status.success(), "{hung:?}");
         assert_eq!(hung.stdout, good.stdout);
+        // The person has the answer as soon as the model gave it, before the collection
+        // gets its time. Waiting for it even once would take two seconds.
+        let passed = answered.duration_since(replied.lock().unwrap().unwrap());
+        assert!(passed < Duration::from_millis(1_500), "{passed:?}");
+        let late = (answered - begun).saturating_sub(soon);
+        assert!(late < Duration::from_millis(1_500), "{late:?} {soon:?}");
         // A short time at the end, three times at most, and nothing for each step.
         assert!(
             waited < usual + Duration::from_secs(8),

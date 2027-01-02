@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The words behind the addresses of the collection, from the conversations and
 //! the ledger of one folder.
+use psys_cognition::mind::recall;
 use psys_corpus::{
     export::{Found, Originals},
-    journal::{self, Sender, key_of},
+    hex,
+    journal::{self, Sender, asked_in, key_of},
+    sha256,
 };
 use psys_outlets::{
     BoxFuture,
@@ -40,6 +43,8 @@ pub(crate) struct Conversation {
     /// What a source names, with its revision.
     words: HashMap<String, (u64, Found)>,
     files: HashMap<String, bool>,
+    /// Where each question to the memory was asked, by the hash of its words.
+    asked: HashMap<String, Vec<String>>,
     /// As recorded, for the requests that were made from them.
     items: Vec<Item>,
 }
@@ -74,12 +79,17 @@ fn read(sessions: &Sessions, key: &SessionKey) -> Conversation {
         return Conversation::default();
     };
     let (mut words, mut held) = (HashMap::new(), HashMap::new());
+    let mut asked = HashMap::<_, Vec<_>>::new();
     for (item, part, text) in told(&trace.items) {
         let source = trace.source(item, part);
         let found = match text == WITHDRAWN {
             true => Found::Gone,
             false => Found::Text(text),
         };
+        if let (Entry::Words(_), Found::Text(text)) = (&item.event, &found) {
+            let question = hex(&sha256(recall::asked(text).as_bytes()));
+            asked.entry(question).or_default().push(source.id.clone());
+        }
         words.insert(source.id, (source.revision, found));
     }
     for item in &trace.items {
@@ -90,7 +100,20 @@ fn read(sessions: &Sessions, key: &SessionKey) -> Conversation {
     Conversation {
         words,
         files: held,
+        asked,
         items,
+    }
+}
+
+impl Conversation {
+    /// The question with this hash, as long as a line that asks it still stands.
+    fn question(&self, hash: &str) -> Found {
+        let lines = self.asked.get(hash).into_iter().flatten();
+        let mut found = lines.filter_map(|id| match &self.words.get(id)?.1 {
+            Found::Text(text) => Some(Found::Text(recall::asked(text))),
+            _ => None,
+        });
+        found.next().unwrap_or(Found::Gone)
     }
 }
 
@@ -133,6 +156,9 @@ impl Folder {
         let Some(id) = own.and_then(|rest| rest.strip_prefix('/')) else {
             return Found::Gone;
         };
+        if let Some((key, hash)) = asked_in(id) {
+            return self.conversation(&key).await.question(hash);
+        }
         if let Some(key) = key_of(id) {
             let conversation = self.conversation(&key).await;
             return match conversation.words.get(id) {
@@ -163,6 +189,17 @@ impl Folder {
     }
 }
 
+/// The conversation that a ranking of this episode was asked in. A replay repeats the question
+/// of the one it runs again. The root is a last resort, for the replay of a replay: in a
+/// delegated conversation it is the parent, which never heard the question.
+fn asked_at(seat: &str, episode: &Episode) -> Option<String> {
+    let lineage = &episode.lineage;
+    let of = lineage.replay_of.as_ref().unwrap_or(&episode.id);
+    [of, &lineage.root]
+        .into_iter()
+        .find_map(|id| journal::name_of(seat, id))
+}
+
 impl Originals for Folder {
     fn find<'a>(&'a self, store: Original, source: &'a SourceRef) -> BoxFuture<'a, Found> {
         Box::pin(async move {
@@ -170,6 +207,17 @@ impl Originals for Folder {
                 Original::File => self.file(&source.id),
                 _ => self.words(source).await,
             }
+        })
+    }
+
+    fn question<'a>(&'a self, episode: &'a Episode, words: &'a str) -> BoxFuture<'a, Found> {
+        Box::pin(async move {
+            let Some(name) = asked_at(&self.seat, episode) else {
+                return Found::Here;
+            };
+            let key = crate::index::session(&episode.owner, &name);
+            let hash = hex(&sha256(words.as_bytes()));
+            self.conversation(&key).await.question(&hash)
         })
     }
 
@@ -208,6 +256,36 @@ impl Originals for Folder {
 mod tests {
     use super::*;
     use psys_types::{At, ChildFirst, Owner, RunId};
+
+    #[test]
+    fn an_old_question_is_looked_up_where_it_was_asked() {
+        use psys_outlets::corpus::{EpisodeKind, Lineage, Module, Origin};
+        let owner = Owner::new("desk", "person", "mara").unwrap();
+        let id = |name: &str| {
+            let key = SessionKey {
+                owner: owner.clone(),
+                name: name.into(),
+            };
+            journal::episode_id("seat", &key)
+        };
+        let episode = |id: String, lineage: Lineage| Episode {
+            id,
+            owner: owner.clone(),
+            module: Module::Icarus,
+            kind: EpisodeKind::Conversation,
+            lineage,
+            at: At(1),
+        };
+        let top = Lineage::top(&id("parent"), Origin::Person);
+        let delegated = episode(id("child"), top.clone());
+        let again = episode("replay/1".into(), top.replayed(&id("child")));
+        let twice = episode("replay/2".into(), top.replayed("replay/1"));
+        let found = |episode| asked_at("seat", episode);
+        assert_eq!(found(&delegated).as_deref(), Some("child"));
+        assert_eq!(found(&again).as_deref(), Some("child"));
+        assert_eq!(found(&twice).as_deref(), Some("parent"));
+        assert_eq!(asked_at("elsewhere", &delegated), None);
+    }
 
     #[test]
     fn a_refusal_of_a_delegated_task_says_what_the_task_was_told() {

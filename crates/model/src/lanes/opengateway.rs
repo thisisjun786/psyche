@@ -197,6 +197,12 @@ impl OpenGateway {
         let reply = match reply {
             Ok(Ok(reply)) => reply,
             lost => {
+                let why = match &lost {
+                    Err(_) => "The provider did not answer in time",
+                    Ok(Err(Lost::Unsent)) => "No connection was made",
+                    _ => "The connection broke",
+                };
+                attempt.receipt.error = Some(why.into());
                 if matches!(lost, Ok(Err(Lost::Unsent))) {
                     attempt.unsent();
                 } else {
@@ -214,10 +220,19 @@ impl OpenGateway {
                 attempt.receipt.outcome = Outcome::Unknown;
             }
             let status = meaning(reply.status, &reply.bytes);
-            return Err(self.failed(fault(&reply), Some(status), reply.wait));
+            let fault = fault(&reply);
+            attempt.receipt.status = Some(reply.status);
+            attempt.receipt.error = Some(fault.why().into());
+            return Err(self.failed(fault, Some(status), reply.wait));
         }
-        let vectors = self.read(&mut attempt, &reply, part.len());
-        let vectors = vectors.map_err(|fault| self.failed(fault, Some(reply.status), None))?;
+        let vectors = match self.read(&mut attempt, &reply, part.len()) {
+            Ok(vectors) => vectors,
+            Err(fault) => {
+                attempt.receipt.status = Some(reply.status);
+                attempt.receipt.error = Some(fault.why().into());
+                return Err(self.failed(fault, Some(reply.status), None));
+            }
+        };
         attempt.receipt.outcome = Outcome::Completed;
         self.answered.store(true, Relaxed);
         Ok(vectors)

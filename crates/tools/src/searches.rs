@@ -65,6 +65,8 @@ pub(crate) fn receipts(notes: &str, stopped: bool) -> Vec<LaneReceipt> {
                 } else {
                     Outcome::Unknown
                 },
+                status: None,
+                error: None,
             })),
             [how @ ("answered" | "failed"), at] => {
                 if let (Some(send), Ok(at)) = (sends.last_mut(), at.parse()) {

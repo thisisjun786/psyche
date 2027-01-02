@@ -679,16 +679,10 @@ fn a_spoken_promise_is_booked_once_and_kept_whatever_the_mood_for_contact() {
             let seen = shown(&desk, &here, NOON + HOUR).await;
             assert_eq!(seen.len(), usize::from(comes), "{then:?}: {seen:?}");
             for notice in seen {
-                let Notice::Report(Promised {
-                    text,
-                    notify,
-                    due_ms,
-                    ..
-                }) = notice
-                else {
+                let Notice::Report(Promised { text, due_ms, .. }) = notice else {
                     panic!("{notice:?}")
                 };
-                assert!(notify && due_ms == NOON + 20 * MINUTE);
+                assert!(due_ms == NOON + 20 * MINUTE);
                 assert!(text.contains("remind you") && text.contains("about the tea"));
             }
         }

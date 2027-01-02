@@ -134,7 +134,8 @@ const SHAPE_KO: &[&str] = &[
 /// The question without instructions about the shape of its answer. In "When
 /// is the audition? Give the month and day, like March 5." neither March nor
 /// a month is what is being asked about.
-pub(super) fn asked(question: &str) -> String {
+#[must_use]
+pub fn asked(question: &str) -> String {
     let mut kept = String::with_capacity(question.len());
     let mut asked = false;
     for sentence in question.split_inclusive(['?', '.', '!', '\n', '\u{ff1f}', '\u{3002}']) {

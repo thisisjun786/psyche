@@ -295,12 +295,16 @@ impl Rerank for Short {
     }
 }
 
-/// Every address still has something, which no ranking needs the words of.
+/// Every address still has something. A ranking needs only the words of its question.
 struct Standing;
 
 impl Originals for Standing {
-    fn find<'a>(&'a self, _: Original, _: &'a SourceRef) -> BoxFuture<'a, Found> {
-        Box::pin(async { Found::Here })
+    fn find<'a>(&'a self, _: Original, source: &'a SourceRef) -> BoxFuture<'a, Found> {
+        let found = match source.id.contains("/asked/") {
+            true => Found::Text(QUESTION.into()),
+            false => Found::Here,
+        };
+        Box::pin(async { found })
     }
 }
 
@@ -322,8 +326,7 @@ async fn what_recall_asks_its_models_is_collected_and_can_be_run_again() {
         let row = db
             .query_one(
                 "SELECT s.route, s.model, s.body, e.kind, e.id,
-                    (SELECT convert_from(b.content, 'UTF8') FROM psyche_corpus.refs r
-                     JOIN psyche_corpus.blobs b ON b.sha256=r.blob
+                    (SELECT r.store||' '||r.address FROM psyche_corpus.refs r
                      WHERE r.step=s.id AND r.role='query'),
                     (SELECT count(*) FROM psyche_corpus.refs r
                      WHERE r.step=s.id AND r.role='candidate'),
@@ -344,7 +347,16 @@ async fn what_recall_asks_its_models_is_collected_and_can_be_run_again() {
         assert_eq!(i64::try_from(scores.len()).unwrap(), candidates);
         assert!(scores.contains(&json!(1.0)) && scores.contains(&json!(0.0)));
         assert_eq!(row.get::<_, &str>(3), "conversation");
-        assert_eq!(row.get::<_, &str>(5), QUESTION);
+        // The question is named, and the collection has no copy of it.
+        let named = psys_corpus::hex(&psys_corpus::sha256(QUESTION.as_bytes()));
+        let query = row.get::<_, &str>(5);
+        assert!(
+            query.starts_with("session ") && query.ends_with(&format!("/{named}")),
+            "{query}"
+        );
+        let copies = "SELECT count(*) FROM psyche_corpus.blobs WHERE sha256=sha256($1)";
+        let copies = db.query_one(copies, &[&QUESTION.as_bytes()]).await.unwrap();
+        assert_eq!(copies.get::<_, i64>(0), 0);
         assert!(row.get::<_, i64>(7) > 0);
         let first: String = row.get(4);
 

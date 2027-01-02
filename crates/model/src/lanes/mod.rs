@@ -36,19 +36,25 @@ pub(crate) enum Fault {
     Broken,
 }
 
+impl Fault {
+    /// What went wrong, in words that hold nothing of the request.
+    pub(crate) const fn why(&self) -> &'static str {
+        match self {
+            Self::Invalid(why) => why,
+            Self::Deferred(_) => "The budget is closed",
+            Self::Cancelled => "The request was cancelled",
+            Self::Access => "The provider refused the account",
+            Self::Rejected => "The provider refused the request",
+            Self::Later => "The provider is not available",
+            Self::WrongModel => "A different model answered",
+            Self::Broken => "The provider returned an invalid answer",
+        }
+    }
+}
+
 impl From<Fault> for PortError {
     fn from(fault: Fault) -> Self {
-        let text = match fault {
-            Fault::Invalid(why) => why,
-            Fault::Deferred(_) => "The budget is closed",
-            Fault::Cancelled => "The request was cancelled",
-            Fault::Access => "The provider refused the account",
-            Fault::Rejected => "The provider refused the request",
-            Fault::Later => "The provider is not available",
-            Fault::WrongModel => "A different model answered",
-            Fault::Broken => "The provider returned an invalid answer",
-        };
-        Self(text.into())
+        Self(fault.why().into())
     }
 }
 

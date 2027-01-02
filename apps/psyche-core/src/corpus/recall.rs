@@ -13,6 +13,7 @@ use psys_outlets::{
     embed::{Embed, Space, Use},
     outlets::SourceRef,
 };
+use psys_types::SessionKey;
 use serde_json::json;
 use std::sync::Arc;
 
@@ -21,7 +22,11 @@ pub(crate) const LOCAL: &str = "local";
 
 /// Who is told.
 #[derive(Clone)]
-pub(crate) struct Recall(pub Arc<Witness>);
+pub(crate) struct Recall {
+    pub witness: Arc<Witness>,
+    /// The conversation that the questions are asked in.
+    pub key: SessionKey,
+}
 
 impl Recall {
     /// The same models, each telling what it was asked. `embed` names the
@@ -55,7 +60,9 @@ impl Recall {
         }
     }
 
-    /// One order of `texts` for a question. `None` is a model that failed.
+    /// One order of `texts` for a question. `None` is a model that failed. The question is
+    /// what the person said, so it is named and not copied: who deletes the line deletes it
+    /// from every later export too.
     pub fn ranked<'a>(
         &self,
         called: Called,
@@ -64,20 +71,25 @@ impl Recall {
         sources: &[SourceRef],
         scores: Option<&[Option<f32>]>,
     ) {
-        let word = |role: &'static str, text: &str| Reference {
-            role: role.into(),
+        let asked = [psys_corpus::journal::question(&self.key, question)];
+        let query = self.witness.made_from(&asked).map(|asked| Reference {
+            role: "query".into(),
+            ..asked
+        });
+        let mut refs: Vec<_> = query.collect();
+        refs.extend(texts.map(|text| Reference {
+            role: "candidate".into(),
             target: Target::Text(text.into()),
-        };
-        let mut refs = vec![word("query", question)];
-        refs.extend(texts.map(|text| word("candidate", text)));
-        refs.extend(self.0.made_from(sources));
+        }));
+        refs.extend(self.witness.made_from(sources));
         let outcome = match scores {
             Some(_) => Outcome::Done,
             None => Outcome::Failed,
         };
         let body = json!({"scores": scores, "asked_by": Module::Atropos.name()});
         let (module, kind) = (Module::Rhea, StepKind::Ranking);
-        self.0.tell((module, kind), called, outcome, &body, refs);
+        self.witness
+            .tell((module, kind), called, outcome, &body, refs);
     }
 
     fn embedded(
@@ -99,7 +111,7 @@ impl Recall {
             "asked_by": Module::Atropos.name(),
         });
         let (module, kind) = (Module::Rhea, StepKind::Embedding);
-        self.0
+        self.witness
             .tell((module, kind), called, outcome, &body, Vec::new());
     }
 }

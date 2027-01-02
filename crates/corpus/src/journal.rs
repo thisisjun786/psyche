@@ -53,6 +53,27 @@ pub fn key_of(source: &str) -> Option<SessionKey> {
     })
 }
 
+/// Names a question that the person asked in this session by the hash of its words. They
+/// stand in the journal, so nothing keeps a copy of them that outlives the line.
+#[must_use]
+pub fn question(key: &SessionKey, words: &str) -> SourceRef {
+    let owner = &key.owner;
+    let parts = json!([owner.product(), owner.person(), owner.agent(), key.name]);
+    SourceRef {
+        id: format!("asked/{parts}/{}", hex(&sha256(words.as_bytes()))),
+        revision: 1,
+    }
+}
+
+/// The session and the hash of the words that [`question`] named.
+#[must_use]
+pub fn asked_in(source: &str) -> Option<(SessionKey, &str)> {
+    let (parts, hash) = source.strip_prefix("asked/")?.rsplit_once('/')?;
+    let [product, person, agent, name]: [String; 4] = serde_json::from_str(parts).ok()?;
+    let owner = Owner::new(&product, &person, &agent)?;
+    Some((SessionKey { owner, name }, hash))
+}
+
 /// The name of the session that [`episode_id`] gave this episode, if it is one
 /// of this ledger.
 #[must_use]
@@ -67,7 +88,7 @@ pub fn name_of(seat: &str, episode: &str) -> Option<String> {
 #[must_use]
 pub fn original(source: &SourceRef, seat: &str) -> Target {
     let store = match source.id.split(['/', ':']).next() {
-        Some("line" | "run") => Original::Session,
+        Some("line" | "run" | "asked") => Original::Session,
         Some("record") => Original::Record,
         Some("capture" | "screen") => Original::Capture,
         Some("git") => Original::Git,

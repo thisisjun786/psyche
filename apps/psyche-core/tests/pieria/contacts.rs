@@ -120,9 +120,10 @@ fn agents_share_one_allowance_and_a_promise_still_arrives_once() {
     ben.close();
     let report = ada.wait("report");
     assert!(now() >= due);
+    // No preference mutes a promise. Silence belongs to the device.
     assert_eq!(
         (&report["text"], &report["notify"]),
-        (&"Backup done".into(), &false.into())
+        (&"Backup done".into(), &true.into())
     );
     assert!(ada.silent("report"));
     ada.close();

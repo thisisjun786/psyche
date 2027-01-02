@@ -9,7 +9,7 @@ use psys_world::space::board::{Materials, Original, Versions};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
-    io::Read,
+    io::{self, Read},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
@@ -59,7 +59,8 @@ fn digest(parts: &[&str]) -> String {
 /// What a document says without how it is laid out, so that only other words make another
 /// version: no indents, line breaks, list marks, headings, emphasis or widths of table columns.
 /// The cells of a table stay apart, since a value in another column says something else.
-/// Only Markdown has emphasis. In plain text and data `*` is what the person wrote.
+/// Only Markdown has emphasis, and only there are `-`, `+` and `>` marks of a list or a quote.
+/// In plain text and data they are what the person wrote: `+ 5` is not `- 5`.
 fn words(kind: &str, text: &str) -> String {
     let text = text.trim_start_matches('\u{feff}');
     // Every sign of a table may be part of a value. Only the line ends are layout.
@@ -68,9 +69,9 @@ fn words(kind: &str, text: &str) -> String {
         return rows.join("\n");
     }
     let markdown = MARKDOWN.contains(&kind);
-    const MARKS: [char; 9] = [
-        '-', '*', '+', '#', '>', '\u{2022}', '\u{2023}', '\u{25e6}', '\u{b7}',
-    ];
+    // These mark a list wherever they stand.
+    const BULLETS: [char; 4] = ['\u{2022}', '\u{2023}', '\u{25e6}', '\u{b7}'];
+    let marks = |c| BULLETS.contains(&c) || markdown && "-*+#>".contains(c);
     let ruler = |line: &str| {
         let marks = if markdown { "-=:|+*_ \t" } else { "-=:|+ \t" };
         line.chars().all(|c| marks.contains(c))
@@ -86,7 +87,7 @@ fn words(kind: &str, text: &str) -> String {
             let number = mark.strip_suffix(['.', ')']).unwrap_or_default();
             let counts =
                 (1..=3).contains(&number.len()) && number.bytes().all(|b| b.is_ascii_digit());
-            if !counts && !mark.chars().all(|c| MARKS.contains(&c)) {
+            if !counts && !mark.chars().all(marks) {
                 break;
             }
             line = rest.trim_start();
@@ -228,11 +229,12 @@ impl Place {
         digest(&[&words(&kind(name), text)])
     }
 
-    /// The text as it may be kept, without what the person excluded.
-    fn text(&self, name: &str) -> Option<String> {
-        let file = std::fs::File::open(self.root.join(name)).ok()?;
+    /// The text as it may be kept, without what the person excluded. None for what nobody can
+    /// read as text. An error says nothing about the document, such as while it is locked.
+    fn text(&self, name: &str) -> io::Result<Option<String>> {
+        let file = std::fs::File::open(self.root.join(name))?;
         let mut bytes = vec![];
-        file.take(BYTES).read_to_end(&mut bytes).ok()?;
+        file.take(BYTES).read_to_end(&mut bytes)?;
         let text = match std::str::from_utf8(&bytes) {
             Ok(text) => text.into(),
             // The limit may have cut the last character.
@@ -243,12 +245,12 @@ impl Place {
                 Some(text) => text,
                 None => {
                     self.unknown(name, &bytes);
-                    return None;
+                    return Ok(None);
                 }
             },
         };
-        let text = self.exclusions.receipt(text)?;
-        (!text.trim().is_empty()).then_some(text)
+        let text = self.exclusions.receipt(text);
+        Ok(text.filter(|text| !text.trim().is_empty()))
     }
 
     /// Say once that a document which changed here is text that nobody can read.
@@ -311,9 +313,9 @@ impl Documents {
 
 impl Materials for Documents {
     fn place(&self) -> String {
-        // Versions were once those of the whole text. Under a name of its own the folder begins
-        // anew with these, and nothing looks changed.
-        format!("{}/words", self.at.name)
+        // Versions were once those of the whole text, and later lost the signs of plain text.
+        // Under a name of its own the folder begins anew with these, and nothing looks changed.
+        format!("{}/signs", self.at.name)
     }
 
     fn versions(&self, now: At) -> BoxFuture<'_, Result<Option<Versions>, WorkerError>> {
@@ -323,10 +325,15 @@ impl Materials for Documents {
             let mut next = Known::new();
             for (name, is) in files {
                 let old = known.remove(&name).filter(|(was, _)| *was == is);
-                let (is, version) = old.unwrap_or_else(|| {
-                    let text = at.text(&name);
-                    (is, text.map(|text| Place::version(&name, &text)))
-                });
+                let version = match old {
+                    Some((_, version)) => version,
+                    None => match at.text(&name) {
+                        Ok(text) => text.map(|text| Place::version(&name, &text)),
+                        // It may be readable again without another size or time, so look anew
+                        // the next time.
+                        Err(_) => continue,
+                    },
+                };
                 if let Some(version) = &version {
                     versions.insert(at.id(&name), version.clone());
                 }
@@ -348,6 +355,8 @@ impl Materials for Documents {
             let (name, ((_, time), _)) = known.iter().find(|(name, _)| at.id(name) == id)?;
             let text = at
                 .text(name)
+                .ok()
+                .flatten()
                 .filter(|text| Place::version(name, text) == version)?;
             let title = Path::new(name).file_stem()?.to_string_lossy().into_owned();
             Some(Original {
@@ -429,6 +438,42 @@ mod tests {
         assert_eq!(all.len(), 2);
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_document_that_could_not_be_read_once_is_read_as_soon_as_it_can_be() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let owner = crate::index::owner();
+        let exclusions = Exclusions::open_with_log(home.path(), &owner, None).unwrap();
+        let path = root.path().join("plan.md");
+        std::fs::write(&path, "The launch is in May.").unwrap();
+        let may = |mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(&path, mode).unwrap();
+        };
+        let documents = Documents::new(root.path(), exclusions);
+        let later = At(crate::live::Wall.now().0 + 60_000);
+        may(0o000);
+        if std::fs::File::open(&path).is_ok() {
+            // Nothing is locked for the superuser.
+            return;
+        }
+        let locked = documents.versions(later).await.unwrap().unwrap();
+        assert!(locked.is_empty());
+        // Neither its size nor its time tells that it can be read now.
+        may(0o600);
+        let read = documents.versions(later).await.unwrap().unwrap();
+        assert_eq!(read.len(), 1);
+        // What was read stays known while it is locked, and opens again after that.
+        may(0o000);
+        assert_eq!(documents.versions(later).await.unwrap().unwrap(), read);
+        let (id, version) = read.iter().next().unwrap();
+        assert_eq!(documents.open(id, version).await.unwrap(), None);
+        may(0o600);
+        assert!(documents.open(id, version).await.unwrap().is_some());
+    }
+
     #[test]
     fn another_layout_is_no_other_version_and_other_words_are() {
         let plain = "# Ferry\n\n- Leaves on Monday\n- Costs 5 euro, dogs half\n\n| Day | Berth |\n|---|---|\n| Mon | 4 |\n| Tue | |\n";
@@ -463,6 +508,12 @@ mod tests {
             ("md", "5 \\*a\\*", "5 a", false),
             ("md", "**월요일**에 (*곧*) `x*y`", "월요일에 (곧) x*y", true),
             ("md", "**Very _big_\ndog**, ok", "Very big dog, ok", true),
+            ("txt", "+ 5\u{c810}", "- 5\u{c810}", false),
+            ("txt", "> 50 \u{b0}C", "50 \u{b0}C", false),
+            ("txt", "> 50 \u{b0}C", "- 50 \u{b0}C", false),
+            ("org", "- 5", "5", false),
+            ("txt", "\u{2022} Milk", "Milk", true),
+            ("md", "+ Milk", "- Milk", true),
             ("txt", "Stars: **", "Stars: ***", false),
             ("txt", "Hotel\n***", "Hotel\n****", false),
             ("txt", "*a*", "a", false),

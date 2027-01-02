@@ -1411,7 +1411,12 @@ impl Backend for App {
         let witness = collection
             .as_ref()
             .map(|all| all.witness(&key, &items, &db));
-        let recalled = witness.clone().map(crate::corpus::recall::Recall);
+        let recalled = witness
+            .clone()
+            .map(|witness| crate::corpus::recall::Recall {
+                witness,
+                key: key.clone(),
+            });
         let judgments = dedicated.map(|gateway| {
             Arc::new(judgments::route(
                 (gateway, crate::accessory::receipts(dir, &key.owner)),

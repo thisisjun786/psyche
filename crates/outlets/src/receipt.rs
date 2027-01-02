@@ -53,6 +53,12 @@ pub struct LaneReceipt {
     pub sent_ms: u64,
     pub ended_ms: u64,
     pub outcome: Outcome,
+    /// The HTTP status of a request that failed, if the provider answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    /// Why a request failed, in fixed words and never in those of the provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 impl LaneReceipt {

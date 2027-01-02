@@ -458,7 +458,13 @@ fn a_goal_goes_on_in_another_conversation_until_the_person_accepts_it() {
 
     assert!(goal(&mut rpc, step("begin", SECOND)).0);
     turn(&mut rpc, "Go on.");
+    // One line of this card asks for a file. Neither kind of evidence stands in for the other.
     let (ok, text) = goal(&mut rpc, done(SECOND, json!({"run":"test -d docs"})));
+    assert!(!ok && text.contains("hang at the desk"), "{text}");
+    let (ok, text) = goal(&mut rpc, done(SECOND, json!({"files":["crane.txt"]})));
+    assert!(!ok && text.contains("keeps the order"), "{text}");
+    let both = json!({"run":"test -d docs","files":["crane.txt"]});
+    let (ok, text) = goal(&mut rpc, done(SECOND, both));
     assert!(ok && text.contains("until you accept it"), "{text}");
     rpc.finish(0);
 

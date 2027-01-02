@@ -265,3 +265,27 @@ fn a_rebuilt_book_keeps_the_allowance_and_spacing() {
     book.preference(&a, Preference::Stopped);
     assert_eq!(book.next(&a), None);
 }
+
+#[test]
+fn a_gap_or_window_at_the_end_of_time_waits_and_never_overflows() {
+    let a = who("one", "a");
+    let forever = std::num::NonZeroU64::MAX;
+    let day = 100.try_into().unwrap();
+    for (window_ms, first_gap_ms) in [(day, forever), (forever, day), (forever, forever)] {
+        let mut book = Contacts::new(Limits {
+            cap: 1,
+            window_ms,
+            first_gap_ms,
+        });
+        book.restore(&a, At(10), None);
+        assert_eq!(book.next(&a), Some(At(u64::MAX)));
+        // A clock set back must not open the window either.
+        for now in [0, 10, 1_000, u64::MAX - 1] {
+            let ticket = book.queue(&a).unwrap();
+            assert_eq!(book.check_in(ticket, At(now)), None, "{now}");
+        }
+        // Another unanswered contact doubles the gap, which is at its end already.
+        book.restore(&a, At(u64::MAX), None);
+        assert_eq!(book.next(&a), Some(At(u64::MAX)));
+    }
+}

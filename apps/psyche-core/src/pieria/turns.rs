@@ -427,7 +427,7 @@ impl Postman {
                 "The work on this promise began, and nobody can tell how far it came. It was not started again: {}",
                 promise.text
             ),
-            notify: promise.notify,
+            notify: true,
         };
         let (done, shown) = oneshot::channel();
         let read = hand(&self.events, Input::Shown(Box::new(event), done)).await;
@@ -565,7 +565,6 @@ mod tests {
             text: "I'll check the build".into(),
             session: Some("one".into()),
             origin: None,
-            notify: true,
             spoken: true,
             kind: psys_behavior::promise::Kind::Action,
         }

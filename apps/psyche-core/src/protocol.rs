@@ -1291,7 +1291,8 @@ pub enum Event {
         agent: String,
         due_ms: u64,
         text: String,
-        /// False while the person has notifications off or quiet hours.
+        /// Always true. Psyche has no mute of its own, so silence belongs to the
+        /// device or the messenger. Older clients still read it.
         notify: bool,
     },
     /// Show it once and discard it. Core keeps no copy.

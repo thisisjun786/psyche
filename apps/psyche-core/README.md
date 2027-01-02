@@ -1159,8 +1159,8 @@ recognize both before the message goes anywhere, without a model. Both last unti
 If the agent itself promises something for a clear time, as in "I'll report back at
 3 pm", the report is booked once without a question. "Don't remind me" or "알려주지
 마" cancels it. A promise without a clear time books nothing, and neither does
-a one-shot `run`. Reports ignore quiet hours and limits. Only `notifications_off` shows
-them silently. Psyche says when it has booked one and where it will arrive: in the
+a one-shot `run`. Reports ignore quiet hours, limits and every `/contacts` setting. To
+mute them, use your device or messenger. Psyche says when it has booked one and where it will arrive: in the
 chat of a messenger where it was promised, in the [home chat](#work-from-telegram),
 or in an open conversation. If none is open, the next one shows it.
 

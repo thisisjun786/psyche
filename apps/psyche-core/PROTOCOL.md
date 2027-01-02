@@ -292,8 +292,8 @@ sets `stopped` and "Don't bother me" sets `quiet`, unless it is already `stopped
 
 `Promise` saves an obligation the host has already accepted. Reuse the same
 `promise` ID when retrying. From `due_ms` it produces one `report`, whatever
-the limits. Do not notify if `notify` is false, which only `notifications_off`
-causes. A report that the agent promised in its answer for a clear time is booked in
+the limits and the preference. `notify` is always true, because Psyche has no mute
+of its own: silence belongs to the device or the messenger. A report that the agent promised in its answer for a clear time is booked in
 the same way, once, and the person cancels it in plain words. A `promise_booked`
 event then says what was booked and where it will arrive. `arrives` is `origin` for the
 messenger chat that the session belongs to, `home` for the home chat of `psyche
@@ -456,7 +456,7 @@ and replay after withdrawal. See [withdrawal scope](README.md#what-withdrawal-co
 {"type":"check_in_dropped","agent":"core","reason":"judgment_unavailable","text":"How did the review go?"}
 {"type":"promise_booked","promise":"said-1","agent":"core","due_ms":1700000000000,"text":"I'll remind you in 20 minutes.","arrives":"conversation"}
 {"type":"promise_started","promise":"said-2","agent":"core","due_ms":1700000000000,"text":"I'll check the build and report back in 20 minutes."}
-{"type":"report","promise":"backup-1","agent":"core","due_ms":1700000000000,"text":"The backup finished.","notify":false}
+{"type":"report","promise":"backup-1","agent":"core","due_ms":1700000000000,"text":"The backup finished.","notify":true}
 {"type":"offer","id":22,"agent":"core","path":"plan.txt","original":"Meet on Friday","draft":"Meet on Monday"}
 {"type":"held","id":22,"reason":"limit"}
 ```

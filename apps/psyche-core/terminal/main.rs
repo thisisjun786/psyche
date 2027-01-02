@@ -9,6 +9,8 @@ mod approval;
 mod commands;
 mod editor;
 mod files;
+mod history;
+mod keys;
 mod markdown;
 mod menu;
 mod panel;
@@ -25,7 +27,8 @@ use crossterm::{
     cursor::Show,
     event::{
         self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-        Event as Input, KeyEventKind, MouseButton, MouseEventKind,
+        Event as Input, KeyEventKind, KeyboardEnhancementFlags, MouseButton, MouseEventKind,
+        PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
     },
     execute,
     style::ResetColor,
@@ -33,6 +36,7 @@ use crossterm::{
 };
 use editor::Editor;
 use files::Files;
+use history::History;
 use psys::protocol::{Event, Request};
 use screen::{Finished, Frame, Job, Screen};
 use session::{Close, Next};
@@ -61,8 +65,10 @@ const HELP: &str = "Usage: psyche-terminal [--session ID]
 Starts a new conversation, or opens the one with this ID.
 Keep psyche and psyche-worker next to this executable.
 Enter sends a message, or redirects the work that is going on. /follow TEXT
-queues one for afterwards. Ctrl+J inserts a line.
-Ctrl+C stops work, or closes an idle session. Unsent text needs it twice.
+queues one for afterwards. Shift+Enter, Option+Enter or Ctrl+J inserts a line.
+Ctrl+C stops work, closes a menu or clears the input. On an empty input, press it
+twice to leave. Up and Down bring back earlier input.
+Alt+, and Alt+. change how long the next answers are thought about.
 Ctrl+O shows the steps of the work.
 The mouse wheel scrolls what is under the pointer. Shift+drag selects text.
 Drag the line beside the board to change its width.
@@ -70,6 +76,11 @@ Type / to choose a command, or /help to list every command and key.
 /new starts over, /resume opens an earlier conversation and /exit leaves.
 During review, Enter refuses. Press r to add a refusal reason.
 F1-F3 open recent sessions from the start screen.";
+
+/// Tell apart keys that older terminals send alike, and name both letters of a
+/// shifted key. Never ask for releases: each one would look like another key.
+const KEYBOARD: KeyboardEnhancementFlags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+    .union(KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS);
 
 struct Terminal;
 
@@ -82,7 +93,10 @@ impl Terminal {
             EnterAlternateScreen,
             DisableLineWrap,
             EnableBracketedPaste,
-            EnableMouseCapture
+            EnableMouseCapture,
+            // Each screen of a terminal keeps its own flags, so this one comes
+            // after entering it and leaves before it.
+            PushKeyboardEnhancementFlags(KEYBOARD)
         )?;
         Ok(guard)
     }
@@ -96,6 +110,7 @@ impl Drop for Terminal {
         }
         let _ = execute!(
             io::stdout(),
+            PopKeyboardEnhancementFlags,
             DisableMouseCapture,
             DisableBracketedPaste,
             EnableLineWrap,
@@ -395,6 +410,13 @@ fn drive(
                     continue;
                 }
             };
+            let event = match event {
+                Input::Key(key) => match crate::keys::normalize(key) {
+                    Some(key) => Input::Key(key),
+                    None => continue,
+                },
+                event => event,
+            };
             dirty = true;
             let asking = app.session.question().is_some();
             match event {
@@ -407,7 +429,7 @@ fn drive(
                 Input::Key(key)
                     if key.kind == KeyEventKind::Press
                         && key.code == event::KeyCode::Char('c')
-                        && key.modifiers.contains(event::KeyModifiers::CONTROL) =>
+                        && key.modifiers == event::KeyModifiers::CONTROL =>
                 {
                     if let Some(request) = app.interrupt() {
                         send(input, request)?;
@@ -558,6 +580,7 @@ fn run() -> io::Result<()> {
     let mut sidebar = None;
     // What was written for the conversation that opens next.
     let mut draft = (VecDeque::new(), Editor::default());
+    let mut history = History::default();
     let last = loop {
         let mut app = Screen {
             folder: short_path(&env::current_dir()?, env::home_dir().as_deref()),
@@ -568,6 +591,7 @@ fn run() -> io::Result<()> {
             recent: sessions::load(&core, Path::new(".")).unwrap_or_default(),
             ..Screen::default()
         };
+        app.session.history = history;
         match news.take() {
             Some(Ok(text)) => app.session.log.notice(text),
             Some(Err(cause)) => app.session.log.failure(cause),
@@ -593,6 +617,7 @@ fn run() -> io::Result<()> {
         drop(input);
         debug = app.debug;
         sidebar = app.sidebar;
+        history = std::mem::take(&mut app.session.history);
         let name = std::mem::take(&mut app.session.name);
         let fatal = app.session.fatal.take();
         let next = match result {

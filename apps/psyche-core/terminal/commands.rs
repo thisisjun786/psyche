@@ -154,15 +154,39 @@ pub const GROUPS: &[(&str, &[Command])] = &[
 
 const KEYS: &[(&str, &str)] = &[
     ("Enter", "Send, or redirect the work that is going on"),
-    ("Ctrl+J", "New line"),
+    ("Shift+Enter, Option+Enter, Ctrl+J", "New line"),
     (
         "Ctrl+C",
-        "Stop the work, or close Psyche. Twice if text is unsent",
+        "Stop the work, close a menu or clear the input. On an empty input, twice closes Psyche",
     ),
     ("Ctrl+D", "Close Psyche when nothing is running"),
     ("Ctrl+O", "Show or hide the steps of the work"),
+    ("Alt+, / Alt+.", "Think less or more, for the next answers"),
+    (
+        "Up / Down",
+        "Move between lines, then through earlier input",
+    ),
+    (
+        "Ctrl+A / Ctrl+E",
+        "Start or end of the line, like Cmd+Left and Cmd+Right",
+    ),
+    (
+        "Option+Left / Option+Right",
+        "One word back or on, like Alt+B and Alt+F",
+    ),
+    ("Ctrl+U / Ctrl+K", "Delete to the start or end of the line"),
+    (
+        "Ctrl+W / Alt+D",
+        "Delete the word before or after, like Option+Backspace and Option+Delete",
+    ),
+    (
+        "Shift with an arrow",
+        "Select text in the input. Cmd+A selects all of it",
+    ),
+    ("Ctrl+Z, Ctrl+_", "Undo in the input, like Cmd+Z"),
     ("Page Up / Page Down", "Scroll"),
     ("Mouse wheel", "Scroll what is under the pointer"),
+    ("Click the effort", "Choose another one"),
     ("Drag the divider", "Change the width of the board"),
     ("Shift+drag", "Select text, in most terminals"),
     ("F1 F2 F3", "Open a recent conversation on the start screen"),
@@ -247,6 +271,9 @@ pub struct Choices {
     pub rows: Vec<Choice>,
     /// Enter takes the first row before anyone moves the selection.
     pub picks: bool,
+    /// It stands inside a message. Enter sends the message unless someone chose a
+    /// row, and a command takes nothing but its own name out of the text.
+    pub inline: bool,
     /// Only a reminder of how to write the command. Nothing to choose.
     pub usage: bool,
 }
@@ -266,6 +293,25 @@ pub fn choices(text: &str, known: &Known) -> Choices {
     match text.split_once(' ') {
         None => names(text, known.running),
         Some((name, typed)) => arguments(name, typed, known),
+    }
+}
+
+/// The commands that make sense while a message is being written. None of them
+/// leaves the conversation or takes anything out of it.
+const INLINE: [&str; 4] = ["/effort", "/model", "/compact", "/skill"];
+
+/// What the menu shows for a command name inside a message.
+pub fn inline(typed: &str, running: bool) -> Choices {
+    let commands = INLINE.iter().filter_map(|name| find(name));
+    let commands = commands.filter(|c| c.available(running) && c.name.starts_with(typed));
+    let rows = commands.map(|c| Choice {
+        hint: String::new(),
+        ..row(c, c.name)
+    });
+    Choices {
+        rows: rows.collect(),
+        inline: true,
+        ..Choices::default()
     }
 }
 
@@ -297,7 +343,7 @@ fn names(typed: &str, running: bool) -> Choices {
     Choices {
         rows,
         picks: true,
-        usage: false,
+        ..Choices::default()
     }
 }
 
@@ -418,8 +464,8 @@ fn arguments(name: &str, typed: &str, known: &Known) -> Choices {
     if rows.is_empty() {
         return Choices {
             rows: vec![row(command, name)],
-            picks: false,
             usage: true,
+            ..Choices::default()
         };
     }
     rows.sort_by_key(|row| {
@@ -439,7 +485,7 @@ fn arguments(name: &str, typed: &str, known: &Known) -> Choices {
             "/skill" => true,
             _ => !typed.is_empty(),
         },
-        usage: false,
+        ..Choices::default()
     }
 }
 
@@ -549,6 +595,22 @@ mod tests {
         }
         let usage = choices("/model g", &known);
         assert!(usage.usage && usage.rows[0].hint == "[NAME]");
+    }
+
+    #[test]
+    fn a_message_offers_only_commands_that_leave_it_alone() {
+        let names = |typed: &str, running: bool| {
+            let choices = inline(typed, running);
+            assert!(choices.inline && !choices.picks && !choices.usage);
+            let rows = choices.rows.into_iter();
+            rows.map(|row| row.fill).collect::<Vec<_>>()
+        };
+        assert_eq!(names("/", false), INLINE);
+        assert_eq!(names("/", true), ["/effort", "/model"]);
+        assert_eq!(names("/sk", false), ["/skill"]);
+        for typed in ["/new", "/exit", "/forget", "/logout", "/f", "/stop"] {
+            assert!(names(typed, false).is_empty(), "{typed}");
+        }
     }
 
     #[test]

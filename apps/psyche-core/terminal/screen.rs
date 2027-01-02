@@ -3,8 +3,9 @@ use crate::{
     accounts::{self, Step},
     activity::pulse,
     commands::{self, Choices, Known},
-    editor::{Editor, printable},
+    editor::{Draft, Editor, printable},
     files::Files,
+    keys::{Edit, Step as Way},
     menu::Menu,
     panel,
     picker::{Act, Kind, Picker, Source},
@@ -23,6 +24,7 @@ use psys::protocol::{Request, When};
 use psys_model::Provider;
 use std::collections::VecDeque;
 use std::io::{self, Write};
+use std::ops::Range;
 
 /// From this width the board stands beside the conversation.
 const WIDE: usize = 140;
@@ -88,13 +90,15 @@ pub struct Screen {
     pub job: Option<Job>,
     /// A line that looked like a mistyped command. Enter again sends it.
     pub unsure: Option<String>,
-    /// The unsent text that held back a request to leave. The next one leaves.
+    /// The sheet of skills opened inside a message, which goes with the skill.
+    pub with_message: bool,
+    /// The text that stood here when someone asked to leave. The next one leaves.
     pub leaving: Option<String>,
     /// A `/resume` line that waits for a fresh list, because another window may
     /// have started the conversation since.
     pub lookup: Option<String>,
     /// Lines entered while the conversation was still opening, oldest first.
-    pub held: VecDeque<String>,
+    pub held: VecDeque<Draft>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,7 +128,7 @@ pub enum Finished {
 }
 
 /// Where the last frame put what the wheel can move.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub struct Regions {
     /// The conversation: this many rows from the top, this many columns wide.
     rows: usize,
@@ -132,6 +136,8 @@ pub struct Regions {
     cols: usize,
     /// The board has the columns after `split` in this many rows.
     board: usize,
+    /// The row of the status and the columns of the effort in it.
+    effort: (usize, Range<usize>),
 }
 
 /// What became of a line.
@@ -228,24 +234,29 @@ impl Screen {
         wanted.clamp(MIN_SIDEBAR, most.max(MIN_SIDEBAR))
     }
 
-    /// The model with its settings and use, each part after a dot.
+    /// The model with its settings and use, each part after a dot. What matters
+    /// least stands last.
     fn facts(&self) -> Vec<Line> {
         let s = &self.session;
         let muted = |text: String| Line::new(Ink::Muted, text);
         let mut facts = Vec::new();
         if let Some(model) = &s.model {
-            let effort = s.effort.as_deref().filter(|effort| *effort != "default");
-            facts.push(muted(match effort {
-                Some(effort) => format!("{model} {effort}"),
-                None => model.clone(),
-            }));
+            let mut line = muted(format!("{model} {}", s.effort_now()));
+            if let Some(next) = &s.next_effort {
+                line.push(Ink::Accent, &format!(" \u{2192} {next} next"));
+            }
+            facts.push(line);
         }
         facts.extend(panel::context(&s.tally, s.window).map(muted));
         facts.extend(panel::cache(&s.tally).map(muted));
+        let hint = s.effort_hint.as_ref().filter(|_| s.model.is_some());
+        let hint = hint.filter(|hint| s.next_effort.as_ref() != Some(hint));
+        facts.extend(hint.map(|effort| muted(format!("try /effort {effort}"))));
         facts
     }
 
-    fn status(&self, cols: usize) -> Line {
+    /// The last row, and the cells of the effort in it.
+    fn status(&self, cols: usize) -> (Line, Range<usize>) {
         let s = &self.session;
         let agents = s.workers.iter().filter(|worker| worker.running()).count();
         let mut badges = Vec::new();
@@ -265,7 +276,14 @@ impl Screen {
         } else if s.run.is_some() {
             keys(&[("ctrl+c", "stop")], usize::MAX)
         } else if self.leaving.as_deref() == Some(self.editor.text()) {
-            Line::new(Ink::Waiting, "Unsent text. Ctrl+C again leaves.")
+            Line::new(
+                Ink::Waiting,
+                if self.editor.text().is_empty() {
+                    "Ctrl+C again leaves."
+                } else {
+                    "Unsent text. Ctrl+D again leaves."
+                },
+            )
         } else {
             keys(&[("/", "commands")], usize::MAX)
         };
@@ -278,26 +296,34 @@ impl Screen {
         // In a narrow window the numbers go first, then the path shrinks. A few
         // cells of a path say nothing.
         let mut facts = self.facts();
-        let info = loop {
+        let (info, before) = loop {
             let rest = join(&[&facts[..], &badges[..]].concat());
             if path.is_empty() && rest.width() <= room {
-                break rest;
+                break (rest, 0);
             }
             let least = path.width().min(if facts.is_empty() { 12 } else { 24 });
             let free = room.saturating_sub(rest.width() + if rest.is_empty() { 0 } else { 3 });
             if !path.is_empty() && free >= least {
-                break join(&[path.clip(free), rest]);
+                let path = path.clip(free);
+                let before = path.width() + 3;
+                break (join(&[path, rest]), before);
             }
             if facts.pop().is_none() {
-                break rest;
+                break (rest, 0);
             }
         };
+        // The first fact is the model, and its settings follow the name.
+        let model = self.session.model.as_deref().filter(|_| !facts.is_empty());
+        let effort = model.map_or(0..0, |model| {
+            let start = before + Line::new(Ink::Muted, model).clip(usize::MAX).width() + 1;
+            start..(before + facts[0].clip(usize::MAX).width()).min(room)
+        });
         let mut line = info.clip(room);
         if !line.is_empty() {
             line.push(Ink::Muted, "    ");
         }
         line.append(&hint);
-        line.clip(cols)
+        (line.clip(cols), effort)
     }
 
     /// Shown while the composer is empty.
@@ -376,7 +402,8 @@ impl Screen {
     fn tray(&self, cols: usize) -> Vec<Line> {
         const LABEL: &str = "Queued: ";
         let sent = self.session.queued.iter().map(|queued| &queued.text);
-        let queued: Vec<_> = sent.chain(&self.held).collect();
+        let held = self.held.iter().map(|draft| &draft.text);
+        let queued: Vec<_> = sent.chain(held).collect();
         let mut rows: Vec<_> = queued
             .iter()
             .take(TRAY)
@@ -470,26 +497,31 @@ impl Screen {
         self.regions.board = bottom;
     }
 
-    /// Let the open sheet act on what it shows.
-    fn with_picker<T>(&mut self, act: impl FnOnce(&mut Picker, &Source) -> T) -> Option<T> {
-        let mut picker = self.picker.take()?;
+    fn source(&self) -> Source<'_> {
         let session = &self.session;
-        let source = Source {
+        Source {
             model: session.model.as_deref(),
             effort: session.effort.as_deref(),
+            next_effort: session.next_effort.as_deref(),
             routes: session.routes.as_deref(),
             sessions: &self.recent,
             session: &session.name,
             skills: session.skills.as_deref().unwrap_or_default(),
             learning: session.learning_skills(),
-        };
-        let done = act(&mut picker, &source);
+        }
+    }
+
+    /// Let the open sheet act on what it shows.
+    fn with_picker<T>(&mut self, act: impl FnOnce(&mut Picker, &Source) -> T) -> Option<T> {
+        let mut picker = self.picker.take()?;
+        let done = act(&mut picker, &self.source());
         self.picker = Some(picker);
         Some(done)
     }
 
     fn open_picker(&mut self, kind: Kind) -> Outcome {
         self.in_files = false;
+        self.with_message = false;
         self.picker = Some(Picker::new(kind));
         let request = match kind {
             Kind::Model => {
@@ -511,11 +543,28 @@ impl Screen {
                 return None;
             }
             Act::Change {
+                model: None,
+                effort: Some(effort),
+                provider: None,
+            } => {
+                // It waits for the end of the work by itself.
+                self.session.want_effort(&effort);
+                self.picker = None;
+                return self.session.send_effort();
+            }
+            Act::Change {
                 model,
                 effort,
                 provider,
             } => self.session.change_model(model, effort, provider),
             Act::Open(id) => self.resume(id),
+            Act::Skill(name) if self.with_message => {
+                let request = self.session.use_skill(name, self.editor.text());
+                if request.is_some() {
+                    self.put_away();
+                }
+                request
+            }
             Act::Skill(name) if self.session.run.is_none() => {
                 self.session.workflow(&format!("/skill {name}"))
             }
@@ -533,38 +582,75 @@ impl Screen {
         request
     }
 
-    /// Ctrl+C. Stopping work comes before anything on the screen.
-    pub fn interrupt(&mut self) -> Option<Request> {
-        if self.picker.is_some() && self.session.run.is_none() {
-            self.picker = None;
-            return None;
-        }
-        self.stop_or_leave()
+    /// Remember what the composer holds, and start over.
+    fn put_away(&mut self) {
+        self.session.history.push(self.editor.draft());
+        self.editor.clear();
     }
 
-    /// Leaving would lose what stands in the composer, so that takes a second key.
-    fn stop_or_leave(&mut self) -> Option<Request> {
+    /// Ctrl+C. It stops work, then closes what is open, then clears the input, and
+    /// only then asks to leave.
+    pub fn interrupt(&mut self) -> Option<Request> {
+        if self.session.run.is_some() {
+            self.leaving = None;
+            return self.session.stop_or_close();
+        }
+        if self.picker.take().is_some() || std::mem::take(&mut self.in_files) {
+            self.leaving = None;
+            return None;
+        }
+        let choices = self.choices();
+        if !choices.usage && self.menu_open(&choices) {
+            self.menu.dismiss();
+            return None;
+        }
+        if !self.editor.text().is_empty() {
+            self.session.history.push(self.editor.draft());
+            self.editor.erase();
+            self.leaving = Some(String::new());
+            return None;
+        }
+        self.leave()
+    }
+
+    /// Leaving takes a second key.
+    fn leave(&mut self) -> Option<Request> {
         let asked = self.leaving.take();
         let text = self.editor.text();
-        let idle = self.session.run.is_none() && !self.session.waiting();
-        if idle && !text.trim().is_empty() && asked.as_deref() != Some(text) {
+        if !self.session.waiting() && asked.as_deref() != Some(text) {
             self.leaving = Some(text.into());
             return None;
         }
-        self.session.stop_or_close()
+        self.session.request_close(Next::Exit)
+    }
+
+    /// Think one level less or more from the next answer on.
+    fn turn_effort(&mut self, more: bool) -> Option<Request> {
+        self.session.model.as_ref()?;
+        let level = Picker::beside(&self.source(), more)?;
+        self.session.want_effort(level);
+        self.session.send_effort()
     }
 
     pub fn click(&mut self, column: usize, row: usize) {
-        if self.session.question().is_none() && column < self.regions.split {
-            self.with_picker(|picker, _| picker.click(column, row));
+        if self.session.question().is_some() || column >= self.regions.split {
+            return;
         }
+        let (status, cells) = &self.regions.effort;
+        if *status == row && cells.contains(&column) {
+            if self.picker.take_if(|p| p.kind == Kind::Effort).is_none() {
+                self.open_picker(Kind::Effort);
+            }
+            return;
+        }
+        self.with_picker(|picker, _| picker.click(column, row));
     }
 
     /// Move only what is under the pointer.
     pub fn wheel(&mut self, column: usize, row: usize, up: bool) {
         let Regions {
             rows, split, board, ..
-        } = self.regions;
+        } = self.regions.clone();
         let sheet = self.picker.as_ref().is_some_and(|p| p.covers(row));
         if sheet && self.session.question().is_none() && column < split {
             self.with_picker(|picker, source| picker.wheel(column, row, up, source));
@@ -601,7 +687,7 @@ impl Screen {
     pub fn drag(&mut self, kind: MouseEventKind, column: usize, row: usize) -> bool {
         let Regions {
             split, cols, board, ..
-        } = self.regions;
+        } = self.regions.clone();
         match kind {
             MouseEventKind::Down(MouseButton::Left) => {
                 self.dragging = row < board && column.abs_diff(split) <= 1;
@@ -614,6 +700,17 @@ impl Screen {
             }
             MouseEventKind::Up(MouseButton::Left) => std::mem::take(&mut self.dragging),
             _ => false,
+        }
+    }
+
+    /// The columns of the composer and its brackets.
+    fn area(&self, cols: usize) -> usize {
+        if self.opening() {
+            cols.min(100)
+        } else if self.wide(cols) {
+            cols - self.sidebar(cols)
+        } else {
+            cols
         }
     }
 
@@ -659,16 +756,16 @@ impl Screen {
             frame.split = cols - self.sidebar(cols);
         }
         self.regions.split = frame.split;
-        let area = if opening { cols.min(100) } else { frame.split };
+        let area = self.area(cols);
         let x = (frame.split - area) / 2;
-        let (rows, cursor, column) = self.editor.layout(area - 4);
-        let count = rows.len().min(height - 2);
+        let layout = self.editor.layout(area - 4);
+        let (cursor, column) = (layout.row, layout.column);
+        let count = layout.rows.len().min(height - 2);
         let first = (cursor + 1).saturating_sub(count);
         // The composer ends above this row. The status always has the last one.
         let mut bottom = height - 1;
         let choices = self.choices();
-        let open =
-            !self.in_files && self.picker.is_none() && self.menu.open(self.editor.text(), &choices);
+        let open = !self.in_files && self.picker.is_none() && self.menu_open(&choices);
         if opening {
             let jobs = self.recent.len().min(3);
             let list = if jobs > 0 { jobs + 1 } else { 0 };
@@ -756,11 +853,11 @@ impl Screen {
             row.left = line;
             row.x = x;
         }
-        for (n, text) in rows.iter().skip(first).take(count).enumerate() {
+        for n in 0..count {
             let text = if self.editor.text().is_empty() {
                 Line::new(Ink::Muted, self.placeholder())
             } else {
-                Line::new(Ink::Text, text)
+                layout.line(first + n, area - 4)
             };
             let mut line = Line::new(Ink::Accent, "( ");
             line.append(&text.band(area - 4));
@@ -769,9 +866,10 @@ impl Screen {
             row.x = x;
             row.left = line.band(area);
         }
-        let status = &mut frame.rows[height - 1];
-        status.x = MARGIN;
-        status.left = self.status(frame.split - MARGIN * 2);
+        let (status, effort) = self.status(frame.split - MARGIN * 2);
+        self.regions.effort = (height - 1, effort.start + MARGIN..effort.end + MARGIN);
+        frame.rows[height - 1].x = MARGIN;
+        frame.rows[height - 1].left = status;
         frame.cursor = match filter {
             // The sheet has the keys. Without a filter there is nothing to type.
             Some(place) => place.map(|(column, row)| (x + column, start + row)),
@@ -843,7 +941,7 @@ impl Screen {
             .map_or("", |(_, id)| id);
         match self.resume_listed(&text, wanted.trim(), true) {
             Outcome::Sent(request) => {
-                self.editor.clear();
+                self.put_away();
                 Some(request)
             }
             Outcome::Done | Outcome::Kept => None,
@@ -870,7 +968,48 @@ impl Screen {
         }
     }
 
+    /// The name of a command that is being typed inside a message. A path or an
+    /// address has more before its slash or another slash after it.
+    fn inline(&self) -> Option<&str> {
+        let typed = self.editor.typed_before();
+        let name = typed.rsplit(char::is_whitespace).next()?;
+        let before = self.editor.before();
+        let before = &before[..before.len() - name.len()];
+        let apart = |c: Option<char>| c.is_none_or(char::is_whitespace);
+        let found = name.starts_with('/')
+            && !name[1..].contains('/')
+            && apart(before.chars().next_back())
+            && apart(self.editor.after().chars().next())
+            && self.editor.selection().is_none();
+        found.then_some(name)
+    }
+
+    /// Whether the menu shows for what is being typed.
+    fn menu_open(&mut self, choices: &Choices) -> bool {
+        let text = self.editor.text();
+        let word = if choices.inline {
+            self.inline().unwrap_or_default()
+        } else {
+            text
+        };
+        let word = word.to_owned();
+        self.menu.open(&word, choices)
+    }
+
     fn choices(&self) -> Choices {
+        let running = self.session.run.is_some();
+        let all = self.command_choices();
+        match self.inline().filter(|_| all.rows.is_empty()) {
+            Some(name) => commands::inline(name, running),
+            None => all,
+        }
+    }
+
+    /// A message that opens with a folded paste is no command.
+    fn command_choices(&self) -> Choices {
+        if self.editor.opens_folded() {
+            return Choices::default();
+        }
         commands::choices(
             self.editor.text(),
             &Known {
@@ -893,35 +1032,61 @@ impl Screen {
         if key.code == Tab && !choices.rows.is_empty() {
             self.menu.show();
         }
-        if !self.menu.open(self.editor.text(), &choices) {
+        if !self.menu_open(&choices) {
             return None;
         }
         match key.code {
             Up | Down if !ctrl && !choices.usage => self.menu.step(&choices, key.code == Down),
             Char(c @ ('p' | 'n')) if ctrl => self.menu.step(&choices, c == 'n'),
             Esc if !ctrl => self.menu.dismiss(),
+            Tab if !ctrl && choices.inline => self.menu.step(&choices, true),
             Tab if !ctrl => {
                 let choice = self.menu.choice(&choices);
                 if let Some(choice) = choice.or(choices.rows.first()).filter(|_| !choices.usage) {
                     let space = if choice.more { " " } else { "" };
-                    self.editor.set(&format!("{}{space}", choice.fill));
+                    self.editor.set(&*format!("{}{space}", choice.fill));
                 }
                 return Some(self.session_skills());
             }
             Enter if !ctrl => {
                 let choice = self.menu.choice(&choices)?;
+                if choices.inline {
+                    return Some(self.run_inline(&choice.fill));
+                }
                 let typed =
                     self.editor.text() == choice.fill || commands::opens_sheet(&choice.fill);
                 if choice.more && (choice.needs || !typed) {
-                    self.editor.set(&format!("{} ", choice.fill));
+                    self.editor.set(&*format!("{} ", choice.fill));
                     return Some(self.session_skills());
                 }
-                self.editor.set(&choice.fill);
+                self.editor.set(&*choice.fill);
                 return None;
             }
             _ => return None,
         }
         Some(None)
+    }
+
+    /// Run a command from inside a message. Only its name leaves the text.
+    fn run_inline(&mut self, name: &str) -> Option<Request> {
+        let typed = self.inline().map_or(0, str::len);
+        let outcome = match name {
+            "/model" => self.open_picker(Kind::Model),
+            "/effort" => self.open_picker(Kind::Effort),
+            "/skill" => {
+                let outcome = self.open_picker(Kind::Skill);
+                self.with_message = true;
+                outcome
+            }
+            name => self.session.workflow(name).into(),
+        };
+        let request = match outcome {
+            Outcome::Kept => return None,
+            Outcome::Sent(request) => Some(request),
+            Outcome::Done => None,
+        };
+        self.editor.take_back(typed);
+        request
     }
 
     /// The menu needs the names once somebody starts to type one.
@@ -971,6 +1136,14 @@ impl Screen {
             // A path or a sentence that happens to start with a slash.
             _ => self.session.submit(text, when).into(),
         }
+    }
+
+    /// Nobody sees what a folded paste starts with, so it never runs a command.
+    fn enter(&mut self, draft: &Draft, when: When) -> Outcome {
+        if draft.opens_folded() {
+            return self.session.submit(&draft.text, when).into();
+        }
+        self.line(&draft.text, when)
     }
 
     /// `when` is for a plain message during a run.
@@ -1064,6 +1237,11 @@ impl Screen {
             }
             "/model" if args.is_empty() => self.open_picker(Kind::Model),
             "/effort" if args.is_empty() => self.open_picker(Kind::Effort),
+            // Core takes it between two runs, so it waits for the end of this one.
+            "/effort" if running && !args.contains(char::is_whitespace) => {
+                self.session.want_effort(args);
+                Outcome::Done
+            }
             "/skill" if args.is_empty() => self.open_picker(Kind::Skill),
             "/interrupt" => self.session.submit(args, When::Interrupt).into(),
             "/follow" => self.session.submit(args, When::Follow).into(),
@@ -1128,30 +1306,27 @@ impl Screen {
         if !self.session.settled() || !self.session.accepts() {
             return None;
         }
-        let text = self.held.pop_front()?;
+        let draft = self.held.pop_front()?;
         // Nobody saw the work that may already go on, so it is not redirected.
-        match self.line(&text, When::Follow) {
+        match self.enter(&draft, When::Follow) {
             Outcome::Sent(request) => Some(request),
             Outcome::Done => None,
             Outcome::Kept => {
-                self.restore(text);
+                self.restore(draft);
                 None
             }
         }
     }
 
     /// Put a line back in front of what was typed since.
-    fn restore(&mut self, mut text: String) {
-        if !self.editor.text().is_empty() {
-            text = format!("{text}\n{}", self.editor.text());
-        }
-        self.editor.set(&text);
+    fn restore(&mut self, draft: Draft) {
+        self.editor.set(draft.above(self.editor.draft()));
     }
 
     /// Everything that was written here and never sent.
     pub fn draft(mut self) -> Editor {
-        while let Some(text) = self.held.pop_back() {
-            self.restore(text);
+        while let Some(draft) = self.held.pop_back() {
+            self.restore(draft);
         }
         self.editor
     }
@@ -1162,13 +1337,18 @@ impl Screen {
             self.with_picker(|picker, _| picker.paste(text));
             return;
         }
-        let editor = match self.session.question() {
-            Some(question) => question.note(),
-            None if !self.in_files => Some(&mut self.editor),
-            None => None,
-        };
-        if let Some(editor) = editor {
-            editor.insert(&text.replace("\r\n", "\n").replace('\r', "\n"));
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        if let Some(question) = self.session.question() {
+            // The reason is read before it is sent, so nothing in it is folded.
+            if let Some(note) = question.note() {
+                note.insert(&text);
+            }
+        } else if !self.in_files {
+            self.editor.paste(&text);
+            // A name that only came with other text is not meant as a command.
+            if self.choices().inline {
+                self.menu.dismiss();
+            }
         }
     }
 
@@ -1179,8 +1359,14 @@ impl Screen {
         let text = self.editor.text();
         self.unsure.take_if(|held| held != text);
         if let Some(question) = self.session.question() {
-            let typing = matches!(key.code, Char(_)) && question.note().is_some();
-            if !key.modifiers.is_empty() && !(typing && key.modifiers == KeyModifiers::SHIFT) {
+            if question.note().is_some()
+                && let Some(edit) = crate::keys::edit(key)
+            {
+                question.edit(edit);
+                return None;
+            }
+            // Nothing held together with another key is an answer.
+            if !key.modifiers.is_empty() {
                 return None;
             }
             return self.session.answer(key.code);
@@ -1188,28 +1374,33 @@ impl Screen {
         if let Some(act) = self.with_picker(|picker, source| picker.key(key, source)) {
             return self.decided(act);
         }
-        if ctrl && key.code == Char('d') && self.session.run.is_none() {
-            return self.stop_or_leave();
+        if key.modifiers == KeyModifiers::CONTROL
+            && key.code == Char('d')
+            && self.session.run.is_none()
+        {
+            if self.editor.text().trim().is_empty() {
+                return self.session.request_close(Next::Exit);
+            }
+            return self.leave();
         }
         self.leaving = None;
+        if key.modifiers == KeyModifiers::ALT
+            && let Char(c @ (',' | '.')) = key.code
+        {
+            return self.turn_effort(c == '.');
+        }
         if !self.in_files
             && let Some(request) = self.choose(key)
         {
             return request;
         }
         let page = height.saturating_sub(3).max(1);
-        if self.wide(cols)
-            && self.files.available()
-            && (self.in_files || matches!(key.code, Up | Down | Tab))
-        {
+        if self.wide(cols) && self.files.available() && (self.in_files || key.code == Tab) {
             match key.code {
                 Tab | Esc if self.in_files => self.in_files = false,
-                Up | Down | Tab => {
-                    if self.in_files && key.code != Tab {
-                        self.files.select(if key.code == Up { -1 } else { 1 });
-                    }
-                    self.in_files = true;
-                }
+                Tab => self.in_files = true,
+                Up => self.files.select(-1),
+                Down => self.files.select(1),
                 Enter => self.files.open(),
                 PageUp => self.files.scroll(-self.files.page_size(height)),
                 PageDown => self.files.scroll(self.files.page_size(height)),
@@ -1217,39 +1408,51 @@ impl Screen {
             }
             return None;
         }
+        if let Some(edit) = crate::keys::edit(key) {
+            let columns = self.area(cols).saturating_sub(4);
+            let edge = match edit {
+                Edit::Move {
+                    to: way @ (Way::Up | Way::Down),
+                    select: false,
+                } => Some(way == Way::Down).filter(|down| !self.editor.moves(*down, columns)),
+                _ => None,
+            };
+            if let Some(newer) = edge {
+                let now = self.editor.draft();
+                if let Some(draft) = self.session.history.step(newer, now) {
+                    self.editor.set(draft);
+                    // The arrows go on through the history, not through a menu.
+                    self.menu.dismiss();
+                }
+                return None;
+            }
+            self.editor.apply(edit, columns);
+            let typed = matches!(edit, Edit::Type(_));
+            return typed.then(|| self.session_skills()).flatten();
+        }
         match key.code {
             Char('o') if ctrl => self.session.log.toggle(),
-            Char('j') if ctrl => self.editor.insert("\n"),
-            Enter if key.modifiers.contains(KeyModifiers::SHIFT) => self.editor.insert("\n"),
-            Char(c) if !ctrl && !key.modifiers.contains(KeyModifiers::ALT) => {
-                self.editor.insert(&c.to_string());
-                return self.session_skills();
-            }
-            Left => self.editor.left(),
-            Right => self.editor.right(),
-            Home => self.editor.home(),
-            End => self.editor.end(),
-            Delete => self.editor.delete(),
-            Backspace => self.editor.backspace(),
             PageUp => self.session.log.scroll = self.session.log.scroll.saturating_add(page),
             PageDown => self.session.log.scroll = self.session.log.scroll.saturating_sub(page),
             F(n @ 1..=3) if self.opening() && self.editor.text().is_empty() => {
                 return self.resume(self.recent.get(usize::from(n - 1))?.id.clone());
             }
             Enter => {
-                let text = self.editor.text().to_owned();
+                let draft = self.editor.draft();
                 // A later line never overtakes an earlier one.
-                if (self.session.starting() || !self.held.is_empty()) && !text.trim().is_empty() {
-                    self.held.push_back(text);
-                    self.editor.clear();
+                if (self.session.starting() || !self.held.is_empty())
+                    && !draft.text.trim().is_empty()
+                {
+                    self.put_away();
+                    self.held.push_back(draft);
                     return None;
                 }
-                let sent = match self.line(&text, When::Interrupt) {
+                let sent = match self.enter(&draft, When::Interrupt) {
                     Outcome::Sent(request) => Some(request),
                     Outcome::Done => None,
                     Outcome::Kept => return None,
                 };
-                self.editor.clear();
+                self.put_away();
                 return sent;
             }
             _ => (),
@@ -1316,10 +1519,10 @@ mod tests {
                 ..
             }
         ));
-        assert!(!screen.status(120).text().contains("PLAN"));
+        assert!(!screen.status(120).0.text().contains("PLAN"));
         let mode = |mode| Event::Mode { id: 1, mode };
         screen.session.receive(mode(WorkMode::Plan)).unwrap();
-        assert!(screen.status(120).text().contains("PLAN    / commands"));
+        assert!(screen.status(120).0.text().contains("PLAN    / commands"));
         assert!(matches!(
             enter(&mut screen, "/plan off"),
             Some(Request::SetMode {
@@ -1328,7 +1531,7 @@ mod tests {
             })
         ));
         screen.session.receive(mode(WorkMode::Default)).unwrap();
-        assert!(!screen.status(120).text().contains("PLAN"));
+        assert!(!screen.status(120).0.text().contains("PLAN"));
 
         assert!(matches!(
             enter(&mut screen, "/skill tdd"),
@@ -1641,7 +1844,7 @@ mod tests {
                 pad(""),
                 pad(""),
                 format!("( \u{d55c}a{field} )"),
-                pad("  /work (main) \u{b7} model \u{b7} ctx 42    / commands"),
+                pad("  /work (main) \u{b7} model default \u{b7} ctx 42    / commands"),
             ];
             if panel {
                 let side = [
@@ -1655,7 +1858,7 @@ mod tests {
                 for (row, side) in expected.iter_mut().zip(side) {
                     row.push_str(side);
                 }
-                for key in [KeyCode::Down, KeyCode::Down, KeyCode::Enter] {
+                for key in [KeyCode::Tab, KeyCode::Down, KeyCode::Enter] {
                     assert!(screen.key(key.into(), cols, 6).is_none());
                 }
             }
@@ -2280,26 +2483,32 @@ mod tests {
         screen.session.tally.read = 86;
         screen.session.tally.plain = 14;
         for cols in 24..=200 {
-            let idle = screen.status(cols);
+            let idle = screen.status(cols).0;
             assert!(
                 idle.text().ends_with("PLAN    / commands"),
                 "{cols}: {idle:?}"
             );
             assert!(idle.width() <= cols);
             screen.session.run = Some("r".into());
-            assert!(screen.status(cols).text().ends_with("PLAN    ctrl+c stop"));
+            assert!(
+                screen
+                    .status(cols)
+                    .0
+                    .text()
+                    .ends_with("PLAN    ctrl+c stop")
+            );
             screen.session.stopping = Some(1);
-            assert!(screen.status(cols).text().ends_with("Stopping..."));
+            assert!(screen.status(cols).0.text().ends_with("Stopping..."));
             screen.session.run = None;
             screen.session.stopping = None;
         }
         screen.session.planning = false;
         screen.folder = "~/dev/psyche".into();
         assert_eq!(
-            screen.status(120).text(),
+            screen.status(120).0.text(),
             "~/dev/psyche \u{b7} provider/a-long-model-name high \u{b7} ctx 8% \u{b7} cache 86%    / commands"
         );
-        let narrow = screen.status(60);
+        let narrow = screen.status(60).0;
         assert!(
             narrow
                 .text()
@@ -2721,31 +2930,456 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn leaving_with_unsent_text_takes_a_second_key() {
-        let close = |request| matches!(request, Some(Request::Close { .. }));
-        let ctrl_d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
-        let warned = |screen: &mut Screen| {
-            [60, 160].map(|cols| shown(screen, cols, 28).contains("Unsent text. Ctrl+C again"))
-        };
-        assert!(close(ready().interrupt()));
-        let mut blank = ready();
-        typed(&mut blank, "  ");
-        assert!(close(blank.interrupt()));
+    fn chord(screen: &mut Screen, modifiers: KeyModifiers, code: KeyCode) -> Option<Request> {
+        let key = crate::keys::normalize(KeyEvent::new(code, modifiers)).unwrap();
+        screen.key(key, 100, 24)
+    }
 
+    #[test]
+    fn ctrl_c_closes_then_clears_then_leaves_and_cleared_text_comes_back() {
+        let close = |request| matches!(request, Some(Request::Close { .. }));
+        let mut screen = ready();
+        typed(&mut screen, "/e");
+        assert!(screen.interrupt().is_none());
+        assert_eq!(screen.editor.text(), "/e");
+        assert!(!shown(&mut screen, 100, 24).contains("/exit"));
+        assert!(screen.interrupt().is_none() && screen.editor.text().is_empty());
+        typed(&mut screen, "Dear Mara");
+        assert!(!shown(&mut screen, 100, 24).contains("again leaves"));
+        assert!(screen.interrupt().is_none() && screen.editor.text().is_empty());
+        for cols in [60, 160] {
+            assert!(shown(&mut screen, cols, 28).contains("Ctrl+C again leaves."));
+        }
+        // Any other key takes that back, and the text is one key away.
+        press(&mut screen, KeyCode::Up);
+        assert_eq!(screen.editor.text(), "Dear Mara");
+        assert!(!shown(&mut screen, 100, 24).contains("again leaves"));
+        screen.interrupt();
+        chord(&mut screen, KeyModifiers::CONTROL, KeyCode::Char('z'));
+        assert_eq!(screen.editor.text(), "Dear Mara");
+        screen.interrupt();
+        assert!(close(screen.interrupt()));
+        // Nothing was written, so the first key only asks.
+        let mut screen = ready();
+        assert!(screen.interrupt().is_none());
+        assert!(close(screen.interrupt()));
+        // A sheet closes before the text goes.
+        let mut screen = choosing();
+        screen.editor.set("kept");
+        assert!(screen.interrupt().is_none() && screen.picker.is_none());
+        assert_eq!(screen.editor.text(), "kept");
+    }
+
+    #[test]
+    fn ctrl_d_leaves_unsent_text_only_the_second_time() {
+        let ctrl_d = |screen: &mut Screen| {
+            let sent = chord(screen, KeyModifiers::CONTROL, KeyCode::Char('ㅇ'));
+            matches!(sent, Some(Request::Close { .. }))
+        };
+        assert!(ctrl_d(&mut ready()));
         let mut screen = ready();
         typed(&mut screen, "Dear Mara");
-        assert_eq!(warned(&mut screen), [false; 2]);
-        assert!(screen.interrupt().is_none());
-        assert_eq!(screen.editor.text(), "Dear Mara");
-        assert_eq!(warned(&mut screen), [true; 2]);
-        // Writing on takes the question back, even if the text ends up the same.
+        assert!(!ctrl_d(&mut screen));
+        assert!(shown(&mut screen, 100, 24).contains("Unsent text. Ctrl+D again leaves."));
         typed(&mut screen, "!");
         press(&mut screen, KeyCode::Backspace);
-        assert_eq!(warned(&mut screen), [false; 2]);
-        assert!(screen.key(ctrl_d, 100, 30).is_none());
-        assert_eq!(screen.editor.text(), "Dear Mara");
-        assert!(close(screen.interrupt()));
+        assert!(!ctrl_d(&mut screen));
+        assert!(ctrl_d(&mut screen));
+    }
+
+    #[test]
+    fn up_moves_between_lines_first_and_then_through_what_was_sent() {
+        let mut screen = ready();
+        assert!(enter(&mut screen, "/effort low").is_some());
+        for text in ["/login nobody sk-private", "/forget x"] {
+            enter(&mut screen, text);
+            screen.interrupt();
+        }
+        assert!(enter(&mut screen, "first\nsecond").is_some());
+        screen.editor.set("a draft");
+        for wide in [100, 200] {
+            let mut go = |code: KeyCode| {
+                screen.key(code.into(), wide, 24);
+                screen.frame(wide, 24);
+                screen.editor.text().to_owned()
+            };
+            assert_eq!(go(KeyCode::Up), "first\nsecond");
+            assert_eq!(go(KeyCode::Up), "first\nsecond");
+            // A command that comes back does not open its menu over the way.
+            assert_eq!(go(KeyCode::Up), "/effort low");
+            assert_eq!(go(KeyCode::Up), "/effort low");
+            assert_eq!(go(KeyCode::Down), "first\nsecond");
+            assert_eq!(go(KeyCode::Down), "a draft");
+            assert_eq!(go(KeyCode::Down), "a draft");
+        }
+    }
+
+    #[test]
+    fn the_arrows_stay_in_the_input_beside_a_list_of_files() {
+        let dir = tempfile::tempdir().unwrap();
+        changed_files(dir.path());
+        let mut screen = ready();
+        screen.files = Files::scan(dir.path());
+        enter(&mut screen, "sent");
+        screen.session.log.notice("Hello");
+        for code in [KeyCode::Up, KeyCode::Down, KeyCode::Up] {
+            screen.key(code.into(), 200, 30);
+            assert!(!screen.in_files);
+        }
+        assert_eq!(screen.editor.text(), "sent");
+        screen.key(KeyCode::Tab.into(), 200, 30);
+        assert!(screen.in_files);
+        assert!(screen.interrupt().is_none() && !screen.in_files);
+        assert_eq!(screen.editor.text(), "sent");
+    }
+
+    #[test]
+    fn a_withdrawn_message_leaves_the_history_of_the_input() {
+        use serde_json::json;
+        let mut screen = ready();
+        for (n, text) in [(2, "My plum address"), (4, "Thanks")] {
+            let ask = enter(&mut screen, text).unwrap();
+            let (run, message) = (format!("r{n}"), n.to_string());
+            tell(
+                &mut screen,
+                json!({"type":"accepted","id":ask.id(),"run":run,"message":message}),
+            );
+            tell(
+                &mut screen,
+                json!({"type":"done","seq":n + 1,"run":run,"answer":"Ok"}),
+            );
+        }
+        tell(
+            &mut screen,
+            json!({"type":"forgotten","id":90,"seq":2,"scope":"Gone."}),
+        );
+        for _ in 0..3 {
+            press(&mut screen, KeyCode::Up);
+            assert_eq!(screen.editor.text(), "Thanks");
+        }
+    }
+
+    #[test]
+    fn a_long_paste_is_folded_on_the_screen_and_goes_out_whole() {
+        let mut screen = ready();
+        let log = (0..30).map(|n| format!("줄 {n}\r\n")).collect::<String>();
+        typed(&mut screen, "Why? ");
+        screen.paste(&log);
+        let page = shown(&mut screen, 100, 24);
+        assert!(page.contains("( Why? [Pasted 30 lines]"), "{page}");
+        let whole = format!("Why? {}", log.replace('\r', ""));
+        assert!(matches!(press(&mut screen, KeyCode::Enter),
+            Some(Request::Prompt { text, .. }) if text == whole));
+        let mut screen = ready();
+        // What nobody can read runs nothing, and the size still has its limit.
+        let hidden = format!("/exit\n{}", "x\n".repeat(20));
+        screen.paste(&hidden);
+        assert!(matches!(press(&mut screen, KeyCode::Enter),
+            Some(Request::Prompt { text, .. }) if text == hidden));
+        let mut screen = ready();
+        screen.paste(&"\"".repeat(524288));
+        assert!(press(&mut screen, KeyCode::Enter).is_none());
+        assert!(shown(&mut screen, 100, 24).contains("Message too large"));
+        assert!(screen.editor.text().len() == 524288);
+        // A line that waits for the conversation to open keeps its mark.
+        let mut screen = Screen::default();
+        screen.paste(&log);
+        press(&mut screen, KeyCode::Enter);
+        let mut editor = screen.draft();
+        assert_eq!(editor.layout(80).rows, ["[Pasted 30 lines]"]);
+        editor.apply(Edit::Delete(Way::Left), 80);
+        assert!(editor.text().is_empty());
+    }
+
+    #[test]
+    fn a_selection_is_marked_cell_by_cell_without_colors() {
+        let mut screen = ready();
+        typed(&mut screen, "가 나다");
+        for _ in 0..2 {
+            chord(&mut screen, KeyModifiers::SHIFT, KeyCode::Left);
+        }
+        let mut out = Vec::new();
+        let frame = screen.frame(80, 24);
+        frame.draw(&Frame::default(), None, &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("( 가 \x1b[7m나다\x1b[0m"), "{text:?}");
+        painted(&frame, 80);
+        // A shortcut nobody knows neither types nor replaces.
+        chord(&mut screen, KeyModifiers::SUPER, KeyCode::Char('ㅍ'));
+        assert_eq!(screen.editor.text(), "가 나다");
+        typed(&mut screen, "라");
+        assert_eq!(screen.editor.text(), "가 라");
+        chord(&mut screen, KeyModifiers::SUPER, KeyCode::Char('ㅋ'));
+        assert_eq!(screen.editor.text(), "가 나다");
+        chord(&mut screen, KeyModifiers::SUPER, KeyCode::Char('a'));
+        press(&mut screen, KeyCode::Delete);
+        assert!(screen.editor.text().is_empty());
+    }
+
+    #[test]
+    fn a_command_inside_a_message_runs_only_when_someone_picks_it() {
+        use serde_json::json;
+        let menu = |screen: &mut Screen| shown(screen, 100, 24).contains("esc hide");
+        let mut screen = ready();
+        screen.session.model = Some("plum-2".into());
+        typed(&mut screen, "Fix the login /eff");
+        let page = shown(&mut screen, 100, 24);
+        assert!(
+            page.contains("/effort") && page.contains("enter send the message"),
+            "{page}"
+        );
+        assert!(matches!(press(&mut screen, KeyCode::Enter),
+            Some(Request::Prompt { text, .. }) if text == "Fix the login /eff"));
+
+        for (typed_name, pick) in [("/eff", KeyCode::Down), ("/mod", KeyCode::Tab)] {
+            let mut screen = ready();
+            typed(
+                &mut screen,
+                &format!("Fix it\n{typed_name}").replace('\n', " "),
+            );
+            press(&mut screen, pick);
+            assert!(press(&mut screen, KeyCode::Enter).is_none());
+            assert!(screen.picker.is_some());
+            assert_eq!(screen.editor.text(), "Fix it ");
+            press(&mut screen, KeyCode::Esc);
+            assert_eq!(screen.editor.text(), "Fix it ");
+        }
+        // The rest of the message stays on both sides of it.
+        let mut screen = ready();
+        screen.editor.set("before  after");
+        for _ in 0..6 {
+            press(&mut screen, KeyCode::Left);
+        }
+        typed(&mut screen, "/comp");
+        press(&mut screen, KeyCode::Down);
+        assert!(matches!(
+            press(&mut screen, KeyCode::Enter),
+            Some(Request::Compact { .. })
+        ));
+        assert_eq!(screen.editor.text(), "before  after");
+
+        let mut screen = ready();
+        typed(&mut screen, "Fix it");
+        chord(&mut screen, KeyModifiers::SHIFT, KeyCode::Enter);
+        typed(&mut screen, "now /sk");
+        press(&mut screen, KeyCode::Tab);
+        let ask = press(&mut screen, KeyCode::Enter).unwrap();
+        tell(
+            &mut screen,
+            json!({"type":"skills","id":ask.id(),"skipped":0,"skills":[
+            {"name":"tdd","about":"Test first","project":true}]}),
+        );
+        assert!(matches!(press(&mut screen, KeyCode::Enter),
+            Some(Request::UseSkill { skill, text: Some(text), .. })
+                if skill == "tdd" && text == "Fix it\nnow "));
+        assert!(screen.editor.text().is_empty());
+
+        // None of these is a command that someone types.
+        for text in [
+            "see https://example.com",
+            "https://",
+            "src/a.rs",
+            "in src/eff",
+            "at /Users/me",
+            "/Users/me",
+            "a/eff",
+            "x /new",
+            "x /exit",
+            "x /forget",
+            "x /logout",
+            "x /login",
+        ] {
+            let mut screen = ready();
+            let mut at = String::new();
+            for c in text.chars() {
+                typed(&mut screen, &c.to_string());
+                at.push(c);
+                let name = at.rsplit(' ').next().unwrap();
+                // Up to here it could still become one.
+                let could = ["/effort", "/model", "/compact", "/skill"]
+                    .iter()
+                    .any(|n| n.starts_with(name));
+                let could = could && name.starts_with('/') || at.starts_with('/');
+                assert!(could || !menu(&mut screen), "{at}");
+            }
+            assert!(!menu(&mut screen), "{text}");
+            assert!(matches!(
+                press(&mut screen, KeyCode::Enter),
+                Some(Request::Prompt { .. })
+            ));
+        }
+        for text in ["why /effort", "one\n/compact", "x /skill"] {
+            let mut screen = ready();
+            screen.paste(text);
+            assert!(!menu(&mut screen), "{text}");
+            assert!(matches!(press(&mut screen, KeyCode::Enter),
+                Some(Request::Prompt { text: sent, .. }) if sent == text));
+        }
+        // During work only what can wait or be read is offered.
+        let mut screen = busy();
+        typed(&mut screen, "and /");
+        let page = shown(&mut screen, 100, 24);
+        assert!(page.contains("/effort") && !page.contains("/compact") && !page.contains("/skill"));
+    }
+
+    #[test]
+    fn a_suggested_effort_stands_in_the_status_and_not_in_the_conversation() {
+        use serde_json::json;
+        let mut screen = ready();
+        screen.session.log.notice("Hello");
+        screen.session.model = Some("plum-2".into());
+        screen.session.effort = Some("high".into());
+        screen.session.tally.context = 42;
+        let advice = |run: &str, effort: &str| json!({"type":"advice","run":run,"text":format!("Effort `{effort}` may suit"),"effort":effort});
+        let ends = |screen: &Screen, text: &str| screen.status(100).0.text().contains(text);
+        tell(&mut screen, advice("r", "low"));
+        assert!(!shown(&mut screen, 100, 24).contains("may suit"));
+        assert!(ends(
+            &screen,
+            "plum-2 high \u{b7} ctx 42 \u{b7} try /effort low    "
+        ));
+        // It is the first to go in a narrow window.
+        let narrow = screen.status(30).0;
+        assert!(narrow.text().contains("plum-2 high") && !narrow.text().contains("try"));
+        // A new turn starts without it, and another run has nothing to say here.
+        let ask = enter(&mut screen, "Go").unwrap();
+        tell(
+            &mut screen,
+            json!({"type":"accepted","id":ask.id(),"run":"s","message":"2"}),
+        );
+        assert!(!ends(&screen, "try"));
+        tell(&mut screen, advice("r", "low"));
+        tell(&mut screen, advice("s", "high"));
+        assert!(!ends(&screen, "try"));
+        tell(&mut screen, advice("s", "medium"));
+        assert!(ends(&screen, "try /effort medium"));
+        tell(
+            &mut screen,
+            json!({"type":"model_changed","id":9,"model":"plum-3","effort":"high"}),
+        );
+        assert!(!ends(&screen, "try"));
+        // Any other advice stays a line of the conversation.
+        tell(
+            &mut screen,
+            json!({"type":"advice","run":"s","text":"No tool result shows it."}),
+        );
+        assert!(shown(&mut screen, 100, 24).contains("No tool result shows it."));
+    }
+
+    #[test]
+    fn the_effort_changes_from_the_status_and_waits_for_the_end_of_the_work() {
+        use serde_json::json;
+        let mut screen = busy();
+        screen.session.model = Some("plum-2".into());
+        screen.session.effort = Some("high".into());
+        let status = |screen: &Screen| screen.status(100).0.text().to_owned();
+        for _ in 0..2 {
+            assert!(chord(&mut screen, KeyModifiers::ALT, KeyCode::Char(',')).is_none());
+        }
+        assert!(status(&screen).contains("plum-2 high \u{2192} low next"));
+        assert!(screen.editor.text().is_empty());
+        assert!(screen.session.upkeep(false).is_none());
+        // The same can be typed, and going back to the one in use drops it.
+        assert!(enter(&mut screen, "/effort high").is_none());
+        assert!(!status(&screen).contains("next"));
+        enter(&mut screen, "/effort");
+        press(&mut screen, KeyCode::Left);
+        assert!(press(&mut screen, KeyCode::Enter).is_none() && screen.picker.is_none());
+        assert!(status(&screen).contains("high \u{2192} medium next"));
+        tell(
+            &mut screen,
+            json!({"type":"done","seq":9,"run":"r","answer":"Mapped."}),
+        );
+        let change = screen.session.upkeep(false).unwrap();
+        assert!(
+            matches!(&change, Request::ChangeModel { model: None, effort: Some(e), .. } if e == "medium")
+        );
+        assert!(screen.session.upkeep(false).is_none());
+        // A choice made meanwhile goes out after the answer, and a refusal ends it.
+        chord(&mut screen, KeyModifiers::ALT, KeyCode::Char('.'));
+        tell(
+            &mut screen,
+            json!({"type":"model_changed","id":change.id(),"model":"plum-2","effort":"medium"}),
+        );
+        let change = screen.session.upkeep(false).unwrap();
+        assert!(matches!(&change, Request::ChangeModel { effort: Some(e), .. } if e == "high"));
+        tell(
+            &mut screen,
+            json!({"type":"error","id":change.id(),"run":null,"code":"invalid","cause":"No such effort"}),
+        );
+        assert!(screen.session.upkeep(false).is_none());
+        assert!(!status(&screen).contains("next"));
+
+        // Without a setting the status still names it, and a click opens the sheet.
+        let mut screen = ready();
+        screen.folder = "/\u{d55c}".into();
+        screen.session.model = Some("plum-2".into());
+        for talking in [false, true] {
+            if talking {
+                screen.session.log.notice("Hello");
+            }
+            let frame = screen.frame(100, 24);
+            let row = &frame.rows[23];
+            let text = row.left.text();
+            let column = row.x + width(&text[..text.find("default").unwrap()]);
+            for (column, opens) in [
+                (column - 1, false),
+                (column + 7, false),
+                (column, true),
+                (column + 6, true),
+            ] {
+                screen.click(column, 23);
+                assert_eq!(screen.picker.is_some(), opens, "{column}");
+                screen.click(column, 23);
+                assert!(screen.picker.is_none());
+            }
+        }
+        // With nothing running it goes out at once.
+        assert!(
+            matches!(chord(&mut screen, KeyModifiers::ALT, KeyCode::Char('.')),
+            Some(Request::ChangeModel { model: None, effort: Some(e), .. }) if e == "low")
+        );
+    }
+
+    #[test]
+    fn a_held_modifier_answers_no_question_and_edits_only_an_open_reason() {
+        let mut screen = reviewing();
+        screen.editor.set("unsent");
+        screen.frame(160, 8);
+        for modifiers in [
+            KeyModifiers::ALT,
+            KeyModifiers::SUPER,
+            KeyModifiers::CONTROL,
+            KeyModifiers::SHIFT,
+        ] {
+            for code in [
+                KeyCode::Enter,
+                KeyCode::Tab,
+                KeyCode::Esc,
+                KeyCode::Char('r'),
+                KeyCode::Char('z'),
+                KeyCode::Backspace,
+            ] {
+                assert!(
+                    chord(&mut screen, modifiers, code).is_none(),
+                    "{modifiers:?} {code:?}"
+                );
+                screen.frame(160, 8);
+                assert!(screen.session.question().unwrap().note().is_none());
+            }
+        }
+        press(&mut screen, KeyCode::Char('r'));
+        typed(&mut screen, "not now");
+        chord(&mut screen, KeyModifiers::ALT, KeyCode::Backspace);
+        chord(&mut screen, KeyModifiers::ALT, KeyCode::Enter);
+        typed(&mut screen, "later");
+        for modifiers in [KeyModifiers::SUPER, KeyModifiers::CONTROL] {
+            assert!(chord(&mut screen, modifiers, KeyCode::Enter).is_none());
+        }
+        assert!(matches!(press(&mut screen, KeyCode::Enter),
+            Some(Request::Decision { allow: false, refusal_reason: Some(words), .. })
+                if words == "not \nlater"));
+        assert_eq!(screen.editor.text(), "unsent");
     }
 
     #[test]
@@ -2855,7 +3489,7 @@ mod tests {
         );
         assert!(screen.picker.is_none());
         // Only the core's answer changes the screen.
-        assert!(screen.status(100).text().contains("plum-2 low"));
+        assert!(screen.status(100).0.text().contains("plum-2 low"));
         let changed = Event::ModelChanged {
             id: change.id(),
             model: "plum-3".into(),
@@ -2864,7 +3498,7 @@ mod tests {
             window: None,
         };
         screen.session.receive(changed).unwrap();
-        assert!(screen.status(100).text().contains("plum-3 high"));
+        assert!(screen.status(100).0.text().contains("plum-3 high"));
         let page = shown(&mut screen, 160, 24);
         assert!(page.contains("Model    plum-3") && page.contains("Effort   high"));
     }
@@ -3031,6 +3665,9 @@ mod tests {
         assert_eq!(level(&mut screen), "low");
         assert!(matches!(press(&mut screen, KeyCode::Enter),
             Some(Request::ChangeModel { model: None, effort: Some(e), .. }) if e == "low"));
+        let changed =
+            serde_json::json!({"type":"model_changed","id":1,"model":"plum-2","effort":"low"});
+        tell(&mut screen, changed);
         // An unusual setting in use keeps its place on the gauge.
         screen.session.effort = Some("max".into());
         enter(&mut screen, "/effort");
@@ -3107,7 +3744,7 @@ mod tests {
         let mut screen = busy();
         screen.session.model = Some("plum-2".into());
         enter(&mut screen, "/model");
-        press(&mut screen, KeyCode::Right);
+        typed(&mut screen, "plum-9");
         assert!(press(&mut screen, KeyCode::Enter).is_none());
         assert!(shown(&mut screen, 100, 24).contains("Stop the work first"));
         tell(
@@ -3125,6 +3762,7 @@ mod tests {
         assert!(matches!(screen.interrupt(), Some(Request::Stop { .. })));
         tell(&mut screen, json!({"type":"stopped","seq":40,"run":"r"}));
         assert!(screen.interrupt().is_none() && screen.picker.is_none());
+        assert!(screen.interrupt().is_none());
         assert!(matches!(screen.interrupt(), Some(Request::Close { .. })));
     }
 
@@ -3218,10 +3856,11 @@ mod tests {
         assert!(screen.editor.text().is_empty());
         let page = shown(&mut screen, 80, 24);
         assert!(page.contains("/new, /clear") && !page.contains("Ctrl+O"));
-        for _ in 0..4 {
+        let found = (0..8).any(|_| {
             press(&mut screen, KeyCode::PageDown);
-        }
-        assert!(shown(&mut screen, 80, 24).contains("Ctrl+O"));
+            shown(&mut screen, 80, 24).contains("Ctrl+O")
+        });
+        assert!(found);
     }
 
     #[test]
@@ -3268,6 +3907,6 @@ mod tests {
             window: None,
         };
         screen.session.receive(changed).unwrap();
-        assert!(screen.status(100).text().contains("plum-2"));
+        assert!(screen.status(100).0.text().contains("plum-2"));
     }
 }

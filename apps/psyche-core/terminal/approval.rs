@@ -2,7 +2,8 @@
 //! A page must reach the screen before the next page or choice is available.
 use crate::{
     editor::{Editor, printable, review_lines},
-    style::{Ink, Line, keys},
+    keys::{self, Edit},
+    style::{Ink, Line, keys as hint},
 };
 use crossterm::event::KeyCode;
 use psys::protocol::{QuestionReason, file_edit_preview};
@@ -207,16 +208,20 @@ impl Question {
         self.painted = true;
         let hints = |pairs: &[(&str, &str)]| {
             let mut line = indented(Ink::Muted, "");
-            line.append(&keys(pairs, cols - MARGIN));
+            line.append(&hint(pairs, cols - MARGIN));
             line
         };
         if let Choice::Explain(editor) = &self.choice {
-            let (lines, row, column) = editor.layout(cols - MARGIN * 2);
-            let start = (row + 1).saturating_sub(self.page());
-            self.cursor = Some((column + MARGIN, row - start + 1));
+            let room = cols - MARGIN * 2;
+            let layout = editor.layout(room);
+            let start = (layout.row + 1).saturating_sub(self.page());
+            self.cursor = Some((layout.column + MARGIN, layout.row - start + 1));
             let mut rows = vec![heading("Refusal reason, optional", cols)];
-            let shown = lines.iter().skip(start).take(self.page());
-            rows.extend(shown.map(|line| indented(Ink::Text, line)));
+            rows.extend((start..layout.rows.len()).take(self.page()).map(|n| {
+                let mut line = indented(Ink::Text, "");
+                line.append(&layout.line(n, room));
+                line
+            }));
             rows.push(if self.too_large {
                 indented(Ink::Failed, "Too large. Shorten the reason.")
             } else {
@@ -274,6 +279,17 @@ impl Question {
         }
     }
 
+    /// Change the reason while it is open. Nothing here can answer.
+    pub fn edit(&mut self, edit: Edit) {
+        let room = self.size.0.saturating_sub(MARGIN * 2);
+        if let Choice::Explain(editor) = &mut self.choice
+            && self.painted
+        {
+            self.too_large = false;
+            editor.apply(edit, room);
+        }
+    }
+
     pub fn key(&mut self, key: KeyCode) -> Option<bool> {
         use KeyCode::*;
         if key == Esc {
@@ -283,18 +299,13 @@ impl Question {
         if !self.painted {
             return None;
         }
-        if let Choice::Explain(editor) = &mut self.choice {
+        if matches!(self.choice, Choice::Explain(_)) {
             self.too_large = false;
-            match key {
-                Enter => return Some(false),
-                Char(c) => editor.insert(&c.to_string()),
-                Backspace => editor.backspace(),
-                Delete => editor.delete(),
-                Left => editor.left(),
-                Right => editor.right(),
-                Home => editor.home(),
-                End => editor.end(),
-                _ => (),
+            if key == Enter {
+                return Some(false);
+            }
+            if let Some(edit) = keys::edit(key.into()) {
+                self.edit(edit);
             }
             return None;
         }

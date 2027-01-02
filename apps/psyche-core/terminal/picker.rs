@@ -34,6 +34,8 @@ pub struct Source<'a> {
     pub model: Option<&'a str>,
     /// `None` leaves the choice to the model.
     pub effort: Option<&'a str>,
+    /// The one that waits for the end of the work.
+    pub next_effort: Option<&'a str>,
     /// `None` until the core has answered.
     pub routes: Option<&'a [ModelRoute]>,
     pub sessions: &'a [Recent],
@@ -527,7 +529,8 @@ impl Picker {
     /// Where the dial stands: the wanted level, or the deepest one below it
     /// that this model takes.
     fn stop(&self, levels: &[&'static Level], source: &Source) -> usize {
-        let wanted = self.effort.or(source.effort).unwrap_or(DEFAULT);
+        let wanted = self.effort.or(source.next_effort).or(source.effort);
+        let wanted = wanted.unwrap_or(DEFAULT);
         let rank = |name: &str| LEVELS.iter().position(|level| level.name == name);
         let wanted = rank(wanted);
         let below = |level: &&Level| rank(level.name) <= wanted;
@@ -544,6 +547,13 @@ impl Picker {
         let levels = self.levels(source, model, route);
         let at = to(self.stop(&levels, source), levels.len() - 1);
         self.effort = levels.get(at).map(|level| level.name).or(self.effort);
+    }
+
+    /// The level beside the one that is chosen now, without any sheet.
+    pub fn beside(source: &Source, more: bool) -> Option<&'static str> {
+        let mut picker = Self::new(Kind::Effort);
+        picker.turn_by(source, more);
+        picker.effort
     }
 
     fn turn_by(&mut self, source: &Source, more: bool) {
@@ -616,7 +626,8 @@ impl Picker {
                 let levels = self.levels(source, model, route);
                 let effort = levels[self.stop(&levels, source)].name;
                 let changed = model.filter(|_| model != source.model || route.is_some());
-                let same = effort == source.effort.unwrap_or(DEFAULT);
+                let now = source.next_effort.or(source.effort);
+                let same = effort == now.unwrap_or(DEFAULT);
                 if changed.is_none() && same {
                     return Act::Close;
                 }
@@ -633,6 +644,12 @@ impl Picker {
     pub fn key(&mut self, key: KeyEvent, source: &Source) -> Act {
         use KeyCode::*;
         self.note = None;
+        if key
+            .modifiers
+            .intersects(KeyModifiers::SUPER | KeyModifiers::HYPER | KeyModifiers::META)
+        {
+            return Act::Stay;
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl {
             match key.code {
@@ -1164,6 +1181,7 @@ mod tests {
 
     fn source(routes: &[ModelRoute]) -> Source<'_> {
         Source {
+            next_effort: None,
             model: Some("gpt-6.2-sol"),
             effort: None,
             routes: Some(routes),

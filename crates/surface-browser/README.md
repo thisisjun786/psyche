@@ -30,7 +30,7 @@ browser.close().await?;
 
 | Browser | How |
 | --- | --- |
-| Chromium of this computer | `Browser::launch`. Without a `program` it takes the newest one that Playwright installed, then Chrome or Chromium of the system |
+| Chromium of this computer | `Browser::launch`, which [shares one per profile](#one-browser-per-profile). Without a `program` it takes the newest one that Playwright installed, then Chrome or Chromium of the system |
 | One that already runs | `Browser::connect` with its `http`, `https`, `ws` or `wss` endpoint. It keeps running afterwards |
 | A light browser, such as Blood Browser | `Browser::connect` in the same way |
 
@@ -49,6 +49,19 @@ unrelated tabs in one process will share the lease for those tabs.
 
 **Another process does not know of the lease.** When several programs use one tab, let one
 of them own it and have the others ask it, or coordinate them in the product.
+
+## One browser per profile
+
+Chromium runs once for each profile folder. Everybody who launches with the same `profile`, also from
+another process, uses that one browser, with the window and arguments of its first launch. `close`
+closes the tabs used here and those that they opened, and the last user ends the browser. File locks
+in the folder count the users, so a process that was killed counts no longer. The browser that it
+left behind is used again and then ends like any other. One that runs with the folder and was not
+started by a launch is used too, and it keeps running.
+
+## Tabs that a page opens
+
+`Browser::tabs` names the `opener` of each tab. Use the new one with `Browser::page`.
 
 ## Sign-ins
 

@@ -281,6 +281,7 @@ impl Line {
 
     pub fn draw(&self, theme: Option<&Theme>, out: &mut impl Write) -> io::Result<()> {
         for (ink, text) in self.runs() {
+            let text = text.replace('\t', editor::TAB);
             if ink == Ink::Selected {
                 queue!(out, SetAttribute(Attribute::Reverse))?;
             }
@@ -433,6 +434,22 @@ mod tests {
         };
         assert_eq!(drawn(None), "a\x1b[7m\u{d55c}\x1b[0m");
         assert!(drawn(Some(&DARK)).contains("\x1b[7m"));
+    }
+
+    #[test]
+    fn a_tab_is_drawn_as_spaces_and_stays_a_tab_in_the_text() {
+        let line = Line::new(Ink::Text, "\tgo").with(Ink::Selected, "\t");
+        for theme in [None, Some(&DARK)] {
+            let mut out = Vec::new();
+            line.clip(40).draw(theme, &mut out).unwrap();
+            let out = String::from_utf8(out).unwrap();
+            assert!(
+                out.contains("    go") && !out.contains(['\t', '\\']),
+                "{out:?}"
+            );
+        }
+        assert_eq!(line.clip(40).text(), "\tgo\t");
+        assert_eq!(line.band(12).width(), 12);
     }
 
     #[test]

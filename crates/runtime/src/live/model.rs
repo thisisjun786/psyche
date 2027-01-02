@@ -240,7 +240,16 @@ impl Driver {
             let cut = reduction.cut();
             self.quote(cut)?;
         }
-        self.summary = planned;
+        self.summary = match planned {
+            Some(summary) => {
+                let used = compact::prompt_tokens(self.session.items()?, &request, Some(&summary));
+                let Some(whole) = self.fold_first(summary, &request, used)? else {
+                    return Ok(());
+                };
+                Some(whole)
+            }
+            None => None,
+        };
         let Some((reduction, prompt)) = early else {
             return self.launch_model(format, request, reset, None);
         };
@@ -436,7 +445,7 @@ impl Driver {
         } else if (matches!(report.error, Some(ModelError::Fatal(_))) && !summary_outage)
             || (matches!(report.error, Some(ModelError::Later { .. }))
                 && report.answer.end.is_none()
-                && !matches!(self.summary, Some(compact::Summary::Automatic(_)))
+                && !(self.summary.as_ref()).is_some_and(compact::Summary::automatic)
                 && !self.run.can_retry())
         {
             let stop = match &report.error {

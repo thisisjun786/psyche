@@ -1367,6 +1367,9 @@ runs and no tool is offered. `ingest` and `capture` need the
   an unclear sending is looked up.
 - **`browser`** gives the agent a Chromium with its own profile in `PSYCHE_HOME/browser`. `program`,
   `profile`, `window` and `args` change that, and `connect` uses one that already runs.
+  Conversations with the same profile share one browser and its sign-ins, and each sees only its own
+  tabs and those that its pages open. The browser ends with the last of them. One that a killed
+  Psyche left behind is used again.
   A look can say which element it seeks. With a model that judges, the answer then names the likely
   element and, in a picture of the view, its place. The judge gets the names of at most 60 elements
   and that picture, never what stands in a field. It clicks nothing, and every act asks as before.

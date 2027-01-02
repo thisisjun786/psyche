@@ -132,6 +132,9 @@ pub struct Session {
     settling: Option<u64>,
     pub run: Option<String>,
     pub stopping: Option<u64>,
+    /// The core could not confirm the last stop of this run. The person may
+    /// leave anyway.
+    pub unconfirmed: bool,
     pub close: Close,
     pub refresh: bool,
     /// Core holds the mode. This only shows it.
@@ -321,6 +324,7 @@ impl Session {
 
     fn begin(&mut self, run: String) {
         self.run = Some(run);
+        self.unconfirmed = false;
         self.work = Some(Work::new(self.now));
         self.effort_hint = None;
         for worker in &mut self.workers {
@@ -427,8 +431,13 @@ impl Session {
         Some(request)
     }
 
+    /// Whether work has to be stopped before the person can leave.
+    pub fn busy(&self) -> bool {
+        self.run.is_some() && !self.unconfirmed
+    }
+
     pub fn request_close(&mut self, next: Next) -> Option<Request> {
-        if self.run.is_some() || self.stopping.is_some() || self.waiting() {
+        if self.busy() || self.stopping.is_some() || self.waiting() {
             return None;
         }
         let id = self.id();
@@ -494,6 +503,7 @@ impl Session {
         if self.run.as_deref() == Some(run) {
             self.run = None;
             self.stopping = None;
+            self.unconfirmed = false;
             self.work = None;
             self.worker_ended(None, None, Outcome::Cut);
         }
@@ -900,10 +910,14 @@ impl Session {
                     .notice(format!("Retry in {after_ms} ms ({reason})"));
             }
             Event::Usage { .. } => self.tally.add(&event),
-            Event::StillRunning { run, .. } => {
+            Event::StillRunning { id, run, .. } => {
+                // The core has answered this stop. Another one may follow it.
+                self.stopping.take_if(|stop| *stop == id);
                 if self.run.as_ref() == Some(&run) {
-                    self.log
-                        .notice("Stop unconfirmed. Tools may still be running.");
+                    self.unconfirmed = true;
+                    self.log.notice(
+                        "Stop unconfirmed. Tools may still be running. Ctrl+C tries again and /exit leaves.",
+                    );
                 }
             }
             Event::Answered { before, text, .. } => self.log.answered(&before, text),
@@ -1316,10 +1330,53 @@ mod tests {
             &mut s,
             json!({"type":"done","run":"other","seq":4,"answer":"late"}),
         );
-        assert!(s.submit("new", When::Follow).is_none());
         assert_eq!(s.run.as_deref(), Some("r"));
         receive(&mut s, json!({"type":"stopped","run":"r","seq":5}));
         assert!(matches!(s.stop_or_close(), Some(Request::Close { id: 3 })));
+    }
+
+    #[test]
+    fn an_unconfirmed_stop_leaves_the_person_in_control() {
+        let mut s = started();
+        assert!(matches!(
+            s.stop_or_close(),
+            Some(Request::Stop { id: 2, .. })
+        ));
+        assert!(!s.accepts() && s.stop_or_close().is_none());
+        // The answer to another stop says nothing about this one.
+        receive(
+            &mut s,
+            json!({"type":"still_running","run":"r","id":9,"calls":[]}),
+        );
+        assert_eq!(s.stopping, Some(2));
+        receive(
+            &mut s,
+            json!({"type":"still_running","run":"r","id":2,"calls":["c"]}),
+        );
+        assert!(matches!(
+            s.submit("wait for it", When::Follow),
+            Some(Request::Words { id: 3, .. })
+        ));
+        receive(
+            &mut s,
+            json!({"type":"accepted","id":3,"run":"r","message":"m2"}),
+        );
+        assert!(matches!(
+            s.stop_or_close(),
+            Some(Request::Stop { id: 4, .. })
+        ));
+        assert!(
+            s.request_close(Next::Exit).is_none(),
+            "a stop is on its way"
+        );
+        receive(
+            &mut s,
+            json!({"type":"still_running","run":"r","id":4,"calls":["c"]}),
+        );
+        assert!(matches!(
+            s.request_close(Next::Exit),
+            Some(Request::Close { id: 5 })
+        ));
     }
 
     #[test]

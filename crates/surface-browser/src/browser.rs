@@ -3,6 +3,7 @@ use crate::{
     dial::dial,
     launch::{Launch, Running, start},
     page::Page,
+    profile::Seat,
     tabs::Shared,
     wire::{Wire, text},
 };
@@ -10,7 +11,7 @@ use psys_surface::Error;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -27,8 +28,31 @@ pub struct Link {
     pub wire: Wire,
     /// The tabs used here. They keep their keyboard for as long as this connection lives.
     used: Mutex<HashMap<String, Shared>>,
-    running: tokio::sync::Mutex<Option<Running>>,
+    life: tokio::sync::Mutex<Life>,
 }
+
+/// What ends with this connection.
+#[derive(Default)]
+enum Life {
+    /// Nothing. The browser belongs to somebody else, or has ended.
+    #[default]
+    Free,
+    /// A browser of its own.
+    Own(Running),
+    /// A part in the browser of a profile folder.
+    Shared {
+        seat: Seat,
+        /// A launch started it, so the last user ends it.
+        started: bool,
+        /// Set if it was this launch.
+        running: Option<Running>,
+    },
+}
+
+/// Longest wait for a browser that somebody else started. It is running already.
+const FOUND_WITHIN: Duration = Duration::from_secs(5);
+/// Longest wait for a browser to end, which writes its profile first.
+const ENDS_WITHIN: Duration = Duration::from_secs(15);
 
 /// An open tab.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -36,6 +60,8 @@ pub struct Tab {
     pub id: String,
     pub title: String,
     pub address: String,
+    /// The tab whose page opened this one.
+    pub opener: Option<String>,
 }
 
 /// The cookies of a browser, session cookies included, to carry sign-ins to
@@ -55,12 +81,53 @@ impl Browser {
     /// Start a Chromium on this computer. It ends with [`close`](Self::close)
     /// or with the last clone and page of this browser.
     ///
+    /// With a profile folder, the browser that already runs there is used, also one that
+    /// another process started or left behind. It ends after the last one that launched it.
+    ///
     /// # Errors
     /// No browser was found, or it did not start.
     pub async fn launch(launch: &Launch) -> Result<Self, Error> {
-        let (running, address) = start(launch).await?;
-        let wire = Wire::new(dial(&address).await?);
-        Ok(Self::new(wire, Some(running)))
+        let Some(folder) = &launch.profile else {
+            let (running, address) = start(launch).await?;
+            let wire = Wire::new(dial(&address).await?);
+            return Ok(Self::new(wire, Life::Own(running)));
+        };
+        // A relative folder would depend on where each process runs.
+        let folder = std::path::absolute(folder)
+            .map_err(|error| Error::Refused(format!("the browser's profile folder: {error}")))?;
+        let (seat, _turn) = Seat::take(folder).await?;
+        for (address, started) in seat.addresses() {
+            if let Ok(Ok(wire)) = timeout(FOUND_WITHIN, found(&address)).await {
+                let running = None;
+                return Ok(Self::new(
+                    wire,
+                    Life::Shared {
+                        seat,
+                        started,
+                        running,
+                    },
+                ));
+            }
+        }
+        let (mut running, address) = start(launch).await?;
+        let wire = async {
+            seat.started(&address)?;
+            Ok(Wire::new(dial(&address).await?))
+        };
+        match wire.await {
+            Ok(wire) => Ok(Self::new(
+                wire,
+                Life::Shared {
+                    seat,
+                    started: true,
+                    running: Some(running),
+                },
+            )),
+            Err(error) => {
+                running.child.kill().await.ok();
+                Err(error)
+            }
+        }
     }
 
     /// Connect to a browser that already runs: any endpoint that speaks the
@@ -70,15 +137,16 @@ impl Browser {
     /// # Errors
     /// Nothing answers there, or it is no such endpoint.
     pub async fn connect(endpoint: &str) -> Result<Self, Error> {
-        Ok(Self::new(Wire::new(dial(endpoint).await?), None))
+        let wire = Wire::new(dial(endpoint).await?);
+        Ok(Self::new(wire, Life::Free))
     }
 
-    fn new(wire: Wire, running: Option<Running>) -> Self {
+    fn new(wire: Wire, life: Life) -> Self {
         Self {
             link: Arc::new(Link {
                 wire,
                 used: Mutex::default(),
-                running: tokio::sync::Mutex::new(running),
+                life: tokio::sync::Mutex::new(life),
             }),
         }
     }
@@ -99,6 +167,7 @@ impl Browser {
                 id: text(&target["targetId"]),
                 title: text(&target["title"]),
                 address: text(&target["url"]),
+                opener: target["openerId"].as_str().map(Into::into),
             })
             .collect())
     }
@@ -155,29 +224,100 @@ impl Browser {
         Ok(())
     }
 
-    /// End a browser that this process started, after it has written its
-    /// profile. A browser it only connected to keeps running.
+    /// End a browser that was launched, after it has written its profile. While others still
+    /// use the one of a profile folder, only the tabs used here close, with those that they
+    /// opened. A browser it only connected to keeps running.
     ///
     /// # Errors
     /// The browser did not end by itself and was stopped. The last changes to
     /// its profile may be missing.
     pub async fn close(self) -> Result<(), Error> {
-        let Some(mut running) = self.link.running.lock().await.take() else {
-            return Ok(());
+        let life = std::mem::take(&mut *self.link.life.lock().await);
+        let (left, running) = match life {
+            Life::Free => return Ok(()),
+            Life::Own(running) => (None, Some(running)),
+            Life::Shared {
+                seat,
+                started,
+                running,
+            } => {
+                let left = seat.leave().await?;
+                if !(left.last && started) {
+                    return self.close_tabs().await;
+                }
+                (Some(left), running)
+            }
         };
         // The socket may close before the answer. Only the end of the program counts.
         let asked = self.link.wire.send(None, "Browser.close", json!({}));
-        let ended = timeout(Duration::from_secs(15), running.child.wait()).await;
+        let ended = match (running, &left) {
+            (Some(mut running), _) => match timeout(ENDS_WITHIN, running.child.wait()).await {
+                Ok(Ok(_)) => true,
+                _ => {
+                    let killed = running.child.kill().await;
+                    killed.map_err(|error| Error::Refused(format!("stop the browser: {error}")))?;
+                    false
+                }
+            },
+            (None, Some(left)) => left.released(ENDS_WITHIN).await,
+            (None, None) => true,
+        };
         drop(asked);
-        if matches!(ended, Ok(Ok(_))) {
-            return Ok(());
+        if ended { Ok(()) } else { Err(Error::Late) }
+    }
+
+    /// Close the tabs used here and those that they opened.
+    async fn close_tabs(&self) -> Result<(), Error> {
+        let mut mine: HashSet<String> = self.link.used().keys().cloned().collect();
+        let tabs = self.tabs().await?;
+        // A tab can stand before the one that opened it.
+        while let Some(tab) = tabs.iter().find(|tab| {
+            !mine.contains(&tab.id) && tab.opener.as_ref().is_some_and(|id| mine.contains(id))
+        }) {
+            mine.insert(tab.id.clone());
         }
-        running
-            .child
-            .kill()
-            .await
-            .map_err(|error| Error::Refused(format!("stop the browser: {error}")))?;
-        Err(Error::Late)
+        for tab in tabs.iter().filter(|tab| mine.contains(&tab.id)) {
+            let target = json!({"targetId": tab.id});
+            // One may close itself meanwhile.
+            self.link.wire.ask("Target.closeTarget", target).await.ok();
+        }
+        Ok(())
+    }
+}
+
+/// The browser at this address, if it answers.
+async fn found(address: &str) -> Result<Wire, Error> {
+    let wire = Wire::new(dial(address).await?);
+    wire.ask("Browser.getVersion", json!({})).await?;
+    Ok(wire)
+}
+
+/// Nobody closed it. One of its own ends with its process handle.
+impl Drop for Link {
+    fn drop(&mut self) {
+        let Life::Shared {
+            seat,
+            started,
+            running,
+        } = std::mem::take(self.life.get_mut())
+        else {
+            return;
+        };
+        if seat.leave_now().is_some_and(|left| left.last) && started {
+            match running {
+                Some(mut running) => {
+                    running.child.start_kill().ok();
+                }
+                None => {
+                    self.wire.send(None, "Browser.close", json!({})).ok();
+                }
+            }
+            return;
+        }
+        for tab in self.used().keys() {
+            let target = json!({"targetId": tab});
+            self.wire.send(None, "Target.closeTarget", target).ok();
+        }
     }
 }
 

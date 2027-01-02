@@ -152,6 +152,12 @@ impl Page {
         &self.tab
     }
 
+    /// Whether the tab is gone, as one that a page has closed itself.
+    #[must_use]
+    pub fn is_gone(&self) -> bool {
+        self.condition.borrow().gone
+    }
+
     /// Close the tab.
     ///
     /// # Errors

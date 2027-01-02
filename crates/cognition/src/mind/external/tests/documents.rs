@@ -21,6 +21,7 @@ fn edition(number: u64, path: &str, gone: bool) -> Edition {
         title: path.into(),
         at: At(DAY),
         gone,
+        agent: None,
     }
 }
 

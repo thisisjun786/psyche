@@ -101,6 +101,7 @@ pub(super) fn start(
         crate::seat::engines(),
         crate::report(),
     );
+    background.wake = world.wake.clone();
     background.outlive_outage = !ask.once;
     background.model_advice.clone_from(&base.models.advice);
     let watch = Arc::new(crate::debug::Watch {

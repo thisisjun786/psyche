@@ -187,6 +187,7 @@ pub(crate) fn ask(
         call: Some(CallKind::World),
         model: profile.model.clone(),
         looks: vec![],
+        files: vec![],
         effort: profile.effort.clone(),
         thinking: profile.thinking.clone(),
         max_output: profile.max_output,

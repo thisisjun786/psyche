@@ -16,8 +16,9 @@ A core declares each `space::Space` it needs and attaches it to one `Kernel`
 together with the worker that moves it: a village (`Living` or `World`), a `Room`
 or an `Observer`. Every space has
 
-- a `reality`, `real` or `fiction`, settled when it is made. Every record of a
-  room or an observer carries it. A village is always fiction.
+- a `reality`, `real`, `hypothetical` or `fiction`, settled when it is made. Every record of a
+  room or an observer carries it. A life is always fiction. A hypothetical room plays a
+  supposition through. What it concludes comes back as a labelled proposal and never as a fact.
 - its own switch. `Kernel::running` leaves out what is off, and the rest runs on
   its own stream in the seat with its own lease and failures. `attach` refuses a
   worker that was made for another space, so no record can carry the wrong name.
@@ -26,6 +27,12 @@ or an `Observer`. Every space has
   `basis` only and quotes none of them, not even the question or what was observed. A fictional space for drafts can ask for
   `Withdrawal::RemoveDerived`. A real one cannot ask for the opposite.
 - its own answer to missed time: catch up, take only the latest of all that passed, or skip.
+- its own `Running`, if the core named one. `Kernel::unattended` has the spaces that go on
+  without a window, and `Kernel::running` all that are on.
+- no limit, unless the core hands the kernel an `Allowance` with `Kernel::allow`. It is asked
+  before each step that calls a model, and binds that one space.
+
+Clotho brings no space, no link and no limit of its own. All of them come from the core.
 
 | Protocol | What happens |
 | --- | --- |
@@ -43,24 +50,44 @@ limit. One turn is one step in the seat, so two never speak at once. `Opening` h
 question and what was said in the open, never the evidence of one member. Without a `Floor`, or
 when it cannot tell, people speak in the order in which they waited.
 
+Each member can speak with a model of their own (`Room::with_profiles`). `Evidence::files` holds
+pictures and other files beside the words, and only those who may see the evidence are shown them.
+
+The unchanging part of a request comes first and what was added last, so the same bytes lead
+every turn of a talk. A talk that grows long sends only what was settled, what is still open, the
+evidence that was named and the last turns.
+
+`Stop` ends one matter for good, and its records and receipts stay. A step that is out at that
+moment cannot be committed any more, and `Minutes` no longer names the matter as current.
+
 `Minutes` reads what became of each matter, and `Room::on_ended` rings when one is over. A
 core can carry the conclusion to the person from there.
 
 A room asks no model unless a matter is due. Members may share the same evidence.
 Nobody votes. Each `Point` of an `Advice` cites evidence, code
 looks up its quote, and `grounded` says whether it was found. Open
-disagreements stay in `disputes`.
+disagreements stay in `disputes`. `Advice::originals` counts the independent originals behind
+the reasons: three who read the same one and agree are one, whatever they say.
 
 What a space concludes is a proposal. Running tools belongs to Icarus, fixed
 procedures to Themis, times to the core's scheduler, and goals, permission and
-the final word to the core. `Advice::of` reads nothing from a fictional space.
+the final word to the core. `Advice::of` reads nothing from a fictional or a hypothetical space.
 
 `space::alone` asks one model with all of the evidence, so that a core can
-compare a room with it at the same cost. `psyche advise pair` does. Review and
-what-if rooms whose members differ in evidence or model are decided but not built
-([0012](../../docs/decisions/0012-pieria-moirai-cradle-and-mnemosyne-boundaries.md#review-rooms-drafts-and-suppositions)).
+compare a room with it at the same cost. `psyche advise pair` does.
 Real spaces also watch, as a domain zone,
 which Psyche Core connects for a declared space with the protocol `observe`.
+
+## Links between spaces
+
+`space::Linked` adds to the questions of a room whatever another space passes on. An `Upstream` names
+the causes: a `Reader` the originals that changed on a board, and `Concluded` the questions that a
+room on real work answered. Only originals travel as evidence, word for word. A conclusion stands in the question and counts as none.
+
+- One cause passes each link once. Its step is named by the cause, so a restart asks nothing again.
+- A cause remembers the spaces it went `through` and never returns to one of them.
+- A version that was overtaken, a stopped matter and a withdrawn original are no causes any more.
+- A link works with Atropos switched off. Atropos never carries messages between spaces.
 
 ## The board
 
@@ -73,7 +100,8 @@ quotes that stand in the text.
 A change that says nothing new costs no call. Empty lines and a second original with the same
 text are told apart by code. For the rest a core can bring a `Sieve` with `Board::with_sieve`,
 which sees the lines that differ from the version a model read last. Without a clear answer from
-it, the model reads.
+it, the model reads. Boards on one folder share what they read with `Board::with_peer`, so the same
+words cost one call and not one for each space.
 
 `Surroundings::look` tells three things apart: `Look::Seen`, `Look::Nothing` and `Look::Unknown` with
 the reason why nobody could look. An `Observer` records when its sight is lost and when it comes back,
@@ -113,6 +141,12 @@ How two spoke is a report, not a change. Whoever keeps the voices decides what
 becomes of it. The same goes for `took`, what someone says a talk showed them about
 themselves. `held` says whether they really talked and did not just pass each other.
 `Ended::of` reads it back from a stored record.
+
+## More than one life
+
+`Living::new` keeps the village on the stream it always had. `Living::in_space` runs a life in any
+other fictional space, on the stream of that space and with its ID in every record. Any number of
+them can run side by side, each with its own people, records and switch.
 
 ## Driving a world
 

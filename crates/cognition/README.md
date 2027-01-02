@@ -178,6 +178,17 @@ points at sentences and code finds them in the text.
 `mind::external::trace` goes the other way: from a memory back to the originals in `session`,
 `ingest` and `capture` that it was made from.
 
+### Whose words they are
+
+Before a sentence is kept, `Originals` looks at the kind of its source, who wrote it, whether it is about
+real life, and its version (`Provenance`). An address alone makes no source.
+
+- What a space supposes or tells is never promoted, and neither is a record of another engine.
+- What an agent wrote is not learned as if it came from outside. A host that knows which sentences
+  an agent wrote into a document, a message or a screen names them through `OwnWords`, and they are left out.
+  The sentences of people beside them are quoted as before.
+- A document that an agent published in a library of versions is learned, and each memory names the agent that wrote it.
+
 ### Long documents in versions
 
 `mind::external::documents::Documents` learns from documents that somebody keeps in versions, such as research

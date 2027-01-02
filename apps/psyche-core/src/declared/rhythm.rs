@@ -128,6 +128,7 @@ impl Rhythm {
             "voice":voice.text(Channel::Notification),"recent":moment.lines});
         let run = Private {
             looks: vec![],
+            files: vec![],
             owner: self.owner.clone(),
             label: "check-in".into(),
             lane: Lane("check-in".into()),

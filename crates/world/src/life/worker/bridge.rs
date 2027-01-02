@@ -313,3 +313,37 @@ fn one_withdrawn_statement_takes_the_whole_memory_out_of_the_step() {
         assert_ne!(next(&seat, true), next(&seat, false));
     }
 }
+
+#[test]
+fn a_character_with_a_model_of_their_own_is_asked_by_it_alone() {
+    let own = || CallProfile::new("own", "medium");
+    let with = |living: Living| {
+        let living = living.with_meetings(strong());
+        living
+            .with_profiles([("kite".into(), own())].into())
+            .unwrap()
+    };
+    let mut seat = meeting(Meaning::Unsettled);
+    let (mut kites, mut others) = (0, 0);
+    loop {
+        let (living, step, runs) = question(&mut seat, at(0, 12, 0), with);
+        for run in runs.iter() {
+            assert_eq!(run.call, Some(CallKind::WorldMeeting));
+            let kite = run.lane.0.ends_with("/kite");
+            let model = if kite { own() } else { strong() };
+            assert_eq!(CallProfile::of(run), model, "{}", run.lane.0);
+            *(if kite { &mut kites } else { &mut others }) += 1;
+        }
+        if runs.first.label == "world_witness" {
+            break;
+        }
+        let mut words = say("Goodbye.");
+        words["leaves"] = json!(true);
+        let proposals = read(&living, &step, &runs, &[words]).unwrap();
+        seat.append(step, proposals);
+    }
+    // One turn and one side each, and the witness of both.
+    assert_eq!((kites, others), (2, 3));
+    let stranger = open(&seat).with_profiles([("nobody".into(), own())].into());
+    assert!(stranger.is_err());
+}

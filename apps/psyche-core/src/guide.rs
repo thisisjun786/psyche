@@ -60,6 +60,8 @@ const SOURCES: &[Source] = &[
         None, &["Shorter tool output"]),
     ("products", "presets and products of your own",
         None, &["Choose a product", "What a `core` declaration does"]),
+    ("products/rooms", "rooms, suppositions and links of a product",
+        None, &["What a declared space does"]),
     ("products/spaces", "a space that watches documents",
         None, &["A space that watches your documents"]),
     ("telegram", "work from a phone, voice messages, promised reports",

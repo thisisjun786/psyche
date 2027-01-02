@@ -414,7 +414,7 @@ document keeps its number and commit, so a memory can name the exact one it came
 **What research says is remembered.** While a conversation with the `atropos` engine is open, each new version of a document in a
 `research` repository is read in the background with the model that draws memories, and its statements can be recalled
 in every project. A memory names its source, such as `git:research/ferry.md/2@COMMIT`, and `psyche git source` prints
-that exact text. Documents are only ever read: correcting a memory changes nothing in Git, nor does `psyche git unlearn`, which
+that exact text. If an agent wrote that version, the memory says so. Documents are only ever read: correcting a memory changes nothing in Git, nor does `psyche git unlearn`, which
 forgets what came from one version or, with `--all`, from the document for good.
 
 **An agent** gets the `forge` tool once there are repositories. It opens issues, makes a working folder, pushes a
@@ -604,6 +604,25 @@ behavior parts, check-ins and spaces it runs. Psyche Core then starts exactly th
   without any declaration, so it notices what changed there. `PSYCHE_SPACES=field=off` switches
   it off. Daily life in a village still needs `cradle.json` or a product.
 
+### What a declared space does
+
+- **When a space runs.** With `run: when_open`, or without `run`, a space works while a conversation is open.
+  One with `run: always_on` also works without one, as long as `psyche space run` runs.
+  It takes up a question that you add while it runs, and it runs the village too if that is always on.
+  `psyche space run --once` ends when nothing is due, for a timer of your system. Both take the folder
+  they watch from `--folder` or from where they start. Two that run at once do no step twice.
+- **Limits.** There is none unless the product writes one: `limit: {calls: 20, every_hours: 24}` lets
+  that space rest until the window has passed. Nothing else is held back. Questions that go to several
+  members at once are one step. It begins only if all of them fit, or if nothing was spent in the window.
+  A call that is sent again after an error counts too, but does not stop a step that has begun.
+- **Models of single members.** `models: {mara: {model: gpt-6.3-astra, effort: medium}}` gives one
+  agent another model in that space. It is found like the model of a [delegated child](#delegation-and-the-sandbox), also on
+  another connection. If it cannot be used here, Psyche says so and the model of the space answers.
+- **Links.** `links: [{from: watch, to: desk, asks: What does this change for us?}]` turns what one
+  space comes to into a question for another. Only the originals go along as evidence. Each cause
+  passes a link once, also after a restart, and links work with the memory switched off. What
+  comes late in a conversation may be taken up in the next one.
+
 What a space does follows from its `protocol`. `observe` notices which files in the folder of
 the conversation changed, by name, size and time, without opening one or asking a model.
 If the folder cannot be read, the space records `unknown` with the time of the last good look.
@@ -611,6 +630,10 @@ It needs an agent with the `read` tool. A real one also [reads what changed](#a-
 The other protocols take questions from
 `$PSYCHE_HOME/spaces/<id>.json`, a list in the format of
 [the advisory room](#asking-the-advisory-room) with an optional `at` in Unix milliseconds.
+Evidence can name pictures and other files that lie in the same folder, as in `"files": ["plan.png"]`.
+A model that cannot see them is told so, and a file that is missing holds back only its own question.
+A fictional space with the protocol `turns` runs daily life instead if that file holds an object in the
+format of `cradle.json`. So several lives can go on beside each other.
 The product's agents are the members, so it needs two or more, and they speak with their voice
 from Lachesis. The ID `village` stands for the village of `cradle.json`.
 Its events stay when a source is withdrawn, so a village with `withdrawal: remove_derived` does
@@ -619,15 +642,25 @@ not start. A long absence there closes as one gap, whatever its `missed_time` sa
 ```sh
 psyche space harbor
 psyche space forget harbor server-move-1a2b3c4d
+psyche space stop harbor server-move-1a2b3c4d
+psyche space stop harbor
+psyche space start harbor
+psyche space forget harbor
 ```
 
 The first command prints what the space recorded, one JSON line each. The second withdraws one
-question with everything made from it. A room's result is a proposal and changes nothing.
+question with everything made from it. `stop` ends a question for good but keeps its records, and
+nothing of it is current any more, even if an answer was on its way. Without a question the
+whole space rests until `start`, also where it is running now. `forget` without a question is
+final: the space goes with its questions and what it took from documents, and its ID stays taken.
+A room's result is a proposal and changes nothing.
 
 What a real room comes to is news for the person. It waits in the same queue as
 [news from watched documents](#a-space-that-watches-your-documents), and the agent says it in the
 open conversation when Lachesis finds that it fits, or in the next one. The line names the command
-that prints all of it. A fictional room tells nothing.
+that prints all of it. A hypothetical room is for questions such as "what if we drop this table?".
+Its news begins with "Only supposed, not real", and nothing of it is remembered as a fact or
+changes how agents feel about each other. A fictional room tells nothing.
 
 With `protocol: turns` and three or more agents, they talk one at a time. An agent who is called
 by name answers next. Otherwise the [judge](#model-settings) says who has something to add, and whoever

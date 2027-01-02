@@ -66,6 +66,7 @@ impl Worker for Space {
             };
             let run = Private {
                 looks: vec![],
+                files: vec![],
                 owner: owner.clone(),
                 label: "space".into(),
                 lane: psys_types::Lane("space".into()),

@@ -21,6 +21,8 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
+mod buckets;
+
 const NOON: At = At(12 * support::HOUR);
 const FEE: &str = "Cancelling before the 14th costs a fee of 300 euros.";
 const TRAFFIC: &str = "The old server handled 40 requests a second last week.";
@@ -34,6 +36,7 @@ fn src(id: &str) -> SourceRef {
 
 fn evidence(id: &str, text: &str, to: &[&str]) -> Evidence {
     Evidence {
+        files: vec![],
         id: id.into(),
         source: src(&format!("file/{id}")),
         text: text.into(),
@@ -43,6 +46,7 @@ fn evidence(id: &str, text: &str, to: &[&str]) -> Evidence {
 
 fn matter(id: &str) -> Matter {
     Matter {
+        cause: None,
         id: id.into(),
         at: NOON,
         by: Some(At(NOON.0 + support::HOUR)),
@@ -841,12 +845,11 @@ fn familiar_colleagues_sound_it_while_they_talk_and_judge_as_strangers_do() {
                 assert_eq!(near.instructions, far.instructions, "{}", near.label);
                 continue;
             }
-            // A turn differs by the manner alone, and the task that follows stays the same.
+            // A turn differs by the manner alone, which stands at the very end.
             let at = near.instructions.find(MANNER).unwrap();
-            let (front, rest) = near.instructions.split_at(at);
-            let (manner, task) = rest.split_once("\n\n").unwrap();
+            let (front, manner) = near.instructions.split_at(at);
             assert!(manner.contains("-at-work") && !manner.contains("-closeness"));
-            assert_eq!(format!("{}\n\n{task}", front.trim_end()), far.instructions);
+            assert_eq!(front.trim_end(), far.instructions);
         }
     }
 }
@@ -1141,6 +1144,7 @@ fn each_space_has_its_own_way_with_missed_time() {
     let missed = |policy: Missed, now: u64| {
         let place = start(&["space/advisory"]);
         let matters = [("a", 0), ("b", 10), ("c", 20)].map(|(id, at)| Matter {
+            cause: None,
             at: At(NOON.0 + at),
             ..matter(id)
         });

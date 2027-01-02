@@ -218,6 +218,7 @@ async fn run(host: &PrivateHost, script: &Script, label: &str, contribution: Str
         instructions: "Classify the contribution".into(),
         input: contribution.clone(),
         looks: vec![],
+        files: vec![],
         shape: Shape {
             name: "label".into(),
             schema: Json(r#"{"type":"string"}"#.into()),

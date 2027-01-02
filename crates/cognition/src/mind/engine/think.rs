@@ -260,6 +260,7 @@ impl Engine {
             lane: Lane(label.clone()),
             label: label.clone(),
             looks: vec![],
+            files: vec![],
             call: Some(call),
             model: profile.model.clone(),
             effort: profile.effort.clone(),

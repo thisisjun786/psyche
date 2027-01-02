@@ -220,6 +220,9 @@ fn start() -> Result<Exit, Failure> {
         return psys::directory::execute(&args, &mut io::stdout().lock());
     }
     if args.first().is_some_and(|first| first == "space") {
+        if args.get(1).is_some_and(|second| second == "run") {
+            connected()?;
+        }
         return psys::live::space::execute(&args, &mut io::stdout().lock());
     }
     if args.first().is_some_and(|first| first == "telegram") {

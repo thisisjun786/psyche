@@ -5,8 +5,9 @@ pub mod oracle;
 use crate::{
     At, Owner,
     canon::{
-        Address, Aspect, Basis, Contact, Decay, Event, Feeling, Growth, LifeSetting, Reality,
-        Register, Rule, RuleEnded, RuleScope, Shade, Shift, SpaceEvent, SpaceOpened, Withdrawal,
+        Address, Aspect, Basis, Contact, Decay, Ending, Event, Feeling, Growth, LifeSetting,
+        Reality, Register, Rule, RuleEnded, RuleScope, Shade, Shift, SpaceEnded, SpaceEvent,
+        SpaceOpened, Withdrawal,
     },
     commit::{Claimed, Committed, Proposal, Refusal, Step, StepKey},
     outlets::SourceRef,
@@ -109,11 +110,9 @@ fn rule(id: &str, version: u64, scope: RuleScope, text: &str) -> Event {
 fn space_event(reality: Reality, text: &str) -> Event {
     Event::SpaceEvent(SpaceEvent {
         reality,
-        withdrawal: match reality {
-            Reality::Real => Withdrawal::RemoveDerived,
-            Reality::Fiction => Withdrawal::Keep,
-        },
+        withdrawal: reality.usual(),
         text: text.into(),
+        matter: None,
         basis: basis("record:2"),
     })
 }
@@ -303,6 +302,14 @@ pub fn admitted(b: &impl Bench) -> Vec<&'static str> {
         reality: Reality::Real,
         withdrawal: Withdrawal::Keep,
     });
+    let kept_supposition = Event::SpaceOpened(SpaceOpened {
+        reality: Reality::Hypothetical,
+        withdrawal: Withdrawal::Keep,
+    });
+    let forgotten = Event::SpaceEnded(SpaceEnded {
+        how: Ending::Forgotten,
+        matter: None,
+    });
     let heron = space_event(Reality::Fiction, "Mara saw a heron");
     let room = stream(Scope::Space { space: "room" });
     let fiction = Event::SpaceOpened(SpaceOpened {
@@ -313,6 +320,13 @@ pub fn admitted(b: &impl Bench) -> Vec<&'static str> {
         reality: Reality::Real,
         withdrawal: Withdrawal::RemoveDerived,
     });
+    let supposed = Event::SpaceOpened(SpaceOpened {
+        reality: Reality::Hypothetical,
+        withdrawal: Withdrawal::RemoveDerived,
+    });
+    let plan = stream(Scope::Space { space: "plan" });
+    let opened = write(b, "clotho", &plan, "opened", vec![supposed.proposal(At(1))]);
+    assert!(matches!(opened, Committed::Written(_)), "{opened:?}");
     let again = vec![fiction.proposal(At(1)), fiction.proposal(At(2))];
     let begun = write(b, "clotho", &village, "opened", again);
     assert!(matches!(begun, Committed::Written(_)), "{begun:?}");
@@ -390,6 +404,34 @@ pub fn admitted(b: &impl Bench) -> Vec<&'static str> {
             Invalid,
         ),
         (
+            "a supposition that becomes a real event",
+            "clotho",
+            &plan,
+            space_event(Reality::Real, "The pier is closed").proposal(At(1)),
+            Invalid,
+        ),
+        (
+            "a supposed space that turns real",
+            "clotho",
+            &plan,
+            real.proposal(At(1)),
+            NotAllowed,
+        ),
+        (
+            "a supposition that keeps withdrawn words",
+            "clotho",
+            &plan,
+            kept_supposition.proposal(At(1)),
+            Invalid,
+        ),
+        (
+            "the end of a space nobody opened",
+            "clotho",
+            &room,
+            forgotten.proposal(At(1)),
+            Invalid,
+        ),
+        (
             "a real space that keeps withdrawn words",
             "clotho",
             &village,
@@ -409,6 +451,7 @@ pub fn admitted(b: &impl Bench) -> Vec<&'static str> {
         reality: Reality::Fiction,
         withdrawal: Withdrawal::RemoveDerived,
         text: "A summary of the fair".into(),
+        matter: None,
         basis: vec![],
     });
     let strict = Event::SpaceOpened(SpaceOpened {
